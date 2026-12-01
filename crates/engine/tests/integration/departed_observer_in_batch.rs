@@ -1575,3 +1575,105 @@ fn decimate_slot_after_a_replacement_choice_does_not_see_the_earlier_slots_zombi
         "Carnival of Souls left in the event that created the Zombie"
     );
 }
+
+/// CR 608.2c + CR 603.10a + CR 603.2c: Decimate's artifact slot is a pausable
+/// singleton (Leyline of the Void replaces P1's Ornithopter's graveyard move),
+/// so it settles through the staged destroy owner while the instruction is
+/// still open. The later scalar slots restamp the whole instruction's
+/// departures; that must not invalidate Soulherder's collected exile trigger.
+/// Pre-fix: Soulherder triggers twice for one exile.
+#[test]
+fn decimate_synchronous_slot_restamp_does_not_double_soulherder() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let mut scenario = main_phase();
+    let ornithopter = scenario.add_real_card(P1, "Ornithopter", Zone::Battlefield, db);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let propaganda = scenario.add_real_card(P0, "Propaganda", Zone::Battlefield, db);
+    let forest = scenario.add_real_card(P0, "Forest", Zone::Battlefield, db);
+    let soulherder = scenario.add_real_card(P0, "Soulherder", Zone::Battlefield, db);
+    scenario.add_real_card(P0, "Leyline of the Void", Zone::Battlefield, db);
+    let decimate = scenario.add_real_card(P0, "Decimate", Zone::Hand, db);
+    let mut runner = scenario.build();
+    add_mana(&mut runner, P0, &[ManaType::Red, ManaType::Green], 2);
+
+    let counters = cast_and_settle(
+        &mut runner,
+        decimate,
+        &[ornithopter, bears, propaganda, forest],
+    );
+
+    assert_eq!(
+        runner.state().objects[&ornithopter].zone,
+        Zone::Exile,
+        "reach: Leyline exiled P1's artifact instead"
+    );
+    for id in [bears, propaganda, forest] {
+        assert_eq!(
+            runner.state().objects[&id].zone,
+            Zone::Graveyard,
+            "reach: P0's own card went to its graveyard"
+        );
+    }
+    assert_eq!(
+        runner.state().objects[&soulherder].zone,
+        Zone::Battlefield,
+        "reach: the observer survived"
+    );
+    assert_eq!(counters.unstamped_departures, 0);
+    assert_eq!(
+        triggers_from(&runner, soulherder).len(),
+        1,
+        "one exiled creature triggers Soulherder exactly once"
+    );
+}
+
+/// CR 608.2c + CR 616.1 + CR 603.2c: same instruction, but the artifact slot
+/// pauses on the CR 616.1e ordering between Leyline of the Void and Dauthi
+/// Voidwalker. The resumed path settles that slot, later slots restamp the
+/// instruction, and the one Soulherder trigger must still be collected once.
+/// Pre-fix: two.
+#[test]
+fn decimate_replacement_paused_slot_restamp_does_not_double_soulherder() {
+    let Some(db) = shared_card_db() else {
+        return;
+    };
+    let mut scenario = main_phase();
+    let ornithopter = scenario.add_real_card(P1, "Ornithopter", Zone::Battlefield, db);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let propaganda = scenario.add_real_card(P0, "Propaganda", Zone::Battlefield, db);
+    let forest = scenario.add_real_card(P0, "Forest", Zone::Battlefield, db);
+    let soulherder = scenario.add_real_card(P0, "Soulherder", Zone::Battlefield, db);
+    scenario.add_real_card(P0, "Leyline of the Void", Zone::Battlefield, db);
+    scenario.add_real_card(P0, "Dauthi Voidwalker", Zone::Battlefield, db);
+    let decimate = scenario.add_real_card(P0, "Decimate", Zone::Hand, db);
+    let mut runner = scenario.build();
+    add_mana(&mut runner, P0, &[ManaType::Red, ManaType::Green], 2);
+
+    settle_with_sacrifice_picks(
+        &mut runner,
+        decimate,
+        &[ornithopter, bears, propaganda, forest],
+        &[],
+    );
+
+    assert_eq!(
+        runner.state().objects[&ornithopter].zone,
+        Zone::Exile,
+        "reach: the Leyline/Dauthi ordering exiled P1's artifact"
+    );
+    for id in [bears, propaganda, forest] {
+        assert_eq!(
+            runner.state().objects[&id].zone,
+            Zone::Graveyard,
+            "reach: P0's own card went to its graveyard"
+        );
+    }
+    assert_eq!(runner.state().objects[&soulherder].zone, Zone::Battlefield);
+    assert_eq!(
+        triggers_from(&runner, soulherder).len(),
+        1,
+        "one exiled creature triggers Soulherder exactly once across the pause"
+    );
+}

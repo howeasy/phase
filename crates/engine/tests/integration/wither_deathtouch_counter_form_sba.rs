@@ -419,10 +419,14 @@ fn paused_check_keeps_deathtouch_record_of_unreached_candidate() {
 
     let mut events = Vec::new();
     check_state_based_actions(runner.state_mut(), &mut events);
+    // CR 101.4c + CR 616.1: P0 controls both dying creatures, so P0 first
+    // orders its two simultaneous replacement decisions
+    // (`ReplacementDecisionOrder`), then each decision is asked as a
+    // `ReplacementChoice`.
     assert!(
         matches!(
             runner.state().waiting_for,
-            WaitingFor::ReplacementChoice { .. }
+            WaitingFor::ReplacementDecisionOrder { .. } | WaitingFor::ReplacementChoice { .. }
         ),
         "got {:?}",
         runner.state().waiting_for
@@ -431,15 +435,30 @@ fn paused_check_keeps_deathtouch_record_of_unreached_candidate() {
     assert!(runner.state().objects[&courser].dealt_deathtouch_damage);
     assert!(!runner.state().objects[&gargoyle].dealt_deathtouch_damage);
 
-    for _ in 0..2 {
-        assert!(matches!(
-            runner.state().waiting_for,
-            WaitingFor::ReplacementChoice { .. }
-        ));
-        runner
-            .act(GameAction::ChooseReplacement { index: 0 })
-            .expect("answer the CR 616.1 choice");
+    let mut choices = 0;
+    for _ in 0..6 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ReplacementDecisionOrder { objects, .. } => {
+                assert!(
+                    objects.len() >= 2,
+                    "both deaths' decisions are ordered at once"
+                );
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![objects[0]],
+                    })
+                    .expect("order the CR 101.4c decisions");
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                runner
+                    .act(GameAction::ChooseReplacement { index: 0 })
+                    .expect("answer the CR 616.1 choice");
+                choices += 1;
+            }
+            _ => break,
+        }
     }
+    assert_eq!(choices, 2, "both deaths' replacement choices were answered");
     check_state_based_actions(runner.state_mut(), &mut events);
 
     assert_eq!(runner.state().objects[&bears].zone, Zone::Exile);

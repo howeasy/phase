@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "CR 701.8a + CR 614.5 + CR 616.1 + CR 704.3: a staged destruction member can no longer drop the event of a paused move. StagedDestroyOperation.source becomes Option<ObjectId> (a bare id decodes as Some; None is a state-based destruction), StagedBatchMember gains approved_outer (the approved outer Destroy event whose applied set the inner move inherits), PendingReplacement gains destroy_provenance (the subject and source of an approved destruction whose inner move paused, including Hyena Umbra under Day of Judgment), and BatchCompletion gains DestroyEventsOnlySettled and StateBasedDestroyPopulationSettled (one state-based-action death check as a mixed population; absent from an older peer). Older saves omit destroy_provenance and decode as None; an older full-game or P2P reader silently drops it and loses the owed CreatureDestroyed, cannot decode a new completion, and would lose or duplicate destruction events. The optional/defaulted additions are not bidirectionally compatible; older peers must refuse the new wire."
+}

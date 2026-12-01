@@ -862,10 +862,23 @@ fn accept_every_jinnie_prompt(
                     candidates.iter().any(|c| c.source_id == jinnie),
                     "each prompt names Jinnie's replacement: {candidates:?}"
                 );
+                // CR 603.2c: a staged action retains its events until the whole
+                // action settles so one co-departure/LKI batch stays observable,
+                // so Kalitas's `ReplacementApplied` may still be parked on the
+                // active owner rather than in this action's returned events.
+                let kalitas_applied = seen.iter().any(
+                    |event| matches!(event, GameEvent::ReplacementApplied { source_id, .. } if *source_id == kalitas)
+                ) || runner
+                    .state()
+                    .resolution_stack
+                    .active_batch_delivery_or_post_replacement_child()
+                    .is_some_and(|owner| {
+                        owner.deferred_events.iter().any(|event| {
+                            matches!(event, GameEvent::ReplacementApplied { source_id, .. } if *source_id == kalitas)
+                        })
+                    });
                 assert!(
-                    seen.iter().any(
-                        |event| matches!(event, GameEvent::ReplacementApplied { source_id, .. } if *source_id == kalitas)
-                    ),
+                    kalitas_applied,
                     "Kalitas's replacement applied before this Jinnie prompt"
                 );
                 let result = runner

@@ -5088,7 +5088,8 @@ fn apply_commander_hand_or_library_return_replacement(
 /// remove all damage marked on it and destroy this Aura." Applied as a virtual
 /// destroy-replacement keyed on the host (`rid.source`). Unlike regeneration
 /// (CR 701.19), it does NOT tap the permanent or remove it from combat, and the
-/// "shield" consumed is the Aura itself, which is destroyed.
+/// "shield" consumed is the Aura itself, whose destruction is delivered only
+/// after its own CR 614.4 replacement consult.
 #[allow(clippy::result_large_err)]
 fn apply_umbra_armor_replacement(
     state: &mut GameState,
@@ -5117,19 +5118,53 @@ fn apply_umbra_armor_replacement(
         obj.dealt_deathtouch_damage = false;
     }
 
-    // CR 702.89a: destroy this Aura. Routed through the post-replacement destroy so
-    // the Aura's leave-the-battlefield triggers fire; it is not a creature, so
-    // `cant_regenerate` is irrelevant.
-    let _ = crate::game::effects::destroy::apply_destroy_after_replacement(
-        state,
-        ProposedEvent::Destroy {
+    // CR 702.89a + CR 614.4 + CR 701.8c: destroying the Aura is its own
+    // destruction event. It must be consulted against the Aura's own
+    // replacements (a regeneration shield, a shield counter, a printed
+    // "destroy instead") before it can count as destroyed, exactly as the
+    // effect path consults any other destruction. Only an approved event
+    // reaches the approved-inner delivery helper, so a prevented destruction
+    // (Reknit on this Aura) reports nothing and leaves the Aura on the
+    // battlefield.
+    let aura_destroyable = state.objects.get(&umbra_id).is_some_and(|aura| {
+        // CR 702.12b: an indestructible permanent can't be destroyed; the
+        // armor still saves the host, but no destruction event exists.
+        aura.zone == Zone::Battlefield
+            && !aura.has_keyword(&crate::types::keywords::Keyword::Indestructible)
+    });
+    // CR 400.6 + CR 702.89a: Planar Cleansing destroys the Aura in two ways
+    // simultaneously, with the result of one destruction. Keep an already
+    // decided result (including Reknit's regeneration); supersede only an
+    // undecided member. An Aura outside the population still consults normally.
+    if aura_destroyable {
+        let identity = ObjectIncarnationRef::from_object(&state.objects[&umbra_id]);
+        if !crate::game::zone_pipeline::supersede_replacement_destruction(
+            state, object_id, identity,
+        ) {
+            return Err(ApplyResult::Prevented);
+        }
+        let proposed = ProposedEvent::Destroy {
             object_id: umbra_id,
             source,
             cant_regenerate: false,
-            applied: std::collections::HashSet::new(),
-        },
-        events,
-    );
+            applied: HashSet::new(),
+        };
+        match replace_event(state, proposed, events) {
+            ReplacementResult::Execute(event) => {
+                let _ = crate::game::effects::destroy::destroy_approved_outer(state, event, events);
+            }
+            // CR 614.6 + CR 701.19a: regeneration replaces the destruction,
+            // so the Aura never moves and no `CreatureDestroyed` is owed.
+            ReplacementResult::Prevented => {}
+            ReplacementResult::NeedsChoice(player) => {
+                // CR 616.1: the Aura's destruction has its own ordering
+                // choice. Leave the pending event for the pause handler; the
+                // approved-outer report is owed only once an answer approves
+                // the destruction.
+                state.waiting_for = replacement_choice_waiting_for(player, state);
+            }
+        }
+    }
 
     // The enchanted permanent's destruction is replaced.
     Err(ApplyResult::Prevented)
@@ -11394,6 +11429,69 @@ fn protection_quality_label_tail(quality: MatchedProtectionQuality) -> String {
     }
 }
 
+/// CR 614.1 + CR 616.1: can the move `object_id` is about to make surface a
+/// replacement choice before it is fully delivered?
+///
+/// Superset, deliberately conservative: a false positive only costs one staged
+/// admission on a board that already has replacement effects. A false negative
+/// would let a pause bypass the owner that owes the destroyed event, so every
+/// source of a pause is included:
+///
+/// - an applicable `Moved` replacement on the proposed move (Rest in Peace,
+///   Leyline of the Void, a printed "instead" redirect);
+/// - CR 730.3: a merged permanent's component batch, which can consult a
+///   component-specific replacement even when the parent event has none;
+/// - the delivery tail (`apply_zone_delivery_tail`) can park a queued
+///   post-move effect.
+pub(crate) fn zone_move_may_pause(state: &GameState, object_id: ObjectId, to: Zone) -> bool {
+    let Some(object) = state.objects.get(&object_id) else {
+        return false;
+    };
+    if !object.merged_components.is_empty() || state.has_post_replacement_drain() {
+        return true;
+    }
+    let proposed = ProposedEvent::zone_change(object_id, object.zone, to, None);
+    !find_applicable_replacements(state, &proposed, replacement_registry()).is_empty()
+}
+
+/// CR 614.1 + CR 616.1 + CR 701.8a: can destroying `object_id` surface a
+/// replacement choice before its `CreatureDestroyed` terminal is settled?
+///
+/// The pre-proposal guards answer `false` directly: with no event to propose no
+/// replacement can be consulted, so the scalar path is exact. Otherwise the
+/// inner graveyard move's own pause sources ([`zone_move_may_pause`]) and the
+/// outer `Destroy` consult (regeneration, Umbra armor, shield counter, and every
+/// printed "destroy instead" replacement) are both scanned.
+pub(crate) fn destruction_may_pause(
+    state: &GameState,
+    object_id: ObjectId,
+    source: Option<ObjectId>,
+    cant_regenerate: bool,
+) -> bool {
+    let Some(object) = state.objects.get(&object_id) else {
+        return false;
+    };
+    // CR 114.5: emblems are not permanents; CR 701.8a: only a battlefield
+    // permanent can be destroyed; CR 702.12b: an indestructible permanent
+    // cannot be destroyed.
+    if object.is_emblem
+        || object.zone != Zone::Battlefield
+        || object.has_keyword(&crate::types::keywords::Keyword::Indestructible)
+    {
+        return false;
+    }
+    let proposed = ProposedEvent::Destroy {
+        object_id,
+        source,
+        cant_regenerate,
+        applied: HashSet::new(),
+    };
+    if !find_applicable_replacements(state, &proposed, replacement_registry()).is_empty() {
+        return true;
+    }
+    zone_move_may_pause(state, object_id, Zone::Graveyard)
+}
+
 /// CR 614.1 + CR 616.1: every replacement that could apply to `event` now.
 ///
 /// [`produced_mana_may_be_replaced`] and [`draw_instruction_may_be_replaced`]
@@ -12625,14 +12723,17 @@ pub(crate) fn event_is_accounted(event: &ProposedEvent) -> bool {
 /// Replacement-pipeline work counted by [`measure_replacement_work`]: one
 /// `pipeline_entries` per entry into the replacement loop (a fresh event or an
 /// answered decision continuing it), one `index_rebuilds` per full rebuild
-/// of the active replacement index, which scans every object, and one
+/// of the active replacement index, which scans every object, one
 /// `blocking_refreshes` per pass of a staged population over its members to
-/// recompute which of them wait on an outstanding decision.
+/// recompute which of them wait on an outstanding decision, and one
+/// `destroy_stagings` per admitted staged destruction owner (the population
+/// entry or the single event-only entry).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReplacementWork {
     pub pipeline_entries: u64,
     pub index_rebuilds: u64,
     pub blocking_refreshes: u64,
+    pub destroy_stagings: u64,
 }
 
 thread_local! {
@@ -17208,6 +17309,7 @@ fn park_entry_controller_choice(
         settled_damage_guards: Vec::new(),
         proposed,
         sacrifice_provenance: None,
+        destroy_provenance: None,
         candidates: vec![rid],
         search_found_candidates: Vec::new(),
         ordering_peers: Vec::new(),
@@ -17398,6 +17500,7 @@ fn park_as_enters_named_choice(
         settled_damage_guards: Vec::new(),
         proposed,
         sacrifice_provenance: None,
+        destroy_provenance: None,
         candidates: vec![rid],
         search_found_candidates: Vec::new(),
         ordering_peers: Vec::new(),
@@ -17744,6 +17847,7 @@ fn park_as_enters_pay_choice(
         settled_damage_guards: Vec::new(),
         proposed,
         sacrifice_provenance: None,
+        destroy_provenance: None,
         candidates: vec![rid],
         search_found_candidates: Vec::new(),
         ordering_peers: Vec::new(),
@@ -18668,6 +18772,7 @@ fn pipeline_loop(
                     settled_damage_guards: settled_damage_guards(state),
                     proposed,
                     sacrifice_provenance: None,
+                    destroy_provenance: None,
                     candidates,
                     search_found_candidates,
                     ordering_peers: Vec::new(),
@@ -18781,6 +18886,7 @@ fn pipeline_loop(
                 settled_damage_guards: settled_damage_guards(state),
                 proposed,
                 sacrifice_provenance: None,
+                destroy_provenance: None,
                 candidates,
                 search_found_candidates,
                 ordering_peers: Vec::new(),
@@ -20124,6 +20230,7 @@ fn continue_replacement_impl(
         let reparked_candidates = pending.candidates.clone();
         let reparked_depth = pending.depth;
         let reparked_sacrifice_provenance = pending.sacrifice_provenance;
+        let reparked_destroy_provenance = pending.destroy_provenance;
         let reparked_choice_player = pending.choice_player;
         // CR 614.12a + CR 616.1: preserve the unanswered delivery boundary
         // before marking the accepted replacement on the re-parked proposal.
@@ -20267,6 +20374,7 @@ fn continue_replacement_impl(
                     settled_damage_guards: Vec::new(),
                     proposed: proposed.clone(),
                     sacrifice_provenance: reparked_sacrifice_provenance,
+                    destroy_provenance: reparked_destroy_provenance,
                     candidates: reparked_candidates,
                     search_found_candidates: Vec::new(),
                     ordering_peers: Vec::new(),
@@ -21057,6 +21165,7 @@ mod tests {
                 applied: std::collections::HashSet::new(),
             },
             sacrifice_provenance: None,
+            destroy_provenance: None,
             candidates: vec![finality_counter_replacement_id(ObjectId(1))],
             search_found_candidates: Vec::new(),
             ordering_peers: Vec::new(),
@@ -24408,6 +24517,7 @@ mod tests {
             settled_damage_guards: Vec::new(),
             proposed: ProposedEvent::zone_change(ObjectId(20), Zone::Hand, Zone::Battlefield, None),
             sacrifice_provenance: None,
+            destroy_provenance: None,
             candidates: vec![ReplacementId {
                 source: ObjectId(20),
                 index: 0,
@@ -24480,6 +24590,7 @@ mod tests {
                     None,
                 ),
                 sacrifice_provenance: None,
+                destroy_provenance: None,
                 candidates: vec![commander_hand_or_library_return_replacement_id(commander)],
                 search_found_candidates: Vec::new(),
                 ordering_peers: Vec::new(),
@@ -24565,6 +24676,7 @@ mod tests {
                 applied: HashSet::new(),
             },
             sacrifice_provenance: None,
+            destroy_provenance: None,
             // The candidate's own source is the sentinel; `index` addresses the
             // handler list above.
             candidates: vec![ReplacementId {
@@ -28182,6 +28294,7 @@ mod tests {
             source_incarnation: None,
             token_substitute: None,
             sacrifice_provenance: None,
+            destroy_provenance: None,
             candidates: qualities.map(protection_replacement_id).to_vec(),
             search_found_candidates: Vec::new(),
             ordering_peers: Vec::new(),
@@ -32151,6 +32264,7 @@ mod tests {
             settled_damage_guards: Vec::new(),
             proposed: ProposedEvent::zone_change(ObjectId(20), Zone::Hand, Zone::Battlefield, None),
             sacrifice_provenance: None,
+            destroy_provenance: None,
             candidates: vec![],
             search_found_candidates: Vec::new(),
             ordering_peers: Vec::new(),

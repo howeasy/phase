@@ -535,6 +535,23 @@ fn expected_manifest() -> BTreeMap<String, OwnerSpec> {
         );
     }
 
+    // Synchronous scratch, not pending-choice authority. Both collectors
+    // restore the outer Option before returning. Decided Aura destructions
+    // seed `settled`; only `created` retires undecided staged members or
+    // suppresses duplicate SBA deliveries. The carrier has no serde impl and
+    // GameState skips it; durable authority stays on the validated batch owner.
+    for field in ["settled", "created"] {
+        add_spec(
+            &mut specs,
+            game_state,
+            "ReplacementDestructionConsult",
+            None,
+            field,
+            "HashSet",
+            Classification::DeserializeOnlyOrRuntime,
+        );
+    }
+
     for (owner, field, shape) in [
         ("PublicStateDirty", "dirty_objects", "HashSet"),
         ("PublicStateDirty", "dirty_players", "HashSet"),

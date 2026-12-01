@@ -9299,12 +9299,60 @@ impl PendingBatchDeliveries {
             }
             Self::validate_staged_member(member)?;
         }
-        // One batch is one operation family.
+        // One batch is one operation family, except a state-based-action death
+        // check, which is simultaneously zero-toughness put-into-graveyard moves
+        // and lethal/deathtouch destructions (CR 704.5f-h + CR 704.3). The typed
+        // completion is the family authority, so a crafted mixed batch carrying
+        // any other completion is still rejected.
+        let state_based_deaths = matches!(
+            self.completion.as_ref(),
+            Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+        );
+        // CR 704.3: a retained owner is still pending. Its completion fills
+        // `settled_deaths` exactly once at settlement (`settle_batch_delivery_outcome`),
+        // so a parked owner that already carries the list is a crafted save whose
+        // settlement assertion would otherwise be the first place the contradiction
+        // surfaces.
+        if let Some(BatchCompletion::StateBasedDestroyPopulationSettled {
+            settled_deaths: Some(_),
+        }) = self.completion.as_ref()
+        {
+            return Err(
+                "a pending state-based destroy population already carries its settled deaths"
+                    .to_string(),
+            );
+        }
         let destroy_family = matches!(members[0].operation, StagedMemberOperation::Destroy(_));
         if members.iter().any(|member| {
             matches!(member.operation, StagedMemberOperation::Destroy(_)) != destroy_family
-        }) {
+        }) && !state_based_deaths
+        {
             return Err("staged batch mixes operation families".to_string());
+        }
+        if state_based_deaths {
+            for member in members {
+                // CR 704.5g + CR 704.5h: a state-based destruction has no
+                // destroying source and is never cant-regenerate.
+                if matches!(
+                    &member.operation,
+                    StagedMemberOperation::Destroy(operation)
+                        if operation.source.is_some() || operation.cant_regenerate
+                ) {
+                    return Err("a state-based destroy member carries an effect source or \
+                         cant-regenerate"
+                        .to_string());
+                }
+                // CR 704.5f-h: every member of this check leaves the
+                // battlefield for its owner's graveyard.
+                if member.expected_origin != Some(Zone::Battlefield)
+                    || member.request.destination != Zone::Graveyard
+                {
+                    return Err(
+                        "a state-based death member is not a battlefield-to-graveyard move"
+                            .to_string(),
+                    );
+                }
+            }
         }
         if destroy_family
             && matches!(
@@ -9397,7 +9445,20 @@ impl PendingBatchDeliveries {
                     );
                 }
             }
+            // CR 704.3 + CR 401.4: a simultaneous death population consults
+            // every member before arranging exactly like an effect population,
+            // so its approved library placements use the same authority.
             BatchDeliveryStage::Arranging | BatchDeliveryStage::Delivering => {
+                // Legacy-save compatibility: the former per-member SBA fallback
+                // built no arrangements, so an old save paused mid-delivery may
+                // carry a library-redirected death with no arrangement record.
+                // Current SBA batches always build them at AllConsulted.
+                let legacy_unarranged_sba = state_based_deaths
+                    && staged.stage == BatchDeliveryStage::Delivering
+                    && staged.arrangements.is_empty();
+                if legacy_unarranged_sba {
+                    return Ok(());
+                }
                 let groups = crate::game::zone_pipeline::staged_arrangement_groups(staged);
                 for arrangement in &staged.arrangements {
                     let inherited = self
@@ -9652,6 +9713,36 @@ impl PendingBatchDeliveries {
                 "a staged member carries the destroy approval before its outer consult".to_string(),
             );
         }
+        // CR 614.5 + CR 701.8a: the retained outer event is the applied-set
+        // witness for the modified inner move. A crafted save cannot attach one
+        // to a zone move, an unapproved destruction, a member still waiting for
+        // its outer consult, or an abandoned member; `PreventedWithChild` is
+        // legitimate because the outer approval happened before an inner
+        // prevention parked a live child.
+        if let Some(outer) = &member.approved_outer {
+            let owns_approved_destroy = matches!(
+                member.operation,
+                StagedMemberOperation::Destroy(StagedDestroyOperation {
+                    outer: StagedDestroyOuterApproval::Approved,
+                    ..
+                })
+            );
+            let consulted = matches!(
+                member.state,
+                StagedBatchMemberState::InnerConsulting
+                    | StagedBatchMemberState::Approved
+                    | StagedBatchMemberState::PreventedWithChild
+                    | StagedBatchMemberState::Terminal
+            );
+            let names_member = matches!(
+                outer,
+                ProposedEvent::Destroy { object_id, .. }
+                    if *object_id == member.identity.object_id
+            );
+            if !owns_approved_destroy || !consulted || !names_member {
+                return Err("a staged member carries an outer approval it cannot own".to_string());
+            }
+        }
         match member.state {
             StagedBatchMemberState::Unconsulted => {
                 if member.approved_event.is_some()
@@ -9776,8 +9867,11 @@ impl PendingBatchDeliveries {
         Ok(())
     }
 
-    /// CR 608.2c + CR 616.1: finish every consultation before arrangement or
-    /// delivery. This is the exhaustive member-state/stage table:
+    /// CR 608.2c + CR 616.1: every population finishes its consultations before
+    /// arrangement or delivery. A legacy save written by the former per-member
+    /// SBA fallback may still carry an unconsulted suffix beyond the delivery
+    /// cursor; that shape is accepted only so it can restore and return to
+    /// approval. The effect-state table:
     ///
     /// | Member state | Approving: before / at-or-after cursor | Arranging or Delivering: before / at-or-after cursor |
     /// | --- | --- | --- |
@@ -9795,6 +9889,14 @@ impl PendingBatchDeliveries {
     fn validate_staged_stage(&self, staged: &StagedBatchDelivery) -> Result<(), String> {
         let members = &staged.members;
         let approving = staged.stage == BatchDeliveryStage::Approving;
+        // Legacy-save compatibility: the former SBA fallback delivered each
+        // death before consulting the rest, so an old paused save may carry its
+        // unconsulted suffix past the delivery cursor. Current batches never do
+        // (CR 704.3 + CR 616.1: every death is consulted first).
+        let state_based_deaths = matches!(
+            self.completion.as_ref(),
+            Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+        );
         if let Some(asking) = staged.asking {
             let Some(member) = members.iter().find(|member| member.identity == asking) else {
                 return Err("the asking staged member is not in the cohort".to_string());
@@ -9827,7 +9929,9 @@ impl PendingBatchDeliveries {
             let allowed = match member.state {
                 // Before the cursor, an unconsulted member waits on another
                 // member's decision or is consulted again after a departure.
-                StagedBatchMemberState::Unconsulted => approving,
+                StagedBatchMemberState::Unconsulted => {
+                    approving || (state_based_deaths && index >= staged.cursor)
+                }
                 StagedBatchMemberState::OuterConsulting
                 | StagedBatchMemberState::InnerConsulting
                 | StagedBatchMemberState::PreventedWithChild => {
@@ -10253,8 +10357,10 @@ pub enum BatchDeliveryStage {
     Delivering,
 }
 
-/// The operation family a staged member belongs to. A batch is
-/// homogeneous: every member is one variant or the other.
+/// The operation family a staged member belongs to. A batch is homogeneous
+/// except for one state-based-action creature-death check (CR 704.3), whose
+/// members are the zero-toughness `ZoneMove`s and the lethal/deathtouch
+/// `Destroy`s of that one simultaneous event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StagedMemberOperation {
     /// An ordinary replaceable zone move; the member's request IS the event.
@@ -10269,7 +10375,10 @@ pub enum StagedMemberOperation {
 /// CR 701.8a + CR 702.12b: the outer destruction a staged member re-proposes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StagedDestroyOperation {
-    pub source: ObjectId,
+    /// The causing object, or `None` for a state-based destruction (CR 704.5g/h).
+    /// Older saves wrote a bare id, which decodes as `Some`.
+    #[serde(default)]
+    pub source: Option<ObjectId>,
     pub cant_regenerate: bool,
     /// CR 701.8a: whether the outer destruction survived its replacement consult.
     #[serde(default)]
@@ -10316,6 +10425,11 @@ pub struct StagedBatchMember {
     /// every R4b member decode as `ZoneMove`.
     #[serde(default)]
     pub operation: StagedMemberOperation,
+    /// CR 701.8a + CR 614.5: the exact approved outer `Destroy` event, retained
+    /// so the inner move inherits its applied replacements and the outer event
+    /// is never re-consulted. Only `approve_staged_destroy_outer` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_outer: Option<ProposedEvent>,
     /// CR 616.1: approved replacement work retained until member delivery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_post_replacement: Option<PostReplacementDrainStack>,
@@ -10636,6 +10750,23 @@ pub(crate) fn settle_batch_delivery_outcome(
                             })
                         ) && member.state != StagedBatchMemberState::Abandoned
                     })
+                    .map(|member| member.identity.object_id)
+                    .collect(),
+            );
+        }
+        BatchCompletion::StateBasedDestroyPopulationSettled { settled_deaths } => {
+            // CR 704.5f-h + CR 704.3: the population's members are the exact
+            // co-dying set. Zero-toughness members are ZoneMove; lethal and
+            // deathtouch members are Destroy. An Abandoned member never
+            // departed, so it is excluded from the simultaneity stamp.
+            assert!(
+                settled_deaths.is_none(),
+                "state-based destroy population settled twice"
+            );
+            *settled_deaths = Some(
+                members
+                    .iter()
+                    .filter(|member| member.state != StagedBatchMemberState::Abandoned)
                     .map(|member| member.identity.object_id)
                     .collect(),
             );
@@ -11290,6 +11421,24 @@ pub enum BatchCompletion {
         pending_return_result_producer: Option<(ReturnResultOccurrenceId, ReturnResultId)>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settled_destroyed: Option<Vec<ObjectId>>,
+    },
+    /// CR 701.8a + CR 608.2c: one admitted single destruction outside an effect
+    /// population settled (the counter-source rider, the horde stepper, or a
+    /// legacy outer-pause resume). The owner publishes nothing — no tracked
+    /// set, no `EffectResolved` — because the caller's own continuation owns
+    /// its result. The member terminal still emits its `CreatureDestroyed`.
+    DestroyEventsOnlySettled,
+    /// CR 704.5f + CR 704.5g + CR 704.5h + CR 704.3: one state-based-action
+    /// creature-death check settled as a single population. Zero-toughness
+    /// members are plain graveyard moves; lethal/deathtouch members are
+    /// destructions with no source. `settled_deaths` is filled exactly once by
+    /// settlement with every member that was not `Abandoned`, and the
+    /// completion stamps those events together with their collected claims and
+    /// queued witnesses. The owner collects zone occurrences against event-time
+    /// observers; retained non-zone reports reach the completion action's scan.
+    StateBasedDestroyPopulationSettled {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settled_deaths: Option<Vec<ObjectId>>,
     },
     /// CR 608.2c + CR 614.1 + CR 603.10a: one admitted ChangeZone population
     /// settled. The tail carries the producer's finish parameters; `settled`
@@ -30133,6 +30282,7 @@ macro_rules! refresh_pre_entry_context_field {
     ($view:ident, $live:ident, attribution) => {};
     ($view:ident, $live:ident, remote_type_layer_recipients) => {};
     ($view:ident, $live:ident, pre_entry_board_cache) => {};
+    ($view:ident, $live:ident, replacement_destructions) => {};
     ($view:ident, $live:ident, $field:ident) => {
         $view.$field.clone_from(&$live.$field);
     };
@@ -30572,6 +30722,13 @@ declare_game_state! {
     /// CR 608.2c: transient insertion anchor for the population producer tail.
     #[serde(skip)]
     pub staged_population_parent: Option<StagedPopulationParent>,
+    /// CR 400.6 + CR 702.89a: a detached population consultation retains the
+    /// destruction results already decided for this event and collects newly
+    /// introduced destructions. The caller retires only the latter's pending
+    /// members before continuing or saving. `None` outside that synchronous
+    /// window; never serialized or compared.
+    #[serde(skip)]
+    pub(crate) replacement_destructions: Option<ReplacementDestructionConsult>,
     /// CR 614.12a + CR 707.9 + CR 603.2: the park. Entry occurrences whose
     /// collection is deferred, written by every producer that pauses an entry:
     /// an as-enters continuation's bracket, a mid-entry choice's capture
@@ -34944,7 +35101,9 @@ fn visit_batch_completion_chains<'a>(
         | BatchCompletion::ForEachCategoryExileComplete { ability, .. } => {
             f(ability, SuspendedChainEvent::Ambient)
         }
-        BatchCompletion::ChangeZonePopulationSettled { .. } => Ok(()),
+        BatchCompletion::ChangeZonePopulationSettled { .. }
+        | BatchCompletion::DestroyEventsOnlySettled
+        | BatchCompletion::StateBasedDestroyPopulationSettled { .. } => Ok(()),
         // CR 701.23a + CR 608.2c: a settled search delivery resumes its scoped
         // "after the search" tail.
         BatchCompletion::LibrarySearchDeliverySettled { resume }
@@ -37504,6 +37663,14 @@ pub struct PendingReplacement {
     /// `PermanentSacrificed` event that sacrifice triggers observe (CR 603.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sacrifice_provenance: Option<PendingSacrificeProvenance>,
+    /// CR 701.8a + CR 702.89a: An inner Battlefield→graveyard `ZoneChange`
+    /// can pause for a `Moved` replacement after its enclosing destruction was
+    /// already approved (Umbra armor destroying its Aura, or a live child a
+    /// prevention ordered). Preserve that destruction's subject and source
+    /// until the resumed move actually delivers, then emit the one
+    /// `CreatureDestroyed` event the synchronous destruction helper emits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destroy_provenance: Option<PendingDestroyProvenance>,
     pub candidates: Vec<ReplacementId>,
     /// CR 616.1: the other candidates of the ordering prompt from which this
     /// optional candidate's turn to apply was selected. They still apply to
@@ -37851,6 +38018,23 @@ impl PendingReplacement {
 pub struct PendingSacrificeProvenance {
     pub object_id: ObjectId,
     pub player_id: PlayerId,
+}
+
+/// CR 400.6: simultaneous destructions of one incarnation share one result.
+/// Only new destructions supersede pending members; decided replacements,
+/// including regeneration and approved graveyard redirects, stay authoritative.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ReplacementDestructionConsult {
+    pub settled: HashSet<ObjectIncarnationRef>,
+    pub created: HashSet<ObjectIncarnationRef>,
+}
+
+/// CR 701.8a + CR 702.89a: The subject and destroying source of a destruction
+/// whose inner zone change is paused in the replacement pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingDestroyProvenance {
+    pub object_id: ObjectId,
+    pub source_id: Option<ObjectId>,
 }
 
 /// CR 703.4q + CR 616.1 + CR 614.1a: One step-end mana handler entry pending
@@ -42567,6 +42751,7 @@ impl GameState {
             entering_aura_authority: None,
             replacement_may_cost_paused: false,
             staged_population_parent: None,
+            replacement_destructions: None,
             deferred_entry_events: Vec::new(),
             unsettled_entry_batch_events: Vec::new(),
             pending_token_battlefield_entry: None,
@@ -46752,6 +46937,8 @@ impl GameState {
             // CR 608.2c: a logical zone-change group id and a stack depth, no
             // object or incarnation id, so it is out of this class.
             staged_population_parent: _,
+            // CR 400.6: synchronous consultation context, consumed before a pause.
+            replacement_destructions: _,
             pending_token_battlefield_entry: _,
             layers_dirty: _,
             layers_read_current_step: _,
@@ -48386,6 +48573,8 @@ fn _gamestate_partition_is_total(s: &GameState) {
         pending_combat_lifelink: _,
         replacement_may_cost_paused: _,
         staged_population_parent: _,
+        // CR 400.6: synchronous consultation context, consumed before a pause.
+        replacement_destructions: _,
         deferred_entry_events: _,
         unsettled_entry_batch_events: _,
         pending_token_battlefield_entry: _,
@@ -68921,9 +69110,11 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         assert!(state.exile.is_empty());
     }
 
-    /// CR 800.4a + CR 701.8a: concession pruning leaves a Destroy member
-    /// `Abandoned` without clearing its outer approval flag. That is a legal
-    /// producer state and must pass the staged validator.
+    /// CR 800.4a + CR 701.8a: an `Abandoned` Destroy member may keep its
+    /// `outer: Approved` flag (a crafted or older producer state), and the
+    /// staged validator accepts it because an abandoned member settles nothing.
+    /// The retained `approved_outer` event is a different field and is not
+    /// legal here (see `approved_outer_requires_the_members_own_approved_destroy`).
     #[test]
     fn abandoned_destroy_member_with_outer_approval_validates() {
         let member = StagedBatchMember {
@@ -68961,10 +69152,11 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             pending_outcome: None,
             terminal: None,
             operation: StagedMemberOperation::Destroy(StagedDestroyOperation {
-                source: ObjectId(1),
+                source: Some(ObjectId(1)),
                 cant_regenerate: false,
                 outer: StagedDestroyOuterApproval::Approved,
             }),
+            approved_outer: None,
             approved_post_replacement: None,
             held_decision: None,
             blocked: false,
@@ -69022,6 +69214,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             pending_outcome: None,
             terminal,
             operation: StagedMemberOperation::ZoneMove,
+            approved_outer: None,
             approved_post_replacement: None,
             held_decision: None,
             blocked: false,
@@ -69037,14 +69230,14 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         ] {
             let mut member = cursor_member(1, state, None, false);
             member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
-                source: ObjectId(999),
+                source: Some(ObjectId(999)),
                 cant_regenerate: false,
                 outer: StagedDestroyOuterApproval::Unapproved,
             });
             PendingBatchDeliveries::validate_staged_member(&member)
                 .expect("an unapproved outer destruction can await consultation");
             member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
-                source: ObjectId(999),
+                source: Some(ObjectId(999)),
                 cant_regenerate: false,
                 outer: StagedDestroyOuterApproval::Approved,
             });
@@ -69053,6 +69246,78 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 "outer approval cannot precede consultation in {state:?}"
             );
         }
+    }
+
+    /// CR 614.5 + CR 701.8a: `approved_outer` is the applied-set witness of an
+    /// approved destruction. It may exist only on the member's own consulted
+    /// destruction; every other shape is a crafted contradiction.
+    #[test]
+    fn approved_outer_requires_the_members_own_approved_destroy() {
+        let outer = ProposedEvent::Destroy {
+            object_id: ObjectId(1),
+            source: Some(ObjectId(999)),
+            cant_regenerate: false,
+            applied: HashSet::new(),
+        };
+        let approved_destroy = StagedMemberOperation::Destroy(StagedDestroyOperation {
+            source: Some(ObjectId(999)),
+            cant_regenerate: false,
+            outer: StagedDestroyOuterApproval::Approved,
+        });
+        for (state, terminal, approved) in [
+            (StagedBatchMemberState::InnerConsulting, None, false),
+            (StagedBatchMemberState::PreventedWithChild, None, false),
+            (StagedBatchMemberState::Approved, None, true),
+            (
+                StagedBatchMemberState::Terminal,
+                Some(ZoneMoveCompletion::Prevented),
+                false,
+            ),
+        ] {
+            let mut member = cursor_member(1, state, terminal, approved);
+            member.operation = approved_destroy;
+            if state == StagedBatchMemberState::PreventedWithChild {
+                member.pending_outcome = Some(StagedMemberOutcome::Prevented);
+            }
+            member.approved_outer = Some(outer.clone());
+            PendingBatchDeliveries::validate_staged_member(&member)
+                .expect("the consulted approved destruction owns its outer event");
+        }
+
+        // A zone move cannot carry a destruction's applied set.
+        let mut member = cursor_member(1, StagedBatchMemberState::InnerConsulting, None, false);
+        member.approved_outer = Some(outer.clone());
+        assert!(
+            PendingBatchDeliveries::validate_staged_member(&member).is_err(),
+            "a ZoneMove member carries no outer destruction"
+        );
+
+        // Nor can an unapproved destruction.
+        let mut member = cursor_member(1, StagedBatchMemberState::InnerConsulting, None, false);
+        member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
+            source: Some(ObjectId(999)),
+            cant_regenerate: false,
+            outer: StagedDestroyOuterApproval::Unapproved,
+        });
+        member.approved_outer = Some(outer.clone());
+        assert!(PendingBatchDeliveries::validate_staged_member(&member).is_err());
+
+        // Nor an event about another object.
+        let mut member = cursor_member(1, StagedBatchMemberState::InnerConsulting, None, false);
+        member.operation = approved_destroy;
+        member.approved_outer = Some(ProposedEvent::Destroy {
+            object_id: ObjectId(2),
+            source: Some(ObjectId(999)),
+            cant_regenerate: false,
+            applied: HashSet::new(),
+        });
+        assert!(PendingBatchDeliveries::validate_staged_member(&member).is_err());
+
+        // Nor the pre-consult states.
+        let mut member = cursor_member(1, StagedBatchMemberState::Unconsulted, None, false);
+        member.operation = approved_destroy;
+        member.approved_outer = Some(outer);
+        assert!(PendingBatchDeliveries::validate_staged_member(&member).is_err());
     }
 
     #[test]
@@ -69096,7 +69361,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             match member_state {
                 StagedBatchMemberState::OuterConsulting => {
                     member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
-                        source: ObjectId(999),
+                        source: Some(ObjectId(999)),
                         cant_regenerate: false,
                         outer: StagedDestroyOuterApproval::Unapproved,
                     });
@@ -69145,7 +69410,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     // CR 616.1: the outer Destroy consult can approve retained
                     // work before the independent inner zone-change choice.
                     member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
-                        source: ObjectId(999),
+                        source: Some(ObjectId(999)),
                         cant_regenerate: false,
                         outer: StagedDestroyOuterApproval::Approved,
                     });
@@ -75180,6 +75445,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 applied: HashSet::new(),
             },
             sacrifice_provenance: None,
+            destroy_provenance: None,
             candidates: Vec::new(),
             search_found_candidates: Vec::new(),
             ordering_peers: Vec::new(),

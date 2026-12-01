@@ -397,5 +397,11 @@
     "field": "fixed_team_seed_remainder",
     "classification": "out_of_reachable_closure",
     "reason": "Set at the initial deal and cleared during legacy replay reconstruction before actions run. Casting and reversal do not change the starting-life baseline."
+  },
+  {
+    "field": "replacement_destructions",
+    "classification": "derived",
+    "rebuild_entry": "zone_pipeline::consult_staged_replacements and the sba co-dying probe",
+    "reason": "Synchronous destruction consultation context while a population owner is detached: settled armor-Aura identities retain decided replacements, and created destructions retire only undecided original members. Both the staged collector and SBA co-dying probe consume the context before another consultation or a savable pause. None outside that lexical scope; never serialized."
   }
 ]

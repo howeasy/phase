@@ -266,10 +266,27 @@ fn earlier_one_shot_death_redirect_survives_a_later_replacement_choice_and_resum
         runner.state().waiting_for,
         WaitingFor::ReplacementChoice { .. }
     ));
+    // Reach guard: the earlier member's approved event really spent its
+    // `consume_on_apply` redirect, so the retained-event assertion below is
+    // not vacuous.
+    assert!(
+        runner.state().objects[&earlier]
+            .replacement_definitions
+            .as_slice()
+            .iter()
+            .any(|replacement| replacement.consume_on_apply && replacement.is_consumed),
+        "premise: the earlier redirect was consumed by its approved event"
+    );
+    // CR 704.3: the game "... performs all applicable state-based actions
+    // simultaneously as a single event." CR 614.4: "Replacement effects must
+    // exist before the appropriate event occurs." Delivering this approved
+    // member now would remove it while the later member of the same event
+    // still chooses how its death is replaced; the consumed one-shot stays
+    // attached to its approved event until the whole population settles.
     assert_eq!(
         runner.state().objects[&earlier].zone,
-        Zone::Exile,
-        "an earlier consumed redirect must either be delivered or rolled back before a later pause"
+        Zone::Battlefield,
+        "an earlier consumed redirect stays attached to its approved event until the simultaneous population settles"
     );
     runner
         .act(GameAction::ChooseReplacement { index: 0 })

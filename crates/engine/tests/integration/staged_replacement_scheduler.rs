@@ -84,6 +84,42 @@ fn round_trip(runner: &mut GameRunner) {
     *runner.state_mut() = restored;
 }
 
+/// CR 614.5 + CR 701.8a: `approved_outer` exists only on the member's own
+/// consulted, approved destruction. In the Akroma's Vengeance board below the
+/// host's outer destruction is replaced by Umbra armor and a withdrawn member
+/// is reset to `Unconsulted`; neither may keep a retained outer event, and an
+/// `Abandoned` member never may.
+fn assert_no_outer_destroy_approval(state: &engine::types::game_state::GameState, case: &str) {
+    use engine::types::game_state::{
+        StagedBatchMemberState, StagedDestroyOuterApproval, StagedMemberOperation,
+    };
+    for frame in state.resolution_stack.iter() {
+        if let engine::types::resolution::ResolutionFrame::BatchDelivery(batch) = frame {
+            if let Some(staged) = batch.staged.as_ref() {
+                for member in &staged.members {
+                    let approved_operation = matches!(
+                        member.operation,
+                        StagedMemberOperation::Destroy(op)
+                            if op.outer == StagedDestroyOuterApproval::Approved
+                    );
+                    let unconsulted = matches!(
+                        member.state,
+                        StagedBatchMemberState::Unconsulted
+                            | StagedBatchMemberState::Abandoned
+                            | StagedBatchMemberState::OuterConsulting
+                    );
+                    if !approved_operation || unconsulted {
+                        assert!(
+                            member.approved_outer.is_none(),
+                            "{case}: a withdrawn, unapproved or abandoned member kept an outer destroy approval"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Cast `spell` and pass priority until the population's first decision.
 fn cast_until_decision(runner: &mut GameRunner, spell: ObjectId) {
     runner.cast(spell).commit();
@@ -1119,16 +1155,9 @@ enum Shown {
 /// order: every one of them can be made first, whichever order the battlefield
 /// lists the permanents.
 ///
-/// P1 always applies Hyena Umbra's armor. CR 616.2: that makes "destroy this
-/// Aura" part of the creature's replaced event, and that destruction's own
-/// choice is asked.
-/// - Armor first: the armor's destruction of Hyena Umbra replaces the Aura's
-///   own unanswered choice, so each Aura is asked once.
-/// - Spider Umbra first, then the armor: likewise, three questions.
-/// - Hyena Umbra first, then the armor: the Aura's own move was already
-///   answered (Rest in Peace) when the armor destroys it, so the armor's
-///   destruction is asked as well, and that answer (Dauthi Voidwalker) is the
-///   one applied.
+/// CR 400.6: Hyena Umbra has one simultaneous destruction. If its move was
+/// already decided, that answer remains authoritative; otherwise the armor's
+/// live child owns the unanswered choice. Each Aura is asked exactly once.
 #[test]
 fn akromas_vengeance_lets_one_player_order_the_armor_and_both_auras_moves() {
     for auras_first in [true, false] {
@@ -1174,6 +1203,10 @@ fn akromas_vengeance_lets_one_player_order_the_armor_and_both_auras_moves() {
                             .expect("an offered decision");
                         shown.push(Shown::Order(objects));
                         round_trip(&mut runner);
+                        assert_no_outer_destroy_approval(
+                            runner.state(),
+                            &format!("{case}: decision order"),
+                        );
                         select_decision(&mut runner, pick);
                     }
                     WaitingFor::ReplacementChoice { .. } => {
@@ -1181,6 +1214,10 @@ fn akromas_vengeance_lets_one_player_order_the_armor_and_both_auras_moves() {
                         assert_eq!(player, P1, "{case}");
                         shown.push(Shown::Choice(subject));
                         round_trip(&mut runner);
+                        assert_no_outer_destroy_approval(
+                            runner.state(),
+                            &format!("{case}: replacement choice"),
+                        );
                         let source = if subject == host {
                             armor_applied = true;
                             hyena
@@ -1228,8 +1265,6 @@ fn akromas_vengeance_lets_one_player_order_the_armor_and_both_auras_moves() {
                     Shown::Choice(hyena),
                     Shown::Order(without(hyena)),
                     Shown::Choice(host),
-                    Shown::Order(after_armor),
-                    Shown::Choice(hyena),
                     Shown::Choice(spider),
                 ],
                 _ => vec![
@@ -1246,8 +1281,8 @@ fn akromas_vengeance_lets_one_player_order_the_armor_and_both_auras_moves() {
             assert_eq!(zone(&runner, hyena), Zone::Exile, "{case}");
             assert_eq!(
                 void_counters(&runner, hyena),
-                1,
-                "{case}: the armor's destruction moved Hyena Umbra, through Dauthi Voidwalker"
+                u32::from(first_pick != "Hyena Umbra"),
+                "{case}: the one chosen redirect remains authoritative"
             );
             assert_eq!(zone(&runner, spider), Zone::Exile, "{case}");
             assert_eq!(void_counters(&runner, spider), 0, "{case}");
@@ -1277,12 +1312,9 @@ fn void_counters(runner: &GameRunner, object: ObjectId) -> u32 {
 /// whichever order the battlefield lists the members; P1's armor choice does
 /// not delay them. Only then does P1 choose the armor.
 ///
-/// CR 616.2 + CR 101.4d: applying Hyena Umbra's armor makes "destroy this
-/// Aura" part of the replaced event, and Dauthi Voidwalker and Rest in Peace
-/// both apply to that destruction. It is P0's choice, exposed by P1's answer,
-/// so APNAP order restarts and P0 is asked. That destruction is the one that
-/// moves Hyena Umbra, so its answer is the one applied; Spider Umbra moves as
-/// P0 first chose.
+/// CR 400.6: both Auras' moves were already decided when P1 chose the armor.
+/// Their Rest in Peace answers remain authoritative; the simultaneous
+/// destruction does not ask P0 a second time or add a void counter.
 #[test]
 fn akromas_vengeance_asks_the_earlier_seats_auras_before_the_later_seats_armor() {
     for auras_first in [true, false] {
@@ -1336,21 +1368,14 @@ fn akromas_vengeance_asks_the_earlier_seats_auras_before_the_later_seats_armor()
         );
         round_trip(&mut runner);
         choose_source(&mut runner, hyena);
-        assert_eq!(
-            asked_choice(&runner),
-            (P0, hyena),
-            "{case}: the armor's destruction of the Aura is P0's choice again"
-        );
-        round_trip(&mut runner);
-        choose_source(&mut runner, dauthi);
         finish(&mut runner);
 
         assert_eq!(zone(&runner, host), Zone::Battlefield, "{case}");
         assert_eq!(zone(&runner, hyena), Zone::Exile, "{case}");
         assert_eq!(
             void_counters(&runner, hyena),
-            1,
-            "{case}: the destruction that moved Hyena Umbra used Dauthi Voidwalker"
+            0,
+            "{case}: Hyena Umbra retains P0's Rest in Peace answer"
         );
         assert_eq!(zone(&runner, spider), Zone::Exile, "{case}");
         assert_eq!(
@@ -1756,14 +1781,15 @@ fn wrath_work(n: usize, umbras: bool) -> ReplacementWork {
 /// - no choice: exactly two pipeline entries (the outer destruction and its
 ///   move, CR 701.8a) and two index rebuilds per member, and no dependency
 ///   refresh per member (one for the whole sweep);
-/// - an Umbra armor choice per member (CR 702.89a): exactly two entries and
-///   four rebuilds per member, covering its consult, the answer's
-///   continuation and the chosen Aura's own destruction, and two dependency
-///   refreshes per choice (one when it is held, one when it is answered), each
-///   a single pass over the members that never enters the pipeline.
+/// - an Umbra armor choice per member (CR 702.89a): exactly three entries and
+///   five rebuilds per member — its consult, the chosen Aura's own destruction
+///   consult (CR 614.4 + CR 701.8c), and that approved destruction's inner
+///   move — and two dependency refreshes per choice (one when it is held, one
+///   when it is answered), each a single pass over the members that never
+///   enters the pipeline.
 #[test]
 fn staged_scheduler_consults_each_member_once() {
-    for (umbras, expected) in [(false, [2, 2, 0]), (true, [2, 4, 2])] {
+    for (umbras, expected) in [(false, [2, 2, 0]), (true, [3, 5, 2])] {
         let [w1, w2, w3] = [8, 16, 24].map(|n| wrath_work(n, umbras));
         let per_member = |pick: fn(&ReplacementWork) -> u64| {
             let first = (pick(&w2) - pick(&w1)) / 8;
@@ -2981,18 +3007,13 @@ fn a_dandan_staged_mass_return_gives_the_caster_the_cards_it_takes() {
 
 const REKNIT: &str = "Regenerate target permanent.";
 
-/// CR 701.19a + CR 702.89a + CR 616.1: P0's two Grizzly Bears each wear Hyena
-/// Umbra and Spider Umbra. Reknit ("Regenerate target permanent.") shields the
-/// first Hyena Umbra; Akroma's Vengeance ("Destroy all artifacts, creatures, and
-/// enchantments.") then consults that Aura, whose destruction the shield
-/// prevents (a staged `Prevented` terminal). P0 chooses to make the first
-/// Bear's choice first and picks Hyena Umbra's armor, which destroys that same
-/// Aura as part of its replacing action; the logical action now retains the
-/// Aura's departure as `Moved` while the second Bear's choice parks the run.
-/// That pause is a legitimate state: it saves, restores through the checked
-/// path and completes.
+/// CR 400.6 + CR 701.19a + CR 702.89a: Reknit shields the first Hyena Umbra
+/// before Akroma's Vengeance destroys both Auras and hosts simultaneously.
+/// The Aura regenerates before P0 chooses its armor; both destruction
+/// instructions share that regeneration. The second Bear's armor choice parks
+/// the run, and the decided regeneration survives checked save/restore.
 #[test]
-fn a_prevented_aura_that_armor_later_destroys_still_saves_restores_and_completes() {
+fn a_regenerated_aura_still_saves_its_host_after_restore() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let bear_a = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
@@ -3029,14 +3050,21 @@ fn a_prevented_aura_that_armor_later_destroys_still_saves_restores_and_completes
     assert_eq!(
         asked_choice(&runner),
         (P0, bear_b),
-        "reach guard: the second Bear's choice parks the run after the first Aura moved"
+        "reach guard: the second Bear's choice parks the run after the first Aura regenerated"
     );
     round_trip(&mut runner);
     choose_source(&mut runner, hyena_b);
     finish(&mut runner);
     assert_eq!(zone(&runner, bear_a), Zone::Battlefield);
     assert_eq!(zone(&runner, bear_b), Zone::Battlefield);
-    assert_eq!(zone(&runner, hyena_a), Zone::Graveyard);
+    assert_eq!(zone(&runner, hyena_a), Zone::Battlefield);
+    assert!(runner.state().objects[&hyena_a].tapped);
+    assert_eq!(attached_to(&runner, hyena_a), Some(bear_a));
+    assert!(!runner.state().objects[&hyena_a]
+        .replacement_definitions
+        .as_slice()
+        .iter()
+        .any(|replacement| replacement.shield_kind.is_shield() && !replacement.is_consumed));
     assert_eq!(zone(&runner, hyena_b), Zone::Graveyard);
 }
 

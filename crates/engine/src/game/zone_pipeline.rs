@@ -26,11 +26,11 @@ use crate::types::game_state::{
     MassLibraryOrderMember, MergedCardComponentRoute, PendingBatchDeliveries,
     PendingBatchZoneChangeCause, PendingBatchZoneMoveRequest, PendingComponentDeliveryParent,
     PendingCounterPostAction, PendingLiminalEntryResume, PendingReplacement,
-    PendingZoneChangeDelivery, PostReplacementDrainOwner, ReplacementSubtreeBoundary,
-    StagedArrangementStatus, StagedBatchDelivery, StagedBatchMember, StagedBatchMemberState,
-    StagedDestroyOperation, StagedDestroyOuterApproval, StagedLibraryArrangement,
-    StagedMemberOperation, StagedMemberOutcome, WaitingFor, ZoneChangeAnnouncement,
-    ZoneDeliveryExileTracking, ZoneMoveCompletion,
+    PendingZoneChangeDelivery, PostReplacementDrainOwner, ReplacementDestructionConsult,
+    ReplacementSubtreeBoundary, StagedArrangementStatus, StagedBatchDelivery, StagedBatchMember,
+    StagedBatchMemberState, StagedDestroyOperation, StagedDestroyOuterApproval,
+    StagedLibraryArrangement, StagedMemberOperation, StagedMemberOutcome, WaitingFor,
+    ZoneChangeAnnouncement, ZoneDeliveryExileTracking, ZoneMoveCompletion,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -2610,10 +2610,10 @@ fn retain_batch_segment(
     collector: crate::game::triggers::EntryOccurrenceCollector,
 ) -> Result<(), String> {
     match handback {
+        Some(_) => group.append_delivery_events(events),
         None => crate::game::triggers::append_and_collect_logical_zone_trigger_segment_for(
             state, group, events, collector,
         ),
-        Some(_) => group.append_delivery_events(events),
     }
 }
 
@@ -2890,12 +2890,26 @@ fn component_arrangement_admission(
     })
 }
 
+fn is_state_based_death_batch(owner: &PendingBatchDeliveries) -> bool {
+    matches!(
+        owner.completion.as_ref(),
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+    )
+}
+
 fn staged_segment_collector(
     owner: &PendingBatchDeliveries,
 ) -> crate::game::triggers::EntryOccurrenceCollector {
     match owner.completion.as_ref() {
-        Some(BatchCompletion::DestroyPopulationSettled { .. }) => {
-            crate::game::triggers::EntryOccurrenceCollector::AfterSimultaneousEntryEffects
+        Some(
+            BatchCompletion::DestroyPopulationSettled { .. }
+            | BatchCompletion::DestroyEventsOnlySettled,
+        ) => crate::game::triggers::EntryOccurrenceCollector::AfterSimultaneousEntryEffects,
+        // CR 603.2c + CR 704.3: the SBA owner retains every occurrence at its
+        // own seams and claims nothing. The ordinary collector claims them once,
+        // after the iteration stamp (see `settle_batch_owner`).
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. }) => {
+            crate::game::triggers::EntryOccurrenceCollector::RetainOnly
         }
         _ => crate::game::triggers::EntryOccurrenceCollector::Owner,
     }
@@ -2937,6 +2951,7 @@ fn new_staged_member(state: &GameState, index: usize, req: &ZoneMoveRequest) -> 
         pending_outcome: None,
         terminal: None,
         operation: StagedMemberOperation::ZoneMove,
+        approved_outer: None,
         approved_post_replacement: None,
         held_decision: None,
         blocked: false,
@@ -3109,7 +3124,117 @@ fn park_staged_run_events(
         collector,
     )
     .expect("paused staged batch retains its exact approval segment");
+    // CR 603.2c: the owner, not a transient action buffer, retains every
+    // occurrence until settlement, including non-zone destruction reports.
     owner.deferred_events.extend(events.drain(run_start..));
+}
+
+/// CR 400.6: a decided destruction of this incarnation remains authoritative
+/// for the simultaneous event, even if regeneration left it on the battlefield.
+fn staged_destruction_is_settled(member: &StagedBatchMember) -> bool {
+    matches!(member.operation, StagedMemberOperation::Destroy(_))
+        && matches!(
+            member.state,
+            StagedBatchMemberState::Approved
+                | StagedBatchMemberState::PreventedWithChild
+                | StagedBatchMemberState::Terminal
+                | StagedBatchMemberState::Abandoned
+        )
+}
+
+/// CR 400.6 + CR 702.89a: replace only an undecided destruction slot. Return
+/// false when its existing result already covers the replacement's destruction.
+fn supersede_staged_destruction(
+    owner: &mut PendingBatchDeliveries,
+    identity: ObjectIncarnationRef,
+) -> bool {
+    let Some(staged) = owner.staged.as_mut() else {
+        return true;
+    };
+    if staged.stage != BatchDeliveryStage::Approving {
+        return true;
+    }
+    let Some(index) = staged.members.iter().position(|member| {
+        member.identity == identity && matches!(member.operation, StagedMemberOperation::Destroy(_))
+    }) else {
+        return true;
+    };
+    let member = &mut staged.members[index];
+    if staged_destruction_is_settled(member) {
+        return false;
+    }
+    member.held_decision = None;
+    member.blocked = false;
+    mark_staged_member_preempted(owner, index);
+    true
+}
+
+/// CR 400.6 + CR 702.89a: reconcile an armor-created destruction with the
+/// host's simultaneous population before consulting it. A decided Aura member
+/// supplies the result; an undecided one is retired in favor of the live child.
+/// An Aura outside that population still needs its own destruction consult.
+pub(crate) fn supersede_replacement_destruction(
+    state: &mut GameState,
+    host: ObjectId,
+    identity: ObjectIncarnationRef,
+) -> bool {
+    if let Some(destructions) = state.replacement_destructions.as_mut() {
+        return !destructions.settled.contains(&identity) && destructions.created.insert(identity);
+    }
+    if let Some(owner) = state
+        .resolution_stack
+        .active_batch_delivery_or_post_replacement_child_mut()
+    {
+        if owner.staged.as_ref().is_some_and(|staged| {
+            staged.members.iter().any(|member| {
+                member.identity.object_id == host
+                    && matches!(member.operation, StagedMemberOperation::Destroy(_))
+            })
+        }) {
+            return supersede_staged_destruction(owner, identity);
+        }
+    }
+    true
+}
+
+/// CR 400.6: apply replacement-created destructions to the detached owner
+/// before it can consult another member or publish a savable pause. Empty
+/// consultations allocate nothing; nested consultations restore the outer scope.
+fn consult_staged_replacements(
+    state: &mut GameState,
+    owner: &mut PendingBatchDeliveries,
+    events: &mut Vec<GameEvent>,
+    consult: impl FnOnce(&mut GameState, &mut Vec<GameEvent>) -> ReplacementResult,
+) -> ReplacementResult {
+    let settled = owner
+        .staged
+        .iter()
+        .flat_map(|staged| &staged.members)
+        .filter(|member| staged_destruction_is_settled(member))
+        // Only an armor Aura can be the subject of a nested armor destruction.
+        // Ordinary mass-destruction consultations need no allocated snapshot.
+        .filter(|member| {
+            state
+                .objects
+                .get(&member.identity.object_id)
+                .is_some_and(|object| object.has_keyword(&Keyword::TotemArmor))
+        })
+        .map(|member| member.identity)
+        .collect();
+    let outer = state
+        .replacement_destructions
+        .replace(ReplacementDestructionConsult {
+            settled,
+            created: HashSet::new(),
+        });
+    let result = consult(state, events);
+    let destructions = std::mem::replace(&mut state.replacement_destructions, outer);
+    if let Some(destructions) = destructions {
+        for identity in destructions.created {
+            supersede_staged_destruction(owner, identity);
+        }
+    }
+    result
 }
 
 /// Drive the staged lifecycle from its current stage to the next stop. The
@@ -3137,6 +3262,13 @@ fn run_staged_batch(
                 match drive_staged_approval(state, owner, events, &mut run) {
                     StagedConsult::Continue => continue,
                     StagedConsult::Paused => {
+                        // CR 704.3 + CR 614.4: one SBA check is one
+                        // simultaneous event, and a replacement must still
+                        // exist when the event happens. Never deliver an
+                        // approved member while another member of the same
+                        // event is still choosing how it is replaced: the
+                        // approved event, including any applied one-shot, stays
+                        // on its member until the whole population settles.
                         // A paused batch is a savable state: project the
                         // compatibility view once, at this boundary, instead of
                         // on every member transition.
@@ -3163,6 +3295,15 @@ fn run_staged_batch(
             BatchDeliveryStage::Delivering => {
                 let approval_end = events.len();
                 let stop = deliver_staged_members(state, owner, events);
+                if owner
+                    .staged
+                    .as_ref()
+                    .is_some_and(|staged| staged.stage == BatchDeliveryStage::Approving)
+                {
+                    // A member still awaiting consultation returns the batch to
+                    // approval; it is never delivered out of announcement order.
+                    continue;
+                }
                 if stop != StagedStop::Delivered {
                     park_staged_run_events(state, owner, events, run_start, approval_end);
                 }
@@ -3258,6 +3399,13 @@ fn drive_staged_approval(
             // no approval to carry into delivery.
             owner.paused_current = None;
             release_staged_asking(owner, index);
+            if let Some(member) = owner
+                .staged
+                .as_mut()
+                .and_then(|staged| staged.members.get_mut(index))
+            {
+                invalidate_staged_member_approval(member);
+            }
             set_staged_member_state(owner, index, StagedBatchMemberState::Unconsulted);
             return StagedConsult::Continue;
         }
@@ -3500,12 +3648,7 @@ fn withdraw_superseded_hold(
         member.pending_outcome = None;
         member.approved_post_replacement = None;
         member.blocked = true;
-        if let StagedMemberOperation::Destroy(operation) = member.operation {
-            member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
-                outer: StagedDestroyOuterApproval::Unapproved,
-                ..operation
-            });
-        }
+        invalidate_staged_member_approval(member);
     }
 }
 
@@ -3806,12 +3949,19 @@ fn reconsult_held_decision(
     let boundary_event = decision.pending.delivery_boundary_event().clone();
     let point = state.resolution_stack.consult_drain_point();
     let (_, prompt) = restore_held_decision(state, owner, index);
-    let result = match prompt {
+    // CR 701.8a: a live child can be the destruction a host's preventer ordered
+    // (an Umbra armor's Aura). Its provenance rides the pending record so the
+    // delivered terminal still reports it exactly once.
+    let child_destroy_provenance = state
+        .pending_replacement
+        .as_ref()
+        .and_then(|pending| pending.destroy_provenance);
+    let result = consult_staged_replacements(state, owner, events, |state, events| match prompt {
         HeldDecisionPrompt::Replacement => {
             replacement::reconsult_pending_replacement(state, events)
         }
         HeldDecisionPrompt::Raised(_) => replacement::reraise_pending_entry_prompt(state, events),
-    };
+    });
     if live_child {
         // CR 702.89a: the replacement that ordered the child was applied when
         // it was chosen, so the host is not consulted again. A child with no
@@ -3819,14 +3969,51 @@ fn reconsult_held_decision(
         // itself uses when nothing parks.
         match result {
             ReplacementResult::NeedsChoice(player) => {
+                if let (Some(provenance), Some(pending)) =
+                    (child_destroy_provenance, state.pending_replacement.as_mut())
+                {
+                    if pending.proposed.affected_object_id() == Some(provenance.object_id) {
+                        pending.destroy_provenance = Some(provenance);
+                    }
+                }
                 state.waiting_for = replacement::replacement_choice_waiting_for(player, state);
             }
             ReplacementResult::Execute(event) => {
-                crate::game::effects::destroy::apply_destroy_after_replacement(
+                let completed = crate::game::effects::destroy::apply_destroy_after_replacement(
                     state, event, events,
                 );
+                if let Some(provenance) = child_destroy_provenance {
+                    if completed {
+                        // CR 701.8a: the child's destruction completed; report
+                        // it once, as the synchronous destruction helper does.
+                        events.push(GameEvent::CreatureDestroyed {
+                            object_id: provenance.object_id,
+                            source_id: provenance.source_id,
+                        });
+                    } else if let Some(pending) = state.pending_replacement.as_mut() {
+                        // The delivery tail parked a further choice on the same
+                        // child; the terminal is still owed.
+                        pending.destroy_provenance = Some(provenance);
+                    } else {
+                        // The move completed and only an ordinary post-effect
+                        // prompt paused.
+                        events.push(GameEvent::CreatureDestroyed {
+                            object_id: provenance.object_id,
+                            source_id: provenance.source_id,
+                        });
+                    }
+                }
             }
-            ReplacementResult::Prevented => {}
+            ReplacementResult::Prevented => {
+                if let Some(provenance) = child_destroy_provenance {
+                    // CR 701.8a: a prevented inner move after the outer
+                    // destruction still reports one `CreatureDestroyed`.
+                    events.push(GameEvent::CreatureDestroyed {
+                        object_id: provenance.object_id,
+                        source_id: provenance.source_id,
+                    });
+                }
+            }
         }
         if staged_decision_is_published(state) {
             if hold_parked_decision(state, owner, index, point, ParkedDecisionKind::LiveChild) {
@@ -4414,6 +4601,7 @@ fn mark_staged_member_preempted(owner: &mut PendingBatchDeliveries, index: usize
     member.pending_outcome = None;
     member.terminal = None;
     member.approved_post_replacement = None;
+    invalidate_staged_member_approval(member);
 }
 
 /// CR 616.1: consult one member through the replacement pipeline. Approval
@@ -4566,7 +4754,10 @@ fn consult_staged_member(
         }
     }
     let drain_point = state.resolution_stack.consult_drain_point();
-    match replacement::replace_event(state, prepared.proposed.clone(), events) {
+    let result = consult_staged_replacements(state, owner, events, |state, events| {
+        replacement::replace_event(state, prepared.proposed.clone(), events)
+    });
+    match result {
         ReplacementResult::Execute(event) => {
             retain_member_drain(state, owner, cursor, drain_point);
             if let ProposedEvent::Discard { applied, .. } = event {
@@ -4622,13 +4813,26 @@ fn consult_staged_member(
     }
 }
 
-/// CR 701.8a: retain outer approval on the authoritative staged Destroy payload.
-fn approve_staged_destroy_outer(owner: &mut PendingBatchDeliveries, cursor: usize) {
+/// CR 701.8a + CR 614.5: retain outer approval on the authoritative staged
+/// Destroy payload, including the exact approved event whose applied set the
+/// inner move inherits. This is the only writer of `approved_outer`.
+fn approve_staged_destroy_outer(
+    owner: &mut PendingBatchDeliveries,
+    cursor: usize,
+    approved: ProposedEvent,
+) {
     let member = owner
         .staged
         .as_mut()
         .and_then(|staged| staged.members.get_mut(cursor))
         .expect("outer approval retains its staged member");
+    record_staged_destroy_outer_approval(member, approved);
+}
+
+/// CR 701.8a + CR 614.5: the single writer of a member's outer destruction
+/// approval. Used by the live consult and by the already-approved admission
+/// that resumes a legacy outer pause.
+fn record_staged_destroy_outer_approval(member: &mut StagedBatchMember, approved: ProposedEvent) {
     let StagedMemberOperation::Destroy(operation) = member.operation else {
         panic!("only a Destroy member can approve its outer event");
     };
@@ -4636,6 +4840,22 @@ fn approve_staged_destroy_outer(owner: &mut PendingBatchDeliveries, cursor: usiz
         outer: StagedDestroyOuterApproval::Approved,
         ..operation
     });
+    member.approved_outer = Some(approved);
+}
+
+/// CR 701.8a + CR 614.5: withdraw only the destruction approval a member can no
+/// longer rely on. `approved_event` and `approved_post_replacement` are
+/// deliberately preserved: a merged component can legitimately carry inherited
+/// Ready replacement work before its own approval, and that work must still run
+/// once after reconsultation.
+fn invalidate_staged_member_approval(member: &mut StagedBatchMember) {
+    member.approved_outer = None;
+    if let StagedMemberOperation::Destroy(operation) = member.operation {
+        member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
+            outer: StagedDestroyOuterApproval::Unapproved,
+            ..operation
+        });
+    }
 }
 
 /// CR 701.8a + CR 616.1: stage one Destroy member's outer event. The four
@@ -4663,17 +4883,20 @@ fn consult_staged_destroy_outer(
     }
     let proposed = ProposedEvent::Destroy {
         object_id,
-        source: Some(operation.source),
+        source: operation.source,
         cant_regenerate: operation.cant_regenerate,
         applied: HashSet::new(),
     };
     set_staged_member_state(owner, cursor, StagedBatchMemberState::OuterConsulting);
     let drain_point = state.resolution_stack.consult_drain_point();
-    match replacement::replace_event(state, proposed.clone(), events) {
+    let result = consult_staged_replacements(state, owner, events, |state, events| {
+        replacement::replace_event(state, proposed.clone(), events)
+    });
+    match result {
         ReplacementResult::Execute(event) => {
             if matches!(event, ProposedEvent::Destroy { .. }) {
                 retain_member_drain(state, owner, cursor, drain_point);
-                approve_staged_destroy_outer(owner, cursor);
+                approve_staged_destroy_outer(owner, cursor, event);
                 set_staged_member_state(owner, cursor, StagedBatchMemberState::InnerConsulting);
                 let member = owner
                     .staged
@@ -4751,15 +4974,23 @@ fn consult_staged_destroy_inner(
         mark_staged_member_terminal(state, owner, cursor, ZoneMoveCompletion::Remained, events);
         return StagedConsult::Continue;
     }
-    let proposed = ProposedEvent::zone_change(
+    let mut proposed = ProposedEvent::zone_change(
         object_id,
         Zone::Battlefield,
         Zone::Graveyard,
-        Some(operation.source),
+        operation.source,
     );
+    // CR 614.5: a replacement that already had its opportunity on the outer
+    // destruction does not get a second one on the modified move.
+    if let Some(ProposedEvent::Destroy { applied, .. }) = member.approved_outer.as_ref() {
+        proposed.applied_set_mut().extend(applied.iter().copied());
+    }
     set_staged_member_state(owner, cursor, StagedBatchMemberState::InnerConsulting);
     let drain_point = state.resolution_stack.consult_drain_point();
-    match replacement::replace_event(state, proposed.clone(), events) {
+    let result = consult_staged_replacements(state, owner, events, |state, events| {
+        replacement::replace_event(state, proposed.clone(), events)
+    });
+    match result {
         ReplacementResult::Execute(event) => {
             retain_member_drain(state, owner, cursor, drain_point);
             record_staged_member_approval(owner, cursor, event);
@@ -4872,6 +5103,15 @@ fn mark_staged_member_terminal(
     };
     let mut destroyed = None;
     let mut change_zone_bookkeeping = None;
+    let mut scrub_remained_damage = None;
+    // CR 704.3: only the state-based death population is re-derived by the SBA
+    // fixpoint, so only it needs the synchronous path's "a destruction
+    // redirected back onto the battlefield does not re-fire" damage scrub. An
+    // effect destroy runs once and keeps its marked damage.
+    let state_based_death = matches!(
+        owner.completion.as_ref(),
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. })
+    );
     release_staged_asking(owner, index);
     if let Some(staged) = owner.staged.as_mut() {
         if let Some(member) = staged.members.get_mut(index) {
@@ -4903,6 +5143,19 @@ fn mark_staged_member_terminal(
                 change_zone_bookkeeping =
                     Some((member.identity.object_id, member.approved_event.clone()));
             }
+            if state_based_death
+                && terminal == ZoneMoveCompletion::Remained
+                && matches!(
+                    member.approved_event.as_ref(),
+                    Some(ProposedEvent::ZoneChange {
+                        from: Zone::Battlefield,
+                        to: Zone::Battlefield,
+                        ..
+                    })
+                )
+            {
+                scrub_remained_damage = Some(member.identity.object_id);
+            }
             member.state = StagedBatchMemberState::Terminal;
             member.approved_post_replacement = None;
             member.terminal = Some(terminal);
@@ -4911,12 +5164,25 @@ fn mark_staged_member_terminal(
         staged.cursor = staged.cursor.max(index + 1);
     }
     owner.paused_current = None;
+    if let Some(object_id) = scrub_remained_damage {
+        // CR 704.3: the next checked iteration must not re-derive the same
+        // lethal destruction from damage a replaced move left in place.
+        if let Some(object) = state
+            .objects
+            .get_mut(&object_id)
+            .filter(|object| object.zone == Zone::Battlefield)
+        {
+            object.damage_marked = 0;
+            object.dealt_deathtouch_damage = false;
+        }
+    }
     if let Some((object_id, source_id)) = destroyed {
         // CR 701.8a: the singleton emits `CreatureDestroyed` for both an inner
         // `Moved` and an inner `Prevented`; the outer approval is the witness.
+        // A state-based destruction has no source (CR 704.5g/h).
         events.push(GameEvent::CreatureDestroyed {
             object_id,
-            source_id: Some(source_id),
+            source_id,
         });
     }
     if let Some((object_id, approved_event)) = change_zone_bookkeeping {
@@ -5407,6 +5673,17 @@ fn deliver_staged_members(
                 continue;
             }
             StagedBatchMemberState::Approved => {}
+            StagedBatchMemberState::Unconsulted if is_state_based_death_batch(owner) => {
+                // CR 704.3: a population never delivers a member it has not
+                // consulted. A legacy save written by the former per-member SBA
+                // fallback may reach delivery here; return it to approval.
+                owner
+                    .staged
+                    .as_mut()
+                    .expect("the SBA owner is staged")
+                    .stage = BatchDeliveryStage::Approving;
+                return StagedStop::Delivered;
+            }
             _ => return StagedStop::Paused,
         }
         let live_identity = state
@@ -5756,10 +6033,11 @@ pub(crate) fn deliver_staged_destroy_batch(
     reqs: Vec<ZoneMoveRequest>,
     logical_zone_change_group: LogicalZoneChangeGroup,
     ability: &crate::types::ability::ResolvedAbility,
-    source: ObjectId,
+    source: Option<ObjectId>,
     cant_regenerate: bool,
     events: &mut Vec<GameEvent>,
 ) -> StagedFamilyOutcome {
+    crate::game::replacement::count_replacement_work(|work| work.destroy_stagings += 1);
     let event_start = events.len();
     let mut staged = new_staged_batch(state, &reqs, Vec::new());
     for member in &mut staged.members {
@@ -5800,6 +6078,147 @@ pub(crate) fn deliver_staged_destroy_batch(
             settle_batch_owner(state, owner, deferred_events, &mut scoped_events);
             events.truncate(event_start);
             events.extend(scoped_events);
+            StagedFamilyOutcome::Settled
+        }
+    }
+}
+
+/// CR 701.8a + CR 616.1: admit one destruction that is not an effect
+/// population member — the counter-source rider, the horde stepper, or a
+/// legacy outer-pause resume. The member's completion publishes nothing (no
+/// tracked set, no `EffectResolved`): the caller's own continuation owns its
+/// result, and the resume has no result of its own.
+///
+/// `already_approved` is the already-approved outer `Destroy` a legacy resume
+/// holds. It is written together with `outer: Approved` and
+/// `InnerConsulting`, so the run starts at the inner move and never offers the
+/// outer event again; the inner proposal inherits its applied set (CR 614.5).
+pub(crate) fn admit_staged_single_destroy_events_only(
+    state: &mut GameState,
+    object_id: ObjectId,
+    source: Option<ObjectId>,
+    cant_regenerate: bool,
+    already_approved: Option<ProposedEvent>,
+    events: &mut Vec<GameEvent>,
+) -> StagedFamilyOutcome {
+    crate::game::replacement::count_replacement_work(|work| work.destroy_stagings += 1);
+    let event_start = events.len();
+    let requests = vec![ZoneMoveRequest::state_based_action(
+        object_id,
+        Zone::Graveyard,
+    )];
+    let logical_zone_change_group = crate::game::triggers::allocate_logical_zone_change_group(
+        state,
+        &ZoneChangeAnnouncement::all(&[object_id], Zone::Graveyard),
+    );
+    let mut staged = new_staged_batch(state, &requests, Vec::new());
+    let identity = staged.members[0].identity;
+    let approved_admission = already_approved.is_some();
+    {
+        let member = &mut staged.members[0];
+        member.expected_origin = Some(Zone::Battlefield);
+        member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
+            source,
+            cant_regenerate,
+            outer: StagedDestroyOuterApproval::Unapproved,
+        });
+        if let Some(approved) = already_approved {
+            record_staged_destroy_outer_approval(member, approved);
+            member.state = StagedBatchMemberState::InnerConsulting;
+        }
+    }
+    if approved_admission {
+        // The sweep cursor is past the consulted member, and it is the asking
+        // one, so a pause at rest names it (validate_staged_stage).
+        staged.cursor = 1;
+        staged.asking = Some(identity);
+    }
+    let mut owner = new_staged_owner(state, &requests, logical_zone_change_group, staged, None);
+    owner.completion = Some(BatchCompletion::DestroyEventsOnlySettled);
+    let boundary = state.resolution_stack.capture_child_boundary();
+    match run_staged_batch(state, &mut owner, events, event_start) {
+        StagedStop::Paused | StagedStop::Arranging => {
+            state.repark_batch_owner_below_children(owner, boundary);
+            StagedFamilyOutcome::Paused
+        }
+        StagedStop::Delivered => {
+            record_staged_terminals_for_settlement(&mut owner, &events[event_start..]);
+            let deferred_events = owner.deferred_events.clone();
+            let mut scoped_events = events[event_start..].to_vec();
+            settle_batch_owner(state, owner, deferred_events, &mut scoped_events);
+            events.truncate(event_start);
+            events.extend(scoped_events);
+            StagedFamilyOutcome::Settled
+        }
+    }
+}
+
+/// CR 704.5f + CR 704.5g + CR 704.5h + CR 704.3: retain one state-based-action
+/// creature-death check as a single mixed population. Zero-toughness members
+/// are plain graveyard moves; lethal and deathtouch members are destructions
+/// with no source. The owner retains events across pauses and uses the common
+/// event-time zone-trigger collector; its completion publishes no tracked set
+/// or `EffectResolved`.
+pub(crate) fn admit_staged_state_based_deaths(
+    state: &mut GameState,
+    deaths: &[crate::game::sba::CreatureDeathSba],
+    logical_zone_change_group: LogicalZoneChangeGroup,
+    events: &mut Vec<GameEvent>,
+) -> StagedFamilyOutcome {
+    debug_assert!(
+        !deaths.is_empty(),
+        "an empty SBA death check allocates no staged owner"
+    );
+    crate::game::replacement::count_replacement_work(|work| work.destroy_stagings += 1);
+    let event_start = events.len();
+    let requests: Vec<ZoneMoveRequest> = deaths
+        .iter()
+        .map(|death| ZoneMoveRequest::state_based_action(death.object_id(), Zone::Graveyard))
+        .collect();
+    let mut staged = new_staged_batch(state, &requests, Vec::new());
+    for (member, death) in staged.members.iter_mut().zip(deaths) {
+        // CR 704.5f-h: every member was on the battlefield when the check ran.
+        member.expected_origin = Some(Zone::Battlefield);
+        member.operation = match death {
+            crate::game::sba::CreatureDeathSba::Destroy(_) => {
+                StagedMemberOperation::Destroy(StagedDestroyOperation {
+                    // CR 704.5g + CR 704.5h: a state-based destruction has no
+                    // destroying source.
+                    source: None,
+                    cant_regenerate: false,
+                    outer: StagedDestroyOuterApproval::Unapproved,
+                })
+            }
+            crate::game::sba::CreatureDeathSba::ZeroToughness(_) => StagedMemberOperation::ZoneMove,
+        };
+    }
+    let mut owner = new_staged_owner(state, &requests, logical_zone_change_group, staged, None);
+    owner.completion = Some(BatchCompletion::StateBasedDestroyPopulationSettled {
+        settled_deaths: None,
+    });
+    // CR 704.3: the caller can still carry its completed combat-assignment
+    // prompt. It is not a replacement child; only a prompt raised by this
+    // death check may suspend the staged driver.
+    let previous_waiting = std::mem::replace(
+        &mut state.waiting_for,
+        WaitingFor::Priority {
+            player: state.active_player,
+        },
+    );
+    let boundary = state.resolution_stack.capture_child_boundary();
+    match run_staged_batch(state, &mut owner, events, event_start) {
+        StagedStop::Paused | StagedStop::Arranging => {
+            state.repark_batch_owner_below_children(owner, boundary);
+            StagedFamilyOutcome::Paused
+        }
+        StagedStop::Delivered => {
+            record_staged_terminals_for_settlement(&mut owner, &events[event_start..]);
+            let deferred_events = owner.deferred_events.clone();
+            let mut scoped_events = events[event_start..].to_vec();
+            settle_batch_owner(state, owner, deferred_events, &mut scoped_events);
+            events.truncate(event_start);
+            events.extend(scoped_events);
+            state.waiting_for = previous_waiting;
             StagedFamilyOutcome::Settled
         }
     }
@@ -5898,6 +6317,7 @@ pub(crate) fn deliver_staged_change_zone_batch(
                 &events[event_start..],
                 crate::game::triggers::EntryOccurrenceCollector::AfterSimultaneousEntryEffects,
                 crate::game::triggers::ConsumedTriggerEventScope::OrdinaryCollectorsOnly,
+                crate::game::triggers::DelayedDepartureHandoff::PinnedOnly,
             );
             StagedChangeZoneOutcome::Settled { group, members }
         }
@@ -6208,13 +6628,13 @@ fn finalize_staged_pending_outcome_on(
         }
         (
             StagedBatchMemberState::OuterConsulting,
-            StagedMemberOutcome::Approved(ProposedEvent::Destroy { .. }),
+            StagedMemberOutcome::Approved(approved @ ProposedEvent::Destroy { .. }),
         ) => {
             // CR 701.8a: outer approval, not delivery. The member stays the
             // asking one and the driver runs its second, inner consult.
             member.state = StagedBatchMemberState::InnerConsulting;
             member.pending_outcome = None;
-            approve_staged_destroy_outer(owner, cursor);
+            approve_staged_destroy_outer(owner, cursor, approved);
             owner.paused_current = None;
             true
         }
@@ -6256,7 +6676,7 @@ fn finalize_staged_pending_outcome_on(
                 // emits `CreatureDestroyed` once.
                 events.push(GameEvent::CreatureDestroyed {
                     object_id,
-                    source_id: Some(source_id),
+                    source_id,
                 });
             }
             true
@@ -6462,6 +6882,9 @@ pub(crate) fn prune_staged_member_for_player_left(
     owner.pending_outcome = None;
     owner.terminal = None;
     owner.blocked = false;
+    // CR 614.5 + CR 701.8a: the retained outer event dies with the approval it
+    // belongs to; an abandoned member can never settle a destruction.
+    invalidate_staged_member_approval(owner);
     // CR 800.4a: a held live child whose own object survives stays with its
     // abandoned host and is still asked; the host's own decision does not.
     if owner
@@ -6889,6 +7312,15 @@ fn settle_batch_owner(
     let component_delivery_parent = pending.component_delivery_parent.clone();
     let paused_current = pending.paused_current.clone();
     let completion = pending.completion.clone();
+    let state_based_deaths = is_state_based_death_batch(&pending);
+    // CR 603.2c + CR 704.3: an SBA owner that has no event-time delayed
+    // watcher to offer retains its occurrences without collecting or claiming
+    // them. The ordinary collector claims them once, after the CR 704.3
+    // iteration stamp, so a later `co_departed` restamp cannot invalidate an
+    // eager claim. A delayed watcher present at settlement still needs the
+    // owner's event-time handoff under its pre-event suppressor latch, so that
+    // shape keeps the collecting settlement.
+    let retain_only_state_based = state_based_deaths && state.delayed_triggers.is_empty();
     record_staged_terminals_for_settlement(
         &mut pending,
         deferred_events.iter().chain(events.iter()),
@@ -6909,8 +7341,12 @@ fn settle_batch_owner(
                 &action_events,
             )
         }
-        Some(BatchCompletion::DestroyPopulationSettled { .. }) => {
-            crate::game::triggers::EntryOccurrenceCollector::AfterSimultaneousEntryEffects
+        Some(
+            BatchCompletion::DestroyPopulationSettled { .. }
+            | BatchCompletion::DestroyEventsOnlySettled,
+        ) => crate::game::triggers::EntryOccurrenceCollector::AfterSimultaneousEntryEffects,
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. }) => {
+            crate::game::triggers::EntryOccurrenceCollector::Owner
         }
         _ => crate::game::triggers::EntryOccurrenceCollector::Owner,
     };
@@ -6918,17 +7354,40 @@ fn settle_batch_owner(
     // owner leaves its events in that owner's slice; the owner collects the one
     // departure once. Only an unowned batch is its own collector.
     if component_delivery_parent.is_none() {
-        crate::game::triggers::complete_logical_zone_trigger_collection_for(
-            state,
-            &mut pending.logical_zone_change_group,
-            events,
-            collector,
-        )
-        .expect("completed staged batch owns every terminal zone-change outcome");
-        crate::game::triggers::sync_logical_zone_change_simultaneity_stamps(
-            &pending.logical_zone_change_group,
-            &mut deferred_events,
-        );
+        if retain_only_state_based {
+            crate::game::triggers::append_and_collect_logical_zone_trigger_segment_for(
+                state,
+                &mut pending.logical_zone_change_group,
+                events,
+                crate::game::triggers::EntryOccurrenceCollector::RetainOnly,
+            )
+            .expect("retain-only SBA settlement records every occurrence");
+        } else {
+            // CR 603.2c + CR 704.3: an SBA owner parks its segments retain-only,
+            // so when a delayed watcher makes settlement collect, the earlier
+            // segments' own event-subject triggers are collected here; the
+            // settlement pass below still owns the observers.
+            if state_based_deaths && !deferred_events.is_empty() {
+                crate::game::triggers::collect_retained_logical_zone_trigger_segment_for(
+                    state,
+                    &pending.logical_zone_change_group,
+                    &deferred_events,
+                    collector,
+                )
+                .expect("retain-only SBA segments collect their own triggers once");
+            }
+            crate::game::triggers::complete_logical_zone_trigger_collection_for(
+                state,
+                &mut pending.logical_zone_change_group,
+                events,
+                collector,
+            )
+            .expect("completed staged batch owns every terminal zone-change outcome");
+            crate::game::triggers::sync_logical_zone_change_simultaneity_stamps(
+                &pending.logical_zone_change_group,
+                &mut deferred_events,
+            );
+        }
     } else {
         pending
             .logical_zone_change_group
@@ -6937,12 +7396,69 @@ fn settle_batch_owner(
     }
     deferred_events.append(events);
     events.append(&mut deferred_events);
-    // CR 603.7b: staged population settlement collects ordinary triggers only;
-    // delayed triggers must still see the population's departure occurrences.
+    if retain_only_state_based {
+        // CR 603.2c: earlier parked segments were retained without collection;
+        // carry their derived stamps onto the copies handed to the action.
+        crate::game::triggers::sync_logical_zone_change_simultaneity_stamps(
+            &pending.logical_zone_change_group,
+            events,
+        );
+    }
+    // CR 603.10a + CR 603.2c: delayed watchers of an SBA death batch must
+    // observe the retained pre-event suppressors, not the post-death board.
+    // The scalar merged-destruction route has the same sole-collector duty.
+    let single_staged_member = pending
+        .staged
+        .as_ref()
+        .is_some_and(|staged| staged.members.len() == 1);
+    let single_merged_destroy = single_staged_member
+        && matches!(
+            completion.as_ref(),
+            Some(
+                BatchCompletion::DestroyPopulationSettled { .. }
+                    | BatchCompletion::DestroyEventsOnlySettled,
+            )
+        )
+        && pending.staged.as_ref().is_some_and(|staged| {
+            let member_objects: HashSet<_> = staged
+                .members
+                .iter()
+                .map(|member| member.identity.object_id)
+                .collect();
+            staged
+                .members
+                .iter()
+                .any(|member| member.merged_departure.is_some())
+                || events.iter().any(|event| match event {
+                    GameEvent::ZoneChanged {
+                        object_id,
+                        from: None,
+                        ..
+                    } => state
+                        .objects
+                        .get(object_id)
+                        .and_then(|object| object.split_from_merge_survivor)
+                        .is_some_and(|survivor| member_objects.contains(&survivor.object_id)),
+                    _ => false,
+                })
+        });
+    // CR 603.7b: effect populations leave delayed collection to the ordinary
+    // scan, except a scalar merged destruction. SBA populations instead own
+    // the delayed handoff under their pre-event suppressor latch.
     let consumed_scope = match completion.as_ref() {
+        Some(BatchCompletion::StateBasedDestroyPopulationSettled { .. }) => {
+            crate::game::triggers::ConsumedTriggerEventScope::AllCollectors
+        }
+        Some(
+            BatchCompletion::DestroyPopulationSettled { .. }
+            | BatchCompletion::DestroyEventsOnlySettled,
+        ) if single_merged_destroy => {
+            crate::game::triggers::ConsumedTriggerEventScope::AllCollectors
+        }
         Some(
             BatchCompletion::ChangeZonePopulationSettled { .. }
-            | BatchCompletion::DestroyPopulationSettled { .. },
+            | BatchCompletion::DestroyPopulationSettled { .. }
+            | BatchCompletion::DestroyEventsOnlySettled,
         ) => crate::game::triggers::ConsumedTriggerEventScope::OrdinaryCollectorsOnly,
         None
         | Some(
@@ -6988,13 +7504,21 @@ fn settle_batch_owner(
             | BatchCompletion::HordeMillFromLossDeliveryComplete { .. },
         ) => crate::game::triggers::ConsumedTriggerEventScope::AllCollectors,
     };
-    if component_delivery_parent.is_none() {
+    if component_delivery_parent.is_none() && !retain_only_state_based {
+        // CR 603.10a: offer each owned departure to delayed watchers under
+        // its event-time suppressor latch before claiming it.
+        let delayed_handoff = if single_merged_destroy || state_based_deaths {
+            crate::game::triggers::DelayedDepartureHandoff::AllWatchers
+        } else {
+            crate::game::triggers::DelayedDepartureHandoff::PinnedOnly
+        };
         crate::game::triggers::mark_logical_zone_events_consumed_before_priority_for(
             state,
             &pending.logical_zone_change_group,
             events,
             collector,
             consumed_scope,
+            delayed_handoff,
         );
     }
     if let Some(link) = component_delivery_parent.as_ref() {
@@ -7452,14 +7976,15 @@ fn drain_staged_batch(
     // is this member's consultation: retain it under the same delegation and
     // occurrence policy as `park_staged_run_events`. A delivery-stage window
     // belongs to the paused member's delivery, retained below from its boundary.
+    let stage = owner.staged.as_ref().map(|staged| staged.stage);
     let resume_start = owner.deferred_events.len();
     owner.deferred_events.append(events);
-    let stage = owner.staged.as_ref().map(|staged| staged.stage);
     if stage == Some(BatchDeliveryStage::Approving) {
+        let resumed_events = &owner.deferred_events[resume_start..];
         retain_batch_segment(
             state,
             &mut owner.logical_zone_change_group,
-            &owner.deferred_events[resume_start..],
+            resumed_events,
             owner.component_delivery_parent.as_ref(),
             collector,
         )
@@ -7728,6 +8253,7 @@ mod paused_search_audience_tests {
             proposed: original.clone(),
             token_substitute: None,
             sacrifice_provenance: None,
+            destroy_provenance: None,
             candidates: Vec::new(),
             search_found_candidates: Vec::new(),
             ordering_peers: Vec::new(),
@@ -16370,6 +16896,7 @@ mod staged_batch_tests {
             pending_outcome: None,
             terminal: None,
             operation: StagedMemberOperation::ZoneMove,
+            approved_outer: None,
             approved_post_replacement: None,
             held_decision: None,
             blocked: false,
@@ -17835,7 +18362,7 @@ mod staged_batch_tests {
                     None,
                 );
                 member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
-                    source,
+                    source: Some(source),
                     cant_regenerate: false,
                     outer: StagedDestroyOuterApproval::Approved,
                 });
@@ -18374,7 +18901,7 @@ mod staged_batch_tests {
         for operation in [
             StagedMemberOperation::ZoneMove,
             StagedMemberOperation::Destroy(StagedDestroyOperation {
-                source: ObjectId(999),
+                source: Some(ObjectId(999)),
                 cant_regenerate: false,
                 outer: StagedDestroyOuterApproval::Unapproved,
             }),
@@ -18781,7 +19308,7 @@ mod staged_batch_tests {
         );
         if destroy {
             member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
-                source,
+                source: Some(source),
                 cant_regenerate: false,
                 outer: StagedDestroyOuterApproval::Unapproved,
             });
@@ -20246,7 +20773,7 @@ mod staged_batch_tests {
         let mut staged = new_staged_batch(&state, &requests, Vec::new());
         for member in &mut staged.members {
             member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
-                source,
+                source: Some(source),
                 cant_regenerate: false,
                 outer: StagedDestroyOuterApproval::Unapproved,
             });
@@ -20284,9 +20811,15 @@ mod staged_batch_tests {
             &mut events,
         );
 
+        let approved_destroy = |object_id: ObjectId| ProposedEvent::Destroy {
+            object_id,
+            source: Some(source),
+            cant_regenerate: false,
+            applied: std::collections::HashSet::new(),
+        };
         // Inner Prevented: the outer Destroy was approved, so the singleton
         // rule still emits one `CreatureDestroyed` (F16 preserved).
-        approve_staged_destroy_outer(&mut owner, 2);
+        approve_staged_destroy_outer(&mut owner, 2, approved_destroy(inner_prevented));
         mark_staged_member_terminal(
             &mut state,
             &mut owner,
@@ -20297,7 +20830,7 @@ mod staged_batch_tests {
 
         // Inner Execute redirected back to the battlefield: terminal Remained,
         // but the outer approval still emits one `CreatureDestroyed`.
-        approve_staged_destroy_outer(&mut owner, 3);
+        approve_staged_destroy_outer(&mut owner, 3, approved_destroy(moved));
         mark_staged_member_terminal(
             &mut state,
             &mut owner,
@@ -20305,7 +20838,7 @@ mod staged_batch_tests {
             ZoneMoveCompletion::Moved,
             &mut events,
         );
-        approve_staged_destroy_outer(&mut owner, 4);
+        approve_staged_destroy_outer(&mut owner, 4, approved_destroy(remained));
         mark_staged_member_terminal(
             &mut state,
             &mut owner,
@@ -20324,11 +20857,14 @@ mod staged_batch_tests {
         );
 
         // An abandoned member is excluded even when the outer was approved.
-        approve_staged_destroy_outer(&mut owner, 6);
+        approve_staged_destroy_outer(&mut owner, 6, approved_destroy(abandoned));
         {
             let member = &mut owner.staged.as_mut().unwrap().members[6];
             member.terminal = Some(ZoneMoveCompletion::Moved);
             member.state = StagedBatchMemberState::Abandoned;
+            // The preemption path clears the retained outer event with the
+            // rest of the approval payload.
+            member.approved_outer = None;
         }
 
         for id in [outer_redirect, outer_prevented, guarded, abandoned] {
@@ -20407,7 +20943,7 @@ mod staged_batch_tests {
         );
         let mut guard_staged = new_staged_batch(&guard_state, &guard_requests, Vec::new());
         let operation = StagedDestroyOperation {
-            source: guard_source,
+            source: Some(guard_source),
             cant_regenerate: false,
             outer: StagedDestroyOuterApproval::Unapproved,
         };
