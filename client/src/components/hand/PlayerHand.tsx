@@ -1312,6 +1312,7 @@ const HandCard = memo(function HandCard({
         <CardImage
           cardName={cardName}
           size="normal"
+          loading="eager"
           oracleId={oracleId}
           faceName={faceName}
           ownerPrinting={ownerPrinting}

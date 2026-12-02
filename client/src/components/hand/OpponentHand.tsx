@@ -1,13 +1,13 @@
 import { useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useTranslation } from "react-i18next";
 
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
-import { useCardBackImage, useCardImage } from "../../hooks/useCardImage.ts";
+import { useCardImage } from "../../hooks/useCardImage.ts";
+import { CardBackFallback } from "../card/CardBackFallback.tsx";
+import { DecodedCardImage } from "../card/DecodedCardImage.tsx";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useFlightVeil, useHandCardAtRest } from "../../hooks/useFlightVeil.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
-import { CARD_BACK_URL } from "../../services/scryfall.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -145,23 +145,16 @@ const cardStyle = {
 
 /** Renders a single opponent hand card — face or back, same sizing either way. */
 function HiddenOpponentCardThumbnail() {
-  const { t } = useTranslation("game");
-  const { src, advanceFailedSource } = useCardBackImage();
-
   return (
-    <img
-      src={src ?? CARD_BACK_URL}
-      alt={t("hand.cardBack")}
+    <CardBackFallback
       className="rounded-lg border border-gray-600 shadow-md object-cover"
       style={cardStyle}
-      draggable={false}
-      onError={() => src && advanceFailedSource?.(src)}
     />
   );
 }
 
 function VisibleOpponentCardThumbnail({ cardId, card }: { cardId: ObjectId; card: GameObject }) {
-  const { src, rungs, advanceFailedSource } = useCardImage(card.name, {
+  const { src, isLoading, rungs, advanceFailedSource } = useCardImage(card.name, {
     size: "small",
     oracleId: card.printed_ref?.oracle_id,
     faceName: card.printed_ref?.face_name,
@@ -170,26 +163,34 @@ function VisibleOpponentCardThumbnail({ cardId, card }: { cardId: ObjectId; card
     tokenImageRef: card.token_image_ref,
   });
   const { handlers: hoverHandlers } = useCardHover(cardId);
+  const fallback = (
+    <div
+      role="img"
+      aria-label={card.name}
+      className="flex h-full items-center justify-center rounded-lg border border-gray-600 bg-gray-700 text-xs text-gray-200 shadow-md"
+    >
+      {card.name}
+    </div>
+  );
 
   return (
-    <div className="pointer-events-auto" style={cardStyle} {...hoverHandlers}>
+    <div className="pointer-events-auto relative" style={cardStyle} {...hoverHandlers}
+      data-card-image-pending={!src && isLoading ? "" : undefined}
+      data-card-image-fallback={!src && !isLoading ? "" : undefined}>
       {src ? (
-        <img
+        <DecodedCardImage
           src={src}
           {...getCardImageSrcSetProps(src, rungs)}
+          loading="eager"
+          sizes="200px"
+          fallback={fallback}
           alt={card.name}
           className="h-full w-full rounded-lg border border-gray-600 object-cover shadow-md"
           draggable={false}
-          onError={() => advanceFailedSource?.(src)}
+          onFailure={() => advanceFailedSource?.(src)}
         />
       ) : (
-        <div
-          role="img"
-          aria-label={card.name}
-          className="flex h-full items-center justify-center rounded-lg border border-gray-600 bg-gray-700 text-xs text-gray-200 shadow-md"
-        >
-          {card.name}
-        </div>
+        fallback
       )}
     </div>
   );

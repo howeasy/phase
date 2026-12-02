@@ -18,6 +18,7 @@ import {
   viewportVector,
 } from "../cardAnchors.ts";
 import type { CardFlightRoute } from "../cardFlightSpecs.ts";
+import { decodeCardImage } from "../../../card/DecodedCardImage.tsx";
 
 const X = 7;
 const ORIGIN = new DOMRect(0, 0, 1000, 800);
@@ -261,6 +262,9 @@ function mountImg(parent: HTMLElement, width: number, height: number, complete: 
   Object.defineProperty(img, "offsetWidth", { configurable: true, value: width });
   Object.defineProperty(img, "offsetHeight", { configurable: true, value: height });
   Object.defineProperty(img, "complete", { configurable: true, get: () => complete });
+  img.src = "/card.png";
+  Object.defineProperty(img, "naturalWidth", { configurable: true, value: complete ? width : 0 });
+  img.decode = vi.fn().mockResolvedValue(undefined);
   parent.appendChild(img);
   return img;
 }
@@ -327,7 +331,7 @@ describe("surface measurement", () => {
     expect(provisional).not.toHaveProperty("faceImagesSettled");
   });
 
-  it("V3-5g: only face-sized images count towards a settled face", () => {
+  it("V3-5g: only decoded face-sized images count towards a settled face", async () => {
     const node = mount({}, { left: 0, top: 0, width: 63, height: 88 });
 
     // (d) No image at all is not settled.
@@ -337,27 +341,47 @@ describe("surface measurement", () => {
     mountImg(node, 4, 4, true);
     expect(faceImagesSettled(node)).toBe(false);
     // (b) A complete face beside an incomplete pip is settled.
-    mountImg(node, 63, 88, true);
+    const face = mountImg(node, 63, 88, true);
+    expect(faceImagesSettled(node)).toBe(false);
+    await decodeCardImage(face);
     mountImg(node, 4, 4, false);
     expect(faceImagesSettled(node)).toBe(true);
   });
 
-  it("V3-5g: the smallest art-crop face, and several faces", () => {
+  it("V3-5g: the smallest art-crop face, and several faces", async () => {
     // (c) The art-crop geometry: a 58.7 × 44 node with a 44.7 × 24 face.
     const artCrop = mount({}, { left: 0, top: 0, width: 58.7, height: 44 });
     const art = mountImg(artCrop, 44.7, 24, true);
+    await decodeCardImage(art);
     expect(faceImagesSettled(artCrop)).toBe(true);
     art.remove();
     mountImg(artCrop, 44.7, 24, false);
     expect(faceImagesSettled(artCrop)).toBe(false);
 
-    // (e) Every face must be complete.
+    // Every face must be decoded, not merely complete.
     const node = mount({}, { left: 0, top: 0, width: 63, height: 88 });
-    mountImg(node, 63, 88, true);
+    await decodeCardImage(mountImg(node, 63, 88, true));
     const second = mountImg(node, 63, 88, false);
     expect(faceImagesSettled(node)).toBe(false);
     second.remove();
-    mountImg(node, 63, 88, true);
+    await decodeCardImage(mountImg(node, 63, 88, true));
+    expect(faceImagesSettled(node)).toBe(true);
+  });
+
+  it("rejects complete broken images and invalidates the selected responsive source", async () => {
+    const node = mount({});
+    const image = mountImg(node, 63, 88, true);
+    Object.defineProperty(image, "naturalWidth", { configurable: true, value: 0 });
+    expect(faceImagesSettled(node)).toBe(false);
+    Object.defineProperty(image, "naturalWidth", { configurable: true, value: 63 });
+    await decodeCardImage(image);
+    expect(faceImagesSettled(node)).toBe(true);
+    let finishDecode!: () => void;
+    image.decode = vi.fn(() => new Promise<void>((resolve) => { finishDecode = resolve; }));
+    Object.defineProperty(image, "currentSrc", { value: "/uncached-normal.png" });
+    expect(faceImagesSettled(node)).toBe(false);
+    finishDecode();
+    await decodeCardImage(image);
     expect(faceImagesSettled(node)).toBe(true);
   });
 });

@@ -324,10 +324,7 @@ class CardVfxController {
 
   readonly faceReady = (token: number, image: HTMLImageElement) => {
     if (!this.faceRequests.has(token)) return;
-    image.decode().then(
-      () => this.takeFace(token)?.loaded(image),
-      () => this.faceFailed(token),
-    );
+    this.takeFace(token)?.loaded(image);
   };
 
   readonly faceFailed = (token: number) => {

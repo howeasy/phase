@@ -152,7 +152,7 @@ describe("DistributeAmongModal", () => {
       const clear = screen.getByRole("button", { name: "Clear Object 101" });
       expect(clear.closest("[data-card-hover]")).not.toBeNull();
       fireEvent.pointerOver(clear);
-      expect(inspect).toHaveBeenCalledWith(101, undefined, "hover", "side");
+      expect(inspect).toHaveBeenCalledWith(101, undefined, "hover", "cursor", "pointerHover");
 
       expect(clear).toBeDisabled();
       fireEvent.click(screen.getByRole("button", { name: "Assign the remaining 2 to Object 101" }));

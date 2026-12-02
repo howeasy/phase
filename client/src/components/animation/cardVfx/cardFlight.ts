@@ -46,6 +46,7 @@ import type {
 } from "./cardFlightSpecs.ts";
 import type { EffectHost, SceneEffect, SceneEffectKind } from "./cardVfxScene.ts";
 import { ROUNDED_BOX_GLSL } from "./glslChunks.ts";
+import { CARD_IMAGE_REVEAL_MAX_MS } from "../../card/DecodedCardImage.tsx";
 
 /** The tiers that mount the overlay; `minimal` never does. */
 export type CardVfxTier = Exclude<VfxQuality, "minimal">;
@@ -840,7 +841,7 @@ class CardFlightEffect implements CardFlight {
     const ended =
       aim.faceImagesSettled ||
       aim.opacity < baseOpacity - LAND_STATIONARY_OPACITY ||
-      nowMs - phase.sinceMs >= LAND_REVEAL_WAIT_MAX_MS;
+      nowMs - phase.sinceMs >= (this.params.route.to === "Hand" ? CARD_IMAGE_REVEAL_MAX_MS : LAND_REVEAL_WAIT_MAX_MS);
     if (!ended) return true;
     switch (phase.then) {
       case "dispose":

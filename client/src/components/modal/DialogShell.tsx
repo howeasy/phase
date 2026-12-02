@@ -141,7 +141,6 @@ export function DialogShell({
       <motion.div
         ref={constraintsRef}
         className={OVERLAY_CLASS}
-        data-card-preview-dock="side"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
