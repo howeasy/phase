@@ -812,6 +812,7 @@ fn parked_hosts(runner: &GameRunner) -> Vec<AttachTarget> {
             | ResolutionFrame::MutateMerge(_)
             | ResolutionFrame::CipherEncode(_)
             | ResolutionFrame::EntryAttackSeat(_)
+            | ResolutionFrame::UnlessCompletion(_)
             | ResolutionFrame::PostReplacement(_) => None,
         })
         .collect()
@@ -1143,6 +1144,7 @@ fn pick_frame_host(runner: &GameRunner, source: ObjectId) -> Option<Option<Attac
             | ResolutionFrame::MutateMerge(_)
             | ResolutionFrame::CipherEncode(_)
             | ResolutionFrame::EntryAttackSeat(_)
+            | ResolutionFrame::UnlessCompletion(_)
             | ResolutionFrame::PostReplacement(_) => None,
         })
 }
