@@ -194,8 +194,28 @@ function forget(effects: Map<ObjectId, SceneEffect>, effect: SceneEffect) {
   }
 }
 
-function uploadableTexture(image: HTMLImageElement | HTMLCanvasElement): Texture {
-  const texture = new Texture(image);
+/** The width of a card scan; a responsive image is redrawn at least this wide. */
+export const CARD_TEXTURE_MIN_PX = 488;
+
+/** A responsive (`srcset`) image reports `naturalWidth` and `naturalHeight`
+ *  corrected for the chosen density, which can differ from the bitmap it
+ *  holds. Redraw such an image into a canvas at least a card scan's width, so
+ *  the texture is allocated from, and filled with, one size. */
+export function rasterized(image: HTMLImageElement | HTMLCanvasElement): HTMLImageElement | HTMLCanvasElement {
+  if (!(image instanceof HTMLImageElement) || !image.srcset) return image;
+  const { naturalWidth, naturalHeight } = image;
+  if (!naturalWidth || !naturalHeight) return image;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(CARD_TEXTURE_MIN_PX, naturalWidth);
+  canvas.height = Math.round((canvas.width * naturalHeight) / naturalWidth);
+  const context = canvas.getContext("2d");
+  if (!context) return image;
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+export function uploadableTexture(image: HTMLImageElement | HTMLCanvasElement): Texture {
+  const texture = new Texture(rasterized(image));
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 4;
   texture.needsUpdate = true;
