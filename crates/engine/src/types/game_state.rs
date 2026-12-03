@@ -7379,6 +7379,20 @@ pub struct PendingPlayerScopeSacrificeChoice {
     pub resolving_entry: Option<ObjectId>,
 }
 
+/// CR 514.1 + CR 805.6: collect every active hand's private picks before
+/// simultaneous delivery. An empty carrier retains only cleanup settlement debt.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCleanupDiscards {
+    /// CR 514.1: requirements fixed when collection begins, not remeasured on restore.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<(PlayerId, usize)>,
+    pub choices: VecDeque<(PlayerId, usize)>,
+    pub selected: VecDeque<(PlayerId, ObjectIncarnationRef)>,
+    /// The sole historical offered count retained by legacy pre-pick migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_offered: Option<(PlayerId, usize)>,
+}
+
 /// CR 101.4: If players make choices for one instruction, they choose in
 /// APNAP order before the simultaneous action happens. Per-player untargeted
 /// choices for one simultaneous instruction: "each player returns a permanent
@@ -9452,7 +9466,7 @@ impl PendingBatchDeliveries {
             if member.request.object_id != member.identity.object_id {
                 return Err("staged member request names another object".to_string());
             }
-            Self::validate_staged_member(member)?;
+            Self::validate_staged_member(member, self.paused_current.as_ref())?;
         }
         for (host, child) in &staged.replacement_destructions {
             if staged.stage != BatchDeliveryStage::Approving {
@@ -9778,7 +9792,18 @@ impl PendingBatchDeliveries {
         Ok(())
     }
 
-    fn validate_staged_member(member: &StagedBatchMember) -> Result<(), String> {
+    fn validate_staged_member(
+        member: &StagedBatchMember,
+        paused: Option<&PendingZoneChangeDelivery>,
+    ) -> Result<(), String> {
+        let cleanup = member.request.cause == PendingBatchZoneChangeCause::CleanupDiscard;
+        if cleanup
+            && (member.expected_origin != Some(Zone::Hand)
+                || member.request.destination != Zone::Graveyard
+                || member.operation != StagedMemberOperation::ZoneMove)
+        {
+            return Err("cleanup discard does not describe a hand-to-graveyard proposal".into());
+        }
         if member.merged_departure.is_some()
             && (member.request.cause != PendingBatchZoneChangeCause::MergedComponentRouting
                 || member.request.destination != Zone::Library)
@@ -9797,8 +9822,35 @@ impl PendingBatchDeliveries {
                     && (merged_departure.is_none() || *from == Zone::Battlefield)
             }
             ProposedEvent::Destroy { object_id, .. } => *object_id == member.identity.object_id,
+            ProposedEvent::Discard {
+                object_id,
+                player_id,
+                caused_by_effect: false,
+                source_id: None,
+                discard_frame: None,
+                ..
+            } => cleanup && *object_id == member.identity.object_id && *player_id == member.owner,
             _ => false,
         };
+        if cleanup {
+            // CR 701.9a: retained outer consultations still name this owner's
+            // exact hand occurrence, whether held or currently being answered.
+            let held = member
+                .held_decision
+                .as_deref()
+                .filter(|decision| decision.boundary.is_some())
+                .map(|decision| &decision.pending.proposed);
+            let asking = paused
+                .filter(|paused| paused.member == member.identity)
+                .map(|paused| &paused.expected_event);
+            for event in held.into_iter().chain(asking) {
+                if matches!(event, ProposedEvent::Discard { .. }) && !approved_object(event) {
+                    return Err(
+                        "a cleanup discard consultation names another owner or occurrence".into(),
+                    );
+                }
+            }
+        }
         if let Some(drains) = &member.approved_post_replacement {
             let approved = match member.state {
                 StagedBatchMemberState::Approved => true,
@@ -9819,8 +9871,9 @@ impl PendingBatchDeliveries {
                                 outer: StagedDestroyOuterApproval::Approved,
                                 ..
                             })
-                        ) || member.request.cause
-                            == PendingBatchZoneChangeCause::MergedComponentRouting))
+                        ) || cleanup
+                            || member.request.cause
+                                == PendingBatchZoneChangeCause::MergedComponentRouting))
                 }
                 StagedBatchMemberState::Unconsulted => {
                     member.request.cause == PendingBatchZoneChangeCause::MergedComponentRouting
@@ -9898,8 +9951,8 @@ impl PendingBatchDeliveries {
                 }
             }
             StagedBatchMemberState::OuterConsulting => {
-                // CR 701.8a: only the later Destroy adapter has an outer event.
-                if !is_destroy {
+                // CR 616.1g: destruction and cleanup discards have outer events.
+                if !is_destroy && !cleanup {
                     return Err(
                         "a zone-move staged member is in the outer-consulting state".to_string()
                     );
@@ -9914,7 +9967,14 @@ impl PendingBatchDeliveries {
                     match outcome {
                         StagedMemberOutcome::Approved(event)
                             if approved_object(event)
-                                && matches!(event, ProposedEvent::Destroy { .. }) => {}
+                                && ((is_destroy
+                                    && matches!(event, ProposedEvent::Destroy { .. }))
+                                    || (cleanup
+                                        && matches!(
+                                            event,
+                                            ProposedEvent::Discard { .. }
+                                                | ProposedEvent::ZoneChange { .. }
+                                        ))) => {}
                         StagedMemberOutcome::Prevented => {}
                         StagedMemberOutcome::Approved(_) => {
                             return Err("an outer-consulting staged member approved another event"
@@ -10352,6 +10412,8 @@ pub enum PendingBatchZoneChangeCause {
     Cost {
         source: ObjectId,
     },
+    /// CR 514.1: a sourceless turn-based discard, not an effect or a cost.
+    CleanupDiscard,
     SpellResolutionDefault,
     StateBasedAction,
     CommanderRuleReturn,
@@ -34141,6 +34203,9 @@ declare_game_state! {
     /// has moved yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_player_scope_choice: Option<PendingPlayerScopeChoice>,
+    /// CR 514.1 + CR 805.6: private cleanup selection and settlement authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_cleanup_discards: Option<Box<PendingCleanupDiscards>>,
     /// CR 101.4 + CR 118.12a: player-scoped unless-payment poll retained
     /// across one-seat sacrifice choices and replacement pauses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -44707,6 +44772,7 @@ impl GameState {
             repeat_process_requested: None,
             pending_player_scope_sacrifice_choice: None,
             pending_player_scope_choice: None,
+            pending_cleanup_discards: None,
             pending_player_scope_unless_payment: None,
             pending_simultaneous_unless: None,
             pending_player_scope_unless_punishment: None,
@@ -49043,6 +49109,7 @@ impl GameState {
             last_discover_value: _,
             pending_player_scope_sacrifice_choice: _,
             pending_player_scope_choice: _,
+            pending_cleanup_discards: _,
             pending_player_scope_unless_payment: _,
             pending_player_scope_unless_punishment: _,
             pending_discard_batch: _,
@@ -49206,6 +49273,7 @@ impl GameState {
             && self.pending_cast.is_none()
             && self.pending_player_scope_sacrifice_choice.is_none()
             && self.pending_simultaneous_unless.is_none()
+            && self.pending_cleanup_discards.is_none()
             && self.pending_discard_batch.is_none()
             && self.pending_hero_event.is_none()
             && self.pending_combat_lifelink.is_none()
@@ -50787,6 +50855,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         //     COMPARING it can never suppress a legitimate loop's detection.
         pending_player_scope_sacrifice_choice: _,
         pending_player_scope_choice: _,
+        pending_cleanup_discards: _,
         pending_player_scope_unless_payment: _,
         //   - `pending_simultaneous_unless`: COMPARED (hand-written `impl PartialEq` conjunct) —
         //     a paused choose-all-then-act unless poll, classified like
@@ -51333,6 +51402,7 @@ impl PartialEq for GameState {
             && self.pending_player_scope_sacrifice_choice
                 == other.pending_player_scope_sacrifice_choice
             && self.pending_player_scope_choice == other.pending_player_scope_choice
+            && self.pending_cleanup_discards == other.pending_cleanup_discards
             && self.pending_player_scope_unless_payment
                 == other.pending_player_scope_unless_payment
             && self.pending_simultaneous_unless == other.pending_simultaneous_unless
@@ -68253,6 +68323,19 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             !loop_states_equal(&normalized, &normalized.clone()),
             "an unsettled carrier is never loop-equal, even to itself"
         );
+        let mut cleanup = settled.clone();
+        cleanup.pending_cleanup_discards = Some(Box::default());
+        assert_ne!(cleanup, settled);
+        assert!(!cleanup.is_loop_comparable());
+        let normalized = cleanup.normalize_for_loop();
+        assert!(!loop_states_equal(&normalized, &normalized.clone()));
+        cleanup.pending_cleanup_discards = None;
+        assert_eq!(cleanup, settled);
+        assert!(cleanup.is_loop_comparable());
+        assert!(loop_states_equal(
+            &cleanup.normalize_for_loop(),
+            &settled.normalize_for_loop()
+        ));
     }
 
     /// CR 104.4b + CR 732.2a: a state holding a paused simultaneous token
@@ -71282,7 +71365,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             blocked: false,
             merged_departure: None,
         };
-        PendingBatchDeliveries::validate_staged_member(&member)
+        PendingBatchDeliveries::validate_staged_member(&member, None)
             .expect("concession-pruned destroy member with its outer approval is legal");
     }
 
@@ -71354,7 +71437,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 cant_regenerate: false,
                 outer: StagedDestroyOuterApproval::Unapproved,
             });
-            PendingBatchDeliveries::validate_staged_member(&member)
+            PendingBatchDeliveries::validate_staged_member(&member, None)
                 .expect("an unapproved outer destruction can await consultation");
             member.operation = StagedMemberOperation::Destroy(StagedDestroyOperation {
                 source: Some(ObjectId(999)),
@@ -71362,7 +71445,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 outer: StagedDestroyOuterApproval::Approved,
             });
             assert!(
-                PendingBatchDeliveries::validate_staged_member(&member).is_err(),
+                PendingBatchDeliveries::validate_staged_member(&member, None).is_err(),
                 "outer approval cannot precede consultation in {state:?}"
             );
         }
@@ -71486,7 +71569,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 | StagedBatchMemberState::Terminal
                 | StagedBatchMemberState::Abandoned => {}
             }
-            PendingBatchDeliveries::validate_staged_member(&member)
+            PendingBatchDeliveries::validate_staged_member(&member, None)
                 .expect("base member state is coherent");
             member.approved_post_replacement = Some(ready.clone());
             let may_retain = matches!(
@@ -71496,7 +71579,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     | StagedBatchMemberState::InnerConsulting
             );
             assert_eq!(
-                PendingBatchDeliveries::validate_staged_member(&member).is_ok(),
+                PendingBatchDeliveries::validate_staged_member(&member, None).is_ok(),
                 may_retain,
                 "{member_state:?}"
             );
@@ -71505,9 +71588,9 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 StagedBatchMemberState::OuterConsulting | StagedBatchMemberState::InnerConsulting
             ) {
                 member.pending_outcome = None;
-                assert!(PendingBatchDeliveries::validate_staged_member(&member).is_err());
+                assert!(PendingBatchDeliveries::validate_staged_member(&member, None).is_err());
                 member.pending_outcome = Some(StagedMemberOutcome::Prevented);
-                assert!(PendingBatchDeliveries::validate_staged_member(&member).is_err());
+                assert!(PendingBatchDeliveries::validate_staged_member(&member, None).is_err());
                 if member_state == StagedBatchMemberState::InnerConsulting {
                     // CR 616.1: the outer Destroy consult can approve retained
                     // work before the independent inner zone-change choice.
@@ -71517,7 +71600,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         outer: StagedDestroyOuterApproval::Approved,
                     });
                     member.pending_outcome = None;
-                    PendingBatchDeliveries::validate_staged_member(&member)
+                    PendingBatchDeliveries::validate_staged_member(&member, None)
                         .expect("outer-approved Destroy retains work during its inner choice");
                 }
             }
@@ -71525,27 +71608,27 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         let mut member = cursor_member(1, StagedBatchMemberState::Approved, None, true);
         member.approved_post_replacement = Some(PostReplacementDrainStack::default());
         assert!(
-            PendingBatchDeliveries::validate_staged_member(&member).is_err(),
+            PendingBatchDeliveries::validate_staged_member(&member, None).is_err(),
             "empty work is not a retained drain"
         );
         let mut stamped = ready.clone();
         stamped.stamp_frame_id(PostReplacementFrameId(9));
         member.approved_post_replacement = Some(stamped);
         assert!(
-            PendingBatchDeliveries::validate_staged_member(&member).is_err(),
+            PendingBatchDeliveries::validate_staged_member(&member, None).is_err(),
             "active frame identities cannot be retained"
         );
         let mut paused = ready.clone();
         let (_, dispatch) = paused.begin_dispatch().unwrap();
         member.approved_post_replacement = Some(paused.clone());
         assert!(
-            PendingBatchDeliveries::validate_staged_member(&member).is_err(),
+            PendingBatchDeliveries::validate_staged_member(&member, None).is_err(),
             "dispatching work cannot be retained"
         );
         assert!(paused.pause_dispatch(dispatch));
         member.approved_post_replacement = Some(paused);
         assert!(
-            PendingBatchDeliveries::validate_staged_member(&member).is_err(),
+            PendingBatchDeliveries::validate_staged_member(&member, None).is_err(),
             "paused work cannot be retained"
         );
     }
