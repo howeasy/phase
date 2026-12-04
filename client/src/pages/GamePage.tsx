@@ -83,7 +83,7 @@ import { CardReportDialog } from "../components/card/CardReportDialog.tsx";
 import { isFocusTargetAvailable } from "../components/ui/focusTarget.ts";
 import { ActionButton } from "../components/board/ActionButton.tsx";
 import { ActionRailStatusRow } from "../components/board/ActionRailStatusRow.tsx";
-import { FullControlToggle } from "../components/controls/FullControlToggle.tsx";
+import { PriorityControl } from "../components/controls/PriorityControl.tsx";
 import { CombatPhaseIndicator } from "../components/controls/PhaseStopBar.tsx";
 import { MobilePhaseChip } from "../components/controls/MobilePhaseChip.tsx";
 import { MayTriggerAutoChoiceList } from "../components/board/MayTriggerAutoChoiceList.tsx";
@@ -1854,7 +1854,6 @@ function GamePageContent({
             <div className="flex items-center gap-1.5">
               <PriorityYieldList />
               <MayTriggerAutoChoiceList />
-              <FullControlToggle className="w-full" />
             </div>
           </div>
         )}
@@ -1879,6 +1878,7 @@ function GamePageContent({
                 <TurnStatusLine />
               </div>
               <ActionRailStatusRow playerHud={playerHudElement} />
+              <PriorityControl className="w-full" />
               <ActionButton />
             </>
           )}

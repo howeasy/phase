@@ -133,7 +133,12 @@ vi.mock("../../stores/gameStore", async () => ({
         lobbyProgress: null,
       }),
     ),
-    { setState: mockSetGameState },
+    {
+      setState: mockSetGameState,
+      // The shared priority clock reads and observes the store outside rendering.
+      getState: () => ({ waitingFor: storeOverrides.waitingFor, gameSessionGeneration: 0 }),
+      subscribe: () => () => undefined,
+    },
   ),
   clearGame: vi.fn(),
   hasRemoteHumans: (
