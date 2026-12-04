@@ -33,6 +33,7 @@ import { usePreferencesStore } from "../stores/preferencesStore";
 import { useUiStore } from "../stores/uiStore";
 import { recordStackResolutions } from "../utils/stackThroughput";
 import { applySpellPaymentPreference } from "./castPaymentMode";
+import { currentPass, needsBoundPass } from "../viewmodel/passAdmission";
 
 /** Localized, upper-cased turn-banner headline. The whole template goes
  *  through i18n so a translated player name never lands inside an English
@@ -49,6 +50,14 @@ export function turnBannerText(turnPlayerId: number, isYourTurn: boolean): strin
  */
 export let currentSnapshot = useAnimationStore.getState().captureSnapshot();
 
+/**
+ * What a `PassPriority` is bound to when it is dispatched: the engine's own pass
+ * submission when the connection binds passes, otherwise the prompt it answers.
+ * A pass whose binding no longer matches the live offer is dropped, never
+ * replayed against a newer prompt (CR 117.4).
+ */
+type PassBinding = InteractionSubmission | { seq: number; prompt: WaitingFor };
+
 interface PendingLocalAction {
   kind: "local";
   action: GameAction;
@@ -60,6 +69,7 @@ interface PendingLocalAction {
   proposalOutcome?: (outcome: "applied" | "stale") => void;
   /** Loop-issued (auto-pass) rather than player-initiated: no undo checkpoint. */
   automated: boolean;
+  pass?: PassBinding;
   resolve: () => void;
   reject: (err: unknown) => void;
 }
@@ -307,8 +317,34 @@ function waitingForActorMatches(
   );
 }
 
+function passStillApplies(pass: PassBinding, actor: number, automated: boolean): boolean {
+  const store = useGameStore.getState();
+  if (
+    automated &&
+    (!store.autoPassRecommended ||
+      actor !== getPlayerId() ||
+      useUiStore.getState().fullControl)
+  ) {
+    return false;
+  }
+  if (store.waitingFor?.type !== "Priority" || store.gameState?.derived?.pass_destination === null) {
+    return false;
+  }
+  if ("seq" in pass) {
+    return !needsBoundPass(store) && store.lastCommittedSeq === pass.seq && store.waitingFor === pass.prompt;
+  }
+  const live = currentPass(store, actor);
+  return (
+    live?.interactionId === pass.interactionId &&
+    live.response.type === "choose" &&
+    pass.response.type === "choose" &&
+    live.response.data.choiceId === pass.response.data.choiceId
+  );
+}
+
 function queuedLocalActionStillApplies(next: PendingLocalAction): boolean {
   if (!isBoundGameSessionCurrent(next.session)) return false;
+  if (next.pass) return passStillApplies(next.pass, next.actor, next.automated);
   if (
     next.action.type === "SetPhaseStops"
     || next.action.type === "SetPriorityPassingMode"
@@ -339,7 +375,7 @@ function queuedLocalActionStillApplies(next: PendingLocalAction): boolean {
   // Resolve All begins from Priority but is deliberately absent from normal
   // legal actions: it opens its own engine-authored consent protocol.
   return (
-    (next.action.type === "PassPriority" || next.action.type === "BeginResolveAll") &&
+    next.action.type === "BeginResolveAll" &&
     waitingFor?.type === "Priority" &&
     gameState != null
   );
@@ -409,6 +445,7 @@ async function processAction(
   proposal?: AiActionProposal,
   proposalOutcome?: (outcome: "applied" | "stale") => void,
   automated = false,
+  pass?: PassBinding,
 ): Promise<void> {
   if (!isDispatchContextCurrent(generation, session)) return;
   const { adapter, gameState } = useGameStore.getState();
@@ -459,6 +496,13 @@ async function processAction(
   // the store snapshot and retry once. Safe because submitAction fails
   // before mutating any engine state when the cell is None.
   const submit = async () => {
+    if (pass) {
+      if (!passStillApplies(pass, actor, automated)) return null;
+      if ("interactionId" in pass) {
+        if (!adapter.submitInteraction) return null;
+        return adapter.submitInteraction(pass, actor);
+      }
+    }
     if (!proposal) return adapter.submitAction(action, actor);
     if (!adapter.submitAiActionProposal) {
       throw new Error("Current adapter cannot submit engine-issued AI proposals");
@@ -736,6 +780,7 @@ async function processQueue(generation: number): Promise<void> {
             next.proposal,
             next.proposalOutcome,
             next.automated,
+            next.pass,
           );
         } finally {
           if (isCurrentDispatchGeneration(generation)) inFlightLocalAction = null;
@@ -838,7 +883,21 @@ async function dispatchActionInternal(
   const submittedAction = actor === getPlayerId() ? applySpellPaymentPreference(action) : action;
   // Snapshot the prompt object that caused this action. The same action from
   // the same actor is a duplicate only while it answers the same prompt.
-  const currentWaitingFor = useGameStore.getState().waitingFor;
+  const store = useGameStore.getState();
+  const currentWaitingFor = store.waitingFor;
+  // CR 117.4: a Priority pass answers the engine's current pass offer, not the
+  // client's memory of it. Without an offer for this actor there is nothing to
+  // send, so the pass is dropped rather than guessed.
+  let pass: PassBinding | undefined;
+  if (!proposal && action.type === "PassPriority" && currentWaitingFor?.type === "Priority") {
+    pass = needsBoundPass(store)
+      ? currentPass(store, actor)
+      : { seq: store.lastCommittedSeq, prompt: currentWaitingFor };
+    if (!pass || !passStillApplies(pass, actor, automated)) {
+      debugLog("dropping PassPriority: no live engine pass offer for this actor", "info");
+      return;
+    }
+  }
 
   if (isAnimating) {
     // Same action + same actor + same prompt is a duplicate. A changed prompt
@@ -878,6 +937,7 @@ async function dispatchActionInternal(
         proposal,
         proposalOutcome,
         automated,
+        pass,
         resolve,
         reject,
       });
@@ -893,7 +953,7 @@ async function dispatchActionInternal(
     waitingFor: currentWaitingFor,
   };
   try {
-    await processAction(submittedAction, actor, generation, session, proposal, proposalOutcome, automated);
+    await processAction(submittedAction, actor, generation, session, proposal, proposalOutcome, automated, pass);
   } catch (e) {
     if (!isDispatchContextCurrent(generation, session)) return;
     debugLog(`dispatch error for ${submittedAction.type}: ${e instanceof Error ? e.message : String(e)}`);
