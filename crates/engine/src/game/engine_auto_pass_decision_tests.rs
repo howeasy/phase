@@ -4403,3 +4403,100 @@ fn full_control_refuses_the_standing_auto_pass_each_time_it_is_selected() {
     set(&mut state, PriorityPassingMode::FullControl);
     assert!(is_break(&priority_auto_pass_decision(&state, PlayerId(0))));
 }
+
+/// Whole-table idle-turn drivers shared by the any-seat-count tests below.
+mod idle_turn {
+    use super::*;
+    use crate::game::scenario::GameScenario;
+
+    pub(super) struct Run {
+        pub applies: usize,
+        pub windows: usize,
+        pub state: GameState,
+    }
+
+    /// A table of `seats` players, P0 on its own precombat main with an empty
+    /// stack, every seat holding library cards so nothing decks out.
+    pub(super) fn table(seats: u8) -> GameState {
+        let mut scenario = GameScenario::new_n_player(seats, 42);
+        scenario.at_phase(Phase::PreCombatMain);
+        for seat in 0..seats {
+            for _ in 0..12 {
+                scenario.add_card_to_library_top(PlayerId(seat), "Forest");
+            }
+        }
+        let mut runner = scenario.build();
+        let state = runner.state_mut();
+        state.active_player = PlayerId(0);
+        state.priority_player = PlayerId(0);
+        state.waiting_for = WaitingFor::Priority {
+            player: PlayerId(0),
+        };
+        state.priority_passes.clear();
+        state.priority_pass_count = 0;
+        state.clone()
+    }
+
+    /// Every `apply` the table makes until the turn passes to another player
+    /// or the chain stalls on a decision that is not a plain priority pass.
+    /// A priority window is one `apply` answered by `PassPriority`.
+    pub(super) fn drive(mut state: GameState, max: usize) -> Run {
+        let turn = state.turn_number;
+        let mut applies = 0;
+        let mut windows = 0;
+        while state.turn_number == turn && applies < max {
+            let WaitingFor::Priority { player } = state.waiting_for.clone() else {
+                break;
+            };
+            let who = crate::game::turn_control::authorized_submitter_for_player(&state, player);
+            if holds_standing_pass(&state, player) {
+                break;
+            }
+            apply(&mut state, who, GameAction::PassPriority).expect("pass");
+            applies += 1;
+            windows += 1;
+        }
+        Run {
+            applies,
+            windows,
+            state,
+        }
+    }
+
+    fn holds_standing_pass(_state: &GameState, _player: PlayerId) -> bool {
+        false
+    }
+}
+
+#[test]
+fn explore_idle_turn_counts() {
+    for seats in [2u8, 3, 4] {
+        let run = idle_turn::drive(idle_turn::table(seats), 500);
+        eprintln!(
+            "STD seats={seats} applies={} windows={} turn={} active={:?} wf={:?}",
+            run.applies,
+            run.windows,
+            run.state.turn_number,
+            run.state.active_player,
+            run.state.waiting_for
+        );
+        let mut state = idle_turn::table(seats);
+        let mut applies = 0;
+        for seat in 0..seats {
+            apply(
+                &mut state,
+                PlayerId(seat),
+                GameAction::SetPriorityPassingMode {
+                    mode: PriorityPassingMode::AutoPass,
+                },
+            )
+            .expect("set");
+            applies += 1;
+            eprintln!(
+                "  after set {seat}: turn={} phase={:?} wf={:?}",
+                state.turn_number, state.phase, state.waiting_for
+            );
+        }
+        eprintln!("AUTO seats={seats} applies={applies}");
+    }
+}
