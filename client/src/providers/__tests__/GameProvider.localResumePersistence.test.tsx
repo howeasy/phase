@@ -232,7 +232,6 @@ describe("local GameProvider resume with usable installed state", () => {
     useGameStore.getState().reset();
     useAppNotificationStore.getState().clearNotification();
     usePreferencesStore.setState({ priorityPassingMode: "Standard", phaseStops: [] });
-    useUiStore.setState({ fullControl: false });
   });
 
   afterEach(() => {
@@ -285,8 +284,11 @@ describe("local GameProvider resume with usable installed state", () => {
     expect(backend.resumeLocalGame).not.toHaveBeenCalled();
     const phaseStops: PhaseStop[] = [{ phase: "End", scope: "OpponentsTurns" }];
     await act(async () => {
-      usePreferencesStore.setState({ priorityPassingMode: "SkipLowUseWindows", phaseStops });
-      useUiStore.setState({ fullControl: branch === "ordinary" });
+      // Entry 11: Full Control is the saved mode itself, no longer a second session flag.
+      usePreferencesStore.setState({
+        priorityPassingMode: branch === "ordinary" ? "FullControl" : "SkipLowUseWindows",
+        phaseStops,
+      });
       releaseCardDb();
     });
     await waitFor(() => expect(io.controllerStart).toHaveBeenCalledOnce());
