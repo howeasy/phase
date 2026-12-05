@@ -10,6 +10,10 @@ import {
 } from "../../hooks/useDisplayedLife.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { partitionByType } from "../../viewmodel/battlefieldProps.ts";
+import { lifeBarModel, startingLifeForSeat } from "../../viewmodel/lifeBar.ts";
+import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import { LifeBarTrack } from "../controls/LifeBar.tsx";
 import { HordeClockReadout } from "../controls/HordeClockReadout.tsx";
 import { LandManaRail } from "../mana/LandManaRail.tsx";
 
@@ -22,7 +26,9 @@ interface CompactStripProps {
 export function CompactStrip({ playerId, onClick, isActive }: CompactStripProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
-  const isTheirTurn = gameState?.active_player === playerId;
+  // CR 805.4a: a teammate's shared turn is the team's, not the rose opponent turn.
+  const stateDisplay = useStateDisplay();
+  const isTheirTurn = seatTurnTone(stateDisplay, playerId) === "rose";
 
   const { player, counts, landObjects } = useMemo(() => {
     const empty = {
@@ -64,8 +70,18 @@ export function CompactStrip({ playerId, onClick, isActive }: CompactStripProps)
   const isEliminated = player.is_eliminated ?? false;
   const isPhasedOut = player.status?.type === "PhasedOut";
   const handCount = player.hand.length;
-  const lifeColor = lifeTierClass(displayedLife);
+  const startingLife = startingLifeForSeat(gameState, playerId);
+  const barModel = lifeBarModel(displayedLife, startingLife);
+  const numberColor = barModel?.numberColorHex ?? null;
+  const lifeColor = lifeTierClass(displayedLife, startingLife);
   const lifeTitle = lifeReadoutTitle(t, displayedLife);
+  const lifeAriaLabel =
+    barModel && barModel.surplus > 0
+      ? t("lifeTotal.surplus", {
+          life: formatLifeReadout(displayedLife),
+          surplus: barModel.surplus,
+        })
+      : lifeTitle;
 
   return (
     <button
@@ -76,17 +92,34 @@ export function CompactStrip({ playerId, onClick, isActive }: CompactStripProps)
     >
       {/* Player name and life (or the Horde defeat-clock for a seat with no
           life total — the frozen `life` field would read as a real total). */}
-      <div className="flex flex-col items-start">
-        <div className="flex items-center gap-1">
-          {isTheirTurn && <span className="h-1.5 w-1.5 rounded-full bg-red-400 animate-pulse" />}
-          <span className={`text-xs ${isTheirTurn ? "text-red-300 font-semibold" : "text-gray-400"}`}>{t("player.opponent", { seat: playerId + 1 })}</span>
-        </div>
+      <div className="flex min-w-0 flex-col items-start">
         {player.has_no_life_total ? (
-          <HordeClockReadout playerId={playerId} />
+          <>
+            <div className="flex items-center gap-1">
+              {isTheirTurn && <span className="h-1.5 w-1.5 rounded-full bg-red-400 animate-pulse" />}
+              <span className={`text-xs ${isTheirTurn ? "text-red-300 font-semibold" : "text-gray-400"}`}>{t("player.opponent", { seat: playerId + 1 })}</span>
+            </div>
+            <HordeClockReadout playerId={playerId} />
+          </>
         ) : (
-          <span title={lifeTitle} aria-label={lifeTitle} className={`text-lg font-bold tabular-nums ${lifeColor}`}>
-            {formatLifeReadout(displayedLife)}
-          </span>
+          <>
+            {/* Name and number share a row with the bar under it (mock-up life-bar.html). */}
+            <div className="flex items-baseline gap-2">
+              <div className="flex items-center gap-1">
+                {isTheirTurn && <span className="h-1.5 w-1.5 rounded-full bg-red-400 animate-pulse" />}
+                <span className={`text-xs ${isTheirTurn ? "text-red-300 font-semibold" : "text-gray-400"}`}>{t("player.opponent", { seat: playerId + 1 })}</span>
+              </div>
+              <span
+                title={lifeAriaLabel}
+                aria-label={lifeAriaLabel}
+                style={numberColor ? { color: numberColor } : undefined}
+                className={`text-lg font-bold tabular-nums ${numberColor ? "" : lifeColor}`}
+              >
+                {formatLifeReadout(displayedLife)}
+              </span>
+            </div>
+            {barModel ? <LifeBarTrack model={barModel} className="w-full" /> : null}
+          </>
         )}
       </div>
 

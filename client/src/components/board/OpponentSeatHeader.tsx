@@ -10,7 +10,10 @@ import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { useHordeDeckMeta } from "../../hooks/useHordeDeckMeta.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { getWaitingForPlayerChoiceIds, isTeammateSeat } from "../../viewmodel/gameStateView.ts";
+import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
+import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import {
   CityBlessingBadge,
@@ -61,7 +64,10 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   // split-board seat surface, so it must offer exactly the same seats.
   const isValidPlayerTarget =
     canActForWaitingState && getWaitingForPlayerChoiceIds(waitingFor).includes(playerId);
-  const isTheirTurn = gameState?.active_player === playerId;
+  // CR 805.4a: a teammate's shared turn is the team's, so the split header keeps
+  // its ally chrome instead of the rose opponent turn treatment.
+  const stateDisplay = useStateDisplay();
+  const isTheirTurn = seatTurnTone(stateDisplay, playerId) === "rose";
   // Team display shares legacy OpponentHud's authority (`isTeammateSeat`,
   // perspective seat included) so both views agree in every state.
   const localPlayerId = usePerspectivePlayerId();
@@ -168,6 +174,8 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         )}
 
         <div className={`flex min-w-0 shrink items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
+          <div className="flex min-w-0 flex-col items-stretch">
+          <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
           <span
             className={`min-w-0 truncate text-center text-[10px] font-bold uppercase tracking-[0.16em] ${labelWidth}`}
             style={{ color: seatColor }}
@@ -191,6 +199,9 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
               target, where the header's full-area target button must win. */}
           <div className={isValidPlayerTarget ? "pointer-events-none" : "pointer-events-auto"}>
             <LifeTotal playerId={playerId} size="sm" hideLabel />
+          </div>
+          </div>
+          <LifeBar playerId={playerId} />
           </div>
           <PlayerLatency playerId={playerId} />
           {/* The enclosing identity block is pointer-events-none (so the

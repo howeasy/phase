@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
+import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import type { PlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
 import { OpponentHand } from "../hand/OpponentHand.tsx";
 import { ExilePile } from "../zone/ExilePile.tsx";
@@ -40,8 +42,10 @@ export function OpponentSeatPane({
 }: OpponentSeatPaneProps) {
   const { t } = useTranslation("game");
   const seatColor = useSeatColor(playerId);
-  const { activePlayerId, waitingSeatId, reason } = useTurnStatus();
-  const isActiveTurn = activePlayerId === playerId;
+  const { waitingSeatId, reason } = useTurnStatus();
+  const display = useStateDisplay();
+  // CR 805.4a: a teammate's shared turn is the team's, never the rose opponent chrome.
+  const isActiveTurn = seatTurnTone(display, playerId) === "rose";
   const isWaitingOnThisPlayer = waitingSeatId === playerId;
   const waitingReasonText = isWaitingOnThisPlayer
     ? t(`status.seat.${reason?.id ?? "thinking"}`, reason?.params)
