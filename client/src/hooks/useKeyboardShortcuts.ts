@@ -7,6 +7,7 @@ import {
 } from "../stores/gameStore";
 import { useUiStore } from "../stores/uiStore";
 import { dispatchAction, undoLastAction } from "../game/dispatch";
+import { isPassWithheld } from "../game/passWithheld";
 import { getCanActForWaitingState, getPlayerId } from "./usePlayerId";
 import { useAltToggle } from "./useAltToggle";
 import { useShiftHeld } from "./useShiftHeld";
@@ -169,7 +170,8 @@ export function useKeyboardShortcuts({
           break;
 
         case " ":
-          if (waitingFor?.type === "Priority" && getCanActForWaitingState()) {
+          // Same one answer as the buttons: no PassPriority while the engine withholds the pass.
+          if (waitingFor?.type === "Priority" && getCanActForWaitingState() && !isPassWithheld(gameState)) {
             e.preventDefault();
             dispatchAction({ type: "PassPriority" });
           }
@@ -185,6 +187,8 @@ export function useKeyboardShortcuts({
           if (currentAutoPass) {
             dispatchAction({ type: "CancelAutoPass" });
           } else {
+            // Not gated by the withheld pass: the engine stores a standing auto-pass for a seat that already passed
+            // (a shared-team teammate) and rejects it itself in the one case it must (engine.rs install_auto_pass_and_pass_priority).
             dispatchAction({
               type: "SetAutoPass",
               data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
