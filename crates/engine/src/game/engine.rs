@@ -10547,6 +10547,17 @@ fn drain_pending_deferred_life_cost_resume(
     result
 }
 
+/// The seats a turn-structure preference write reaches: every member of a
+/// shared-turn side (2-Headed Giant teams, one-vs-many sides), which share one
+/// setting, otherwise the actor alone.
+fn synced_preference_seats(state: &GameState, actor: PlayerId) -> Vec<PlayerId> {
+    if super::topology::side_takes_shared_turn(state, actor) {
+        super::topology::team_members(state, actor)
+    } else {
+        vec![actor]
+    }
+}
+
 /// Decision emitted by the auto-pass loop's per-iteration check.
 enum AutoPassDecision {
     /// No active auto-pass — leave the loop and let the frontend take over.
@@ -13438,10 +13449,13 @@ fn apply_action(
     // holds priority (the previous "authorized_submitter" lookup rejected this
     // outright via the WrongPlayer guard, surfacing as an in-game dispatch error).
     if let GameAction::SetPhaseStops { stops } = &action {
-        if stops.is_empty() {
-            state.phase_stops.remove(&actor);
-        } else {
-            state.phase_stops.insert(actor, stops.clone());
+        // Synced across a shared-turn side, like the priority-passing mode.
+        for seat in synced_preference_seats(state, actor) {
+            if stops.is_empty() {
+                state.phase_stops.remove(&seat);
+            } else {
+                state.phase_stops.insert(seat, stops.clone());
+            }
         }
         return Ok(ActionResult::applied(vec![], state.waiting_for.clone()));
     }
@@ -13454,12 +13468,7 @@ fn apply_action(
         // priority-passing setting is the side's: it is synced to every member, so
         // the members can never hold diverging modes. Everywhere else it is the
         // actor's own.
-        let seats = if super::topology::side_takes_shared_turn(state, actor) {
-            super::topology::team_members(state, actor)
-        } else {
-            vec![actor]
-        };
-        for seat in seats {
+        for seat in synced_preference_seats(state, actor) {
             // Selecting a different mode ends any interrupted AutoPass window; only
             // an unchanged re-send (preference sync, reconnect) preserves it.
             if state.priority_passing_mode(seat) != *mode {

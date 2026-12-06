@@ -4557,6 +4557,34 @@ fn priority_passing_mode_is_synced_across_a_shared_turn_side() {
         PriorityPassingMode::Standard
     );
 
+    // Phase stops are synced the same way.
+    let mut team = two_headed_giant_priority_state();
+    apply(
+        &mut team,
+        PlayerId(3),
+        GameAction::SetPhaseStops {
+            stops: vec![stop(Phase::Upkeep, PhaseStopScope::AllTurns)],
+        },
+    )
+    .expect("P3 sets a phase stop");
+    for seat in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            team.phase_stops.get(&seat).map(Vec::len),
+            Some(1),
+            "{seat:?}"
+        );
+    }
+    for seat in [PlayerId(0), PlayerId(1)] {
+        assert!(!team.phase_stops.contains_key(&seat), "{seat:?}");
+    }
+    apply(
+        &mut team,
+        PlayerId(2),
+        GameAction::SetPhaseStops { stops: Vec::new() },
+    )
+    .expect("P2 clears the stops");
+    assert!(team.phase_stops.is_empty());
+
     // Not a shared-turn side: the setting stays the actor's own.
     let mut ffa = priority_state();
     apply(
