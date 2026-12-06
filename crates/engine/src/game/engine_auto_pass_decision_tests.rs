@@ -12,8 +12,8 @@ use crate::types::actions::{GameAction, ResolveAllScope};
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
-    CastingVariant, PriorityPassingMode, StackResolutionBudget, StackResolutionPolicy,
-    TurnBoundary, YieldTarget,
+    CastingVariant, PriorityPassingMode, PriorityYield, StackResolutionBudget,
+    StackResolutionPolicy, TurnBoundary, YieldTarget,
 };
 use crate::types::identifiers::{CardId, ObjectId};
 use crate::types::mana::ManaColor;
@@ -4485,120 +4485,346 @@ fn a_full_control_member_does_not_block_its_auto_pass_teammate() {
     assert!(!state.priority_passes.contains(&PlayerId(0)));
 }
 
-/// CR 805.5b: the priority-passing setting is synced across a shared-turn side. In
-/// 2-Headed Giant a teammate's selection sets the mode for the whole team and never
-/// for the opposing team; an Archenemy hero's selection sets it for all three
-/// heroes; in a free-for-all it stays the actor's own. Selecting a different mode
-/// also ends a legacy interruption for every member of the side.
+fn archenemy_priority_state() -> GameState {
+    let mut state = GameState::new(crate::types::format::FormatConfig::archenemy(), 4, 42);
+    state.turn_number = 1;
+    state.phase = Phase::PreCombatMain;
+    state.active_player = PlayerId(1);
+    state.priority_player = PlayerId(1);
+    state.waiting_for = WaitingFor::Priority {
+        player: PlayerId(1),
+    };
+    state
+}
+
+fn set_mode(state: &mut GameState, actor: u8, mode: PriorityPassingMode) {
+    apply(
+        state,
+        PlayerId(actor),
+        GameAction::SetPriorityPassingMode { mode },
+    )
+    .expect("the priority-passing mode is accepted");
+}
+
+fn set_stops(state: &mut GameState, actor: u8, stops: Vec<PhaseStop>) {
+    apply(state, PlayerId(actor), GameAction::SetPhaseStops { stops })
+        .expect("the phase stops are accepted");
+}
+
+fn upkeep_stops() -> Vec<PhaseStop> {
+    vec![
+        stop(Phase::Upkeep, PhaseStopScope::AllTurns),
+        stop(Phase::End, PhaseStopScope::AllTurns),
+    ]
+}
+
+fn draw_stops() -> Vec<PhaseStop> {
+    vec![stop(Phase::Draw, PhaseStopScope::AllTurns)]
+}
+
+/// Marks a seat as having left the game (CR 104.3a concede, CR 800.4a).
+fn depart(state: &mut GameState, seat: u8) {
+    state
+        .players
+        .iter_mut()
+        .find(|p| p.id == PlayerId(seat))
+        .expect("the seat exists")
+        .is_eliminated = true;
+    state.eliminated_players.push(PlayerId(seat));
+}
+
+/// CR 805.5b: a 2-Headed Giant teammate's phase stops are the team's: P3's write
+/// reaches P2 and P3 with the exact phase and scope vectors, and clearing from P2
+/// clears both.
 #[test]
-fn priority_passing_mode_is_synced_across_a_shared_turn_side() {
+fn phase_stops_are_synced_to_a_two_headed_giant_teammate() {
+    let mut team = two_headed_giant_priority_state();
+    set_stops(&mut team, 3, upkeep_stops());
+    for seat in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            team.phase_stops.get(&seat),
+            Some(&upkeep_stops()),
+            "{seat:?}"
+        );
+    }
+    set_stops(&mut team, 2, Vec::new());
+    assert!(team.phase_stops.is_empty());
+}
+
+/// CR 805.5b: an Archenemy hero's phase stops reach all three heroes, with the
+/// exact vectors, and clearing from another hero clears all three.
+#[test]
+fn phase_stops_are_synced_to_archenemy_hero_teammates() {
+    let mut heroes = archenemy_priority_state();
+    set_stops(&mut heroes, 2, upkeep_stops());
+    for seat in [PlayerId(1), PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            heroes.phase_stops.get(&seat),
+            Some(&upkeep_stops()),
+            "{seat:?}"
+        );
+    }
+    assert_eq!(heroes.phase_stops.get(&PlayerId(0)), None);
+    set_stops(&mut heroes, 3, Vec::new());
+    assert!(heroes.phase_stops.is_empty());
+}
+
+/// CR 805.5b: the sync stops at the side. Both directions, both formats: a write
+/// from one side never touches a seat of the other, and the other side's existing
+/// stops keep their exact value.
+#[test]
+fn phase_stops_never_reach_an_opposing_seat() {
+    let mut team = two_headed_giant_priority_state();
+    set_stops(&mut team, 3, upkeep_stops());
+    for seat in [PlayerId(0), PlayerId(1)] {
+        assert_eq!(team.phase_stops.get(&seat), None, "{seat:?}");
+    }
+    set_stops(&mut team, 0, draw_stops());
+    for seat in [PlayerId(0), PlayerId(1)] {
+        assert_eq!(team.phase_stops.get(&seat), Some(&draw_stops()), "{seat:?}");
+    }
+    for seat in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            team.phase_stops.get(&seat),
+            Some(&upkeep_stops()),
+            "{seat:?}"
+        );
+    }
+
+    let mut heroes = archenemy_priority_state();
+    set_stops(&mut heroes, 2, upkeep_stops());
+    assert_eq!(heroes.phase_stops.get(&PlayerId(0)), None);
+    set_stops(&mut heroes, 0, draw_stops());
+    assert_eq!(heroes.phase_stops.get(&PlayerId(0)), Some(&draw_stops()));
+    for seat in [PlayerId(1), PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            heroes.phase_stops.get(&seat),
+            Some(&upkeep_stops()),
+            "{seat:?}"
+        );
+    }
+}
+
+/// CR 805.5b: a 2-Headed Giant teammate's selection sets the mode for the team,
+/// ends a legacy interruption for the whole team, and Normal clears both entries.
+#[test]
+fn priority_passing_mode_is_synced_to_a_two_headed_giant_teammate() {
     let mut team = two_headed_giant_priority_state();
     team.priority_passing_interrupted.insert(PlayerId(0));
-    apply(
-        &mut team,
-        PlayerId(1),
-        GameAction::SetPriorityPassingMode {
-            mode: PriorityPassingMode::AutoPass,
-        },
-    )
-    .expect("a teammate selects Auto-pass");
+    set_mode(&mut team, 1, PriorityPassingMode::AutoPass);
     for seat in [PlayerId(0), PlayerId(1)] {
         assert_eq!(
             team.priority_passing_mode(seat),
             PriorityPassingMode::AutoPass,
-            "{seat:?} shares the team's setting"
+            "{seat:?}"
         );
     }
-    for seat in [PlayerId(2), PlayerId(3)] {
-        assert_eq!(
-            team.priority_passing_mode(seat),
-            PriorityPassingMode::Standard,
-            "the opposing team is untouched: {seat:?}"
-        );
-    }
-    assert!(
-        team.priority_passing_interrupted.is_empty(),
-        "a different mode ends the legacy interruption for the whole side"
-    );
-    apply(
-        &mut team,
-        PlayerId(0),
-        GameAction::SetPriorityPassingMode {
-            mode: PriorityPassingMode::Standard,
-        },
-    )
-    .expect("P0 returns to Normal");
+    assert!(team.priority_passing_interrupted.is_empty());
+    set_mode(&mut team, 0, PriorityPassingMode::Standard);
     assert!(team.priority_passing_modes.is_empty());
+}
 
-    let mut heroes = GameState::new(crate::types::format::FormatConfig::archenemy(), 4, 42);
-    heroes.turn_number = 1;
-    heroes.phase = Phase::PreCombatMain;
-    heroes.active_player = PlayerId(1);
-    heroes.priority_player = PlayerId(1);
-    heroes.waiting_for = WaitingFor::Priority {
-        player: PlayerId(1),
-    };
-    apply(
-        &mut heroes,
-        PlayerId(2),
-        GameAction::SetPriorityPassingMode {
-            mode: PriorityPassingMode::FullControl,
-        },
-    )
-    .expect("a hero selects Full control");
+/// CR 805.5b: an Archenemy hero's selection sets the mode for all three heroes.
+#[test]
+fn priority_passing_mode_is_synced_to_archenemy_hero_teammates() {
+    let mut heroes = archenemy_priority_state();
+    set_mode(&mut heroes, 2, PriorityPassingMode::FullControl);
     for seat in [PlayerId(1), PlayerId(2), PlayerId(3)] {
         assert_eq!(
             heroes.priority_passing_mode(seat),
-            PriorityPassingMode::FullControl
+            PriorityPassingMode::FullControl,
+            "{seat:?}"
         );
     }
     assert_eq!(
         heroes.priority_passing_mode(PlayerId(0)),
         PriorityPassingMode::Standard
     );
+}
 
-    // Phase stops are synced the same way.
+/// CR 805.5b: the mode sync stops at the side, in both directions and in both
+/// formats; and where no shared turn exists the setting stays the actor's own.
+#[test]
+fn priority_passing_mode_never_reaches_an_opposing_seat() {
     let mut team = two_headed_giant_priority_state();
-    apply(
-        &mut team,
-        PlayerId(3),
-        GameAction::SetPhaseStops {
-            stops: vec![stop(Phase::Upkeep, PhaseStopScope::AllTurns)],
-        },
-    )
-    .expect("P3 sets a phase stop");
-    for seat in [PlayerId(2), PlayerId(3)] {
+    set_mode(&mut team, 3, PriorityPassingMode::AutoPass);
+    set_mode(&mut team, 0, PriorityPassingMode::FullControl);
+    for seat in [PlayerId(0), PlayerId(1)] {
         assert_eq!(
-            team.phase_stops.get(&seat).map(Vec::len),
-            Some(1),
+            team.priority_passing_mode(seat),
+            PriorityPassingMode::FullControl,
             "{seat:?}"
         );
     }
-    for seat in [PlayerId(0), PlayerId(1)] {
-        assert!(!team.phase_stops.contains_key(&seat), "{seat:?}");
+    for seat in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            team.priority_passing_mode(seat),
+            PriorityPassingMode::AutoPass,
+            "{seat:?}"
+        );
     }
-    apply(
-        &mut team,
-        PlayerId(2),
-        GameAction::SetPhaseStops { stops: Vec::new() },
-    )
-    .expect("P2 clears the stops");
-    assert!(team.phase_stops.is_empty());
 
-    // Not a shared-turn side: the setting stays the actor's own.
+    let mut heroes = archenemy_priority_state();
+    set_mode(&mut heroes, 2, PriorityPassingMode::AutoPass);
+    set_mode(&mut heroes, 0, PriorityPassingMode::FullControl);
+    assert_eq!(
+        heroes.priority_passing_mode(PlayerId(0)),
+        PriorityPassingMode::FullControl
+    );
+    for seat in [PlayerId(1), PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            heroes.priority_passing_mode(seat),
+            PriorityPassingMode::AutoPass,
+            "{seat:?}"
+        );
+    }
+
     let mut ffa = priority_state();
-    apply(
-        &mut ffa,
-        PlayerId(0),
-        GameAction::SetPriorityPassingMode {
-            mode: PriorityPassingMode::AutoPass,
-        },
-    )
-    .expect("P0 selects Auto-pass");
+    set_mode(&mut ffa, 0, PriorityPassingMode::AutoPass);
     assert_eq!(
         ffa.priority_passing_mode(PlayerId(1)),
         PriorityPassingMode::Standard
     );
+}
+
+/// CR 104.3a + CR 800.4a: a seat that has left the game cannot rewrite its
+/// surviving teammates' setting. Hero P1 concedes, then sends both shared writes:
+/// P2 and P3 keep their exact mode and stops; only P1's own inert slot changes.
+#[test]
+fn a_departed_seat_cannot_overwrite_its_surviving_teammates() {
+    let mut heroes = archenemy_priority_state();
+    set_mode(&mut heroes, 2, PriorityPassingMode::FullControl);
+    set_stops(&mut heroes, 2, upkeep_stops());
+    depart(&mut heroes, 1);
+
+    set_mode(&mut heroes, 1, PriorityPassingMode::AutoPass);
+    set_stops(&mut heroes, 1, draw_stops());
+    for seat in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            heroes.priority_passing_mode(seat),
+            PriorityPassingMode::FullControl,
+            "{seat:?}"
+        );
+        assert_eq!(
+            heroes.phase_stops.get(&seat),
+            Some(&upkeep_stops()),
+            "{seat:?}"
+        );
+    }
+    assert_eq!(
+        heroes.priority_passing_mode(PlayerId(1)),
+        PriorityPassingMode::AutoPass
+    );
+    assert_eq!(heroes.phase_stops.get(&PlayerId(1)), Some(&draw_stops()));
+
+    set_mode(&mut heroes, 1, PriorityPassingMode::Standard);
+    set_stops(&mut heroes, 1, Vec::new());
+    for seat in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            heroes.priority_passing_mode(seat),
+            PriorityPassingMode::FullControl,
+            "{seat:?}"
+        );
+        assert_eq!(
+            heroes.phase_stops.get(&seat),
+            Some(&upkeep_stops()),
+            "{seat:?}"
+        );
+    }
+}
+
+/// CR 800.4a: a living hero's write reaches the surviving heroes only; the
+/// departed member and the archenemy keep what they had.
+#[test]
+fn a_living_hero_writes_to_the_surviving_heroes_only() {
+    let mut heroes = archenemy_priority_state();
+    set_stops(&mut heroes, 1, draw_stops());
+    depart(&mut heroes, 1);
+    set_stops(&mut heroes, 2, upkeep_stops());
+    set_mode(&mut heroes, 2, PriorityPassingMode::AutoPass);
+    for seat in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            heroes.phase_stops.get(&seat),
+            Some(&upkeep_stops()),
+            "{seat:?}"
+        );
+        assert_eq!(
+            heroes.priority_passing_mode(seat),
+            PriorityPassingMode::AutoPass,
+            "{seat:?}"
+        );
+    }
+    assert_eq!(heroes.phase_stops.get(&PlayerId(1)), Some(&draw_stops()));
+    assert_eq!(
+        heroes.priority_passing_mode(PlayerId(1)),
+        PriorityPassingMode::Standard
+    );
+    assert_eq!(heroes.phase_stops.get(&PlayerId(0)), None);
+    assert_eq!(
+        heroes.priority_passing_mode(PlayerId(0)),
+        PriorityPassingMode::Standard
+    );
+}
+
+/// CR 723.5: the write follows the authenticated actor's side, not the seat the
+/// game is waiting on. P2 controls P0's decisions in 2-Headed Giant while the game
+/// waits on P0; P2's writes reach P2 and P3 and never P0's side.
+#[test]
+fn a_write_under_turn_control_follows_the_authenticated_actors_side() {
+    let mut team = two_headed_giant_priority_state();
+    team.turn_decision_controller = Some(PlayerId(2));
+    set_stops(&mut team, 0, draw_stops());
+    set_stops(&mut team, 2, upkeep_stops());
+    set_mode(&mut team, 2, PriorityPassingMode::AutoPass);
+    for seat in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            team.phase_stops.get(&seat),
+            Some(&upkeep_stops()),
+            "{seat:?}"
+        );
+        assert_eq!(
+            team.priority_passing_mode(seat),
+            PriorityPassingMode::AutoPass,
+            "{seat:?}"
+        );
+    }
+    for seat in [PlayerId(0), PlayerId(1)] {
+        assert_eq!(team.phase_stops.get(&seat), Some(&draw_stops()), "{seat:?}");
+        assert_eq!(
+            team.priority_passing_mode(seat),
+            PriorityPassingMode::Standard,
+            "{seat:?}"
+        );
+    }
+}
+
+/// The two shared writes touch the mode, the phase stops and the legacy latch
+/// only. Bounded requests, yields and the player's other preferences keep their
+/// exact value on every seat, including a teammate's.
+#[test]
+fn the_shared_writes_leave_requests_and_yields_alone() {
+    let mut heroes = archenemy_priority_state();
+    heroes.auto_pass.insert(
+        PlayerId(1),
+        AutoPassMode::UntilTurnBoundary {
+            until: TurnBoundary::EndOfCurrentTurn,
+        },
+    );
+    heroes.priority_yields.push(PriorityYield {
+        player: PlayerId(3),
+        target: YieldTarget::AllCopies {
+            card_id: CardId(7),
+            trigger_description: None,
+        },
+    });
+    let requests = heroes.auto_pass.clone();
+    let yields = heroes.priority_yields.clone();
+    set_mode(&mut heroes, 2, PriorityPassingMode::AutoPass);
+    set_stops(&mut heroes, 2, upkeep_stops());
+    set_mode(&mut heroes, 2, PriorityPassingMode::Standard);
+    set_stops(&mut heroes, 2, Vec::new());
+    assert_eq!(heroes.auto_pass, requests);
+    assert_eq!(heroes.priority_yields, yields);
 }
 
 /// CR 117.1 + CR 805.5b: the same shared-team case when the Full Control member
