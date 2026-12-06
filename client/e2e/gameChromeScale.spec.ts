@@ -1273,6 +1273,65 @@ for (const { row, cardId } of splitRowCases) {
   });
 }
 
+test("4-seat split: a first-run hint shows over an opponent's veiled creature, yields before the revealed card is painted under it, and returns with room", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await loadBoard(page, { seats: 4, scene: "tapped", layout: "split" });
+  const rail = page.locator("[data-mobile-action-right]");
+  const hint = rail.locator("[data-rail-nudge]");
+  const area = page.getByTestId("player-area-3");
+  // Seat 3's Grizzly Bears, alone in the hint's column in its creature row.
+  const cardSelector = '[data-testid="player-area-3"] [data-permanent-card="104"]';
+  const card = page.locator(cardSelector);
+  await expect(hint).toHaveCount(1);
+  await expect(card).toBeVisible();
+  await openCustomizeLayout(page);
+  await expect(hint).toHaveCount(1);
+  const hintBox = (await hint.boundingBox())!;
+  const cardBox = (await card.boundingBox())!;
+  const centre = { x: cardBox.x + cardBox.width / 2, y: cardBox.y + cardBox.height / 2 };
+  expect(centre.x).toBeGreaterThan(hintBox.x + 8);
+  expect(centre.x).toBeLessThan(hintBox.x + hintBox.width - 8);
+  expect(hintBox.y).toBeGreaterThan(cardBox.y + cardBox.height + 40);
+
+  // Veil the card as a flight veils it (PermanentCard writes `visibility: hidden`
+  // on the card's root); its badges inherit the veil.
+  await card.evaluate((element) => {
+    (element as HTMLElement).style.visibility = "hidden";
+  });
+  expect(await card.evaluate((element) => getComputedStyle(element).visibility)).toBe("hidden");
+  // Drag up until the shown hint covers the veiled card's centre: nothing
+  // painted is there, so it stays.
+  await dragRail(page, centre.y - 20 - hintBox.y);
+  await expect(hint).toHaveCount(1);
+  expect(new Set(await railHintCountsOverFrames(page)), "the hint stays over the veiled card").toEqual(new Set([1]));
+  const over = (await hint.boundingBox())!;
+  expect(over.y, "premise: the shown hint covers the veiled card's centre").toBeLessThan(centre.y);
+  expect(over.y + over.height).toBeGreaterThan(centre.y);
+
+  // Reveal it, recording every painted frame: from the reveal on, none shows
+  // the hint over the card.
+  await startHintFrames(page, cardSelector);
+  await card.evaluate((element) => {
+    const record = (window as unknown as { __hintFrames: { frames: unknown[]; revealAt?: number } }).__hintFrames;
+    record.revealAt = record.frames.length;
+    (element as HTMLElement).style.visibility = "";
+  });
+  await expect(hint).toHaveCount(0);
+  const revealAt = await page.evaluate(() => (window as unknown as { __hintFrames: { revealAt: number } }).__hintFrames.revealAt);
+  const frames = await stopHintFrames(page);
+  expect(frames.length, "frames were recorded after the reveal").toBeGreaterThan(revealAt);
+  expect(frames.slice(revealAt).filter((frame) => frame.drawn && frame.overlap), "frames with the hint over the revealed card").toEqual([]);
+  expect(new Set(await railHintCountsOverFrames(page)), "the yielded hint stays hidden").toEqual(new Set([0]));
+  expect(await cardTakesTapAtCentre(card), "the revealed card takes a tap at its centre").toBe(true);
+
+  // Down until the hint clears what the pane paints in its column: it returns.
+  const parked = centre.y - 20;
+  const clear = await protectedBottom(area, hintBox);
+  await dragRail(page, clear + 8 - parked);
+  await expect(hint).toHaveCount(1);
+  expect(new Set(await railHintCountsOverFrames(page)), "the returned hint stays shown").toEqual(new Set([1]));
+});
+
 test("4-seat split, collapsed lands: a first-run hint yields over an opponent's lands summary, which stays tappable, and returns with room", async ({ page }) => {
   // Each opponent controls only a Forest, and lands are collapsed: seat 3's
   // middle row holds its lands summary button and no permanent card.

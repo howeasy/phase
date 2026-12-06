@@ -120,7 +120,14 @@ function moveRows(bottom: number) {
   rects.set(rows, { left: 0, right: 1600, top: 40, bottom });
 }
 
+let paint: HTMLStyleElement;
+
 beforeEach(() => {
+  // What paints in the app (a card's face, a summary or a button's fill, a
+  // ghost's image) is stood in for by a background; a plain div only lays out.
+  paint = document.createElement("style");
+  paint.textContent = "[data-permanent-card], [data-grouped-ids], button, .painted { background-color: rgb(20, 20, 20); }";
+  document.head.appendChild(paint);
   ControlledResizeObserver.instances.clear();
   vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
@@ -157,6 +164,7 @@ beforeEach(() => {
 
 afterEach(() => {
   board.remove();
+  paint.remove();
   rects.clear();
   Reflect.deleteProperty(document.documentElement, "clientWidth");
   Reflect.deleteProperty(document.documentElement, "clientHeight");
@@ -363,6 +371,7 @@ describe("useNudgeYieldsToOpponentRows subscriptions", () => {
     // An exile ghost mounts inside the card, 20 px below and right of it: no
     // element resizes or restyles, and the ghost reaches into the band.
     const ghost = document.createElement("div");
+    ghost.className = "painted";
     rects.set(ghost, { left: 1420, right: 1480, top: 120, bottom: 204 });
     act(() => {
       card.appendChild(ghost);
@@ -382,6 +391,172 @@ describe("useNudgeYieldsToOpponentRows subscriptions", () => {
     });
     await flushMutations();
     expect(result.current).toBe(false);
+  });
+
+  it("does not count a card veiled with visibility, and yields once the same card is revealed", async () => {
+    // A split pane's card under the hint's band (y 200-250), veiled while its
+    // flight stands in for it: it keeps its box but paints nothing. Its exile
+    // ghost, inside it, inherits the veil.
+    rows.removeAttribute("data-opponent-rows");
+    rows.setAttribute("data-opponent-cards", "");
+    const card = element({ "data-permanent-card": "7" }, rows);
+    rects.set(card, { left: 1400, right: 1460, top: 126, bottom: 210 });
+    const ghost = element({ class: "painted" }, card);
+    rects.set(ghost, { left: 1420, right: 1480, top: 146, bottom: 230 });
+    card.style.visibility = "hidden";
+    expect(getComputedStyle(ghost).visibility).toBe("hidden");
+    const { result } = renderHook(() => useNudgeYieldsToOpponentRows("flow", "split"));
+    expect(result.current).toBe(false);
+    // The flight lands and the card is revealed where it was: the hint yields.
+    card.style.visibility = "";
+    await flushMutations();
+    expect(result.current).toBe(true);
+  });
+
+  it("does not count a veiled exile ghost reaching past a card that is clear of the hint", async () => {
+    rows.removeAttribute("data-opponent-rows");
+    rows.setAttribute("data-opponent-cards", "");
+    const card = element({ "data-permanent-card": "7" }, rows);
+    rects.set(card, { left: 1400, right: 1460, top: 100, bottom: 184 });
+    // The ghost reaches 20 px past the card, into the band, veiled on its own.
+    const ghost = element({ class: "painted" }, card);
+    rects.set(ghost, { left: 1420, right: 1480, top: 120, bottom: 204 });
+    ghost.style.visibility = "hidden";
+    const { result } = renderHook(() => useNudgeYieldsToOpponentRows("flow", "split"));
+    expect(result.current).toBe(false);
+    ghost.style.visibility = "";
+    await flushMutations();
+    expect(result.current).toBe(true);
+  });
+
+  it("counts a child that sets visibility: visible inside a veiled card, and not one collapsed", async () => {
+    rows.removeAttribute("data-opponent-rows");
+    rows.setAttribute("data-opponent-cards", "");
+    // A veiled card under the band, holding a child that shows itself there.
+    const card = element({ "data-permanent-card": "7" }, rows);
+    rects.set(card, { left: 1400, right: 1460, top: 126, bottom: 210 });
+    card.style.visibility = "hidden";
+    const child = element({ class: "painted" }, card);
+    rects.set(child, { left: 1400, right: 1460, top: 126, bottom: 210 });
+    expect(getComputedStyle(child).visibility).toBe("hidden");
+    child.style.visibility = "visible";
+    const { result } = renderHook(() => useNudgeYieldsToOpponentRows("flow", "split"));
+    expect(result.current).toBe(true);
+    child.style.visibility = "collapse";
+    await flushMutations();
+    expect(result.current).toBe(false);
+  });
+
+  it("does not count a group's layout wrappers while its card is veiled, and yields once it is revealed", async () => {
+    // A collapsed group as GroupedPermanent draws it: a surface wrapper and a
+    // ring wrapper that only lay out the card, both card-sized, under the band.
+    // Its ×N button sits at the left, clear of the band.
+    rows.removeAttribute("data-opponent-rows");
+    rows.setAttribute("data-opponent-cards", "");
+    const group = element({ "data-board-surface": "" }, rows);
+    const ring = element({}, group);
+    const card = element({ "data-permanent-card": "7", "data-grouped-ids": "7 8 9" }, ring);
+    const expand = document.createElement("button");
+    group.appendChild(expand);
+    for (const box of [group, ring, card]) rects.set(box, { left: 1400, right: 1460, top: 126, bottom: 210 });
+    rects.set(expand, { left: 1388, right: 1420, top: 114, bottom: 146 });
+    card.style.visibility = "hidden";
+    const { result } = renderHook(() => useNudgeYieldsToOpponentRows("flow", "split"));
+    expect(result.current).toBe(false);
+    card.style.visibility = "";
+    await flushMutations();
+    expect(result.current).toBe(true);
+  });
+
+  it("does not count what sits at opacity 0, itself or inside a parent, and counts it once it shows", async () => {
+    // A card clear of the band, and an attack arrow mounting at opacity 0 below
+    // it, its painted chevrons reaching into the band.
+    rows.removeAttribute("data-opponent-rows");
+    rows.setAttribute("data-opponent-cards", "");
+    const card = element({ "data-permanent-card": "7" }, rows);
+    rects.set(card, { left: 1400, right: 1460, top: 100, bottom: 184 });
+    const arrow = element({}, card);
+    const chevrons = element({ class: "painted" }, arrow);
+    rects.set(arrow, { left: 1402, right: 1458, top: 184, bottom: 214 });
+    rects.set(chevrons, { left: 1402, right: 1458, top: 184, bottom: 214 });
+    arrow.style.opacity = "0";
+    const { result } = renderHook(() => useNudgeYieldsToOpponentRows("flow", "split"));
+    expect(result.current).toBe(false);
+    // Its fade-in writes its style: the first visible step counts.
+    arrow.style.opacity = "0.2";
+    await flushMutations();
+    expect(result.current).toBe(true);
+    // A painted element at opacity 0 itself does not count either.
+    arrow.style.opacity = "";
+    chevrons.style.opacity = "0";
+    await flushMutations();
+    expect(result.current).toBe(false);
+  });
+
+  it("observes a card row again after it leaves the document and returns, so a card's turn still measures", async () => {
+    const creatures = element({ "data-opponent-cards": "" }, pane);
+    rects.set(creatures, { left: 0, right: 1600, top: 100, bottom: 190 });
+    const card = element({ "data-permanent-card": "card-1" }, creatures);
+    rects.set(card, { left: 1400, right: 1460, top: 100, bottom: 184 });
+    const { result } = renderHook(() => useNudgeYieldsToOpponentRows("flow", "focused"));
+    expect(result.current).toBe(false);
+    // The row leaves the document; a measure lets go of it.
+    act(() => {
+      creatures.remove();
+    });
+    await flushMutations();
+    act(() => window.dispatchEvent(new Event("resize")));
+    expect([...ControlledResizeObserver.instances].some((observer) => observer.observed.has(creatures))).toBe(false);
+    // It returns, and is observed again.
+    act(() => {
+      pane.appendChild(creatures);
+    });
+    await flushMutations();
+    expect([...ControlledResizeObserver.instances].some((observer) => observer.observed.has(creatures))).toBe(true);
+    expect(result.current).toBe(false);
+    // Its card turns into the band: only its own transform is written.
+    rects.set(card, { left: 1392, right: 1468, top: 103, bottom: 205 });
+    card.setAttribute("style", "transform: rotate(17deg)");
+    await flushMutations();
+    expect(result.current).toBe(true);
+  });
+
+  it("lets go of each hint that yields: hide/restore cycles in one window keep a stable observation count", async () => {
+    // A split pane's card that moves under the hint's band and back, many times
+    // in one priority window. Each return mounts a new hint element.
+    rows.removeAttribute("data-opponent-rows");
+    rows.setAttribute("data-opponent-cards", "");
+    const card = element({ "data-permanent-card": "7" }, rows);
+    const place = (bottom: number) => {
+      rects.set(card, { left: 1400, right: 1460, top: bottom - 84, bottom });
+      card.setAttribute("style", `transform: translateY(${bottom}px)`);
+    };
+    place(190);
+    const { result } = renderHook(() => useDrawnHint(() => {}));
+    await flushMutations();
+    expect(result.current).toBe(false);
+    const observed = () => {
+      const targets = new Set<Element>();
+      for (const observer of ControlledResizeObserver.instances) {
+        for (const target of observer.observed) targets.add(target);
+      }
+      return [...targets];
+    };
+    const counts: number[] = [];
+    for (let cycle = 0; cycle < 5; cycle++) {
+      place(205);
+      await flushMutations();
+      expect(result.current).toBe(true);
+      expect(hint).toBeNull();
+      expect(observed().filter((target) => !target.isConnected)).toEqual([]);
+      place(190);
+      await flushMutations();
+      expect(result.current).toBe(false);
+      expect(hint).not.toBeNull();
+      expect(observed().filter((target) => !target.isConnected)).toEqual([]);
+      counts.push(observed().length);
+    }
+    expect(new Set(counts).size).toBe(1);
   });
 
   it("stays yielded when a card's edge lies between the drawn band and the one predicted hidden", async () => {
