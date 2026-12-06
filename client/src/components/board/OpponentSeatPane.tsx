@@ -44,8 +44,9 @@ export function OpponentSeatPane({
   const seatColor = useSeatColor(playerId);
   const { waitingSeatId, reason } = useTurnStatus();
   const display = useStateDisplay();
-  // CR 805.4a: a teammate's shared turn is the team's, never the rose opponent chrome.
-  const isActiveTurn = seatTurnTone(display, playerId) === "rose";
+  // CR 805.4a: every seat of the engine's turn owner is lit, so a teammate's
+  // shared turn marks the pane in that seat's own colour, never a rose alarm.
+  const isActiveTurn = seatTurnTone(display, playerId) !== null;
   const isWaitingOnThisPlayer = waitingSeatId === playerId;
   const waitingReasonText = isWaitingOnThisPlayer
     ? t(`status.seat.${reason?.id ?? "thinking"}`, reason?.params)
@@ -54,11 +55,12 @@ export function OpponentSeatPane({
     "--card-size-scale": "0.62",
     "--card-w": "clamp(30px, 2.7vw, 58px)",
     "--card-h": "clamp(42px, 3.8vw, 81px)",
-    "--game-seat-header-height": "3.5rem",
     "--game-seat-hand-peek": "calc(var(--card-h) * 0.56)",
-    borderColor: isActiveTurn ? "rgba(253,164,175,0.7)" : `${seatColor}55`,
+    // Turn mark: the active seat's pane carries its own seat colour as an inset
+    // frame plus an inner glow.
+    borderColor: isActiveTurn ? `${seatColor}cc` : `${seatColor}55`,
     boxShadow: isActiveTurn
-      ? `inset 0 0 0 1px rgba(253,164,175,0.45), inset 0 -24px 34px rgba(127,29,29,0.34), 0 0 26px rgba(244,63,94,0.24), 0 0 18px ${seatColor}14`
+      ? `inset 0 0 34px 6px ${seatColor}40, inset 0 -18px 28px rgba(0,0,0,0.35)`
       : `inset 0 0 0 1px ${seatColor}22, inset 0 -18px 28px rgba(0,0,0,0.35), 0 0 18px ${seatColor}12`,
   } as CSSProperties;
   const laneTintStyle = {
@@ -68,10 +70,12 @@ export function OpponentSeatPane({
 
   return (
     <section
-      className={`group/opponent-seat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-visible border-x border-t transition-[background-color,border-color,box-shadow] duration-200 hover:bg-slate-900/58 focus-within:bg-slate-900/58 ${
-        isActiveTurn ? "bg-rose-950/30" : "bg-slate-950/42"
-      } ${isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""}`}
+      className={`group/opponent-seat relative flex min-h-0 min-w-0 flex-1 flex-col overflow-visible border-x border-t transition-[background-color,border-color,box-shadow] duration-200 hover:bg-slate-900/58 focus-within:bg-slate-900/58 bg-slate-950/42 ${
+        isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""
+      }`}
       data-testid={`opponent-seat-pane-${playerId}`}
+      data-turn-active={isActiveTurn ? "true" : undefined}
+      data-turn-seat-color={isActiveTurn ? seatColor : undefined}
       style={seatStyle}
     >
       <div
@@ -84,7 +88,12 @@ export function OpponentSeatPane({
         className="pointer-events-none absolute inset-x-0 top-0 h-0.5 opacity-80 transition-opacity duration-200 group-hover/opponent-seat:opacity-100 group-focus-within/opponent-seat:opacity-100"
         style={laneAccentStyle}
       />
-      <div className="absolute inset-x-1 top-1 z-40">
+      <div
+        className="game-scaled-chrome absolute inset-x-1 top-1 z-40"
+        style={{ "--game-seat-header-height": "var(--seat-header-base, 3.5rem)" } as CSSProperties}
+      >
+        {/* The header's zoom scales its own 3.5rem; the hand and piles outside
+            the zoomed subtree reserve that visual height once. */}
         <OpponentSeatHeader
           playerId={playerId}
           compact={false}
@@ -108,7 +117,7 @@ export function OpponentSeatPane({
         <div className="flex min-w-0 items-center justify-start pl-1.5">
           {waitingReasonText && (
             <span
-              className="pointer-events-auto inline-flex min-w-0 items-center gap-1 rounded-full bg-amber-400/16 px-2 py-0.5 text-[10px] font-semibold text-amber-100 ring-1 ring-amber-300/30"
+              className="game-scaled-chrome pointer-events-auto inline-flex min-w-0 items-center gap-1 rounded-full bg-amber-400/16 px-2 py-0.5 text-[10px] font-semibold text-amber-100 ring-1 ring-amber-300/30"
               data-testid={`seat-waiting-reason-${playerId}`}
               title={waitingReasonText}
             >
