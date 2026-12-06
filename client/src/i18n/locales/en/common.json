@@ -272,6 +272,10 @@
       "boardRightClickMenu": {
         "title": "Board right-click menu",
         "body": "On desktop, right-click empty board space for the game log, recovery/debug tools, and background settings."
+      },
+      "boardZoom": {
+        "title": "Zoom board cards",
+        "body": "Hold Ctrl (Cmd on Mac) and scroll over the battlefield, or pinch with two fingers, to resize the cards on the board. + and - step the size and 0 resets it. The hand and the stack keep their own sizes."
       }
     },
     "flowNudge": {

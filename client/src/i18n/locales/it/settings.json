@@ -30,6 +30,8 @@
     "title": "Giocabilità",
     "language": "Lingua",
     "cardSize": "Dimensione carte",
+    "boardZoomGestures": "Ingrandisci le carte del campo con Ctrl/Cmd + rotellina, i tasti + e -, o pizzicando con due dita",
+    "boardZoomReset": "Reimposta zoom carte",
     "commandZone": "Zona di comando",
     "autoPass": "Auto-Pass",
     "skipLowUsePriorityWindows": "Salta le finestre di priorità poco usate (sperimentale)",

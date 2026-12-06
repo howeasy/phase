@@ -272,6 +272,10 @@
       "boardRightClickMenu": {
         "title": "Menu pola bitwy pod prawym przyciskiem myszy",
         "body": "Na komputerze kliknij prawym przyciskiem myszy puste miejsce na polu bitwy, aby uzyskać dziennik gry, narzędzia naprawcze/debugowania i ustawienia tła."
+      },
+      "boardZoom": {
+        "title": "Powiększanie kart na stole",
+        "body": "Przytrzymaj Ctrl (Cmd na Macu) i przewijaj nad polem bitwy albo zsuń/rozsuń dwa palce, aby zmienić rozmiar kart na stole. Klawisze + i - zmieniają rozmiar stopniowo, a 0 go resetuje. Ręka i stos zachowują własny rozmiar."
       }
     },
     "flowNudge": {

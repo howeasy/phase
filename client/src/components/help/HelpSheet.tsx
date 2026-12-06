@@ -42,6 +42,7 @@ const HELP_ENTRIES = [
   { section: "Shortcuts", id: "cancel", shortcut: "Esc" },
   { section: "Shortcuts", id: "advancedDebugPanel", shortcut: "`" },
   { section: "Shortcuts", id: "toggleClickMode", shortcut: "K" },
+  { section: "Shortcuts", id: "boardZoom", shortcut: "Ctrl + scroll" },
   { section: "Recovery", id: "reportOrExportState" },
   { section: "Recovery", id: "boardRightClickMenu" },
 ] as const satisfies readonly HelpEntry[];

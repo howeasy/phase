@@ -130,6 +130,9 @@
 :root {
   --screen-scale: 1;
   --card-size-scale: 1;
+  /* Live board zoom (Ctrl/Cmd+scroll, pinch, +/-), shrink side only (min(zoom, 1)) for the fixed-band
+     zones; the creature row solver reads the full zoom. Hand and stack ignore it. */
+  --board-zoom: 1;
   --card-viewport-scale: 1;
   --art-crop-viewport-scale: 1;
   --action-btn-bottom: 0.75rem;
@@ -721,6 +724,23 @@ select.select-dark option {
     border-radius: 22px;
     padding: 0.5rem;
   }
+}
+
+/* Live board zoom, shrink side: redeclare the card sizes on the battlefield surface (calc() on :root
+   does not re-evaluate), so rows that only inherit them (the "other" row) shrink too. Zones that set
+   their own sizes include --board-zoom themselves. */
+[data-board-zoom] {
+  --card-w: calc(var(--card-base) * var(--card-size-scale) * var(--card-viewport-scale) * var(--board-zoom));
+  --card-h: calc(var(--card-w) * 1.4);
+  --art-crop-w: calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * var(--board-zoom));
+  --art-crop-h: calc(var(--art-crop-w) * 0.75);
+}
+
+/* A split-board seat pane fixes its own card size, so its "other" row (which only inherits it) takes
+   the zoom's shrink side here. Its hand and chrome keep the pane's size. */
+[data-board-zoom] [data-seat-card-size] [data-battlefield-row="other"] {
+  --card-w: calc(var(--seat-card-w) * var(--board-zoom));
+  --card-h: calc(var(--seat-card-h) * var(--board-zoom));
 }
 
 /* Reset card scale inside modals/overlays so zone viewers etc. aren't tiny.

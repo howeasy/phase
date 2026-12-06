@@ -272,6 +272,10 @@
       "boardRightClickMenu": {
         "title": "Rechtsklick-Menü des Spielfelds",
         "body": "Klicke auf dem Desktop mit der rechten Maustaste auf eine leere Stelle des Spielfelds, um das Spielprotokoll, die Wiederherstellungs-/Debug-Werkzeuge und die Hintergrundeinstellungen aufzurufen."
+      },
+      "boardZoom": {
+        "title": "Spielfeldkarten zoomen",
+        "body": "Halte Strg (Cmd auf dem Mac) gedrückt und scrolle über das Spielfeld oder spreize zwei Finger, um die Karten auf dem Spielfeld zu vergrößern oder zu verkleinern. Mit + und - änderst du die Größe schrittweise, mit 0 setzt du sie zurück. Hand und Stapel behalten ihre eigene Größe."
       }
     },
     "flowNudge": {

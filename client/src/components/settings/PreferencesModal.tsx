@@ -1,5 +1,6 @@
 import { CustomSleevesSection } from "./CustomSleevesSection";
 import { SleevePicker } from "../card/SleevePicker.tsx";
+import { resetBoardZoom } from "../../hooks/useBoardZoom.ts";
 import {
   useCallback,
   useEffect,
@@ -190,6 +191,8 @@ export function PreferencesModal({
   const language = usePreferencesStore((s) => s.language);
   const setLanguage = usePreferencesStore((s) => s.setLanguage);
   const cardSize = usePreferencesStore((s) => s.cardSize);
+  const boardZoomGestures = usePreferencesStore((s) => s.boardZoomGestures);
+  const setBoardZoomGestures = usePreferencesStore((s) => s.setBoardZoomGestures);
   const commandZoneDisplay = usePreferencesStore((s) => s.commandZoneDisplay);
   const collapseLands = usePreferencesStore((s) => s.collapseLands);
   const collapseSupport = usePreferencesStore((s) => s.collapseSupport);
@@ -431,6 +434,22 @@ export function PreferencesModal({
                       onChange={setCardSize}
                       renderLabel={(opt) => t(`gameplay.cardSizeOptions.${opt}`)}
                     />
+                    <label className="mt-2 flex min-h-11 items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={boardZoomGestures}
+                        onChange={(event) => setBoardZoomGestures(event.target.checked)}
+                        className="mt-1 accent-cyan-500"
+                      />
+                      <span className="text-sm text-slate-200">{t("gameplay.boardZoomGestures")}</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={resetBoardZoom}
+                      className="mt-1 min-h-11 rounded-lg border border-white/10 px-3 text-sm text-slate-200 hover:bg-white/5"
+                    >
+                      {t("gameplay.boardZoomReset")}
+                    </button>
                   </SettingGroup>
 
                   <SettingGroup label={t("gameplay.autoPass")}>

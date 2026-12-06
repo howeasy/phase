@@ -2,10 +2,13 @@ import { Fragment, useRef, useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps";
+import { useBoardZoom } from "../../hooks/useBoardZoom.ts";
+import { attachmentPeekPx, EXILE_GHOST_OFFSET_PX, permanentTapAngle } from "./tapGeometry.ts";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { GroupedPermanentDisplay } from "./GroupedPermanent.tsx";
 import {
@@ -85,6 +88,8 @@ export function BattlefieldRow({
   const { t } = useTranslation("game");
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const isCompactHeight = useIsCompactHeight();
+  const boardZoom = useBoardZoom();
+  const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const combatMode = useUiStore((s) => s.combatMode);
   const [viewportScale, setViewportScale] = useState(screenScale);
   useEffect(() => observeViewportSize(() => setViewportScale(screenScale())), []);
@@ -128,6 +133,18 @@ export function BattlefieldRow({
     });
   }, [groups]);
 
+  // Attachments and exile ghosts stick out by fixed pixels beside their host; growth must leave
+  // room for them too.
+  const exilePeekPx = useGameStore((s) => groups.reduce(
+    (total, group) =>
+      total + (s.gameState?.derived?.linked_exile_ids?.[String(group.ids[0])]?.length ?? 0) * EXILE_GHOST_OFFSET_PX,
+    0,
+  ));
+  const fixedPaintPx = exilePeekPx + groups.reduce((total, group) => {
+    const attached = group.representative?.attachmentIds?.length ?? 0;
+    return total + (attached > 0 ? attachmentPeekPx(attached - 1) : 0);
+  }, 0);
+
   if (!hasGroups) return null;
 
   const isArtCrop = battlefieldCardDisplay === "art_crop";
@@ -145,9 +162,22 @@ export function BattlefieldRow({
    *  wrapped rows fit the band, and it's only the up-clamp to this floor that
    *  can break containment — 44px matches the pane's mini-card scale, so the
    *  clamp stops firing for any band tall enough to matter. */
-  const MIN_CARD_H = splitOverview ? 44 : isCompactHeight ? 56 : 80;
+  // Live board zoom scales the ceiling both ways, but the readability floor only
+  // downward: raising the floor would let the up-clamp below break containment.
+  const MIN_CARD_H = (splitOverview ? 44 : isCompactHeight ? 56 : 80) * Math.min(1, boardZoom);
   /** Maximum creature card height — prevents oversized cards with few creatures */
-  const MAX_CARD_H = isCompactHeight ? 90 : Math.round(150 * viewportScale);
+  const PRESET_MAX_CARD_H = isCompactHeight ? 90 : Math.round(150 * viewportScale);
+  const MAX_CARD_H = Math.round(PRESET_MAX_CARD_H * boardZoom);
+  /**
+   * Card height that fits both bounds. Growth past 100% is bounded by `paintedFromWidth`, which
+   * counts each tapped card at its rotated paint width, so growing cannot push one past the row.
+   * The result is never smaller than the 100% solution, so zooming in cannot shrink a card.
+   */
+  const fitCardH = (fromHeight: number, fromWidth: number, paintedFromWidth: number) => {
+    const preset = Math.min(fromHeight, fromWidth, Math.min(MAX_CARD_H, PRESET_MAX_CARD_H));
+    if (boardZoom <= 1) return preset;
+    return Math.max(preset, Math.min(fromHeight, paintedFromWidth, MAX_CARD_H));
+  };
   let creatureWrap = false;
   const renderedGroups = groups.map((group) => {
     const manualExpanded = expandedGroupIds.has(group.ids[0]);
@@ -177,6 +207,19 @@ export function BattlefieldRow({
     0,
   );
 
+  // A card rotated by the tap angle paints `cos + sin / aspect` card widths. Only a wider paint box
+  // counts: a narrower one (art crop turned 90°) still occupies its full layout slot.
+  const tapRadians = (permanentTapAngle(isCompactHeight, tapRotation) * Math.PI) / 180;
+  const tappedExtraPerSlot = Math.max(
+    0,
+    Math.cos(tapRadians) + Math.sin(tapRadians) / (isArtCrop ? ART_CROP_AR : FULL_CARD_AR) - 1,
+  );
+  const tappedExtraSlots = renderedGroups.reduce(
+    (total, { group, renderMode }) =>
+      total + (group.representative?.tapped ? visibleCardSlotWidth(renderMode, group) * tappedExtraPerSlot : 0),
+    0,
+  );
+
   if (rowType === "creatures" && fixedSize) {
     // Inherit card size from the parent's CSS vars; wrap top-down and let the
     // parent scroll. No rowStyle override.
@@ -196,7 +239,10 @@ export function BattlefieldRow({
       // decision independent of the clamp.
       const availableForCards = cw - Math.max(0, n - 1) * gap - totalVisibleStagger;
       const widthPerGroup = n > 0 ? availableForCards / totalVisibleSlotWidth : cw;
-      const naturalCardH = Math.min(ch / tallestCardScale, widthPerGroup / activeAr, MAX_CARD_H);
+      const paintedWidthPerGroup = n > 0
+        ? (availableForCards - fixedPaintPx) / (totalVisibleSlotWidth + tappedExtraSlots)
+        : cw;
+      const naturalCardH = fitCardH(ch / tallestCardScale, widthPerGroup / activeAr, paintedWidthPerGroup / activeAr);
       const singleRowCardH = Math.max(MIN_CARD_H, naturalCardH);
 
       if (naturalCardH >= MIN_CARD_H) {
@@ -224,7 +270,10 @@ export function BattlefieldRow({
           const slotWidthPerRow = groupsPerRow + (totalVisibleSlotWidth - n);
           const cardW = (cw - (groupsPerRow - 1) * gap - staggerPerRow) / slotWidthPerRow;
           const cardHFromWidth = cardW / activeAr;
-          const cardH = Math.max(MIN_CARD_H, Math.min(cardHFromHeight, cardHFromWidth, MAX_CARD_H));
+          // Conservatively assume every tapped card that fits in one row lands in the same one.
+          const paintedSlots = slotWidthPerRow + Math.min(tappedExtraSlots, groupsPerRow * tappedExtraPerSlot);
+          const paintedW = (cw - (groupsPerRow - 1) * gap - staggerPerRow - fixedPaintPx) / paintedSlots;
+          const cardH = Math.max(MIN_CARD_H, fitCardH(cardHFromHeight, cardHFromWidth, paintedW / activeAr));
           if (cardH > bestH) {
             bestH = cardH;
           }
@@ -241,10 +290,10 @@ export function BattlefieldRow({
       // Fallback before measurement
       const creatureScale = getCreatureScale(Math.ceil(totalVisibleSlotWidth), battlefieldCardDisplay);
       rowStyle = {
-        "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * ${creatureScale})`,
-        "--art-crop-h": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * ${creatureScale} * 0.75)`,
-        "--card-w": `calc(var(--card-base) * var(--card-size-scale) * var(--card-viewport-scale) * ${creatureScale})`,
-        "--card-h": `calc(var(--card-base) * var(--card-size-scale) * var(--card-viewport-scale) * ${creatureScale} * 1.4)`,
+        "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--board-zoom) * var(--art-crop-viewport-scale) * ${creatureScale})`,
+        "--art-crop-h": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--board-zoom) * var(--art-crop-viewport-scale) * ${creatureScale} * 0.75)`,
+        "--card-w": `calc(var(--card-base) * var(--card-size-scale) * var(--board-zoom) * var(--card-viewport-scale) * ${creatureScale})`,
+        "--card-h": `calc(var(--card-base) * var(--card-size-scale) * var(--board-zoom) * var(--card-viewport-scale) * ${creatureScale} * 1.4)`,
       } as React.CSSProperties;
     }
   }
@@ -266,6 +315,7 @@ export function BattlefieldRow({
   return (
     <div
       ref={containerRef}
+      data-battlefield-row={rowType}
       className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${className ?? ""}`}
       style={rowStyle}
     >

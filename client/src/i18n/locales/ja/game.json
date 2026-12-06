@@ -269,7 +269,9 @@
     "debugLog": "デバッグログ",
     "waitingForGame": "ゲームを待っています…",
     "clickOpponent": "対戦相手をクリックして盤面を表示",
-    "undo": "元に戻す"
+    "undo": "元に戻す",
+    "zoomPill": "カードサイズ {{percent}}%",
+    "zoomPillReset": "カードサイズを100%に戻す"
   },
   "battlefieldOverflow": {
     "close": "閉じる",

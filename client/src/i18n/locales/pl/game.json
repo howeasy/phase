@@ -269,7 +269,9 @@
     "debugLog": "Dziennik debugowania",
     "waitingForGame": "Oczekiwanie na grę...",
     "clickOpponent": "Kliknij przeciwnika, aby zobaczyć jego pole bitwy",
-    "undo": "Cofnij"
+    "undo": "Cofnij",
+    "zoomPill": "Rozmiar kart {{percent}}%",
+    "zoomPillReset": "Przywróć rozmiar kart do 100%"
   },
   "battlefieldOverflow": {
     "close": "Close",

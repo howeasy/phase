@@ -116,6 +116,8 @@
       "random": "随机"
     },
     "cardSize": "卡牌尺寸",
+    "boardZoomGestures": "使用 Ctrl/Cmd + 滚轮、+ / - 键或双指捏合来缩放战场上的卡牌",
+    "boardZoomReset": "重置卡牌缩放",
     "cardSizeOptions": {
       "large": "大",
       "medium": "中",

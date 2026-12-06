@@ -30,6 +30,8 @@
     "title": "Jouabilité",
     "language": "Langue",
     "cardSize": "Taille des cartes",
+    "boardZoomGestures": "Zoomer les cartes du plateau avec Ctrl/Cmd + molette, les touches + et -, ou en pinçant à deux doigts",
+    "boardZoomReset": "Réinitialiser le zoom des cartes",
     "commandZone": "Zone de commandement",
     "autoPass": "Auto-Pass",
     "skipLowUsePriorityWindows": "Passer les fenêtres de priorité peu utilisées (expérimental)",

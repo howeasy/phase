@@ -269,7 +269,9 @@
     "debugLog": "Journal de débogage",
     "waitingForGame": "En attente de la partie...",
     "clickOpponent": "Cliquez sur un adversaire pour voir son plateau",
-    "undo": "Annuler"
+    "undo": "Annuler",
+    "zoomPill": "Taille des cartes {{percent}} %",
+    "zoomPillReset": "Rétablir la taille des cartes à 100 %"
   },
   "battlefieldOverflow": {
     "close": "Close",

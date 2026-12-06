@@ -272,6 +272,10 @@
       "boardRightClickMenu": {
         "title": "Menu clic droit du plateau",
         "body": "Sur ordinateur, faites un clic droit sur un espace vide du plateau pour accéder au journal de partie, aux outils de récupération/débogage et aux paramètres d'arrière-plan."
+      },
+      "boardZoom": {
+        "title": "Zoomer les cartes du plateau",
+        "body": "Maintenez Ctrl (Cmd sur Mac) et faites défiler sur le champ de bataille, ou pincez à deux doigts, pour redimensionner les cartes du plateau. + et - modifient la taille par paliers et 0 la réinitialise. La main et la pile gardent leur propre taille."
       }
     },
     "flowNudge": {

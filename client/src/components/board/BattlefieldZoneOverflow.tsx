@@ -15,6 +15,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { SelectField } from "../ui/SelectField.tsx";
+import { useBoardZoom } from "../../hooks/useBoardZoom.ts";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
 import { ResizeHandle } from "../flexlayout/ResizeHandle.tsx";
@@ -209,10 +210,12 @@ const SUPPORT_TILE_MIN: CSSProperties = {
 // Fixed, readable card size for the scrollable creature grid. Big enough to
 // read P/T, keywords, and counters; the parent scrolls the overflow.
 const CREATURE_GRID_VARS: CSSProperties = {
-  "--art-crop-w": "clamp(5.6rem, 4.4vw, 7.4rem)",
-  "--art-crop-h": "clamp(4.2rem, 3.3vw, 5.55rem)",
-  "--card-w": "clamp(3.85rem, 3.05vw, 5.15rem)",
-  "--card-h": "clamp(5.4rem, 4.25vw, 7.2rem)",
+  // `--board-zoom` is the live zoom's shrink side (min(zoom, 1)), 1 outside the battlefield. This
+  // grid's gaps are fixed, so growing its cards would make tapped neighbours collide.
+  "--art-crop-w": "calc(clamp(5.6rem, 4.4vw, 7.4rem) * var(--board-zoom, 1))",
+  "--art-crop-h": "calc(clamp(4.2rem, 3.3vw, 5.55rem) * var(--board-zoom, 1))",
+  "--card-w": "calc(clamp(3.85rem, 3.05vw, 5.15rem) * var(--board-zoom, 1))",
+  "--card-h": "calc(clamp(5.4rem, 4.25vw, 7.2rem) * var(--board-zoom, 1))",
 } as CSSProperties;
 
 interface CreatureOverviewProps {
@@ -231,6 +234,7 @@ interface CreatureOverviewProps {
  *    and a header hint whenever there's more below the fold.
  */
 function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) {
+  const boardZoom = useBoardZoom();
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
@@ -281,7 +285,8 @@ function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) 
     const observer = new ResizeObserver(updateEdges);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [updateEdges, sortedGroups]);
+    // `boardZoom` resizes the content without resizing the scrollport, which the observer cannot see.
+  }, [updateEdges, sortedGroups, boardZoom]);
 
   return (
     <div className="flex h-full w-full flex-col gap-1">

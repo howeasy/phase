@@ -30,6 +30,8 @@
     "title": "Spielablauf",
     "language": "Sprache",
     "cardSize": "Kartengröße",
+    "boardZoomGestures": "Karten auf dem Spielfeld mit Strg/Cmd + Scrollen, den Tasten + und - oder per Zwei-Finger-Geste zoomen",
+    "boardZoomReset": "Kartenzoom zurücksetzen",
     "commandZone": "Kommandozone",
     "autoPass": "Auto-Pass",
     "skipLowUsePriorityWindows": "Prioritätsfenster mit geringer Nutzung überspringen (experimentell)",

@@ -126,6 +126,34 @@ function renderOverflow(options: {
 describe("BattlefieldZoneOverflow", () => {
   let restoreEnvironment: () => void;
 
+  it("recomputes the crowded grid's scroll hint when the board zoom changes", () => {
+    let contentHeight = 500;
+    const original = {
+      scrollHeight: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight"),
+      clientHeight: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight"),
+    };
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => contentHeight });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 300 });
+    try {
+      const groups = makeGroups(13);
+      renderOverflow({
+        zone: "creatures",
+        groups,
+        objects: buildObjectMap(...groups.flatMap((group) => group.ids).map((id) => makeCreature(id))),
+      });
+      const fade = () => document.querySelector('div[aria-hidden][class*="bg-gradient-to-t"]')!.className;
+      expect(fade()).toContain("opacity-100");
+      contentHeight = 280;
+      act(() => usePreferencesStore.getState().setBoardZoom(0, 0.6));
+      expect(fade()).toContain("opacity-0");
+    } finally {
+      for (const [key, descriptor] of Object.entries(original)) {
+        if (descriptor) Object.defineProperty(HTMLElement.prototype, key, descriptor);
+        else Reflect.deleteProperty(HTMLElement.prototype, key);
+      }
+    }
+  });
+
   beforeEach(() => {
     const game = useGameStore.getState();
     const multiplayer = useMultiplayerStore.getState();

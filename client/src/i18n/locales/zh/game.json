@@ -414,7 +414,9 @@
     "regroupCreatures": "重新归组重复的生物组",
     "reportCard": "报告牌的问题",
     "undo": "撤销",
-    "waitingForGame": "正在等待游戏…"
+    "waitingForGame": "正在等待游戏…",
+    "zoomPill": "卡牌尺寸 {{percent}}%",
+    "zoomPillReset": "将卡牌尺寸重置为 100%"
   },
   "boardChoice": {
     "actions": {

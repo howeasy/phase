@@ -35,6 +35,7 @@ import {
 } from "../services/randomPoolSelection";
 import type { DeckArchetype } from "../services/engineRuntime";
 import { detectInitialLanguage, normalizeSupportedLng, type SupportedLng } from "../i18n/resources";
+import { BOARD_ZOOM_DEFAULT, clampBoardZoom } from "../utils/boardZoom";
 
 /** Literal sentinel for "any deck" in AI deck selection. Mirrors `DeckChoice::Random`
  *  naming so the preference value is self-describing without a nullable field. */
@@ -300,6 +301,8 @@ function buildDefaultPreferences(): PreferencesState {
   return {
     language: detectInitialLanguage(),
     cardSize: "medium",
+    boardZoomBySeat: {},
+    boardZoomGestures: true,
     hudLayout: "inline",
     followActiveOpponent: true,
     logPanelLastChoice: "open",
@@ -383,6 +386,10 @@ interface PreferencesState {
    *  the open `(string & {})` pattern, since the supported set is fixed. */
   language: SupportedLng;
   cardSize: CardSizePreference;
+  /** Live board zoom (multiplier on the Card Size preset), keyed by the local seat id. */
+  boardZoomBySeat: Record<string, number>;
+  /** Device input setting: Ctrl/Cmd+scroll, +/- keys and pinch change the board zoom. */
+  boardZoomGestures: boolean;
   hudLayout: HudLayout;
   followActiveOpponent: boolean;
   logPanelLastChoice: LogPanelVisibility;
@@ -536,6 +543,8 @@ interface PreferencesState {
 interface PreferencesActions {
   setLanguage: (lng: SupportedLng) => void;
   setCardSize: (size: CardSizePreference) => void;
+  setBoardZoom: (seatId: number, zoom: number) => void;
+  setBoardZoomGestures: (enabled: boolean) => void;
   setHudLayout: (layout: HudLayout) => void;
   setFollowActiveOpponent: (enabled: boolean) => void;
   setStackDockSide: (side: StackDockSide) => void;
@@ -677,6 +686,18 @@ function legacyAiDeckNameToId(name: string): string {
   return `saved:${name}`;
 }
 
+/** Persisted blobs are external input: keep only finite, clamped per-seat zooms. */
+function readBoardZoomBySeat(value: unknown): Record<string, number> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, number> = {};
+  for (const [seat, zoom] of Object.entries(value)) {
+    if (typeof zoom !== "number" || !Number.isFinite(zoom)) continue;
+    const clamped = clampBoardZoom(zoom);
+    if (clamped !== BOARD_ZOOM_DEFAULT) out[seat] = clamped;
+  }
+  return out;
+}
+
 function migrateAiSeat(seat: LegacyAiSeatPref): AiSeatPref {
   const deckId = seat.deckId ?? (
     seat.deckName && seat.deckName !== AI_DECK_RANDOM
@@ -698,6 +719,11 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
       setLanguage: (lng) =>
         set((state) => ({ language: normalizeSupportedLng(lng, state.language) })),
       setCardSize: (size) => set({ cardSize: size }),
+      setBoardZoom: (seatId, zoom) =>
+        set((state) => ({
+          boardZoomBySeat: { ...state.boardZoomBySeat, [String(seatId)]: clampBoardZoom(zoom) },
+        })),
+      setBoardZoomGestures: (enabled) => set({ boardZoomGestures: enabled }),
       setHudLayout: (layout) => set({ hudLayout: layout }),
       setFollowActiveOpponent: (enabled) => set({ followActiveOpponent: enabled }),
       setStackDockSide: (side) => set({ stackDockSide: side }),
@@ -938,7 +964,7 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
     }),
     {
       name: "phase-preferences",
-      version: 42,
+      version: 43,
       // v0 → v1: flat aiDifficulty + aiDeckName become aiSeats[0].
       // v1 → v2: discrete animationSpeed/combatPacing enums become numeric
       //          animationSpeedMultiplier/combatPacingMultiplier.
@@ -1040,6 +1066,8 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
       //          picking New again afterwards sticks.
       // v40 → v41: Add showOwnerPrintings; absent fields default to true via
       //          the shallow merge, while a saved false remains authoritative.
+      // v42 → v43: Add boardZoomBySeat/boardZoomGestures. Absent keys take the defaults
+      //          ({} and on) through the shallow merge, so no migrate block is needed.
       // v41 → v42: Convert gallery IDs and local images to public patterns with optional overlays.
       migrate: (persisted: unknown, version: number) => {
         if (!persisted || typeof persisted !== "object") return persisted;
@@ -1307,6 +1335,8 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
               bottom: readableTrack("bottom" in gridBands ? gridBands.bottom : undefined, defaults.gridBands.bottom),
             },
           },
+          boardZoomBySeat: readBoardZoomBySeat(saved.boardZoomBySeat),
+          boardZoomGestures: typeof saved.boardZoomGestures === "boolean" ? saved.boardZoomGestures : true,
           language: normalizeSupportedLng(saved.language, current.language),
           defaultSleeve: readProfileSleeve(saved.defaultSleeve),
           showOpponentsSleeves: typeof saved.showOpponentsSleeves === "boolean"

@@ -269,7 +269,9 @@
     "debugLog": "Debug log",
     "waitingForGame": "Waiting for game...",
     "clickOpponent": "Click an opponent to view their board",
-    "undo": "Undo"
+    "undo": "Undo",
+    "zoomPill": "Card size {{percent}}%",
+    "zoomPillReset": "Reset card size to 100%"
   },
   "battlefieldOverflow": {
     "close": "Close",

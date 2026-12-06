@@ -77,6 +77,8 @@ import { BlockRequirementBadges } from "../components/combat/BlockRequirementBad
 import { AttackRequirementBadges } from "../components/combat/AttackRequirementBadges.tsx";
 import { BlockerConstraintBadges } from "../components/combat/BlockerConstraintBadges.tsx";
 import { GameBoard } from "../components/board/GameBoard.tsx";
+import { BoardZoomPill } from "../components/board/BoardZoomPill.tsx";
+import { useBoardZoom, useBoardZoomGestures } from "../hooks/useBoardZoom.ts";
 import { CardImage } from "../components/card/CardImage.tsx";
 import { GameCardPreview } from "../components/card/GameCardPreview.tsx";
 import { CardReportDialog } from "../components/card/CardReportDialog.tsx";
@@ -1367,6 +1369,12 @@ function GamePageContent({
     };
   }, []);
 
+  // Live board zoom: Ctrl/Cmd+wheel and two-finger pinch on the battlefield surface.
+  const battlefieldSurfaceRef = useRef<HTMLDivElement>(null);
+  const boardZoom = useBoardZoom();
+  const boardZoomGestures = usePreferencesStore((s) => s.boardZoomGestures);
+  useBoardZoomGestures(battlefieldSurfaceRef, boardZoomGestures);
+
   // Sync card size preference to CSS custom properties
   const cardSize = usePreferencesStore((s) => s.cardSize);
   // Keys BattlefieldBackground so a mode/seat change remounts it with a fresh
@@ -1754,7 +1762,21 @@ function GamePageContent({
         </div>
 
         {/* Row 2: Battlefield — takes remaining space; HUDs passed inline to PlayerAreas */}
-        <div className="relative z-30 flex min-h-0 min-w-0 flex-col" data-flex-zone="battlefield">
+        <div
+          ref={battlefieldSurfaceRef}
+          className="relative z-30 flex min-h-0 min-w-0 flex-col"
+          data-flex-zone="battlefield"
+          data-board-zoom={boardZoom}
+          // Two-finger pinch is ours on the battlefield only; one-finger pan stays native.
+          style={{
+            // Fixed-band zones (lands, support, command dock) only ever shrink: growing them would
+            // squeeze the creature rows and spill over the hand. Creature rows grow inside their
+            // solver, which caps at the box.
+            "--board-zoom": Math.min(boardZoom, 1),
+            ...(boardZoomGestures ? { touchAction: "pan-x pan-y" } : {}),
+          } as CSSProperties}
+        >
+          <BoardZoomPill />
           <GameBoard
             effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout}
             oppHud={oppHud}

@@ -272,6 +272,10 @@
       "boardRightClickMenu": {
         "title": "Menu del campo con tasto destro",
         "body": "Su desktop, fai clic destro su uno spazio vuoto del campo per il registro di gioco, gli strumenti di ripristino/debug e le impostazioni dello sfondo."
+      },
+      "boardZoom": {
+        "title": "Ingrandisci le carte del campo",
+        "body": "Tieni premuto Ctrl (Cmd su Mac) e scorri sul campo di battaglia, oppure pizzica con due dita, per ridimensionare le carte sul campo. + e - cambiano la dimensione a passi e 0 la reimposta. La mano e la pila mantengono la propria dimensione."
       }
     },
     "flowNudge": {

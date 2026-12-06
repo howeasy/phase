@@ -272,6 +272,10 @@
       "boardRightClickMenu": {
         "title": "Menú del tablero con clic derecho",
         "body": "En escritorio, haz clic derecho en un espacio vacío del tablero para acceder al registro de la partida, las herramientas de recuperación/depuración y los ajustes de fondo."
+      },
+      "boardZoom": {
+        "title": "Ampliar cartas del campo",
+        "body": "Mantén Ctrl (Cmd en Mac) y usa la rueda sobre el campo de batalla, o pellizca con dos dedos, para cambiar el tamaño de las cartas del campo. + y - cambian el tamaño por pasos y 0 lo restablece. La mano y la pila conservan su propio tamaño."
       }
     },
     "flowNudge": {

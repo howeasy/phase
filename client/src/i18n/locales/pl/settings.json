@@ -30,6 +30,8 @@
     "title": "Rozgrywka",
     "language": "Język",
     "cardSize": "Rozmiar kart",
+    "boardZoomGestures": "Powiększaj karty na stole za pomocą Ctrl/Cmd + przewijania, klawiszy + i - lub gestu zsuwania dwoma palcami",
+    "boardZoomReset": "Zresetuj powiększenie kart",
     "commandZone": "Strefa dowodzenia",
     "autoPass": "Auto-Pass",
     "skipLowUsePriorityWindows": "Pomijaj rzadko używane okna priorytetu (eksperymentalne)",

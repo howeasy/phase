@@ -49,10 +49,10 @@ function zoneScale(baseScale: number, groupCount: number): number {
 
 function zoneStyle(scale: number): React.CSSProperties {
   return {
-    "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * ${scale})`,
-    "--art-crop-h": `calc(var(--art-crop-base) * var(--card-size-scale) * ${scale} * 0.85)`,
-    "--card-w": `calc(var(--card-base) * var(--card-size-scale) * ${scale})`,
-    "--card-h": `calc(var(--card-base) * var(--card-size-scale) * ${scale} * 1.4)`,
+    "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--board-zoom) * ${scale})`,
+    "--art-crop-h": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--board-zoom) * ${scale} * 0.85)`,
+    "--card-w": `calc(var(--card-base) * var(--card-size-scale) * var(--board-zoom) * ${scale})`,
+    "--card-h": `calc(var(--card-base) * var(--card-size-scale) * var(--board-zoom) * ${scale} * 1.4)`,
   } as React.CSSProperties;
 }
 

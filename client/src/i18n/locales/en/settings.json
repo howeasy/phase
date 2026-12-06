@@ -30,6 +30,8 @@
     "title": "Gameplay",
     "language": "Language",
     "cardSize": "Card Size",
+    "boardZoomGestures": "Zoom board cards with Ctrl/Cmd + scroll, the + and - keys, or a two-finger pinch",
+    "boardZoomReset": "Reset card zoom",
     "commandZone": "Command Zone",
     "autoPass": "Auto-Pass",
     "skipLowUsePriorityWindows": "Skip low-use priority windows (Experimental)",

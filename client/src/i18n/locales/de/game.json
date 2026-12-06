@@ -269,7 +269,9 @@
     "debugLog": "Debug-Protokoll",
     "waitingForGame": "Warten auf Spiel...",
     "clickOpponent": "Klicke auf einen Gegner, um sein Spielfeld anzusehen",
-    "undo": "Rückgängig"
+    "undo": "Rückgängig",
+    "zoomPill": "Kartengröße {{percent}} %",
+    "zoomPillReset": "Kartengröße auf 100 % zurücksetzen"
   },
   "battlefieldOverflow": {
     "close": "Close",

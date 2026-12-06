@@ -272,6 +272,10 @@
       "boardRightClickMenu": {
         "title": "Menu de clique direito no tabuleiro",
         "body": "No desktop, clique com o botão direito em um espaço vazio do tabuleiro para acessar o registro do jogo, as ferramentas de recuperação/depuração e as configurações de plano de fundo."
+      },
+      "boardZoom": {
+        "title": "Ampliar cartas do campo",
+        "body": "Segure Ctrl (Cmd no Mac) e role sobre o campo de batalha, ou faça o gesto de pinça com dois dedos, para redimensionar as cartas do campo. + e - mudam o tamanho aos poucos e 0 o redefine. A mão e a pilha mantêm o próprio tamanho."
       }
     },
     "flowNudge": {

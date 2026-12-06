@@ -10,6 +10,7 @@ import { dispatchAction, undoLastAction } from "../game/dispatch";
 import { getCanActForWaitingState, getPlayerId } from "./usePlayerId";
 import { useAltToggle } from "./useAltToggle";
 import { useShiftHeld } from "./useShiftHeld";
+import { applyBoardZoomKey } from "./useBoardZoom";
 import {
   copyGameStateDebugSnapshot,
   exportAuthoritativeGameStateZip,
@@ -42,6 +43,7 @@ export function keepActivationKeysLocal(event: ReactKeyboardEvent<HTMLElement>):
  * - Ctrl+D: Export game state JSON as a compressed ZIP (debug)
  * - `: Toggle debug panel
  * - K: Toggle Click Mode (games with Sandbox Tools available)
+ * - + / - / 0: Step or reset the live board card zoom (Ctrl/Cmd+scroll and pinch do the same)
  * - Ctrl+Shift+L: Toggle Flex Layout edit mode
  * - Escape (in Flex Layout): Exit edit mode
  * - Triple-tap (touch): Toggle debug panel (iPad/mobile)
@@ -166,6 +168,18 @@ export function useKeyboardShortcuts({
         case "?":
           e.preventDefault();
           uiState.setHelpSheetOpen(true);
+          break;
+
+        // Keyboard parity for the Ctrl/Cmd+scroll and pinch board zoom. Modified keys
+        // stay with the browser (Ctrl+= / Ctrl+- are page zoom).
+        case "+":
+        case "=":
+        case "-":
+        case "_":
+        case "0":
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && applyBoardZoomKey(e.key)) {
+            e.preventDefault();
+          }
           break;
 
         case " ":

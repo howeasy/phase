@@ -55,6 +55,15 @@ export function usePlayerId(): PlayerId {
   return resolveLocalSeat(gameMode, activePlayerId, PLAYER_ID);
 }
 
+/** Non-React twin of `usePlayerId()`: the seat display surfaces render from (a spectator sees seat 0's side). */
+export function getDisplayPlayerId(): PlayerId {
+  return resolveLocalSeat(
+    useGameStore.getState().gameMode,
+    useMultiplayerStore.getState().activePlayerId,
+    PLAYER_ID,
+  );
+}
+
 /** Non-React getter for use in plain functions (autoPass, gameLoopController). */
 export function getPlayerId(): PlayerId {
   return currentLocalPlayerId();

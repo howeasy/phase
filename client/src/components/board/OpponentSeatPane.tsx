@@ -50,6 +50,9 @@ export function OpponentSeatPane({
     "--card-size-scale": "0.62",
     "--card-w": "clamp(30px, 2.7vw, 58px)",
     "--card-h": "clamp(42px, 3.8vw, 81px)",
+    // The pane's card size under a second name, so its "other" row can apply the board zoom.
+    "--seat-card-w": "clamp(30px, 2.7vw, 58px)",
+    "--seat-card-h": "clamp(42px, 3.8vw, 81px)",
     "--game-seat-header-height": "3.5rem",
     "--game-seat-hand-peek": "calc(var(--card-h) * 0.56)",
     borderColor: isActiveTurn ? "rgba(253,164,175,0.7)" : `${seatColor}55`,
@@ -68,6 +71,7 @@ export function OpponentSeatPane({
         isActiveTurn ? "bg-rose-950/30" : "bg-slate-950/42"
       } ${isWaitingOnThisPlayer ? "ring-1 ring-amber-300/40" : ""}`}
       data-testid={`opponent-seat-pane-${playerId}`}
+      data-seat-card-size=""
       style={seatStyle}
     >
       <div

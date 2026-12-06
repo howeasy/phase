@@ -30,6 +30,8 @@
     "title": "ゲームプレイ",
     "language": "言語",
     "cardSize": "カードサイズ",
+    "boardZoomGestures": "Ctrl/Cmd + スクロール、+ / - キー、または二本指のピンチで盤面のカードを拡大縮小する",
+    "boardZoomReset": "カードのズームをリセット",
     "commandZone": "統率領域",
     "autoPass": "自動パス",
     "skipLowUsePriorityWindows": "使用頻度の低い優先権ウィンドウをスキップ（実験的）",

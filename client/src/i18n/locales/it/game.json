@@ -269,7 +269,9 @@
     "debugLog": "Registro di debug",
     "waitingForGame": "In attesa della partita...",
     "clickOpponent": "Clicca un avversario per vedere il suo campo",
-    "undo": "Annulla"
+    "undo": "Annulla",
+    "zoomPill": "Dimensione carte {{percent}}%",
+    "zoomPillReset": "Reimposta la dimensione delle carte al 100%"
   },
   "battlefieldOverflow": {
     "close": "Close",

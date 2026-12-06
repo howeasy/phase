@@ -269,7 +269,9 @@
     "debugLog": "Registro de depuração",
     "waitingForGame": "Aguardando o jogo...",
     "clickOpponent": "Clique em um oponente para ver seu tabuleiro",
-    "undo": "Desfazer"
+    "undo": "Desfazer",
+    "zoomPill": "Tamanho da carta {{percent}}%",
+    "zoomPillReset": "Redefinir o tamanho da carta para 100%"
   },
   "battlefieldOverflow": {
     "close": "Close",
