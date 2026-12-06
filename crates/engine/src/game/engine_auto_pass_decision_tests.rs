@@ -4484,6 +4484,94 @@ fn a_full_control_member_does_not_block_its_auto_pass_teammate() {
     assert!(!state.priority_passes.contains(&PlayerId(0)));
 }
 
+/// CR 805.5b: the priority-passing setting is synced across a shared-turn side. In
+/// 2-Headed Giant a teammate's selection sets the mode for the whole team and never
+/// for the opposing team; an Archenemy hero's selection sets it for all three
+/// heroes; in a free-for-all it stays the actor's own. Selecting a different mode
+/// also ends a legacy interruption for every member of the side.
+#[test]
+fn priority_passing_mode_is_synced_across_a_shared_turn_side() {
+    let mut team = two_headed_giant_priority_state();
+    team.priority_passing_interrupted.insert(PlayerId(0));
+    apply(
+        &mut team,
+        PlayerId(1),
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::AutoPass,
+        },
+    )
+    .expect("a teammate selects Auto-pass");
+    for seat in [PlayerId(0), PlayerId(1)] {
+        assert_eq!(
+            team.priority_passing_mode(seat),
+            PriorityPassingMode::AutoPass,
+            "{seat:?} shares the team's setting"
+        );
+    }
+    for seat in [PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            team.priority_passing_mode(seat),
+            PriorityPassingMode::Standard,
+            "the opposing team is untouched: {seat:?}"
+        );
+    }
+    assert!(
+        team.priority_passing_interrupted.is_empty(),
+        "a different mode ends the legacy interruption for the whole side"
+    );
+    apply(
+        &mut team,
+        PlayerId(0),
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::Standard,
+        },
+    )
+    .expect("P0 returns to Normal");
+    assert!(team.priority_passing_modes.is_empty());
+
+    let mut heroes = GameState::new(crate::types::format::FormatConfig::archenemy(), 4, 42);
+    heroes.turn_number = 1;
+    heroes.phase = Phase::PreCombatMain;
+    heroes.active_player = PlayerId(1);
+    heroes.priority_player = PlayerId(1);
+    heroes.waiting_for = WaitingFor::Priority {
+        player: PlayerId(1),
+    };
+    apply(
+        &mut heroes,
+        PlayerId(2),
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::FullControl,
+        },
+    )
+    .expect("a hero selects Full control");
+    for seat in [PlayerId(1), PlayerId(2), PlayerId(3)] {
+        assert_eq!(
+            heroes.priority_passing_mode(seat),
+            PriorityPassingMode::FullControl
+        );
+    }
+    assert_eq!(
+        heroes.priority_passing_mode(PlayerId(0)),
+        PriorityPassingMode::Standard
+    );
+
+    // Not a shared-turn side: the setting stays the actor's own.
+    let mut ffa = priority_state();
+    apply(
+        &mut ffa,
+        PlayerId(0),
+        GameAction::SetPriorityPassingMode {
+            mode: PriorityPassingMode::AutoPass,
+        },
+    )
+    .expect("P0 selects Auto-pass");
+    assert_eq!(
+        ffa.priority_passing_mode(PlayerId(1)),
+        PriorityPassingMode::Standard
+    );
+}
+
 /// CR 117.1 + CR 805.5b: the same shared-team case when the Full Control member
 /// still carries a bounded request it made before switching modes. Full Control
 /// outranks and drops that request, and the Auto-pass teammate is driven in the

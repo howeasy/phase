@@ -13446,15 +13446,26 @@ fn apply_action(
     // be changed in any state and does not itself pass priority, advance the
     // game, emit events, clear yields, or disturb takeback/loop state.
     if let GameAction::SetPriorityPassingMode { mode } = &action {
-        // Selecting a different mode ends any interrupted AutoPass window; only
-        // an unchanged re-send (preference sync, reconnect) preserves it.
-        if state.priority_passing_mode(actor) != *mode {
-            state.priority_passing_interrupted.remove(&actor);
-        }
-        if *mode == crate::types::game_state::PriorityPassingMode::Standard {
-            state.priority_passing_modes.remove(&actor);
+        // On a shared-turn side (2-Headed Giant teams, Archenemy's heroes) the
+        // priority-passing setting is the side's: it is synced to every member, so
+        // the members can never hold diverging modes. Everywhere else it is the
+        // actor's own.
+        let seats = if super::topology::side_takes_shared_turn(state, actor) {
+            super::topology::team_members(state, actor)
         } else {
-            state.priority_passing_modes.insert(actor, *mode);
+            vec![actor]
+        };
+        for seat in seats {
+            // Selecting a different mode ends any interrupted AutoPass window; only
+            // an unchanged re-send (preference sync, reconnect) preserves it.
+            if state.priority_passing_mode(seat) != *mode {
+                state.priority_passing_interrupted.remove(&seat);
+            }
+            if *mode == crate::types::game_state::PriorityPassingMode::Standard {
+                state.priority_passing_modes.remove(&seat);
+            } else {
+                state.priority_passing_modes.insert(seat, *mode);
+            }
         }
         return Ok(ActionResult::applied(vec![], state.waiting_for.clone()));
     }
