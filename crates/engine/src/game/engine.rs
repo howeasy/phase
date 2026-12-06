@@ -11145,8 +11145,11 @@ fn inspect_stack_resolution_session(
         let Some(session) = state.stack_resolution_session.as_ref() else {
             return Some(StackResolutionSessionPriorityDecision::NotActive);
         };
-        // CR 117.1: a Full Control holder is never auto-passed by a session —
-        // theirs or anyone else's. Scoped to `Automatic`: an EXPLICIT
+        // CR 117.1: a Full Control holder is never auto-passed by another
+        // seat's session, nor by a recheck. Its own Committed consent is the
+        // pass it chose (`committed_session_consent_covers`), so its own
+        // Resolve All runs instead of parking it on its own window with the
+        // overlay still installed. Scoped to `Automatic`: an EXPLICIT
         // PassPriority is that player's own deliberate decision and still drives
         // the session. This gate covers the live window;
         // `stack_resolution_session_participant_authorizes_pass` gives the same
@@ -11156,7 +11159,8 @@ fn inspect_stack_resolution_session(
         // representative's older consent nor another seat's session covers a
         // new opposing object (CR 117.3d).
         if matches!(pass_kind, StackResolutionSessionPassKind::Automatic)
-            && (priority::holds_full_control(state, holder)
+            && ((priority::holds_full_control(state, holder)
+                && !committed_session_consent_covers(session, canonical_holder))
                 || priority::auto_pass_interrupted(state, holder))
         {
             return Some(StackResolutionSessionPriorityDecision::Pause);
@@ -11241,6 +11245,27 @@ fn stopped_request_authorization(state: &GameState, owner: PlayerId) -> Option<b
         .then_some(false)
 }
 
+/// CR 117.1 + CR 732.2a: whether `representative`'s own consent to this
+/// session covers its own windows despite Full Control. Full Control refuses
+/// passes taken for a player without asking; a Committed session's
+/// representative asked for exactly these passes (its own Resolve All or
+/// "resolve the stack" request, or its grant of a shared one), which is the
+/// shortcut CR 732.2a lets the priority holder propose. Its windows over the
+/// fenced cohort are therefore its own choice, not an auto-pass. Any other
+/// seat's Full Control, a teammate's included (CR 805.5b: the team passes only
+/// when no player on it wishes to act), is never covered: that player still
+/// answers its own window (CR 732.2b), and a fence break still ends the
+/// session, so new objects are always met with a fresh decision.
+fn committed_session_consent_covers(
+    session: &StackResolutionSession,
+    representative: PlayerId,
+) -> bool {
+    match session.policy {
+        StackResolutionPolicy::Committed => session.representatives.contains(&representative),
+        StackResolutionPolicy::RecheckNoMeaningfulPriorityAction => false,
+    }
+}
+
 /// CR 117.1d + CR 605.3a + CR 117.3d: whether `player`'s own window over the
 /// top of the stack is held for a wasted untap on its own mana source. Another
 /// player's consent to resolve the stack doesn't pass it: the meaningful-action
@@ -11275,12 +11300,19 @@ fn stack_resolution_session_participant_authorizes_pass(
         // own window — so every living member's Full Control is checked, not
         // just the representative's. (An activated ability, the untap reason's
         // entry, is never skipped, so the standing-pass ladder isn't read.)
-        StackResolutionPolicy::Committed => super::topology::team_members(state, participant)
-            .into_iter()
-            .all(|member| {
-                !priority::holds_full_control(state, member)
-                    && !priority::auto_pass_interrupted(state, member)
-            }),
+        // A consenting representative's own window is the exception: it is a
+        // pass it proposed (`committed_session_consent_covers`). A teammate's
+        // Full Control still holds the teammate's window (CR 805.5b).
+        StackResolutionPolicy::Committed => {
+            let consented = committed_session_consent_covers(session, participant);
+            super::topology::team_members(state, participant)
+                .into_iter()
+                .all(|member| {
+                    ((consented && member == participant)
+                        || !priority::holds_full_control(state, member))
+                        && !priority::auto_pass_interrupted(state, member)
+                })
+        }
         // A verified AI pass authorizes later windows in this exact fenced
         // cohort; CR 117.3d + CR 732.2b: a representative's standing pass over
         // this window's top authorizes this window. CR 805.5b: passing for a
