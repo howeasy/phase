@@ -2694,6 +2694,45 @@ fn authorized_limit_stops_before_a_window_a_participant_has_not_authorized() {
     );
 }
 
+/// Installs P0's own Committed session (its Resolve All) over the whole stack.
+fn install_own_committed_session(state: &mut GameState) {
+    install_stack_resolution_session(
+        state,
+        BTreeSet::from([PlayerId(0)]),
+        StackResolutionBudget::Unlimited,
+        StackResolutionPolicy::Committed,
+        BTreeMap::new(),
+    );
+}
+
+/// CR 117.1 + CR 732.2a + CR 732.2b: a Committed session's representative
+/// proposed its own passes, so its Full Control does not withhold the windows a
+/// multi-entry boundary skips. Another seat's Full Control still does.
+#[test]
+fn authorized_limit_skips_a_consenting_full_control_representatives_windows() {
+    let mut consenting = own_run_above_an_opponent_entry();
+    install_own_committed_session(&mut consenting);
+    consenting
+        .priority_passing_modes
+        .insert(PlayerId(0), PriorityPassingMode::FullControl);
+    assert_eq!(
+        stack_resolution_session_authorized_limit(&consenting),
+        Some(4)
+    );
+
+    let mut other_seat = own_run_above_an_opponent_entry();
+    install_own_committed_session(&mut other_seat);
+    for player in [PlayerId(0), PlayerId(1)] {
+        other_seat
+            .priority_passing_modes
+            .insert(player, PriorityPassingMode::FullControl);
+    }
+    assert_eq!(
+        stack_resolution_session_authorized_limit(&other_seat),
+        Some(1)
+    );
+}
+
 /// CR 117.3d: the live window of an unverified representative is passed when
 /// its standing pass covers the top — its own entry — and paused otherwise.
 #[test]
