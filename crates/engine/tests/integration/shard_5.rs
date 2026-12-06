@@ -30,6 +30,7 @@ mod repro_pilot_crew;
 mod resolution_cast_triggered_mana_settlement;
 mod resolution_optional_payments;
 mod resolution_tap_x_binding;
+mod resolve_all_full_control;
 mod resolved_restriction_ability_removal;
 mod restricted_mana_face_down_and_face_up;
 mod restricted_mana_mv_or_x;
