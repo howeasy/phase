@@ -2588,14 +2588,14 @@ fn committed_warden_pass_cycle(full_control_p1: bool) -> (GameRunner, ObjectId) 
     let mut runner = sc.build();
     park_p0(&mut runner);
     if full_control_p1 {
-        game_engine::apply(
-            runner.state_mut(),
-            P1,
-            GameAction::SetPriorityPassingMode {
-                mode: PriorityPassingMode::FullControl,
-            },
-        )
-        .expect("P1 enables Full Control");
+        // The priority-passing setting is synced across a shared-turn side, so the
+        // action would now set P0 too. This row pins that a committed batch checks
+        // EVERY living member's Full Control, so it seeds P1 alone, the diverging
+        // state a restored save or an older client can still carry.
+        runner
+            .state_mut()
+            .priority_passing_modes
+            .insert(P1, PriorityPassingMode::FullControl);
     }
 
     // P0 casts Raise the Alarm; both teams pass so it resolves.
