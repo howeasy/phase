@@ -10549,9 +10549,13 @@ fn drain_pending_deferred_life_cost_resume(
 
 /// The seats a turn-structure preference write reaches: every member of a
 /// shared-turn side (2-Headed Giant teams, one-vs-many sides), which share one
-/// setting, otherwise the actor alone.
+/// setting, otherwise the actor alone. A departed actor (conceded or eliminated,
+/// CR 104.3a / CR 800.4a) writes only its own inert slot: it has no say in the
+/// surviving members' setting, and the write must not reach them.
 fn synced_preference_seats(state: &GameState, actor: PlayerId) -> Vec<PlayerId> {
-    if super::topology::side_takes_shared_turn(state, actor) {
+    if super::players::is_alive(state, actor)
+        && super::topology::side_takes_shared_turn(state, actor)
+    {
         super::topology::team_members(state, actor)
     } else {
         vec![actor]
