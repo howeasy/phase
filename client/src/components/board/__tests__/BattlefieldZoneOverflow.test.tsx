@@ -448,6 +448,7 @@ describe("BattlefieldZoneOverflow", () => {
       } as unknown as typeof ResizeObserver;
       vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => lane);
       vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => lane.height);
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => lane.width);
       usePreferencesStore.setState({ battlefieldCardDisplay: "full_card", tapRotation: "mtga", cardSize: "medium" });
       const { container } = renderCreatures(13);
       expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
@@ -475,6 +476,7 @@ describe("BattlefieldZoneOverflow", () => {
         } as unknown as typeof ResizeObserver;
         vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => lane);
         vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => lane.height);
+        vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => lane.width);
         const groups = makeGroups(13);
         const objects = buildObjectMap(...groups.map(group => makeCreature(group.ids[0])));
         useUiStore.setState({

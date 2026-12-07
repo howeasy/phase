@@ -151,7 +151,7 @@ export function BattlefieldZoneOverflow({
 
   const launcher = isCreatures ? (
     <button type="button" data-grouped-ids={objectIds.join(" ")}
-      className="max-w-full truncate rounded border border-white/30 bg-slate-950 px-1 text-xs text-white"
+      className="max-w-full truncate rounded border border-white/30 bg-slate-950 px-1 text-xs text-white [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
       aria-label={t("battlefieldOverflow.creatures.open", { count: objectIds.length })}
       onClick={() => setOpen(true)}>
       {t("battlefieldOverflow.creatures.label")} · {objectIds.length}
@@ -685,7 +685,7 @@ function CreatureSummary({ groups }: { groups: GroupedPermanent[] }) {
     toughness += objects?.[id]?.toughness ?? 0;
   }
   return (
-    <span data-board-surface="" className="group relative inline-flex h-5 items-center gap-1 rounded-full bg-black/45 px-2 text-[10px] font-black tabular-nums text-slate-100 ring-1 ring-white/12">
+    <span data-board-surface="" className="group relative inline-flex h-5 items-center gap-1 rounded-full bg-black/45 px-2 text-[10px] font-black tabular-nums text-slate-100 ring-1 ring-white/12 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]">
       <span aria-hidden>⚔</span>
       <span>{`${power}/${toughness}`}</span>
       <GameplayTooltip className="left-0 right-auto w-52" touch="toggle">
@@ -748,7 +748,7 @@ function BattlefieldZoneDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md px-2 py-1 text-xs font-semibold text-slate-300 hover:bg-white/10 hover:text-white"
+            className="rounded-md px-2 py-1 text-xs font-semibold text-slate-300 hover:bg-white/10 hover:text-white [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
           >
             {t("battlefieldOverflow.close")}
           </button>

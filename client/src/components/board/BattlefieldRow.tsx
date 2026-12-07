@@ -369,16 +369,18 @@ export function BattlefieldRow({
     return next;
   });
   const regroup = rowType === "creatures" && expandedGroupIds.size > 0 ? (
-    <button type="button"
-      className="absolute right-1 top-1 z-50 flex h-7 w-7 items-center justify-center rounded-full bg-black/85 text-white ring-1 ring-white/70 shadow-[0_2px_8px_rgba(0,0,0,0.7)] transition-transform hover:scale-105 hover:bg-slate-800"
-      onClick={() => setExpandedGroupIds(new Set())}
-      aria-label={t("board.regroupCreatures")} title={t("board.regroupCreatures")}>
-      <span aria-hidden="true" className="flex flex-col items-center gap-0.5">
-        <span className="block h-0.5 w-3 rounded bg-current" />
-        <span className="block h-0.5 w-2.5 rounded bg-current" />
-        <span className="block h-0.5 w-2 rounded bg-current" />
-      </span>
-    </button>
+    <div className="contents [@media(pointer:coarse)]:order-first [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:w-full [@media(pointer:coarse)]:shrink-0 [@media(pointer:coarse)]:justify-end">
+      <button type="button"
+        className="absolute right-1 top-1 z-50 flex h-7 w-7 items-center justify-center rounded-full bg-black/85 text-white ring-1 ring-white/70 shadow-[0_2px_8px_rgba(0,0,0,0.7)] transition-transform hover:scale-105 hover:bg-slate-800 [@media(pointer:coarse)]:static [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] [@media(pointer:coarse)]:shrink-0 [@media(pointer:coarse)]:hover:scale-100"
+        onClick={() => setExpandedGroupIds(new Set())}
+        aria-label={t("board.regroupCreatures")} title={t("board.regroupCreatures")}>
+        <span aria-hidden="true" className="flex flex-col items-center gap-0.5">
+          <span className="block h-0.5 w-3 rounded bg-current" />
+          <span className="block h-0.5 w-2.5 rounded bg-current" />
+          <span className="block h-0.5 w-2 rounded bg-current" />
+        </span>
+      </button>
+    </div>
   ) : null;
   if (rowType === "creatures" && fitted && !fixedSize) {
     return <FittedCreatures entries={renderedGroups} splitOverview={splitOverview} opponent={opponentCards}
@@ -391,7 +393,7 @@ export function BattlefieldRow({
       ref={containerRef}
       data-battlefield-row={rowType}
       data-opponent-cards={opponentCards ? "" : undefined}
-      className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${className ?? ""}`}
+      className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"} ${regroup ? "[@media(pointer:coarse)]:flex-wrap" : ""}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${className ?? ""}`}
       style={{
         ...rowStyle,
         // The tilt's top and bottom overhang, once per row and only while something in it is tapped.
@@ -587,6 +589,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   useTiltClearance(rowRef, tapAngle <= 45);
   const ink = useGroupOutsets(probe, entries);
   const [lane, setLane] = useState<{ width: number; height: number; gutter: number; scale: number }>();
+  const hasRegroup = Boolean(regroup);
   useLayoutEffect(() => {
     const cell = probe.current?.parentElement?.parentElement;
     if (!cell) return;
@@ -599,7 +602,10 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
       for (let node: Element | null = cell; node; node = node.parentElement) zoom *= Number(getComputedStyle(node).zoom) || 1;
       const width = (cell.clientWidth - px(css.paddingLeft) - px(css.paddingRight)) * zoom;
       const gutter = (px(css.paddingTop) + px(css.paddingBottom)) * zoom;
-      const height = cell.clientHeight * zoom - gutter;
+      // On touch the regroup control owns a separate 44px header and a row gap.
+      // Reserve it before fitting faces, rather than covering one with the control.
+      const controls = hasRegroup && matchMedia("(pointer: coarse)").matches ? 56 : 0;
+      const height = Math.max(0, cell.clientHeight * zoom - gutter - controls);
       const scale = screenScale();
       setLane(prev => prev?.width === width && prev.height === height && prev.gutter === gutter && prev.scale === scale
         ? prev : { width, height, gutter, scale });
@@ -609,7 +615,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     observer.observe(cell);
     const stop = observeViewportSize(measure);
     return () => { observer.disconnect(); stop(); };
-  }, []);
+  }, [hasRegroup]);
 
   const ar = displayMode === "art_crop" ? ART_CROP_AR : FULL_CARD_AR;
   const overhang = tapRestOverhang(ar, tapAngle);
@@ -681,7 +687,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
           paddingBottom: `calc(${frontH} * ${m.dy} + ${m.extra.bottom + advance}px)`,
         } as React.CSSProperties}>{display(entry)}</div>
       </div>
-      <div className="relative min-w-0 max-w-[50%]">{overflow}{regroup}</div>
+      <div className="relative min-w-0 max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2">{overflow}{regroup}</div>
     </div></>;
   }
   const h = fit?.height;
