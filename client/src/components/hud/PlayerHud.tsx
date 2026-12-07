@@ -198,7 +198,8 @@ export function PlayerHud({ ref }: PlayerHudProps) {
         slimBar ? "bottom-0 touch-tablet:pb-[11px]" : "top-1/2 -translate-y-1/2"
       }`}
     >
-      <ManualManaToggle />
+      {/* MOCK-UP: on the slim bar, Manual lives in the pass-mode control. */}
+      {slimBar ? null : <ManualManaToggle />}
       <SandboxLifeCorrection />
       <UndoButton />
     </div>
