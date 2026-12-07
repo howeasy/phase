@@ -63,7 +63,7 @@ function modeLook(mode: string): string {
     : "border-indigo-300/45 bg-indigo-900/70 text-white";
 }
 
-export function PriorityModeChip({ showLabel }: { showLabel: boolean }) {
+export function PriorityModeChip() {
   const { t } = useTranslation("game");
   const spectating = useSpectatorMode();
   const mode = usePreferencesStore((s) => s.priorityPassingMode);
@@ -148,11 +148,10 @@ export function PriorityModeChip({ showLabel }: { showLabel: boolean }) {
               onPointerLeave={endPress}
               onPointerCancel={endPress}
               onKeyDown={keepActivationKeys}
-              // One width for all four names, so a change of mode moves nothing.
-              className={`${CHIP} ${showLabel ? "w-[6.5rem] px-1.5" : "w-7"} ${modeLook(mode)}`}
+              // Icons only: the name is in the tooltip, the label and the list.
+              className={`${CHIP} w-7 ${modeLook(mode)}`}
             >
               <CurrentIcon className="h-4 w-4 shrink-0" />
-              {showLabel && <span className="truncate">{current}</span>}
             </button>
           );
         }}
@@ -197,12 +196,11 @@ export function PriorityModeChip({ showLabel }: { showLabel: boolean }) {
         title={t("mana.manualManaTooltip")}
         onClick={toggleManual}
         onKeyDown={keepActivationKeys}
-        className={`${CHIP} ${showLabel ? "px-2" : "w-7"} ${
+        className={`${CHIP} w-7 ${
           manual ? "border-cyan-300/55 bg-cyan-500/25 text-cyan-100" : "border-white/10 bg-slate-950/90 text-slate-400 hover:text-white"
         }`}
       >
         <Droplet className="h-4 w-4 shrink-0" />
-        {showLabel && <span className="whitespace-nowrap">{manualName}</span>}
       </button>
       {toast &&
         createPortal(
