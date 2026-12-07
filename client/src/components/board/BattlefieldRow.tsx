@@ -257,6 +257,65 @@ export function BattlefieldRow({
     0,
   );
 
+  /** The creature row's card height for a band, and whether its wrapped rows still overflow it. */
+  const solveCreatureRow = (cw: number, ch: number) => {
+    const gap = 8; // gap-2
+    const n = totalVisibleCardSlots;
+    const activeAr = isArtCrop ? ART_CROP_AR : FULL_CARD_AR;
+
+    // Try single-row first. Use the *natural* height (dictated by width
+    // per group) as the wrap-or-not decision signal — if it's below
+    // MIN_CARD_H, cards would shrink illegibly, so wrap to multi-row.
+    // Only the rendered height is clamped up to MIN_CARD_H, keeping the
+    // decision independent of the clamp.
+    // Overhang reserve: (n - 1) gaps and both row edges each add `overhang.inline` per unit card height; top and bottom add `overhang.block`.
+    const availableForCards = cw - Math.max(0, n - 1) * gap - totalVisibleStagger - 2 * (tappedSlots + oversizedExtraSlots) * overhangFixedPx - fanPx;
+    const heightFromWidth = n > 0 ? availableForCards / (totalVisibleSlotWidth * activeAr + 2 * (tappedSlots + oversizedExtraSlots) * overhang.inline) : cw;
+    // A melded card (tallestCardScale > 1) tilts its whole oversized face, so its block overhang scales with it.
+    const blockSolve = anyTapped ? blockPerHeight * tallestCardScale : 0;
+    const naturalCardH = Math.min(ch / (tallestCardScale + 2 * blockSolve), heightFromWidth, MAX_CARD_H);
+    const singleRowCardH = Math.max(MIN_CARD_H, naturalCardH);
+
+    // Single row — cards fit at readable size
+    if (naturalCardH >= MIN_CARD_H) return { height: singleRowCardH, wraps: false, scrolls: false };
+
+    // Multi-row wrapping — pick the row count that gives the largest
+    // card height. Floors are the same MIN_CARD_H readability threshold
+    // used for the single-row decision above; `bestH` is then clamped
+    // up to MIN_CARD_H so the render never drops below the legibility
+    // floor even under pathological creature counts.
+    const rowGap = 12; // gap-y-3
+    // Wrapped rows may not spill into the rows beside them, so they shrink past the readability floor when that is what fits
+    // them (never past the split pane's mini-card height).
+    const wrapFloor = Math.min(MIN_CARD_H, MINI_CARD_H);
+    let bestH = wrapFloor;
+    let bestRows = 4;
+    // One line is a candidate too: below the readability floor it can still be the largest size that fits.
+    for (let rows = 1; rows <= 4; rows++) {
+      // Lines of tapped cards also keep the tilt's reach between them (see the row's `rowGap`).
+      const cardHFromHeight = Math.min(
+        (ch - (rows - 1) * rowGap) / (rows * tallestCardScale + (anyTapped ? 2 * rows * blockPerHeight * tallestCardScale : 0)),
+        ch / (tallestCardScale * (rows + (rows - 1) * 2 * spillPerHeight)),
+      );
+      const groupsPerRow = Math.ceil(n / rows);
+      const staggerPerRow = totalVisibleStagger / rows; // approximate
+      // Conservatively assume every oversized card's extra width lands in one row.
+      const slotWidthPerRow = groupsPerRow + (totalVisibleSlotWidth - n);
+      const tappedInRow = Math.min(tappedSlots, groupsPerRow) + oversizedExtraSlots;
+      const cardHFromWidth = (cw - (groupsPerRow - 1) * gap - staggerPerRow - fanPx - 2 * tappedInRow * overhangFixedPx) / (slotWidthPerRow * activeAr + 2 * tappedInRow * overhang.inline);
+      const cardH = Math.max(wrapFloor, Math.min(cardHFromHeight, cardHFromWidth, MAX_CARD_H));
+      if (cardH > bestH) {
+        bestH = cardH;
+        bestRows = rows;
+      }
+    }
+    // Below the legibility floor the wrapped rows no longer fit the band. Never let them spill into the row beside them: cap
+    // the row at the band and scroll it (the opponent's rows scroll the same way). Only a row that really overflows gets a
+    // scrollport, so hover lifts, lunges and badges of an ordinary row are never clipped.
+    const facesHeight = bestRows * tallestCardScale * bestH + (bestRows - 1) * Math.max(rowGap, 2 * spillPerHeight * tallestCardScale * bestH) + (anyTapped ? 2 * bestRows * blockPerHeight * tallestCardScale * bestH : 0);
+    return { height: bestH, wraps: true, scrolls: facesHeight > ch + 0.5 };
+  };
+
   if (rowType === "creatures" && fixedSize) {
     // Inherit card size from the parent's CSS vars; wrap top-down and let the
     // parent scroll. No rowStyle override.
@@ -264,77 +323,15 @@ export function BattlefieldRow({
   } else if (rowType === "creatures" && !fitted) {
     if (containerSize && containerSize.height > 0) {
       // Measure-based sizing: fill available space
-      const { width: cw, height: ch } = containerSize;
-      const gap = 8; // gap-2
-      const n = totalVisibleCardSlots;
-      const activeAr = isArtCrop ? ART_CROP_AR : FULL_CARD_AR;
-
-      // Try single-row first. Use the *natural* height (dictated by width
-      // per group) as the wrap-or-not decision signal — if it's below
-      // MIN_CARD_H, cards would shrink illegibly, so wrap to multi-row.
-      // Only the rendered height is clamped up to MIN_CARD_H, keeping the
-      // decision independent of the clamp.
-      // Overhang reserve: (n - 1) gaps and both row edges each add `overhang.inline` per unit card height; top and bottom add `overhang.block`.
-      const availableForCards = cw - Math.max(0, n - 1) * gap - totalVisibleStagger - 2 * (tappedSlots + oversizedExtraSlots) * overhangFixedPx - fanPx;
-      const heightFromWidth = n > 0 ? availableForCards / (totalVisibleSlotWidth * activeAr + 2 * (tappedSlots + oversizedExtraSlots) * overhang.inline) : cw;
-      // A melded card (tallestCardScale > 1) tilts its whole oversized face, so its block overhang scales with it.
-      const blockSolve = anyTapped ? blockPerHeight * tallestCardScale : 0;
-      const naturalCardH = Math.min(ch / (tallestCardScale + 2 * blockSolve), heightFromWidth, MAX_CARD_H);
-      const singleRowCardH = Math.max(MIN_CARD_H, naturalCardH);
-
-      if (naturalCardH >= MIN_CARD_H) {
-        // Single row — cards fit at readable size
-        rowStyle = {
-          "--art-crop-w": `${singleRowCardH * ART_CROP_AR}px`,
-          "--art-crop-h": `${singleRowCardH}px`,
-          "--card-w": `${singleRowCardH * FULL_CARD_AR}px`,
-          "--card-h": `${singleRowCardH}px`,
-        } as React.CSSProperties;
-      } else {
-        // Multi-row wrapping — pick the row count that gives the largest
-        // card height. Floors are the same MIN_CARD_H readability threshold
-        // used for the single-row decision above; `bestH` is then clamped
-        // up to MIN_CARD_H so the render never drops below the legibility
-        // floor even under pathological creature counts.
-        creatureWrap = true;
-        const rowGap = 12; // gap-y-3
-        // Wrapped rows may not spill into the rows beside them, so they shrink past the readability floor when that is what fits
-        // them (never past the split pane's mini-card height).
-        const wrapFloor = Math.min(MIN_CARD_H, MINI_CARD_H);
-        let bestH = wrapFloor;
-        let bestRows = 4;
-        // One line is a candidate too: below the readability floor it can still be the largest size that fits.
-        for (let rows = 1; rows <= 4; rows++) {
-          // Lines of tapped cards also keep the tilt's reach between them (see the row's `rowGap`).
-          const cardHFromHeight = Math.min(
-            (ch - (rows - 1) * rowGap) / (rows * tallestCardScale + (anyTapped ? 2 * rows * blockPerHeight * tallestCardScale : 0)),
-            ch / (tallestCardScale * (rows + (rows - 1) * 2 * spillPerHeight)),
-          );
-          const groupsPerRow = Math.ceil(n / rows);
-          const staggerPerRow = totalVisibleStagger / rows; // approximate
-          // Conservatively assume every oversized card's extra width lands in one row.
-          const slotWidthPerRow = groupsPerRow + (totalVisibleSlotWidth - n);
-          const tappedInRow = Math.min(tappedSlots, groupsPerRow) + oversizedExtraSlots;
-          const cardHFromWidth = (cw - (groupsPerRow - 1) * gap - staggerPerRow - fanPx - 2 * tappedInRow * overhangFixedPx) / (slotWidthPerRow * activeAr + 2 * tappedInRow * overhang.inline);
-          const cardH = Math.max(wrapFloor, Math.min(cardHFromHeight, cardHFromWidth, MAX_CARD_H));
-          if (cardH > bestH) {
-            bestH = cardH;
-            bestRows = rows;
-          }
-        }
-        // Below the legibility floor the wrapped rows no longer fit the band. Never let them spill into the row beside them: cap
-        // the row at the band and scroll it (the opponent's rows scroll the same way). Only a row that really overflows gets a
-        // scrollport, so hover lifts, lunges and badges of an ordinary row are never clipped.
-        const facesHeight = bestRows * tallestCardScale * bestH + (bestRows - 1) * Math.max(rowGap, 2 * spillPerHeight * tallestCardScale * bestH) + (anyTapped ? 2 * bestRows * blockPerHeight * tallestCardScale * bestH : 0);
-        if (facesHeight > ch + 0.5) creatureScrolls = { maxHeight: ch };
-
-        rowStyle = {
-          "--art-crop-w": `${bestH * ART_CROP_AR}px`,
-          "--art-crop-h": `${bestH}px`,
-          "--card-w": `${bestH * FULL_CARD_AR}px`,
-          "--card-h": `${bestH}px`,
-        } as React.CSSProperties;
-      }
+      const { height, wraps, scrolls } = solveCreatureRow(containerSize.width, containerSize.height);
+      creatureWrap = wraps;
+      if (scrolls) creatureScrolls = { maxHeight: containerSize.height };
+      rowStyle = {
+        "--art-crop-w": `${height * ART_CROP_AR}px`,
+        "--art-crop-h": `${height}px`,
+        "--card-w": `${height * FULL_CARD_AR}px`,
+        "--card-h": `${height}px`,
+      } as React.CSSProperties;
     } else {
       // Fallback before measurement
       const creatureScale = getCreatureScale(Math.ceil(totalVisibleSlotWidth), battlefieldCardDisplay);
@@ -384,6 +381,7 @@ export function BattlefieldRow({
   if (rowType === "creatures" && fitted && !fixedSize) {
     return <FittedCreatures entries={renderedGroups} splitOverview={splitOverview} opponent={opponentCards}
       className={className} overflow={overflow} regroup={regroup} onExpand={toggleGroup} heldTapIds={heldIds} combatParticipants={combatParticipants}
+      solvePlain={solveCreatureRow}
       frontEntry={renderedGroups.find(entry => entry.group.ids.some(id => combatParticipants.has(id))) ?? renderedGroups[0]} />;
   }
 
@@ -567,7 +565,7 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
   return ink;
 }
 
-function FittedCreatures({ entries, frontEntry, splitOverview, opponent, className, overflow, regroup, onExpand, heldTapIds, combatParticipants }: {
+function FittedCreatures({ entries, frontEntry, splitOverview, opponent, className, overflow, regroup, onExpand, heldTapIds, combatParticipants, solvePlain }: {
   entries: RowEntry[];
   frontEntry: RowEntry;
   splitOverview: boolean;
@@ -578,6 +576,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   onExpand(id: number): void;
   heldTapIds: readonly number[];
   combatParticipants: ReadonlySet<number>;
+  solvePlain(width: number, height: number): { height: number; scrolls: boolean };
 }) {
   const displayMode = usePreferencesStore(s => s.battlefieldCardDisplay);
   const cardSize = usePreferencesStore(s => s.cardSize);
@@ -666,6 +665,21 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     : null;
   const display = (entry: RowEntry, representativeId?: number) => <GroupedPermanentDisplay group={entry.group} rowType="creatures"
     renderMode={entry.renderMode} representativeId={representativeId} onExpand={() => onExpand(entry.group.ids[0])} />;
+
+  // Keep the ordinary row's size wherever its rows fit the lane: there the badges
+  // hang into the line gap instead of taking room from the faces.
+  const plain = lane && lane.height > 0 ? solvePlain(lane.width, lane.height) : null;
+  if (lane && plain && !plain.scrolls && plain.height > (fit?.height ?? 0) + .5) {
+    const size = {
+      "--art-crop-w": `${plain.height * ART_CROP_AR}px`, "--art-crop-h": `${plain.height}px`,
+      "--card-w": `${plain.height * FULL_CARD_AR}px`, "--card-h": `${plain.height}px`,
+    } as React.CSSProperties;
+    return <>{ruler}<div ref={rowRef} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined}
+      className={`relative flex w-full min-w-0 flex-wrap content-end items-end justify-center gap-x-2 gap-y-3 ${className ?? ""}`} style={size}>
+      {regroup}
+      {entries.map(entry => <div key={entry.group.ids[0]} data-row-unit={entry.group.ids[0]} className="flex shrink-0 items-end">{display(entry)}</div>)}
+    </div></>;
+  }
 
   if (lane && !fit) {
     const entry: RowEntry = { ...frontEntry, renderMode: frontEntry.group.count > 1 ? "collapsed" : "single" };
