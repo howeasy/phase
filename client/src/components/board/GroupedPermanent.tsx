@@ -367,6 +367,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     <div
       className="relative"
       data-board-surface=""
+      data-staggered-group=""
       style={{
         // Reserve width for staggered cards beyond the first
         paddingRight: `${(group.count - 1) * staggerPx}px`,

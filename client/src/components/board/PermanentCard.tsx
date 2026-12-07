@@ -27,6 +27,7 @@ import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
+import { attackSlidePx } from "../../animation/attackSlide.ts";
 import {
   forgetEndedAttacks,
   lungeRecord,
@@ -846,7 +847,7 @@ export const PermanentCard = memo(function PermanentCard({
   // Attacker slide-forward: the perspective player's creatures slide up, every
   // other area's slide down; the card follows the area that renders it.
   // Reduced on compact-height where 30px would overflow the small creature row.
-  const attackSlideMagnitude = isCompactHeight ? 12 : 30;
+  const attackSlideMagnitude = attackSlidePx(isCompactHeight);
   const attacksUpward = obj.controller === perspectivePlayerId;
   const attackSlide = isAttacking ? (attacksUpward ? -attackSlideMagnitude : attackSlideMagnitude) : 0;
 
@@ -1527,6 +1528,7 @@ function AttackArrow({ upward }: { upward: boolean }) {
     <motion.div
       aria-hidden
       data-attack-arrow={upward ? "up" : "down"}
+      data-row-overlay=""
       className={`pointer-events-none absolute inset-x-[4%] z-0 ${upward ? "-top-[34%] bottom-[94%]" : "-bottom-[34%] top-[94%] rotate-180"}`}
       initial={{ opacity: 0, scaleY: reduceMotion ? 1 : 0.72 }}
       animate={{ opacity: 1, scaleY: 1 }}

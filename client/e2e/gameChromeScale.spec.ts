@@ -2335,3 +2335,22 @@ for (const seats of [2, 4] as const) {
     });
   }
 }
+
+for (const motion of ["normal", "reduced"] as const) {
+  test(`2 seats: an attacking face stays clear of the opposite creature name bar with ${motion} motion`, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await loadBoard(page, { seats: 2, scene: "combat", withBattle: true, motion });
+    const attacker = page.getByTestId("player-area-1").locator('[data-permanent-card="102"]');
+    const defender = page.getByTestId("player-area-0").locator('[data-permanent-card="101"]');
+    await expect(attacker.locator("[data-attack-arrow]")).toBeVisible();
+    await expect.poll(async () => {
+      const a = (await attacker.boundingBox())!;
+      const d = (await defender.boundingBox())!;
+      return a.y + a.height - d.y;
+    }).toBeLessThanOrEqual(0.6);
+    for (const card of [attacker, defender]) {
+      const face = card.locator('[class*="h-[var(--card-h)]"]').first();
+      await expect.poll(() => face.evaluate(element => parseFloat(getComputedStyle(element).height))).toBe(150);
+    }
+  });
+}

@@ -1,6 +1,8 @@
-import { Fragment, useRef, useState, useEffect } from "react";
+import { Fragment, useRef, useState, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { attackSlidePx } from "../../animation/attackSlide.ts";
+import { creatureHeightDemand, fitBattlefieldLines } from "./boardSizing.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
@@ -13,6 +15,7 @@ import {
   groupCardScale,
   groupStaggerPx,
   type BattlefieldRowType,
+  type GroupRenderMode,
   visibleCardSlotCount,
   visibleCardSlotWidth,
   visibleStaggerCount,
@@ -26,10 +29,8 @@ interface BattlefieldRowProps {
    *  keeping two sub-clusters (e.g. enchantments|planeswalkers) on one wrapping
    *  line while visually separating them. Omit for no divider. */
   dividerBeforeIndex?: number;
-  /** Creatures only: render at the card size inherited from the parent's CSS
-   *  vars and wrap top-down, skipping the measure-based shrink-to-fit. Lets a
-   *  scrollable parent present a fixed, readable size and scroll the overflow
-   *  (used by the crowded-creature overview) instead of cramming the row. */
+  /** Creatures in a drawer inherit its readable card size and wrap top-down
+   * without shrinking to the drawer's scroll viewport. */
   fixedSize?: boolean;
   /** Split multiplayer overview pane: containment beats the desktop legibility
    *  floor. The full-width MIN_CARD_H (80px) forces two wrapped rows past a
@@ -40,6 +41,9 @@ interface BattlefieldRowProps {
    *  pane): marked `data-opponent-cards` so the action rail's first-run hint
    *  never covers a card in it. */
   opponentCards?: boolean;
+  /** Measured creature fitting is limited to multiplayer opponent seats. */
+  multiplayerOpponent?: boolean;
+  overflow?: ReactNode;
 }
 
 const ROW_JUSTIFY: Record<string, string> = {
@@ -86,6 +90,8 @@ export function BattlefieldRow({
   fixedSize = false,
   splitOverview = false,
   opponentCards = false,
+  multiplayerOpponent = false,
+  overflow,
 }: BattlefieldRowProps) {
   const { t } = useTranslation("game");
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
@@ -104,18 +110,21 @@ export function BattlefieldRow({
   useEffect(() => {
     // fixedSize inherits its card dimensions from the parent's CSS vars and lets
     // the parent scroll, so the measure-based sizing observer is unnecessary.
-    if (rowType !== "creatures" || !hasGroups || fixedSize) return;
+    if (rowType !== "creatures" || !hasGroups || fixedSize || multiplayerOpponent) return;
     const el = containerRef.current?.parentElement;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => {
+      // Clearance changes placement, not the two-player face-size budget.
+      const css = getComputedStyle(el);
+      const gutter = (parseFloat(css.paddingTop) || 0) + (parseFloat(css.paddingBottom) || 0);
       setContainerSize({
         width: entry.contentRect.width,
-        height: entry.contentRect.height,
+        height: entry.contentRect.height + gutter,
       });
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [rowType, hasGroups, fixedSize]);
+  }, [rowType, hasGroups, fixedSize, multiplayerOpponent]);
 
   useEffect(() => {
     const currentGroupIds = new Set(groups.map((group) => group.ids[0]));
@@ -132,8 +141,6 @@ export function BattlefieldRow({
       return changed ? next : previous;
     });
   }, [groups]);
-
-  if (!hasGroups) return null;
 
   const isArtCrop = battlefieldCardDisplay === "art_crop";
 
@@ -154,7 +161,7 @@ export function BattlefieldRow({
   /** Maximum creature card height — prevents oversized cards with few creatures */
   const MAX_CARD_H = isCompactHeight ? 90 : Math.round(150 * viewportScale);
   let creatureWrap = false;
-  const renderedGroups = groups.map((group) => {
+  const renderedGroups = useMemo(() => groups.map((group) => {
     const manualExpanded = expandedGroupIds.has(group.ids[0]);
     const containsBlockableAttackerDuringBlockers =
       rowType === "creatures"
@@ -165,7 +172,9 @@ export function BattlefieldRow({
       containsBlockableAttackerDuringBlockers,
     });
     return { group, manualExpanded, renderMode };
-  });
+  }), [groups, expandedGroupIds, rowType, combatMode, blockableAttackerIds]);
+
+  if (!hasGroups) return null;
   const totalVisibleCardSlots = renderedGroups.reduce(
     (total, { group, renderMode }) => total + visibleCardSlotCount(renderMode, group),
     0,
@@ -186,7 +195,7 @@ export function BattlefieldRow({
     // Inherit card size from the parent's CSS vars; wrap top-down and let the
     // parent scroll. No rowStyle override.
     creatureWrap = true;
-  } else if (rowType === "creatures") {
+  } else if (rowType === "creatures" && !multiplayerOpponent) {
     if (containerSize && containerSize.height > 0) {
       // Measure-based sizing: fill available space
       const { width: cw, height: ch } = containerSize;
@@ -268,6 +277,29 @@ export function BattlefieldRow({
     ? "flex-nowrap items-center gap-2"
     : "flex-wrap items-center gap-2";
 
+  const toggleGroup = (id: number) => setExpandedGroupIds((previous) => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+  const regroup = rowType === "creatures" && expandedGroupIds.size > 0 ? (
+    <button type="button"
+      className="absolute right-1 top-1 z-50 flex h-7 w-7 items-center justify-center rounded-full bg-black/85 text-white ring-1 ring-white/70 shadow-[0_2px_8px_rgba(0,0,0,0.7)] transition-transform hover:scale-105 hover:bg-slate-800"
+      onClick={() => setExpandedGroupIds(new Set())}
+      aria-label={t("board.regroupCreatures")} title={t("board.regroupCreatures")}>
+      <span aria-hidden="true" className="flex flex-col items-center gap-0.5">
+        <span className="block h-0.5 w-3 rounded bg-current" />
+        <span className="block h-0.5 w-2.5 rounded bg-current" />
+        <span className="block h-0.5 w-2 rounded bg-current" />
+      </span>
+    </button>
+  ) : null;
+  if (rowType === "creatures" && multiplayerOpponent && !fixedSize) {
+    return <FittedOpponentCreatures entries={renderedGroups} splitOverview={splitOverview}
+      className={className} overflow={overflow} regroup={regroup} onExpand={toggleGroup} />;
+  }
+
   return (
     <div
       ref={containerRef}
@@ -275,21 +307,7 @@ export function BattlefieldRow({
       className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${className ?? ""}`}
       style={rowStyle}
     >
-      {rowType === "creatures" && expandedGroupIds.size > 0 && (
-        <button
-          type="button"
-          className="absolute right-1 top-1 z-50 flex h-7 w-7 items-center justify-center rounded-full bg-black/85 text-white ring-1 ring-white/70 shadow-[0_2px_8px_rgba(0,0,0,0.7)] transition-transform hover:scale-105 hover:bg-slate-800"
-          onClick={() => setExpandedGroupIds(new Set())}
-          aria-label={t("board.regroupCreatures")}
-          title={t("board.regroupCreatures")}
-        >
-          <span aria-hidden="true" className="flex flex-col items-center gap-0.5">
-            <span className="block h-0.5 w-3 rounded bg-current" />
-            <span className="block h-0.5 w-2.5 rounded bg-current" />
-            <span className="block h-0.5 w-2 rounded bg-current" />
-          </span>
-        </button>
-      )}
+      {regroup}
       {renderedGroups.map(({ group, renderMode }, index) => (
         <Fragment key={group.ids[0]}>
           {index === dividerBeforeIndex && (
@@ -299,20 +317,224 @@ export function BattlefieldRow({
             group={group}
             rowType={rowType}
             renderMode={renderMode}
-            onExpand={() => {
-              setExpandedGroupIds((previous) => {
-                const next = new Set(previous);
-                if (next.has(group.ids[0])) {
-                  next.delete(group.ids[0]);
-                } else {
-                  next.add(group.ids[0]);
-                }
-                return next;
-              });
-            }}
+            onExpand={() => toggleGroup(group.ids[0])}
           />
         </Fragment>
       ))}
     </div>
   );
+}
+
+interface RowEntry {
+  group: GroupedPermanent;
+  renderMode: GroupRenderMode;
+}
+
+interface Outsets { left: number; right: number; top: number; bottom: number }
+const NO_OUTSETS: Outsets = { left: 0, right: 0, top: 0, bottom: 0 };
+
+/** Hover lift and revealed controls must not move the card out from under the pointer. */
+export function keepHeldOutsets(
+  previous: ReadonlyMap<number, Outsets>,
+  measured: ReadonlyMap<number, Outsets>,
+  held: ReadonlySet<number>,
+): Map<number, Outsets> {
+  const next = new Map(measured);
+  for (const id of held) {
+    const rest = previous.get(id);
+    if (rest) next.set(id, rest);
+    else next.delete(id);
+  }
+  return next;
+}
+
+/** Measure decorations against the faces, independently of combat translation. */
+function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries: RowEntry[]) {
+  const [ink, setInk] = useState<Map<number, Outsets>>(() => new Map());
+  useLayoutEffect(() => {
+    const cell = probe.current?.parentElement?.parentElement;
+    if (!cell) return;
+    setInk(new Map());
+    const measure = () => {
+      const units = cell.querySelectorAll<HTMLElement>("[data-row-unit]");
+      if (!units.length) return;
+      const next = new Map<number, Outsets>();
+      const held = new Set<number>();
+      for (const unit of units) {
+        if (unit.matches(":hover, :focus-within")) held.add(Number(unit.dataset.rowUnit));
+        const faces = Array.from(unit.querySelectorAll<HTMLElement>("[data-permanent-card]"))
+          .filter(face => !face.parentElement?.closest("[data-permanent-card]"))
+          .map(face => face.getBoundingClientRect());
+        if (!faces.length) continue;
+        const left = Math.min(...faces.map(f => f.left)), right = Math.max(...faces.map(f => f.right));
+        const top = Math.min(...faces.map(f => f.top)), bottom = Math.max(...faces.map(f => f.bottom));
+        const stack = unit.querySelector("[data-staggered-group]")?.getBoundingClientRect();
+        const out = { ...NO_OUTSETS };
+        for (const el of unit.querySelectorAll<HTMLElement>(".absolute, button, [data-permanent-card]")) {
+          if (el.closest('[role="dialog"],[role="tooltip"],[data-row-overlay]')) continue;
+          if (unit.contains(el.parentElement?.closest(".overflow-hidden, .overflow-clip") ?? null)) continue;
+          const rect = el.getBoundingClientRect();
+          if (!rect.width || !rect.height) continue;
+          const reference = stack && !el.closest("[data-permanent-card]") ? stack : null;
+          out.left = Math.max(out.left, Math.ceil((reference?.left ?? left) - rect.left));
+          out.right = Math.max(out.right, Math.ceil(rect.right - (reference?.right ?? right)));
+          out.top = Math.max(out.top, Math.ceil((reference?.top ?? top) - rect.top));
+          out.bottom = Math.max(out.bottom, Math.ceil(rect.bottom - (reference?.bottom ?? bottom)));
+        }
+        if (out.left || out.right || out.top || out.bottom) next.set(Number(unit.dataset.rowUnit), out);
+      }
+      setInk(prev => {
+        const settled = keepHeldOutsets(prev, next, held);
+        return prev.size === settled.size && Array.from(settled).every(([id, b]) => {
+          const a = prev.get(id);
+          return a?.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom;
+        }) ? prev : settled;
+      });
+    };
+    const observer = new ResizeObserver(measure);
+    const bind = () => {
+      observer.disconnect();
+      for (const el of cell.querySelectorAll("[data-row-unit], [data-row-unit] .absolute, [data-row-unit] button")) observer.observe(el);
+      measure();
+    };
+    bind();
+    const changes = new MutationObserver(bind);
+    changes.observe(cell, { subtree: true, childList: true, attributeFilter: ["data-tap-angle"] });
+    cell.addEventListener("transitionend", measure);
+    cell.addEventListener("pointerout", measure);
+    cell.addEventListener("focusout", measure);
+    return () => {
+      changes.disconnect();
+      observer.disconnect();
+      cell.removeEventListener("transitionend", measure);
+      cell.removeEventListener("pointerout", measure);
+      cell.removeEventListener("focusout", measure);
+    };
+  }, [probe, entries]);
+  return ink;
+}
+
+function FittedOpponentCreatures({ entries, splitOverview, className, overflow, regroup, onExpand }: {
+  entries: RowEntry[];
+  splitOverview: boolean;
+  className?: string;
+  overflow: ReactNode;
+  regroup: ReactNode;
+  onExpand(id: number): void;
+}) {
+  const displayMode = usePreferencesStore(s => s.battlefieldCardDisplay);
+  const cardSize = usePreferencesStore(s => s.cardSize);
+  const tapRotation = usePreferencesStore(s => s.tapRotation);
+  const compact = useIsCompactHeight();
+  const probe = useRef<HTMLSpanElement>(null);
+  const ink = useGroupOutsets(probe, entries);
+  const [lane, setLane] = useState<{ width: number; height: number; gutter: number; scale: number }>();
+  useLayoutEffect(() => {
+    const cell = probe.current?.parentElement?.parentElement;
+    if (!cell) return;
+    const measure = () => {
+      const css = getComputedStyle(cell);
+      const px = (value: string) => parseFloat(value) || 0;
+      const box = cell.getBoundingClientRect();
+      const innerWidth = box.width ? box.width - px(css.borderLeftWidth) - px(css.borderRightWidth) : cell.clientWidth;
+      const width = innerWidth - px(css.paddingLeft) - px(css.paddingRight);
+      const gutter = px(css.paddingTop) + px(css.paddingBottom);
+      const height = cell.clientHeight - gutter;
+      const scale = screenScale();
+      setLane(prev => prev?.width === width && prev.height === height && prev.gutter === gutter && prev.scale === scale
+        ? prev : { width, height, gutter, scale });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(cell);
+    const stop = observeViewportSize(measure);
+    return () => { observer.disconnect(); stop(); };
+  }, []);
+
+  const ar = displayMode === "art_crop" ? ART_CROP_AR : FULL_CARD_AR;
+  const angle = (compact ? 12 : tapRotation === "mtga" ? 17 : 90) * Math.PI / 180;
+  const ceiling = compact ? 90 : Math.round(150 * (lane?.scale ?? screenScale()));
+  const preference = cardSize === "small" ? .8 : cardSize === "large" ? 1.25 : 1;
+  const demand = creatureHeightDemand(ceiling, preference, { opponent: true, splitOverview });
+  const advance = attackSlidePx(compact);
+  const geometry = ({ group, renderMode }: RowEntry) => {
+    const scale = groupCardScale(group);
+    const dx = scale * Math.max(0, ar * Math.cos(angle) + Math.sin(angle) - ar) / 2;
+    const dy = scale * Math.max(0, ar * Math.sin(angle) + Math.cos(angle) - 1) / 2;
+    const extra = ink.get(group.ids[0]) ?? NO_OUTSETS;
+    const slots = visibleCardSlotCount(renderMode, group);
+    return {
+      widthFactor: visibleCardSlotWidth(renderMode, group) * ar + 2 * dx,
+      heightFactor: scale + 2 * dy,
+      extraWidth: extra.left + extra.right + visibleStaggerCount(renderMode, group) * groupStaggerPx("creatures") + (slots - 1) * 4,
+      extraHeight: extra.top + extra.bottom + advance,
+      dx, dy, extra,
+    };
+  };
+  const units = entries.map(geometry);
+  const top = Math.max(0, ...units.map(m => m.extra.top));
+  const bottom = Math.max(0, ...units.map(m => m.extra.bottom));
+  const dy = Math.max(0, ...units.map(m => m.dy));
+  for (const unit of units) {
+    unit.extra = { ...unit.extra, top, bottom };
+    unit.dy = dy;
+    unit.extraHeight = top + bottom + advance;
+    unit.heightFactor = Math.max(unit.heightFactor, 1 + 2 * dy);
+  }
+  const ruler = <span aria-hidden className="pointer-events-none absolute h-0 w-0 overflow-hidden invisible">
+    <span ref={probe} />
+  </span>;
+  const min = splitOverview ? 44 : compact ? 56 : 80;
+  const bodyRoom = lane ? Math.max(lane.height, Math.min(min, lane.height + lane.gutter)) : 0;
+  const limit = Math.min(demand, bodyRoom);
+  const singleFront = entries.length === 1 && visibleCardSlotCount(entries[0].renderMode, entries[0].group) === 1;
+  const floor = Math.min(limit, singleFront ? 0 : 32);
+  const fit = lane && limit > 0
+    ? fitBattlefieldLines(units, lane.width, lane.height + lane.gutter, limit, floor, 8, 12)
+    : null;
+  const display = (entry: RowEntry) => <GroupedPermanentDisplay group={entry.group} rowType="creatures"
+    renderMode={entry.renderMode} onExpand={() => onExpand(entry.group.ids[0])} />;
+
+  if (lane && !fit) {
+    const entry = { ...entries[0], renderMode: "single" as const };
+    const m = geometry(entry);
+    const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor}))`;
+    return <>{ruler}<div data-opponent-cards="" className="flex w-full min-w-0 items-center gap-2"
+      style={{ height: lane.height + lane.gutter, marginBottom: -lane.gutter }}>
+      <div className="flex h-full min-w-0 flex-1 items-center justify-center [container-type:size]">
+        <div style={{
+          "--art-crop-h": frontH, "--art-crop-w": `calc(var(--art-crop-h) * ${ART_CROP_AR})`,
+          "--card-h": frontH, "--card-w": `calc(var(--card-h) * ${FULL_CARD_AR})`,
+          paddingLeft: m.extra.left, paddingRight: m.extra.right,
+          display: "flex", paddingTop: m.extra.top, paddingBottom: m.extra.bottom + advance,
+        } as React.CSSProperties}>{display(entry)}</div>
+      </div>
+      <div className="relative min-w-0 max-w-[50%]">{overflow}{regroup}</div>
+    </div></>;
+  }
+  const h = fit?.height;
+  const gutterUsed = fit && lane ? Math.min(lane.gutter, Math.max(advance, fit.paintedHeight - lane.height)) : 0;
+  const style = h === undefined ? undefined : {
+    "--art-crop-w": `${h * ART_CROP_AR}px`, "--art-crop-h": `${h}px`,
+    "--card-w": `${h * FULL_CARD_AR}px`, "--card-h": `${h}px`,
+    marginBottom: -gutterUsed,
+  } as React.CSSProperties;
+  const ends = fit?.ends ?? [entries.length];
+  return <>{ruler}<div data-opponent-cards="" className={`relative flex w-full min-w-0 max-w-full flex-col gap-3 ${className ?? ""}`} style={style}>
+    {regroup}
+    {ends.map((end, line) => {
+      const start = ends[line - 1] ?? 0;
+      return <div key={line} className={`flex ${fit ? "flex-nowrap" : "flex-wrap"} items-end justify-center gap-2`}>
+        {entries.slice(start, end).map((entry, index) => {
+          const m = units[start + index];
+          const faceHeight = displayMode === "art_crop" ? "var(--art-crop-h)" : "var(--card-h)";
+          const pad = (factor: number, extra: number) => factor ? `calc(${faceHeight} * ${factor} + ${extra}px)` : extra;
+          return <div key={entry.group.ids[0]} data-row-unit={entry.group.ids[0]} className={`flex items-end ${fit ? "shrink-0" : "max-w-full"}`} style={{
+            paddingLeft: pad(m.dx, m.extra.left), paddingRight: pad(m.dx, m.extra.right),
+            paddingTop: pad(m.dy, m.extra.top), paddingBottom: pad(m.dy, m.extra.bottom + advance),
+          }}>{display(entry)}</div>;
+        })}
+      </div>;
+    })}
+  </div></>;
 }

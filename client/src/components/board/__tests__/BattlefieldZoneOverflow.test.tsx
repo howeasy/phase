@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameAction, GameEvent, GameObject, GameState } from "../../../adapter/types.ts";
+import type { GameAction, GameEvent, GameObject, GameState, WaitingFor } from "../../../adapter/types.ts";
 import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
 import { GameCardPreview } from "../../card/GameCardPreview.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -10,7 +10,10 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameObjectWithCoreTypes, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
+import {
+  buildGameState, buildPlayers, buildPriorityWaitingFor, buildPendingCast,
+  buildTargetSelectionProgress, buildTargetSelectionSlot, buildTargetSelectionWaitingFor,
+} from "../../../test/factories/gameStateFactory.ts";
 import type { GroupedPermanent as GroupedPermanentType } from "../../../viewmodel/battlefieldProps.ts";
 import { BattlefieldZoneOverflow } from "../BattlefieldZoneOverflow.tsx";
 import { BoardInteractionContext } from "../BoardInteractionContext.tsx";
@@ -91,12 +94,17 @@ function renderOverflow(options: {
   validTargetObjectIds?: Set<number>;
   committedAttackerIds?: Set<number>;
   zone?: "lands" | "support" | "creatures";
+  multiplayerOpponent?: boolean;
+  splitOverview?: boolean;
+  waitingFor?: WaitingFor;
 } = {}) {
   const groups = options.groups ?? makeGroups(9);
   const objects = options.objects ?? buildObjectMap(
     ...groups.flatMap((group) => group.ids).map((id) => makeObject(id)),
   );
-  useGameStore.setState({ gameState: makeState(objects) });
+  const state = makeState(objects);
+  const waitingFor = options.waitingFor ?? state.waiting_for;
+  useGameStore.setState({ gameState: { ...state, waiting_for: waitingFor }, waitingFor });
   return render(
     <BoardInteractionContext.Provider
       value={{
@@ -118,6 +126,8 @@ function renderOverflow(options: {
         groups={groups}
         zone={options.zone ?? "lands"}
         side="left"
+        multiplayerOpponent={options.multiplayerOpponent}
+        splitOverview={options.splitOverview}
       />
       {options.includePreview ? <GameCardPreview /> : null}
     </BoardInteractionContext.Provider>,
@@ -425,9 +435,11 @@ describe("BattlefieldZoneOverflow", () => {
       return renderOverflow({ groups, objects, zone: "creatures" });
     }
 
-    it("collapses to the scrollable overview only past the higher creature threshold", () => {
-      renderCreatures(13);
-      expect(screen.getByRole("button", { name: /open creatures drawer/i })).toBeInTheDocument();
+    it("replaces the crowded overview with one counted launcher", () => {
+      const { container } = renderCreatures(13);
+      expect(screen.getByRole("button", { name: /open creatures drawer/i })).toHaveTextContent("Creatures · 13");
+      expect(container.querySelector("[data-object-id]")).toBeNull();
+      expect(screen.queryByText(/click to view all/i)).not.toBeInTheDocument();
     });
 
     it("keeps a moderate creature count inline (does not reuse the lower land threshold)", () => {
@@ -436,21 +448,63 @@ describe("BattlefieldZoneOverflow", () => {
       expect(screen.queryByRole("button", { name: /open creatures drawer/i })).not.toBeInTheDocument();
     });
 
-    it("summarizes aggregate power/toughness in the overview header", () => {
-      renderCreatures(13, { power: 2, toughness: 3 });
-      expect(screen.getByText("26/39")).toBeInTheDocument();
+    it("opens every member at a readable drawer size instead of clipping under a header", () => {
+      renderCreatures(13);
+      fireEvent.click(screen.getByRole("button", { name: /open creatures drawer/i }));
+      const drawer = screen.getByRole("dialog", { name: /creatures/i });
+      expect(drawer.querySelectorAll("[data-object-id]")).toHaveLength(13);
+      expect(drawer.querySelector('[data-object-id="13"]')).not.toBeNull();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
-    it("floats combat participants to the front for priority visibility", () => {
+    it.each(["mouse", "touch"])("keeps concrete targeting available through the pile by %s", (pointerType) => {
       const groups = makeGroups(13);
-      const objects = Object.fromEntries(
-        groups.flatMap((group) => group.ids).map((id) => [id, makeCreature(id)]),
-      );
-      // Commit the last creature as an attacker; it should sort to the front.
-      renderOverflow({ groups, objects, zone: "creatures", committedAttackerIds: new Set([13]) });
-      const renderedIds = Array.from(document.querySelectorAll("[data-object-id]"))
-        .map((el) => el.getAttribute("data-object-id"));
-      expect(renderedIds[0]).toBe("13");
+      const objects = buildObjectMap(...groups.map(group => makeCreature(group.ids[0])));
+      const waitingFor = buildTargetSelectionWaitingFor({ data: {
+        player: 0, pending_cast: buildPendingCast(),
+        target_slots: [buildTargetSelectionSlot({ legal_targets: [{ Object: 13 }] })],
+        selection: buildTargetSelectionProgress({ current_legal_targets: [{ Object: 13 }] }),
+      } });
+      renderOverflow({ groups, objects, zone: "creatures", validTargetObjectIds: new Set([13]), waitingFor });
+      act(() => useUiStore.setState({ combatMode: null }));
+      fireEvent.click(screen.getByRole("button", { name: /open creatures drawer/i }));
+      const card = screen.getByRole("dialog").querySelector('[data-object-id="13"]')!;
+      fireEvent.pointerDown(card, { pointerType, pointerId: 1, button: 0, isPrimary: true });
+      fireEvent.pointerUp(card, { pointerType, pointerId: 1, button: 0, isPrimary: true });
+      fireEvent.click(card);
+      expect(dispatchActionMock).toHaveBeenCalledWith({
+        type: "ChooseTarget", data: { target: { Object: 13 } },
+      });
+    });
+
+    it("keeps activation available on a non-front member", () => {
+      const groups = makeGroups(13);
+      const objects = buildObjectMap(...groups.map(group => makeCreature(group.ids[0])));
+      renderOverflow({ groups, objects, zone: "creatures", activatableObjectIds: new Set([13]) });
+      const action: GameAction = { type: "ActivateAbility", data: { source_id: 13, ability_index: 0 } };
+      act(() => {
+        useUiStore.setState({ combatMode: null });
+        useGameStore.setState({ legalActionsByObject: { 13: [action] } });
+      });
+      fireEvent.click(screen.getByRole("button", { name: /open creatures drawer/i }));
+      fireEvent.click(screen.getByRole("dialog").querySelector('[data-object-id="13"]')!);
+      expect(dispatchActionMock).toHaveBeenCalledWith(action);
+    });
+
+    it("reaches a hidden attacker while a blocker is pending", () => {
+      const groups = makeGroups(13);
+      const objects = buildObjectMap(...groups.map(group => makeCreature(group.ids[0])));
+      const waitingFor: WaitingFor = { type: "DeclareBlockers", data: {
+        player: 0, valid_blocker_ids: [100], valid_block_targets: { 100: [13] },
+        block_capacities: { 100: 1 },
+      } };
+      renderOverflow({ groups, objects, zone: "creatures", waitingFor });
+      const combatClickHandler = vi.fn();
+      act(() => useUiStore.setState({ combatMode: "blockers", pendingBlocker: 100, combatClickHandler }));
+      fireEvent.click(screen.getByRole("button", { name: /open creatures drawer/i }));
+      fireEvent.click(screen.getByRole("dialog").querySelector('[data-object-id="13"]')!);
+      expect(combatClickHandler).toHaveBeenCalledWith(13);
     });
   });
 });
