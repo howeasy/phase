@@ -54,7 +54,7 @@ function Droplet({ className }: { className?: string }) {
 }
 
 // 28px drawn, 46px hit area under a finger.
-const CHIP = "relative flex h-7 min-w-7 shrink-0 select-none items-center justify-center gap-1 rounded-[7px] border text-[11px] font-bold [-webkit-touch-callout:none] pointer-coarse:before:absolute pointer-coarse:before:-inset-[9px] pointer-coarse:before:content-['']";
+const CHIP = "relative flex h-7 min-w-7 shrink-0 select-none items-center justify-center gap-1 rounded-[7px] border text-[11px] font-bold [-webkit-touch-callout:none] pointer-coarse:before:absolute pointer-coarse:before:-inset-y-[9px] pointer-coarse:before:-inset-x-[5px] pointer-coarse:before:content-['']";
 const ROW = "flex min-h-9 w-full items-start gap-2.5 px-3 py-1.5 text-left transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-cyan-300 pointer-coarse:min-h-11 pointer-coarse:py-2";
 
 function modeLook(mode: string): string {
@@ -96,7 +96,7 @@ export function PriorityModeChip() {
   };
 
   return (
-    <div className="flex items-center gap-[6px] pointer-coarse:gap-[18px]">
+    <div className="flex shrink-0 items-center gap-[6px] pointer-coarse:gap-[10px]">
       <PopoverMenu
         ariaLabel={label}
         menuWidthPx={300}

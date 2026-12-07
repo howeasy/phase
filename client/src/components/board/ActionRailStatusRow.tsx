@@ -4,6 +4,7 @@ import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { MobilePhaseChip } from "../controls/MobilePhaseChip.tsx";
+import { PriorityModeChip } from "../controls/PriorityModeChip.tsx";
 import { HandBadge } from "../hand/HandBadge.tsx";
 import { DayNightBadge } from "../hud/HudBadges.tsx";
 import { TurnStatusLine } from "../hud/TurnStatusLine.tsx";
@@ -52,6 +53,8 @@ export function ActionRailStatusRow({ playerHud }: ActionRailStatusRowProps) {
       {/* <lg only: desktop conveys phase via the PhaseDot strips in
           PlayerHud, which are hidden on mobile. */}
       <MobilePhaseChip className="lg:hidden" compact={compact} />
+      {/* MOCK-UP: mode and Manual right of the condensed phase. */}
+      {isMobile && <PriorityModeChip />}
       {/* One width on the desktop, so a longer name moves no chip. */}
       <TurnStatusLine compact={compact} className={compact ? undefined : "lg:w-[8.5rem] lg:justify-center"} />
       <HandBadge compact={compact} />

@@ -1993,7 +1993,11 @@ function GamePageContent({
             className="hidden flex-col gap-1 max-lg:portrait:flex max-lg:portrait:min-w-0"
           >
             <div className="flex flex-col gap-1 max-lg:gap-1">
-              <MobilePhaseChip className="w-full" />
+              {/* MOCK-UP: mode and Manual right of the condensed phase. */}
+              <div className="flex items-center gap-1.5">
+                <MobilePhaseChip compact />
+                {isMobile && <PriorityModeChip />}
+              </div>
               <HandBadge className="w-full" />
               <DayNightBadge />
             </div>
@@ -2039,7 +2043,7 @@ function GamePageContent({
               >
                 {/* MOCK-UP: the slim bar carries the mode; where there is no bar the
                     same chips sit above the pass button. */}
-                {slimBar ? null : (
+                {slimBar || isMobile ? null : (
                   <div className="flex justify-end pointer-coarse:py-2">
                     <PriorityModeChip />
                   </div>
