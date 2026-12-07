@@ -502,9 +502,9 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
       // A completed hold-and-scrub produces a synthetic click after pointerup.
       // Consume only that click; ordinary short taps still open the drawer.
       if (consumeHandScrubClick()) return;
-      // On mobile the fanned cards are `pointer-events-none` (the drawer is the
-      // interaction surface), so every tap in the hand area falls through to this
-      // container — or to the inner lift wrapper, which bubbles here. Any such tap
+      // On mobile the fanned cards handle no click (the drawer is the interaction
+      // surface), so every tap in the hand area or on a card reaches this
+      // container, directly or through the inner lift wrapper. Any such tap
       // opens the full-hand drawer. This MUST run before the target===currentTarget
       // guard below: the lift wrapper makes `e.target` the wrapper rather than the
       // container, so the guard alone would swallow taps that land over a card.
@@ -1040,7 +1040,9 @@ const HandCard = memo(function HandCard({
 
   return (
     <motion.div
-      data-card-hover
+      // On mobile the card takes taps only to pass them to the hand surface (which
+      // opens the drawer or scrubs): no hover, drag, click or press of its own.
+      data-card-hover={isMobile ? undefined : true}
       data-hand-card
       data-hand-rotation={rotation}
       data-object-id={objectId}
@@ -1052,7 +1054,7 @@ const HandCard = memo(function HandCard({
         rotate: rotation,
       }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={{
+      whileHover={isMobile ? undefined : {
         y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
         scale: 1.08,
         zIndex: slimBar ? GAME_Z.handActive : 30,
@@ -1063,7 +1065,7 @@ const HandCard = memo(function HandCard({
         duration: 0.25,
         layout: { duration: 0.15, delay: 0 },
       }}
-      drag
+      drag={!isMobile}
       dragConstraints={false}
       dragElastic={0}
       dragSnapToOrigin={!playedRef.current}
@@ -1090,23 +1092,23 @@ const HandCard = memo(function HandCard({
           playedRef.current = true;
         }
       }}
-      onClick={(e) => {
+      onClick={isMobile ? undefined : (e) => {
         e.stopPropagation();
         if (longPressFired.current) { longPressFired.current = false; return; }
         onClick(objectId, e);
       }}
-      onDoubleClick={(e) => {
+      onDoubleClick={isMobile ? undefined : (e) => {
         e.stopPropagation();
         onDoubleClick(objectId);
       }}
-      onMouseEnter={() => onMouseEnter(objectId)}
-      onMouseLeave={onMouseLeave}
+      onMouseEnter={isMobile ? undefined : () => onMouseEnter(objectId)}
+      onMouseLeave={isMobile ? undefined : onMouseLeave}
       data-hand-held-source={isMobileDragged || undefined}
       aria-hidden={isMobileDragged || undefined}
-      className={`relative cursor-pointer leading-[0] select-none ${
+      className={`relative leading-[0] select-none ${
         isMobileDragged ? "w-0 overflow-hidden opacity-0" : ""
       } ${
-        isMobile ? "pointer-events-none" : ""
+        isMobile ? "" : "cursor-pointer"
       }`}
       style={{
         marginLeft: isMobileDragged ? 0 : marginLeft,
@@ -1120,7 +1122,7 @@ const HandCard = memo(function HandCard({
             : restingZ(index),
         visibility: flightHidden ? "hidden" : undefined,
       }}
-      {...longPressHandlers}
+      {...(isMobile ? {} : longPressHandlers)}
     >
       <motion.div
         className={`relative rounded-lg ${glowClass} ${isSelected && !choosing ? "ring-2 ring-cyan-400" : ""}`}
