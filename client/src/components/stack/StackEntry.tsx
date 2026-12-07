@@ -17,7 +17,7 @@ import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useLongPress } from "../../hooks/useLongPress.ts";
 import { useLocalizedCardContent } from "../../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../card/CardTextReference.tsx";
-import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useCanActForWaitingState, usePerspectivePlayerId, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
@@ -143,6 +143,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const { t } = useTranslation(["game", "common"]);
   const isMobile = useIsMobile();
   const playerId = usePlayerId();
+  const perspectivePlayerId = usePerspectivePlayerId();
   const lastPointerType = useRef<string | null>(null);
   const calloutOpenAtPointerDown = useRef(false);
   /** Set by a touch or pen press, spent by the focus that press gives the card. */
@@ -451,7 +452,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const seatColor = useSeatColor(liveController);
   // Subscribe for lobby-name updates; the store helper owns display-name fallback.
   useMultiplayerStore((s) => s.playerNames);
-  const controllerName = getPlayerDisplayName(liveController, playerId);
+  const controllerName = getPlayerDisplayName(liveController, perspectivePlayerId);
 
   // Targeting: whether the engine is currently asking THIS seat to choose an
   // object and this stack entry is one of the choices. `getWaitingForObjectChoiceIds`
