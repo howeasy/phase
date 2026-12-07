@@ -651,7 +651,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
           <PopoverMenu
             ariaLabel={t("hand.organizeLabel")}
             menuWidthPx={220}
-            triggerClassName="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-black/35 text-gray-400 transition-colors hover:bg-white/15 hover:text-white touch-tablet:before:absolute touch-tablet:before:-inset-[10px] touch-tablet:before:content-['']"
+            triggerClassName="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-black/35 text-gray-400 transition-colors hover:bg-white/15 hover:text-white touch-tablet:before:absolute touch-tablet:before:-inset-y-[10px] touch-tablet:before:-left-5 touch-tablet:before:right-0 touch-tablet:before:content-['']"
           >
             {() => (
               <div className="flex flex-col gap-2 px-3 py-2">

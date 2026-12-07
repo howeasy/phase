@@ -170,7 +170,7 @@ test.describe("iPad portrait, touch targets", () => {
 
   test("the drawer's close button and selects are 44px to a finger", async ({ page }) => {
     await loadHand(page, 2);
-    await page.getByRole("button", { name: /^Hand\b/ }).first().tap();
+    await page.getByRole("button", { name: /^View full hand/ }).first().tap();
     const dialog = '[role="dialog"]';
     await expect(page.locator(dialog)).toBeVisible();
     await expectTouchSized(page, `${dialog} button:text-is("Close")`);
@@ -209,8 +209,12 @@ for (const seats of [2, 4]) {
         await expect(area.locator(`[data-object-id="${forest}"]`).first()).toBeVisible();
         await expect(page.locator("[data-hand-card]")).toHaveCount(HAND.length - 1);
 
-        // A drag that stays in the fan reorders and plays nothing.
+        // A drag that stays in the fan reorders and plays nothing. The fan
+        // re-spreads after a play, so wait for it before aiming.
+        await page.mouse.move(width / 2, 8);
         const order = await shownHand(page);
+        await restingBox(page, order[0]);
+        await restingBox(page, island);
         const left = await pointOn(page, order[0]);
         const right = await pointOn(page, island);
         await mouseDrag(page, left, { x: right.x + 20, y: left.y });
@@ -236,8 +240,23 @@ for (const seats of [2, 4]) {
       await loadHand(page, seats);
       const [spell, forest] = await shownHand(page);
       const cdp = await page.context().newCDPSession(page);
+      // Below 1024px the fan cards take no pointer events: the hand itself is
+      // the touch surface and picks the card under the finger.
+      const handPointFor = async (id: number) => {
+        await restingBox(page, id);
+        const at = () => page.evaluate((objectId) => {
+          const r = document.querySelector(`[data-hand-card][data-object-id="${objectId}"]`)!.getBoundingClientRect();
+          const x = r.left + r.width / 2;
+          for (let y = r.top + 4; y < Math.min(r.bottom, innerHeight - 1); y += 4) {
+            if (document.elementFromPoint(x, y)?.closest("[data-player-hand]")) return { x, y };
+          }
+          return null;
+        }, id);
+        await expect.poll(at).not.toBeNull();
+        return (await at())!;
+      };
       const holdAndLift = async (id: number) => {
-        const from = await pointOn(page, id);
+        const from = await handPointFor(id);
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: from.x, y: from.y }] });
         await expect(page.locator("[data-card-preview]")).toBeVisible();
         for (let step = 1; step <= 10; step++) {
