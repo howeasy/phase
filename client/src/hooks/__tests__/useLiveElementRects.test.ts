@@ -163,6 +163,9 @@ describe("useLiveElementRects", () => {
     drawer.dataset.cardSwingClip = "";
     drawer.style.overflowY = "auto";
     drawer.getBoundingClientRect = () => new DOMRect(0, 100, 400, 100);
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.append(drawer);
     const card = document.createElement("div");
     card.dataset.objectId = "1";
     let cardTop = 260;
@@ -175,7 +178,7 @@ describe("useLiveElementRects", () => {
     const seat = document.createElement("div");
     seat.dataset.playerHud = "1";
     seat.getBoundingClientRect = () => new DOMRect(300, 400, 120, 48);
-    document.body.append(drawer, pile, seat);
+    document.body.append(dialog, pile, seat);
     const anchors = new Map([["card", ['[data-object-id="1"]', '[data-grouped-ids~="1"]', '[data-player-hud="1"]']]]);
     const { result } = renderHook(() => useLiveElementRects(anchors));
     act(() => flushFrames(1));

@@ -289,7 +289,7 @@ export function useLiveElementRects(
             // Board rows retain edge-pinned anchors; an unseen drawer member
             // must yield to its counted pile or seat instead.
             const shown = rect.width > 0 && rect.height === 0
-              ? element.closest("[data-card-swing-clip]") ? null : rect
+              ? element.closest('[role="dialog"] [data-card-swing-clip]') ? null : rect
               : visiblePart(element, rect);
             measured.set(element, shown);
             if (shown) return shown;
