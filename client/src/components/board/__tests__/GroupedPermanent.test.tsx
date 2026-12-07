@@ -619,7 +619,6 @@ describe("BattlefieldRow render mode during blocker declaration", () => {
     const ids = [1, 2, 3];
     const { container } = renderRowWithContext(makeGroup(ids), {
       committedAttackerIds: new Set(ids),
-      committedBlockerIds: new Set<number>(),
     });
 
     // Staggered mode still mounts every member, so member count alone does
