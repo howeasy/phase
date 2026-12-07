@@ -12,11 +12,13 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { Phase, StackEntry, WaitingFor } from "../../adapter/types";
+import type { DecisionBinding, Phase, StackEntry, WaitingFor } from "../../adapter/types";
 import { useGameStore } from "../../stores/gameStore";
 import { useMultiplayerStore } from "../../stores/multiplayerStore";
 import {
+  buildFormatConfig,
   buildGameState,
+  buildPlayers,
   buildStackEntry,
 } from "../../test/factories/gameStateFactory";
 import { useTurnStatus } from "../useTurnStatus";
@@ -105,6 +107,64 @@ describe("useTurnStatus", () => {
     const { result } = renderHook(() => useTurnStatus());
     expect(result.current.isMyTurn).toBe(false); // not my turn (raw seat)
     expect(result.current.canIActNow).toBe(true); // but I act for it
+  });
+
+  describe("shared-team priority", () => {
+    it.each([
+      { viewer: "passed representative", seat: 0, authorizedActor: 1, canAct: false },
+      { viewer: "unpassed teammate", seat: 1, authorizedActor: 1, canAct: true },
+      { viewer: "opposing seat", seat: 2, authorizedActor: 1, canAct: false },
+      { viewer: "turn controller", seat: 2, authorizedActor: 2, canAct: true },
+      { viewer: "controlled teammate", seat: 1, authorizedActor: 2, canAct: false },
+      { viewer: "spectator", seat: 0, authorizedActor: 1, canAct: false, spectate: true },
+    ])("uses the outstanding 2HG binding for the $viewer", ({ seat, authorizedActor, canAct, spectate }) => {
+      const waitingFor: WaitingFor = { type: "Priority", data: { player: 0 } };
+      const bindings: DecisionBinding[] = [{ semantic_owner: 1, authorized_actor: authorizedActor }];
+      setup({ seat, waitingFor, spectate });
+      useGameStore.setState({
+        gameState: buildGameState({
+          active_player: 0,
+          priority_player: authorizedActor,
+          turn_decision_controller: authorizedActor === 2 ? 2 : 0,
+          players: buildPlayers([0, 1, 2, 3]),
+          seat_order: [0, 1, 2, 3],
+          format_config: buildFormatConfig({
+            format: "TwoHeadedGiant", team_based: true, starting_life: 30, min_players: 4, max_players: 4,
+          }),
+          waiting_for: waitingFor,
+          derived: { priority_decision_bindings: bindings },
+        }),
+      });
+
+      const { result } = renderHook(() => useTurnStatus());
+      expect(result.current.waitingSeatId).toBe(1);
+      expect(result.current.canIActNow).toBe(canAct);
+      expect(result.current.waitingOnOpponent).toBe(!canAct && !spectate);
+      expect(result.current.isMyTurn).toBe(seat === 0 && !spectate);
+    });
+
+    it("prefers the local authorized binding when both teammates still owe decisions", () => {
+      const waitingFor: WaitingFor = { type: "Priority", data: { player: 0 } };
+      setup({ seat: 1, waitingFor });
+      useGameStore.setState({
+        gameState: buildGameState({
+          players: buildPlayers([0, 1, 2, 3]),
+          seat_order: [0, 1, 2, 3],
+          format_config: buildFormatConfig({ format: "TwoHeadedGiant", team_based: true }),
+          waiting_for: waitingFor,
+          derived: {
+            priority_decision_bindings: [
+              { semantic_owner: 0, authorized_actor: 0 },
+              { semantic_owner: 1, authorized_actor: 1 },
+            ],
+          },
+        }),
+      });
+
+      const { result } = renderHook(() => useTurnStatus());
+      expect(result.current.waitingSeatId).toBe(1);
+      expect(result.current.canIActNow).toBe(true);
+    });
   });
 
   it("spectator: never frames a decision as the viewer's own", () => {

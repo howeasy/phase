@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StackEntry } from "../StackEntry.tsx";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import type { GameState, StackEntry as StackEntryType } from "../../../adapter/types.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
@@ -851,6 +852,57 @@ describe("StackEntry", () => {
   // controller (CR 112.2 + CR 613.1b), not the by-default `entry.controller`,
   // and it must do so per entry — `group_key` is not extended to carry it.
   describe("live controller chrome", () => {
+    it.each([
+      { liveController: 1, originalController: 0, expectedName: "You" },
+      { liveController: 0, originalController: 1, expectedName: "Liliana" },
+    ])("labels live controller $liveController from the controlled bottom seat", ({ liveController, originalController, expectedName }) => {
+      // Lightning Bolt: "Lightning Bolt deals 3 damage to any target."
+      const entry = buildStackEntry({
+        id: 77,
+        source_id: 42,
+        controller: originalController,
+        kind: { type: "Spell", data: { card_id: 1, actual_mana_spent: 0 } },
+      });
+      useGameStore.setState({
+        gameMode: "online",
+        gameState: createGameState({
+          active_player: 1,
+          turn_decision_controller: 0,
+          objects: buildObjectMap(buildGameObject({
+            id: 42,
+            card_id: 1,
+            name: "Lightning Bolt",
+            zone: "Stack",
+            card_types: { supertypes: [], core_types: ["Instant"], subtypes: [] },
+          })),
+          stack: [entry],
+        }),
+      });
+      const { activePlayerId, isSpectator, playerNames } = useMultiplayerStore.getState();
+      useMultiplayerStore.setState({
+        activePlayerId: 0,
+        isSpectator: false,
+        playerNames: new Map([[0, "Liliana"], [1, "Sorin"]]),
+      });
+      try {
+        render(
+          <StackEntry
+            entry={entry}
+            index={0}
+            isTop
+            cardSize={{ width: 120, height: 168 }}
+            details={{ source_name: "Lightning Bolt", kind_label: "Spell", controller: liveController }}
+          />,
+        );
+
+        expect(screen.getByTestId("stack-controller-name")).toHaveAccessibleName(expectedName);
+        expect(screen.getByTestId("stack-controller-name-pill")).toHaveTextContent(expectedName);
+      } finally {
+        cleanup();
+        useMultiplayerStore.setState({ activePlayerId, isSpectator, playerNames });
+      }
+    });
+
     it("follows details.controller rather than the by-default entry.controller", () => {
       // entry.controller stays the CR 112.2 by-default caster (self, seat 0);
       // details.controller is the engine's LIVE answer (the opponent, after a
