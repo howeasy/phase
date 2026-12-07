@@ -124,6 +124,7 @@ function boardValue(committed: number[]) {
     blockableAttackerIds: new Set<number>(),
     boardChoiceObjectIds: new Set<number>(),
     committedAttackerIds: new Set(committed),
+    committedBlockerIds: new Set<number>(),
     incomingAttackerCounts: new Map<number, number>(),
     manaTappableObjectIds: new Set<number>(),
     selectableSacrificeObjectIds: new Set<number>(),

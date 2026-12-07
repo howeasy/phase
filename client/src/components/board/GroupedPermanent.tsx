@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
+import { ATTACK_MARK, ATTACK_RING, BLOCK_MARK, BLOCK_RING } from "../../viewmodel/boardAffordance.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -120,6 +121,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const {
     boardChoiceObjectIds,
     committedAttackerIds,
+    committedBlockerIds,
     validAttackerIds,
     validTargetObjectIds,
   } = useBoardInteractionState();
@@ -224,11 +226,20 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     : 0;
   const canOpenPicker = pickerContext != null;
 
+  const committedBlockerCount = group.ids.filter((id) => committedBlockerIds.has(id)).length;
+  const hasPendingBlocker = combatMode === "blockers"
+    && pendingBlocker !== null && group.ids.includes(pendingBlocker);
   const aggregateRingClass =
-    selectedAttackerCount > 0 || assignedBlockerCount > 0 || committedAttackerCount > 0
-      ? "ring-2 ring-orange-500 shadow-[0_0_12px_3px_rgba(249,115,22,0.7)]"
+    selectedAttackerCount > 0 || committedAttackerCount > 0
+      ? ATTACK_RING
+      : assignedBlockerCount > 0 || committedBlockerCount > 0 || hasPendingBlocker
+        ? BLOCK_RING
       : selectedTapCount > 0
         ? "ring-2 ring-emerald-400 shadow-[0_0_14px_4px_rgba(52,211,153,0.55)]"
+        : pickerContext?.mode === "attackers"
+          ? ATTACK_MARK
+          : pickerContext?.mode === "blockers"
+            ? BLOCK_MARK
         : canOpenPicker
           ? "outline outline-2 outline-black/80 ring-4 ring-lime-300 shadow-[0_0_18px_6px_rgba(190,242,100,0.72),inset_0_0_18px_4px_rgba(190,242,100,0.22)]"
           : "";
@@ -396,7 +407,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         onClick={onExpand}
         className={`absolute left-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white transition-colors hover:bg-black ${
           combatMode === "blockers"
-            ? "ring-2 ring-orange-500 shadow-[0_0_8px_2px_rgba(249,115,22,0.6)]"
+            ? "ring-2 ring-sky-400 shadow-[0_0_8px_2px_rgba(56,189,248,0.6)]"
             : "ring-1 ring-gray-500"
         }`}
         aria-label={`Expand ${group.name} group`}

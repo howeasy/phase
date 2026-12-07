@@ -80,6 +80,7 @@ function renderGroup(options: {
   validAttackerIds?: Set<number>;
   validTargetObjectIds?: Set<number>;
   committedAttackerIds?: Set<number>;
+  committedBlockerIds?: Set<number>;
   group?: GroupedPermanentType;
 } = {}) {
   const group = options.group ?? makeGroup();
@@ -90,6 +91,7 @@ function renderGroup(options: {
         blockableAttackerIds: new Set(),
         boardChoiceObjectIds: options.boardChoiceObjectIds ?? new Set(),
         committedAttackerIds: options.committedAttackerIds ?? new Set(),
+        committedBlockerIds: options.committedBlockerIds ?? new Set<number>(),
         incomingAttackerCounts: new Map(),
         manaTappableObjectIds: new Set(),
         selectableSacrificeObjectIds: new Set(),
@@ -120,6 +122,7 @@ function renderCreatureRow() {
         blockableAttackerIds: new Set(),
         boardChoiceObjectIds: new Set(),
         committedAttackerIds: new Set(),
+        committedBlockerIds: new Set<number>(),
         incomingAttackerCounts: new Map(),
         manaTappableObjectIds: new Set(),
         selectableSacrificeObjectIds: new Set(),
@@ -172,6 +175,66 @@ describe("GroupedPermanentDisplay collapsed creature groups", () => {
     cleanup();
   });
 
+  it("marks a collapsed pile that may be declared as attackers with a dashed orange outline", () => {
+    useUiStore.setState({ combatMode: "attackers" });
+
+    const { container } = renderGroup({ validAttackerIds: new Set([1, 2, 3, 4, 5]) });
+
+    const pileRing = container.querySelector<HTMLElement>('[class*="inset-[-3px]"]');
+    expect(pileRing).not.toBeNull();
+    expect(pileRing?.className).toContain("outline-dashed");
+    expect(pileRing?.className).toContain("outline-orange-400");
+  });
+
+  it("keeps the solid orange ring once a pile is picked to attack", () => {
+    useUiStore.setState({ combatMode: "attackers", selectedAttackers: [1] });
+
+    const { container } = renderGroup({ validAttackerIds: new Set([1, 2, 3, 4, 5]) });
+
+    const pileRing = container.querySelector<HTMLElement>('[class*="inset-[-3px]"]');
+    expect(pileRing?.className).toContain("ring-orange-400");
+    expect(pileRing?.className).not.toContain("outline-orange-400");
+  });
+
+  it("keeps the solid sky ring on a pile of committed blockers", () => {
+    // Submitted blockers are engine facts: the UI's assignment map is already
+    // cleared, so only the committed set can keep the pile marked.
+    const { container } = renderGroup({ committedBlockerIds: new Set([1]) });
+
+    const pileRing = container.querySelector<HTMLElement>('[class*="inset-[-3px]"]');
+    expect(pileRing?.className).toContain("ring-sky-400");
+    expect(pileRing?.className).not.toContain("outline-sky-400");
+  });
+
+  it("keeps the solid sky ring on a pile holding the picked blocker awaiting its assignment", () => {
+    const waitingFor: WaitingFor = {
+      type: "DeclareBlockers",
+      data: {
+        player: 0,
+        valid_blocker_ids: [1, 2, 3, 4, 5],
+        valid_block_targets: { 1: [10], 2: [10], 3: [10], 4: [10], 5: [10] },
+        block_capacities: { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 },
+      },
+    };
+    useGameStore.setState({ gameState: makeState(waitingFor), waitingFor });
+    useUiStore.setState({
+      combatMode: "blockers",
+      pendingBlocker: 1,
+      combatClickHandler: vi.fn(),
+      blockerAssignments: new Map(),
+      selectedAttackers: [],
+    });
+
+    const { container } = renderGroup();
+
+    // Candidate members are dashed; the one already picked keeps the solid
+    // ring the entire pile now carries.
+    const pileRing = container.querySelector<HTMLElement>('[class*="inset-[-3px]"]');
+    expect(pileRing?.className).toContain("ring-sky-400");
+    expect(pileRing?.className).not.toContain("outline-sky-400");
+  });
+
+  // DESIGN STEP 4 (∞-pile): an accepted object-growth loop's pile renders ∞, not ×N.
   it("renders five matching creatures as one representative with a prominent count badge", () => {
     const { container } = renderGroup();
 
@@ -508,6 +571,7 @@ describe("BattlefieldRow render mode during blocker declaration", () => {
           blockableAttackerIds: context.blockableAttackerIds ?? new Set(),
           boardChoiceObjectIds: new Set(),
           committedAttackerIds: context.committedAttackerIds ?? new Set(),
+          committedBlockerIds: new Set<number>(),
           incomingAttackerCounts: new Map(),
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),
@@ -555,6 +619,7 @@ describe("BattlefieldRow render mode during blocker declaration", () => {
     const ids = [1, 2, 3];
     const { container } = renderRowWithContext(makeGroup(ids), {
       committedAttackerIds: new Set(ids),
+      committedBlockerIds: new Set<number>(),
     });
 
     // Staggered mode still mounts every member, so member count alone does
@@ -690,6 +755,7 @@ describe("collapsed attacker pile blocker-assignment picker (integration)", () =
           blockableAttackerIds: new Set(PILE_IDS),
           boardChoiceObjectIds: new Set(),
           committedAttackerIds: new Set(PILE_IDS),
+          committedBlockerIds: new Set<number>(),
           incomingAttackerCounts: new Map(),
           manaTappableObjectIds: new Set(),
           selectableSacrificeObjectIds: new Set(),

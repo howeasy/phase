@@ -1850,3 +1850,14 @@ select.select-dark option {
     translate: 0 -26px;
   }
 }
+
+/* Directional emphasis only; the assignment remains visible without motion. */
+@keyframes combat-arrow-flow {
+  to { stroke-dashoffset: -48; }
+}
+.combat-arrow-flow {
+  animation: combat-arrow-flow 900ms linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .combat-arrow-flow { animation: none; }
+}

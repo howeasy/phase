@@ -38,6 +38,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { renderDescription } from "../../utils/description.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { ATTACK_MARK, ATTACK_RING, BLOCK_MARK, BLOCK_RING } from "../../viewmodel/boardAffordance.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../../viewmodel/abilityBlockReason.ts";
 import { buildGrantedKeywordSources, buildPTSources } from "../../viewmodel/attribution.ts";
 import { COUNTER_COLORS, computePTDisplay, counterIconClass, formatCounterType, toRoman } from "../../viewmodel/cardProps.ts";
@@ -391,6 +392,7 @@ export const PermanentCard = memo(function PermanentCard({
     activatableObjectIds,
     boardChoiceObjectIds,
     committedAttackerIds,
+    committedBlockerIds,
     incomingAttackerCounts,
     manaTappableObjectIds,
     selectableManaCostCreatureIds,
@@ -408,6 +410,7 @@ export const PermanentCard = memo(function PermanentCard({
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
   const toggleAttacker = useUiStore((s) => s.toggleAttacker);
   const blockerAssignments = useUiStore((s) => s.blockerAssignments);
+  const pendingBlocker = useUiStore((s) => s.pendingBlocker);
   const combatClickHandler = useUiStore((s) => s.combatClickHandler);
   const selectedCardIds = useUiStore((s) => s.selectedCardIds);
   const toggleSelectedCard = useUiStore((s) => s.toggleSelectedCard);
@@ -743,8 +746,16 @@ export const PermanentCard = memo(function PermanentCard({
     combatMode === "attackers" && selectedAttackers.includes(objectId);
   const isCommittedAttacker = committedAttackerIds.has(objectId);
   const isAttacking = isSelectingAttacker || isCommittedAttacker;
+  const canAttackNow = canActForWaitingState
+    && combatMode === "attackers" && isValidAttacker;
+  const canBlockNow = canActForWaitingState
+    && combatMode === "blockers" && waitingFor?.type === "DeclareBlockers"
+    && waitingFor.data.valid_blocker_ids.includes(objectId)
+    && (waitingFor.data.valid_block_targets[objectId]?.length ?? 0) > 0;
   const isBlocking =
-    combatMode === "blockers" && blockerAssignments.has(objectId);
+    (combatMode === "blockers"
+      && (pendingBlocker === objectId || blockerAssignments.has(objectId)))
+    || committedBlockerIds.has(objectId);
   // Passive imposed state: how many creatures are attacking this permanent?
   // Nonzero means a Planeswalker / Battle target declaration points here.
   const incomingAttackerCount = incomingAttackerCounts.get(objectId) ?? 0;
@@ -762,11 +773,13 @@ export const PermanentCard = memo(function PermanentCard({
     glowClass =
       "outline outline-2 outline-black/80 ring-4 ring-lime-300 shadow-[0_0_18px_6px_rgba(190,242,100,0.72),inset_0_0_18px_4px_rgba(190,242,100,0.22)]";
   } else if (isAttacking) {
-    glowClass =
-      "ring-2 ring-teal-300 shadow-[0_0_12px_3px_rgba(94,234,212,0.6)]";
+    glowClass = ATTACK_RING;
+  } else if (canAttackNow) {
+    glowClass = ATTACK_MARK;
   } else if (isBlocking) {
-    glowClass =
-      "ring-2 ring-orange-500 shadow-[0_0_12px_3px_rgba(249,115,22,0.7)]";
+    glowClass = BLOCK_RING;
+  } else if (canBlockNow) {
+    glowClass = BLOCK_MARK;
   } else if (isUnderAttack) {
     glowClass =
       "ring-2 ring-red-500 shadow-[0_0_14px_4px_rgba(220,38,38,0.55)]";

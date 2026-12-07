@@ -32,12 +32,16 @@ export const FACE_IMAGE_MIN_AREA_FRACTION = 0.25;
 /** The 2D linear part of a node's own transforms: its `rotate` and `scale`
  *  properties, applied after its `transform` (CSS Transforms 2), or `null`
  *  when it has none. A 3D `rotate` (an axis and an angle) is left out. */
-function nodeLinear(style: CSSStyleDeclaration): DOMMatrixReadOnly | null {
+function nodeLinear(style: CSSStyleDeclaration): Pick<DOMMatrixReadOnly, "a" | "b" | "c" | "d"> | null {
   const { transform } = style;
   const rotate = style.getPropertyValue("rotate");
   const scale = style.getPropertyValue("scale");
   const has = (value: string) => value !== "" && value !== "none";
   if (!has(transform) && !has(rotate) && !has(scale)) return null;
+  if (!has(rotate) && !has(scale) && transform.startsWith("matrix(")) {
+    const [a, b, c, d] = transform.slice(7, -1).split(",").map(Number);
+    return { a, b, c, d };
+  }
   let m = new DOMMatrix();
   if (has(rotate) && /^-?[\d.]+deg$/.test(rotate)) m = m.rotate(parseFloat(rotate));
   if (has(scale)) {
