@@ -2030,7 +2030,8 @@ function GamePageContent({
                   `w-0 min-w-full` keeps it out of the column's content width, so the
                   panel sets that width and the control stretches to it. */}
               <div className="flex min-w-[15rem] w-fit flex-col gap-1.5 max-lg:portrait:w-full max-lg:portrait:min-w-0 tight-rail:w-full tight-rail:min-w-0">
-                <PriorityControl className="w-0 min-w-full" />
+                {/* MOCK-UP: the slim bar carries the mode; short and phone layouts keep the control. */}
+                {slimBar ? null : <PriorityControl className="w-0 min-w-full" />}
                 <ActionButton />
               </div>
             </>

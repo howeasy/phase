@@ -17,6 +17,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import { PhaseBarTiles, PhaseCurrentTile, PHASE_TILE_ORDER } from "../controls/PhaseStopBar.tsx";
+import { PriorityModeChip } from "../controls/PriorityModeChip.tsx";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
 import { UnderAttackOverlay } from "./UnderAttackOverlay.tsx";
 import {
@@ -180,6 +181,8 @@ export function PlayerBar({
   const contentRef = useRef<HTMLDivElement>(null);
   const trailingRef = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<PlayerBarLayout>("full");
+  // MOCK-UP: the mode chip's label is the first thing to give up its room.
+  const [modeLabel, setModeLabel] = useState(true);
   // A render counter, not a value the layout reads: the slot-resize handler
   // bumps it to force the measurement pass below to run even when the ladder
   // is already at `full`.
@@ -197,6 +200,7 @@ export function PlayerBar({
   // arrangement that fits, so this cannot oscillate.
   const restoreWidestLayout = useCallback(() => {
     setLayout((current) => nextBarLayout(current, false, true));
+    setModeLabel(true);
     bumpMeasureRevision((revision) => revision + 1);
   }, []);
   const gameState = useGameStore((s) => s.gameState);
@@ -245,6 +249,11 @@ export function PlayerBar({
     }
     const overflowing =
       rowOverflows(content) || (trailingNode !== null && rowOverflows(trailingNode));
+    if (overflowing && modeLabel) {
+      selfSwapRef.current = true;
+      setModeLabel(false);
+      return;
+    }
     const next = nextBarLayout(layout, overflowing);
     if (next === layout) return;
     // Entering or leaving `collapsed` swaps the trailing row for the popover.
@@ -289,6 +298,7 @@ export function PlayerBar({
       if (!force && width === lastWidth) return;
       lastWidth = width;
       setLayout("full");
+      setModeLabel(true);
       bumpMeasureRevision((revision) => revision + 1);
     };
     const onWindowResize = () => remeasure(true);
@@ -545,6 +555,10 @@ export function PlayerBar({
             {nextUp}
           </div>
         )}
+        {/* MOCK-UP: the pass mode, last on the bar in every arrangement. */}
+        <div className={`flex shrink-0 items-center ${tight ? "touch-tablet:ml-[12px]" : "ml-auto touch-tablet:pl-[9px]"}`}>
+          <PriorityModeChip showLabel={modeLabel} />
+        </div>
         </div>
       </div>
     </div>
