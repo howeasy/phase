@@ -1552,6 +1552,8 @@
       "labelSkip": "Skip"
     },
     "reorderHint": "Arraste para reordenar · a primeira carta é comprada primeiro",
+    "moveCardEarlier": "Mover {{card}} para antes",
+    "moveCardLater": "Mover {{card}} para depois",
     "scry": {
       "title": "Vidência",
       "subtitle_one": "Olhe a {{count}} carta do topo de seu grimório",

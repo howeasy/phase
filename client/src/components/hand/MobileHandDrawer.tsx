@@ -12,6 +12,8 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
+import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
+import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
@@ -321,6 +323,8 @@ const DrawerCard = memo(function DrawerCard({
   // hand overlaps cards, so the modal is the only place to inspect the ones
   // hidden behind others — and that inspection must work for mouse and touch.
   const { handlers, firedRef } = useCardHover(objectId, "playerHand");
+  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const cardRef = useRef<HTMLButtonElement>(null);
 
   const handleClick = useCallback(
     (e: React.MouseEvent) => {
@@ -340,11 +344,12 @@ const DrawerCard = memo(function DrawerCard({
       if (isPlayable) {
         onPlay(objectId);
       } else {
+        nudge(cardRef.current);
         inspectObject(objectId, undefined, "hover", "cursor", "playerHand");
         setPreviewSticky(true);
       }
     },
-    [objectId, isPlayable, onPlay, onDebugOpen, inspectObject, setPreviewSticky, firedRef],
+    [objectId, isPlayable, onPlay, onDebugOpen, inspectObject, setPreviewSticky, firedRef, nudge],
   );
 
   // The button clips its children, so the open chooser's ring replaces the
@@ -358,7 +363,8 @@ const DrawerCard = memo(function DrawerCard({
 
   return (
     <button
-      className={`relative aspect-[5/7] w-full overflow-hidden rounded-lg bg-gray-800 ${glowClass}`}
+      ref={cardRef}
+      className={`relative aspect-[5/7] w-full overflow-hidden rounded-lg bg-gray-800 transition-shadow duration-150 ${glowClass} ${!isPlayable && refusalRose ? UNPLAYABLE_ROSE_EDGE : ""}`}
       data-object-id={objectId}
       onClick={handleClick}
       {...handlers}

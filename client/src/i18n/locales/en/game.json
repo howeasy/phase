@@ -1601,6 +1601,8 @@
       "labelSkip": "Skip"
     },
     "reorderHint": "Drag to reorder · the top card is drawn first",
+    "moveCardEarlier": "Move {{card}} earlier",
+    "moveCardLater": "Move {{card}} later",
     "scry": {
       "title": "Scry",
       "subtitle_one": "Look at the top {{count}} card of your library",

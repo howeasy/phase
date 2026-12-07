@@ -1552,6 +1552,8 @@
       "labelSkip": "Skip"
     },
     "reorderHint": "Zum Umsortieren ziehen · die oberste Karte wird zuerst gezogen",
+    "moveCardEarlier": "{{card}} nach vorne verschieben",
+    "moveCardLater": "{{card}} nach hinten verschieben",
     "scry": {
       "title": "Hellsicht",
       "subtitle_one": "Sieh dir die oberste {{count}} Karte deiner Bibliothek an",

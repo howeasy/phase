@@ -1552,6 +1552,8 @@
       "labelSkip": "Skip"
     },
     "reorderHint": "Glissez pour réorganiser · la première carte est piochée en premier",
+    "moveCardEarlier": "Déplacer {{card}} vers l’avant",
+    "moveCardLater": "Déplacer {{card}} vers l’arrière",
     "scry": {
       "title": "Cartomancie",
       "subtitle_one": "Regardez la {{count}} carte du dessus de votre bibliothèque",

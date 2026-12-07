@@ -21,6 +21,7 @@ import { CommanderCardZone, ConspiracyCardZone } from "../CommanderCardZone.tsx"
 
 vi.mock("../../../game/dispatch.ts", () => ({
   dispatchAction: vi.fn(),
+  dispatchActionWithOutcome: vi.fn(async () => ({ status: "applied" })),
 }));
 
 const dockDisplay = vi.hoisted(() => ({ mode: "compact" as "compact" | "inline" }));
