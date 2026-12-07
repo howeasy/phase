@@ -9,7 +9,6 @@ import { buildGameState } from "../../test/factories/gameStateFactory";
 import {
   COMBAT_STRIKE_BANDS,
   FIXED_SLAM,
-  combatStrikeDurationBonusMs,
   combatStrikeBandForEvent,
   combatStrikeBandForPower,
   type CombatStrikeBand,
@@ -31,7 +30,7 @@ const PLAYER = 1;
 function creature(id: number, power: number | null): GameObject {
   return gameObjectFactory
     .withId(id)
-    .named(`Creature ${id}`)
+    .named(`Imaginary Strike Body ${id}`)
     .creature(2, 2)
     .onBattlefield()
     .withPower(power)
@@ -125,20 +124,19 @@ describe("normalizeEvents combat strike timing", () => {
       pacingMultipliers: { effects: 1, combat: 0.25, banners: 1 },
     });
 
-    expect(step.duration).toBe(
-      Math.round(EVENT_DURATIONS.DamageDealt * 0.25) + combatStrikeDurationBonusMs(band),
-    );
+    expect(step.duration).toBe(band.flightMs + band.returnMs);
     expect(step.duration).toBeGreaterThan(band.flightMs);
   });
 
-  it.each([0, 0.1, 0.25, 1, 2])("ends no strike step before its impact at combat pacing %s", (combat) => {
+  it.each([0, 0.1, 0.25, 1, 2])("ends no strike step before its return at combat pacing %s", (combat) => {
     for (const power of [1, 3, 5, 9]) {
       const [step] = normalizeEvents([combatHit(ATTACKER, { Object: DEFENDER })], {
         preEventState: preState(power),
         pacingMultipliers: { effects: 1, combat, banners: 1 },
       });
 
-      expect(step.duration).toBeGreaterThan(step.effects[0].strikeBand?.flightMs ?? Infinity);
+      const band = step.effects[0].strikeBand!;
+      expect(step.duration).toBeGreaterThanOrEqual(band.flightMs + band.returnMs);
     }
   });
 

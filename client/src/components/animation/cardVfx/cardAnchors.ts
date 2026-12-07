@@ -37,12 +37,16 @@ function nodeLinear(style: CSSStyleDeclaration): Pick<DOMMatrixReadOnly, "a" | "
   const rotate = style.getPropertyValue("rotate");
   const scale = style.getPropertyValue("scale");
   const has = (value: string) => value !== "" && value !== "none";
-  if (!has(transform) && !has(rotate) && !has(scale)) return null;
+  const zoomText = style.getPropertyValue("zoom");
+  const zoom = parseFloat(zoomText) / (zoomText.endsWith("%") ? 100 : 1) || 1;
+  if (!has(transform) && !has(rotate) && !has(scale)) {
+    return zoom === 1 ? null : { a: zoom, b: 0, c: 0, d: zoom };
+  }
   if (!has(rotate) && !has(scale) && transform.startsWith("matrix(")) {
     const [a, b, c, d] = transform.slice(7, -1).split(",").map(Number);
-    return { a, b, c, d };
+    return { a: a * zoom, b: b * zoom, c: c * zoom, d: d * zoom };
   }
-  let m = new DOMMatrix();
+  let m = new DOMMatrix().scale(zoom);
   if (has(rotate) && /^-?[\d.]+deg$/.test(rotate)) m = m.rotate(parseFloat(rotate));
   if (has(scale)) {
     const [sx, sy = sx] = scale.split(" ").map(Number);
@@ -120,6 +124,20 @@ export function measureSurface(
 
 export function measureCardPose(el: HTMLElement, origin: DOMRectReadOnly): CardPose {
   return measureSurface(el, origin).pose;
+}
+
+/** A viewport displacement in the axes CSS translate uses on `el`.
+ * Translate precedes the element's own transform, so invert only ancestors. */
+export function viewportVector(el: HTMLElement, x: number, y: number) {
+  let a = 1, b = 0, c = 0, d = 1;
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const m = nodeLinear(getComputedStyle(node));
+    if (m) [a, b, c, d] = [m.a * a + m.c * b, m.b * a + m.d * b, m.a * c + m.c * d, m.b * c + m.d * d];
+  }
+  const determinant = a * d - b * c;
+  return determinant === 0
+    ? { x: 0, y: 0 }
+    : { x: (d * x - c * y) / determinant, y: (a * y - b * x) / determinant };
 }
 
 /** Whether `el` shows its face: it holds at least one face `<img>` (one whose

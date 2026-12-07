@@ -41,8 +41,9 @@ interface BattlefieldRowProps {
    *  pane): marked `data-opponent-cards` so the action rail's first-run hint
    *  never covers a card in it. */
   opponentCards?: boolean;
-  /** Measured creature fitting is limited to multiplayer opponent seats. */
-  multiplayerOpponent?: boolean;
+  /** Creatures: fit whole painted footprints to the lane, else show one front
+   *  card beside the counted pile (`overflow`). */
+  fitted?: boolean;
   overflow?: ReactNode;
 }
 
@@ -90,7 +91,7 @@ export function BattlefieldRow({
   fixedSize = false,
   splitOverview = false,
   opponentCards = false,
-  multiplayerOpponent = false,
+  fitted = false,
   overflow,
 }: BattlefieldRowProps) {
   const { t } = useTranslation("game");
@@ -110,21 +111,18 @@ export function BattlefieldRow({
   useEffect(() => {
     // fixedSize inherits its card dimensions from the parent's CSS vars and lets
     // the parent scroll, so the measure-based sizing observer is unnecessary.
-    if (rowType !== "creatures" || !hasGroups || fixedSize || multiplayerOpponent) return;
+    if (rowType !== "creatures" || !hasGroups || fixedSize || fitted) return;
     const el = containerRef.current?.parentElement;
     if (!el) return;
     const observer = new ResizeObserver(([entry]) => {
-      // Clearance changes placement, not the two-player face-size budget.
-      const css = getComputedStyle(el);
-      const gutter = (parseFloat(css.paddingTop) || 0) + (parseFloat(css.paddingBottom) || 0);
       setContainerSize({
         width: entry.contentRect.width,
-        height: entry.contentRect.height + gutter,
+        height: entry.contentRect.height,
       });
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [rowType, hasGroups, fixedSize, multiplayerOpponent]);
+  }, [rowType, hasGroups, fixedSize, fitted]);
 
   useEffect(() => {
     const currentGroupIds = new Set(groups.map((group) => group.ids[0]));
@@ -195,7 +193,7 @@ export function BattlefieldRow({
     // Inherit card size from the parent's CSS vars; wrap top-down and let the
     // parent scroll. No rowStyle override.
     creatureWrap = true;
-  } else if (rowType === "creatures" && !multiplayerOpponent) {
+  } else if (rowType === "creatures" && !fitted) {
     if (containerSize && containerSize.height > 0) {
       // Measure-based sizing: fill available space
       const { width: cw, height: ch } = containerSize;
@@ -295,8 +293,8 @@ export function BattlefieldRow({
       </span>
     </button>
   ) : null;
-  if (rowType === "creatures" && multiplayerOpponent && !fixedSize) {
-    return <FittedOpponentCreatures entries={renderedGroups} splitOverview={splitOverview}
+  if (rowType === "creatures" && fitted && !fixedSize) {
+    return <FittedCreatures entries={renderedGroups} splitOverview={splitOverview} opponent={opponentCards}
       className={className} overflow={overflow} regroup={regroup} onExpand={toggleGroup} />;
   }
 
@@ -329,6 +327,10 @@ interface RowEntry {
   group: GroupedPermanent;
   renderMode: GroupRenderMode;
 }
+
+/** Below this face height a card's name bar can no longer be read, so a
+ *  crowded lane shows the counted pile instead. */
+const MIN_FITTED_FACE_PX = 48;
 
 interface Outsets { left: number; right: number; top: number; bottom: number }
 const NO_OUTSETS: Outsets = { left: 0, right: 0, top: 0, bottom: 0 };
@@ -368,14 +370,16 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
         if (!faces.length) continue;
         const left = Math.min(...faces.map(f => f.left)), right = Math.max(...faces.map(f => f.right));
         const top = Math.min(...faces.map(f => f.top)), bottom = Math.max(...faces.map(f => f.bottom));
-        const stack = unit.querySelector("[data-staggered-group]")?.getBoundingClientRect();
+        // Fixed pile controls compare to their layout shell, not the face
+        // currently advancing or turning inside it.
+        const stack = unit.querySelector("[data-staggered-group], [data-group-shell]")?.getBoundingClientRect();
         const out = { ...NO_OUTSETS };
         for (const el of unit.querySelectorAll<HTMLElement>(".absolute, button, [data-permanent-card]")) {
           if (el.closest('[role="dialog"],[role="tooltip"],[data-row-overlay]')) continue;
           if (unit.contains(el.parentElement?.closest(".overflow-hidden, .overflow-clip") ?? null)) continue;
           const rect = el.getBoundingClientRect();
           if (!rect.width || !rect.height) continue;
-          const reference = stack && !el.closest("[data-permanent-card]") ? stack : null;
+          const reference = stack && !el.closest("[data-permanent-card], [data-group-visual]") ? stack : null;
           out.left = Math.max(out.left, Math.ceil((reference?.left ?? left) - rect.left));
           out.right = Math.max(out.right, Math.ceil(rect.right - (reference?.right ?? right)));
           out.top = Math.max(out.top, Math.ceil((reference?.top ?? top) - rect.top));
@@ -414,9 +418,10 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
   return ink;
 }
 
-function FittedOpponentCreatures({ entries, splitOverview, className, overflow, regroup, onExpand }: {
+function FittedCreatures({ entries, splitOverview, opponent, className, overflow, regroup, onExpand }: {
   entries: RowEntry[];
   splitOverview: boolean;
+  opponent: boolean;
   className?: string;
   overflow: ReactNode;
   regroup: ReactNode;
@@ -455,7 +460,7 @@ function FittedOpponentCreatures({ entries, splitOverview, className, overflow, 
   const angle = (compact ? 12 : tapRotation === "mtga" ? 17 : 90) * Math.PI / 180;
   const ceiling = compact ? 90 : Math.round(150 * (lane?.scale ?? screenScale()));
   const preference = cardSize === "small" ? .8 : cardSize === "large" ? 1.25 : 1;
-  const demand = creatureHeightDemand(ceiling, preference, { opponent: true, splitOverview });
+  const demand = creatureHeightDemand(ceiling, preference, { opponent, splitOverview });
   const advance = attackSlidePx(compact);
   const geometry = ({ group, renderMode }: RowEntry) => {
     const scale = groupCardScale(group);
@@ -488,7 +493,7 @@ function FittedOpponentCreatures({ entries, splitOverview, className, overflow, 
   const bodyRoom = lane ? Math.max(lane.height, Math.min(min, lane.height + lane.gutter)) : 0;
   const limit = Math.min(demand, bodyRoom);
   const singleFront = entries.length === 1 && visibleCardSlotCount(entries[0].renderMode, entries[0].group) === 1;
-  const floor = Math.min(limit, singleFront ? 0 : 32);
+  const floor = Math.min(limit, singleFront ? 0 : MIN_FITTED_FACE_PX);
   const fit = lane && limit > 0
     ? fitBattlefieldLines(units, lane.width, lane.height + lane.gutter, limit, floor, 8, 12)
     : null;

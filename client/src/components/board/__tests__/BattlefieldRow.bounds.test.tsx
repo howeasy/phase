@@ -151,7 +151,7 @@ describe("measured creature fitting", () => {
     usePreferencesStore.setState({ battlefieldCardDisplay: "full_card", tapRotation: "mtga", cardSize: "medium" });
     const groups = buildPlayerBattlefieldView(state, 1, false).creatures;
     const { container } = render(<div data-fit-lane>
-      <BattlefieldRow groups={groups} rowType="creatures" multiplayerOpponent splitOverview
+      <BattlefieldRow groups={groups} rowType="creatures" fitted opponentCards splitOverview
         overflow={<button>Creatures · 8</button>} />
     </div>);
     const lane = container.querySelector<HTMLElement>("[data-fit-lane]")!;

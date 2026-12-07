@@ -53,6 +53,10 @@ function stepEventsOf(stepEffects: readonly StepEffect[]): AnimationEvent[] {
  *  each effect is shown exactly once. */
 export function presentEffect(effect: StepEffect, context: ChoreographyContext): void {
   const { event } = effect;
+  if (event.type === "DamageDealt" && event.data.is_combat) {
+    presentDamageDealt(effect, context);
+    return;
+  }
   const offeredAtMs = performance.now();
   const classic = () =>
     presentClassicEffect(effect, { ...context, elapsedMs: performance.now() - offeredAtMs });

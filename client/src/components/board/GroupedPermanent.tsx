@@ -9,6 +9,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { useReducedMotion } from "framer-motion";
+import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { permanentTapAngle } from "./tapGeometry.ts";
+import { attackSlidePx } from "../../animation/attackSlide.ts";
 
 import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { ATTACK_MARK, ATTACK_RING, BLOCK_MARK, BLOCK_RING } from "../../viewmodel/boardAffordance.ts";
@@ -125,6 +130,17 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     validAttackerIds,
     validTargetObjectIds,
   } = useBoardInteractionState();
+  const perspectivePlayerId = usePerspectivePlayerId();
+  const compact = useIsCompactHeight();
+  const reduced = useReducedMotion() === true;
+  const tapRotation = usePreferencesStore((s) => s.tapRotation);
+  const pileObject = gameObjects?.[group.ids[0]];
+  const pileAttacking = group.ids.some(id => committedAttackerIds.has(id)
+    || (combatMode === "attackers" && selectedAttackers.includes(id)));
+  const pileTransform = [
+    pileAttacking ? `translateY(${(pileObject?.controller === perspectivePlayerId ? -1 : 1) * attackSlidePx(compact)}px)` : "",
+    pileObject?.tapped ? `rotate(${permanentTapAngle(compact, tapRotation)}deg)` : "",
+  ].filter(Boolean).join(" ");
 
   const pickerContext = useMemo<PickerContext | null>(() => {
     if (renderMode !== "collapsed") return null;
@@ -293,11 +309,13 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
 
   if (renderMode === "collapsed") {
     return (
-      <div ref={collapsedAnchorRef} className={`relative ${canOpenPicker ? "z-40" : ""}`} data-board-surface="">
-        <div className={`relative rounded-lg ${aggregateRingClass}`}>
+      <div ref={collapsedAnchorRef} data-group-shell="" className={`relative ${canOpenPicker ? "z-40" : ""}`} data-board-surface="">
+        <div data-group-visual="" className={`relative rounded-lg ${aggregateRingClass}`}
+          style={{ transform: pileTransform || undefined, transition: reduced ? "none" : "transform 220ms cubic-bezier(.3,.8,.3,1)" }}>
           <PermanentCard
             objectId={group.ids[0]}
             coveredIds={group.ids}
+            movesWithPile
             onPrimaryClickOverride={canOpenPicker ? () => setPickerOpen(true) : undefined}
           />
           {aggregateRingClass && (

@@ -28,6 +28,7 @@ import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterD
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
 import { attackSlidePx } from "../../animation/attackSlide.ts";
+import { ownCombatMotion } from "../animation/CardSlamAnimation.tsx";
 import {
   forgetEndedAttacks,
   lungeRecord,
@@ -74,6 +75,8 @@ interface PermanentCardProps {
    *  (card slam, position lookup) can resolve a non-rendered swarm member to this
    *  visible card instead of silently no-op'ing. */
   coveredIds?: number[];
+  /** The collapsed visual owns movement and tap, not the representative twice. */
+  movesWithPile?: boolean;
 }
 
 // Attachments stagger to the RIGHT of the host instead of above so the host
@@ -313,6 +316,7 @@ export const PermanentCard = memo(function PermanentCard({
   attachmentRenderPath = [],
   onPrimaryClickOverride,
   coveredIds,
+  movesWithPile = false,
 }: PermanentCardProps) {
   const { t } = useTranslation("game");
   const isMobile = useIsMobile();
@@ -562,9 +566,11 @@ export const PermanentCard = memo(function PermanentCard({
   // attack nobody picked here, on the update that declares it. The ledger lets a
   // redrawn card carry on where it was. A restored session is never a new attack.
   const reduceMotion = useReducedMotion() === true;
-  const attackingNow =
-    committedAttackerIds.has(objectId)
-    || (combatMode === "attackers" && selectedAttackers.includes(objectId));
+  const attackPace = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  const attackingMember = (coveredIds ?? [objectId]).find((id) =>
+    committedAttackerIds.has(id)
+    || (combatMode === "attackers" && selectedAttackers.includes(id)));
+  const attackingNow = attackingMember !== undefined;
   const [lunge, setLunge] = useState<CardLunge | null>(null);
   const sessionGeneration = useGameStore((s) => s.gameSessionGeneration);
   const seenAttack = useRef<{ generation: number; attacking: boolean } | null>(null);
@@ -582,20 +588,23 @@ export const PermanentCard = memo(function PermanentCard({
         setLunge(null);
         return;
       }
-      if (seen?.attacking) return;
-      const multiplier = usePreferencesStore.getState().animationSpeedMultiplier;
+      const multiplier = attackPace;
       const still = reduceMotion || !(multiplier > 0);
-      const played = lungeRecord(objectId, sessionGeneration);
+      if (seen?.attacking) {
+        if (still) setLunge(null);
+        return;
+      }
+      const played = lungeRecord(attackingMember ?? objectId, sessionGeneration);
       if (played) {
         setLunge(still ? null : remainingLunge(played, performance.now()));
         return;
       }
       // A card that appears already attacking is new only if this update says so.
-      const picked = !committedAttackerIds.has(objectId);
-      if (!seen && !picked && !declaredNow(objectId)) return;
+      const picked = !committedAttackerIds.has(attackingMember ?? objectId);
+      if (!seen && !picked && !declaredNow(attackingMember ?? objectId)) return;
       if (still) {
         // Spent unplayed: turning motion on later must not start it late.
-        recordLunge(objectId, { generation: sessionGeneration, startedAt: 0, lunge: null });
+        recordLunge(attackingMember ?? objectId, { generation: sessionGeneration, startedAt: 0, lunge: null });
         setLunge(null);
         return;
       }
@@ -605,9 +614,10 @@ export const PermanentCard = memo(function PermanentCard({
       // the direction because its slide already points the other way. Direction
       // follows the area that renders the card: the perspective seat's own area
       // is at the bottom, every other seat's is mirrored above it.
-      const magnitude = isCompactHeight ? 12 : 30;
+      const magnitude = attackSlidePx(isCompactHeight);
       const direction = obj.controller === perspectivePlayerId ? -1 : 1;
-      const from = currentTranslateY(cardRef.current);
+      const from = currentTranslateY(movesWithPile
+        ? cardRef.current?.closest<HTMLElement>("[data-group-visual]") ?? null : cardRef.current);
       // Wind-up pulls back from wherever the card sits; the thrust is measured
       // from the card's slot.
       const windUp = from - direction * magnitude * band.windUp;
@@ -634,22 +644,22 @@ export const PermanentCard = memo(function PermanentCard({
               ...sampleLunge([from, windUp, thrust, rest], [1, band.windUpScale, band.peakScale, 1]),
               ease: "linear" as const,
             }),
-        durationMs: band.durationMs * Math.min(multiplier, 1),
+        durationMs: band.durationMs * multiplier,
         elapsedMs: 0,
       };
-      recordLunge(objectId, { generation: sessionGeneration, startedAt: performance.now(), lunge: next });
+      recordLunge(attackingMember ?? objectId, { generation: sessionGeneration, startedAt: performance.now(), lunge: next });
       setLunge(next);
     };
     advance();
 
     // A collapsed card plays for the members it stands in for: spend theirs too,
     // so expanding the group later does not play them late.
-    const own = lungeRecord(objectId, sessionGeneration);
+    const own = lungeRecord(attackingMember ?? objectId, sessionGeneration);
     for (const id of coveredIds ?? []) {
       if (id === objectId || !isAttacker(id) || lungeRecord(id, sessionGeneration)) continue;
       recordLunge(id, own ?? { generation: sessionGeneration, startedAt: 0, lunge: null });
     }
-  }, [attackingNow, combatMode, committedAttackerIds, coveredIds, objectId, obj, isCompactHeight, perspectivePlayerId, reduceMotion, selectedAttackers, sessionGeneration]);
+  }, [attackingNow, attackingMember, combatMode, committedAttackerIds, coveredIds, objectId, obj, isCompactHeight, perspectivePlayerId, reduceMotion, selectedAttackers, sessionGeneration, movesWithPile, attackPace]);
 
   // The lunge is a finite keyframe run; after it, y is the resting slide again.
   useEffect(() => {
@@ -657,6 +667,24 @@ export const PermanentCard = memo(function PermanentCard({
     const timer = window.setTimeout(() => setLunge(null), lunge.durationMs - lunge.elapsedMs);
     return () => window.clearTimeout(timer);
   }, [lunge]);
+
+  // Paint the representative's schedule on the complete pile, outside tap.
+  const pileTapped = obj?.tapped === true;
+  useLayoutEffect(() => {
+    if (!movesWithPile || !lunge || reduceMotion) return;
+    const visual = cardRef.current?.closest<HTMLElement>("[data-group-visual]");
+    if (!visual?.animate) return;
+    const frames = lunge.yKeyframes.map((y, index) => {
+      const ease = Array.isArray(lunge.ease) ? lunge.ease[index] : lunge.ease;
+      return {
+        transform: `translateY(${y}px) rotate(${pileTapped ? tapAngle : 0}deg) scale(${lunge.scaleKeyframes[index]})`,
+        offset: lunge.times[index],
+        easing: ease === "easeOut" ? "ease-out" : ease === "easeIn" ? "ease-in" : "linear",
+      };
+    });
+    const animation = visual.animate(frames, { duration: lunge.durationMs, delay: -lunge.elapsedMs, fill: "none" });
+    return ownCombatMotion(() => animation.cancel());
+  }, [movesWithPile, lunge, reduceMotion, pileTapped, tapAngle]);
 
   const lungeY = lunge?.yKeyframes ?? null;
   const lungeScale = lunge?.scaleKeyframes ?? null;
@@ -1040,10 +1068,10 @@ export const PermanentCard = memo(function PermanentCard({
             : undefined,
       }}
       animate={{
-        rotate: isRotatedFull ? tapAngle : 0,
+        rotate: !movesWithPile && isRotatedFull ? tapAngle : 0,
         opacity: tapOpacity,
-        y: lungeY ?? attackSlide,
-        ...(lungeScale ? { scale: lungeScale } : {}),
+        y: movesWithPile ? 0 : lungeY ?? attackSlide,
+        scale: movesWithPile ? 1 : lungeScale ?? 1,
       }}
       transition={cardTransition}
       onClick={handleClick}

@@ -113,7 +113,10 @@ export function BattlefieldZoneOverflow({
   const collapseSupport = usePreferencesStore((s) => s.collapseSupport);
   const collapseMode: ZoneCollapseMode =
     zone === "lands" ? collapseLands : zone === "support" ? collapseSupport : "auto";
-  const collapsed = isCreatures && multiplayerOpponent
+  // Creatures never vanish behind a button alone: a multiplayer opponent seat,
+  // or a row past its threshold, fits its cards and falls back to the pile.
+  const fitted = isCreatures && (multiplayerOpponent || collapseMetric > threshold);
+  const collapsed = isCreatures
     ? false
     : collapseMode === "on"
       ? true
@@ -161,7 +164,7 @@ export function BattlefieldZoneOverflow({
   const row = <BattlefieldRow groups={groups} rowType={zone}
     dividerBeforeIndex={dividerBeforeIndex} className={className}
     splitOverview={splitOverview} opponentCards={opponentCards}
-    multiplayerOpponent={multiplayerOpponent} overflow={launcher} />;
+    fitted={fitted} overflow={launcher} />;
 
   return (
     <>
