@@ -151,6 +151,7 @@ export function BattlefieldZoneOverflow({
         dividerBeforeIndex={dividerBeforeIndex}
         className={className}
         splitOverview={splitOverview}
+        reserveBlock={!renderInlineRow}
         opponentCards={opponentCards}
       />
     );
@@ -315,10 +316,9 @@ function CreatureOverview({ groups, objectIds, onOpen, opponentCards }: Creature
           {t("battlefieldOverflow.creatures.viewAll")}
         </button>
       </div>
-      {/* Floor the scroll region at one full card row (+ the pb-1 padding) so a
-          cramped half-row never clips the first row of creatures; flex-1 still
-          lets it grow to fill the available space. */}
-      <div className="relative min-h-[calc(var(--card-h)_+_0.25rem)] flex-1" style={CREATURE_GRID_VARS}>
+      {/* The scroll region fills what the band leaves under the header and scrolls. It used to be floored at one full card row, which in a
+          band shorter than header + card pushed the panel into the lands row below it; a cut first row is reachable by scrolling. */}
+      <div className="relative min-h-0 flex-1" style={CREATURE_GRID_VARS}>
         <div
           aria-hidden
           className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-5 bg-gradient-to-b from-slate-950 to-transparent transition-opacity ${edges.top ? "opacity-100" : "opacity-0"}`}
@@ -911,7 +911,7 @@ function BattlefieldZoneDrawer({
             groups={groups}
             rowType={zone}
             dividerBeforeIndex={dividerBeforeIndex}
-            className={`${zone === "lands" ? "justify-start" : zone === "creatures" ? "justify-center" : "justify-end"} ${className ?? ""}`}
+            className={`${zone === "lands" ? "justify-start" : zone === "creatures" ? "[justify-content:safe_center]" : "[justify-content:safe_flex-end]"} ${className ?? ""}`}
           />
         </div>
       </div>
