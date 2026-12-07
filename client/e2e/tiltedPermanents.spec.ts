@@ -1,0 +1,828 @@
+// The page callbacks below run in the browser; the Node project this spec is
+// type-checked in has no DOM types of its own.
+/// <reference lib="dom" />
+import { readFileSync } from "node:fs";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+// Tapped (tilted) permanents must stay inside their own row: no painted overlap with a neighbour, nothing outside the window, and every
+// land of a seat on one line (tapped or not). Before the fix a row reserved nothing for the tilt: a 17-degree card paints about a tenth of
+// its width past its layout slot, past the 8px gap, into the next card and past the window's left edge (the viewer's own first land).
+//
+// State: the shipped Load Game State UI and the real WASM adapter; native defaults come from the serialized adapter contracts. Names,
+// costs, types, stats and Oracle text are the printed ones; only the typed ability arrays are dropped (this spec asserts layout).
+function readContract(name: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(readFileSync(new URL(`../../fixtures/adapter-contract/${name}`, import.meta.url), "utf8"));
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${name} is not an object`);
+  return Object.fromEntries(Object.entries(value));
+}
+const envelope = readContract("state_update.json");
+const nativeDefaults = (() => {
+  const data = envelope.data;
+  if (!data || typeof data !== "object" || !("state" in data) || !data.state || typeof data.state !== "object") {
+    throw new Error("StateUpdate contract fixture has no state");
+  }
+  return Object.fromEntries(Object.entries(data.state));
+})();
+const nativeObjectDefaults = readContract("game_object.json");
+const nativePlayerDefaults = (() => {
+  const players = nativeDefaults.players;
+  const first: unknown = Array.isArray(players) ? players[0] : undefined;
+  if (!first || typeof first !== "object") throw new Error("StateUpdate contract fixture has no players");
+  return Object.fromEntries(Object.entries(first));
+})();
+
+const noAbilities = { abilities: [], triggers: [], static_abilities: [], replacements: [], keywords: [] };
+const land = (name: string, subtypes: string[], supertypes: string[], oracle_text: string | null) => ({
+  name, mana_cost: { type: "NoCost" }, card_type: { supertypes, core_types: ["Land"], subtypes },
+  power: null, toughness: null, loyalty: null, defense: null, oracle_text, ...noAbilities,
+});
+const creature = (name: string, generic: number, shards: string[], subtypes: string[], power: number, toughness: number, oracle_text: string | null, supertypes: string[] = []) => ({
+  name, mana_cost: { type: "Cost", generic, shards }, card_type: { supertypes, core_types: ["Creature"], subtypes },
+  power: { type: "Fixed", value: power }, toughness: { type: "Fixed", value: toughness }, loyalty: null, defense: null, oracle_text, ...noAbilities,
+});
+const database = {
+  island: land("Island", ["Island"], ["Basic"], "({T}: Add {U}.)"),
+  swamp: land("Swamp", ["Swamp"], ["Basic"], "({T}: Add {B}.)"),
+  "restless reef": land("Restless Reef", [], [],
+    "This land enters tapped.\n{T}: Add {U} or {B}.\n{2}{U}{B}: Until end of turn, this land becomes a 4/4 blue and black Shark creature with deathtouch. It's still a land.\nWhenever this land attacks, target player mills four cards."),
+  "grizzly bears": creature("Grizzly Bears", 1, ["Green"], ["Bear"], 2, 2, null),
+  "llanowar elves": creature("Llanowar Elves", 0, ["Green"], ["Elf", "Druid"], 1, 1, "{T}: Add {G}."),
+  "serra angel": creature("Serra Angel", 3, ["White", "White"], ["Angel"], 4, 4, "Flying, vigilance"),
+  "savannah lions": creature("Savannah Lions", 0, ["White"], ["Cat"], 2, 1, null),
+  "mother of runes": creature("Mother of Runes", 0, ["White"], ["Human", "Cleric"], 1, 1,
+    "{T}: Target creature you control gains protection from the color of your choice until end of turn."),
+  "elvish mystic": creature("Elvish Mystic", 0, ["Green"], ["Elf", "Druid"], 1, 1, "{T}: Add {G}."),
+  "wall of omens": creature("Wall of Omens", 1, ["White"], ["Wall"], 0, 4, "Defender\nWhen this creature enters, draw a card."),
+  "birds of paradise": creature("Birds of Paradise", 0, ["Green"], ["Bird"], 0, 1, "Flying\n{T}: Add one mana of any color."),
+  "goblin guide": creature("Goblin Guide", 0, ["Red"], ["Goblin", "Scout"], 2, 2,
+    "Haste\nWhenever this creature attacks, defending player reveals the top card of their library. If it's a land card, that player puts it into their hand."),
+  "dark confidant": creature("Dark Confidant", 1, ["Black"], ["Human", "Wizard"], 2, 1,
+    "At the beginning of your upkeep, reveal the top card of your library and put that card into your hand. You lose life equal to its mana value."),
+  "stoneforge mystic": creature("Stoneforge Mystic", 1, ["White"], ["Kor", "Artificer"], 1, 2,
+    "When this creature enters, you may search your library for an Equipment card, reveal it, put it into your hand, then shuffle.\n{1}{W}, {T}: You may put an Equipment card from your hand onto the battlefield."),
+  "noble hierarch": creature("Noble Hierarch", 0, ["Green"], ["Human", "Druid"], 0, 1, "Exalted\n{T}: Add {G}, {W}, or {U}."),
+  "wall of blossoms": creature("Wall of Blossoms", 1, ["Green"], ["Plant", "Wall"], 0, 4, "Defender\nWhen this creature enters, draw a card."),
+  "sol ring": {
+    name: "Sol Ring", mana_cost: { type: "Cost", generic: 1, shards: [] },
+    card_type: { supertypes: [], core_types: ["Artifact"], subtypes: [] },
+    power: null, toughness: null, loyalty: null, defense: null, oracle_text: "{T}: Add {C}{C}.", ...noAbilities,
+  },
+  bonesplitter: {
+    name: "Bonesplitter", mana_cost: { type: "Cost", generic: 1, shards: [] },
+    card_type: { supertypes: [], core_types: ["Artifact"], subtypes: ["Equipment"] },
+    power: null, toughness: null, loyalty: null, defense: null, oracle_text: "Equipped creature gets +2/+0.\nEquip {1}", ...noAbilities,
+  },
+  "short sword": {
+    name: "Short Sword", mana_cost: { type: "Cost", generic: 1, shards: [] },
+    card_type: { supertypes: [], core_types: ["Artifact"], subtypes: ["Equipment"] },
+    power: null, toughness: null, loyalty: null, defense: null, oracle_text: "Equipped creature gets +1/+1.\nEquip {1}", ...noAbilities,
+  },
+};
+type Key = keyof typeof database;
+
+type Layout = "focused" | "split";
+type Setup = {
+  seats: number; layout: Layout; display: "art_crop" | "full_card"; tapRotation: "mtga" | "classic";
+  /** Creatures per seat (every second one tapped, a Thopter token among them). */
+  creatures: number; /** Extra rows of trouble: a tapped melded card, a tapped identical-card group (staggered, or expanded by its control), two-headed giant, spells on the stack. */ extras?: { meld?: boolean; group?: "staggered" | "expanded"; twoHG?: boolean; stack?: boolean }; /** "alternate" (default): every second creature and the lands but one tapped; "none"/"all" for the reflow check. */ tapped?: "alternate" | "none" | "all"; /** Indices of the creatures (and only those; no land) that are tapped, instead of the mode. */ tappedCreatures?: number[]; /** Equipment attached to each seat's first creature. */ equipment?: number; cardSize?: "small" | "medium" | "large"; /** Real spring animation instead of reduced motion. */ motion?: boolean; log?: "open" | "closed";
+};
+
+const creatureKeys: Key[] = ["serra angel", "grizzly bears", "llanowar elves", "savannah lions", "mother of runes", "birds of paradise", "elvish mystic", "wall of omens", "goblin guide", "dark confidant", "stoneforge mystic", "noble hierarch", "wall of blossoms"];
+const landKeys: Key[] = ["island", "swamp", "restless reef"];
+
+function boardObject(key: Key, id: number, owner: number, overrides: Record<string, unknown> = {}) {
+  const card = database[key];
+  const power = "power" in card && card.power ? card.power.value : null;
+  const toughness = "toughness" in card && card.toughness ? card.toughness.value : null;
+  return {
+    ...nativeObjectDefaults, id, card_id: id, owner, controller: owner, zone: "Battlefield",
+    name: card.name, base_name: card.name, card_types: card.card_type, base_card_types: card.card_type,
+    mana_cost: card.mana_cost, base_mana_cost: card.mana_cost, power, base_power: power, toughness, base_toughness: toughness,
+    loyalty: null, base_loyalty: null, color: [], base_color: [], keywords: [], base_keywords: [], abilities: [], base_abilities: [],
+    trigger_definitions: [], base_trigger_definitions: [], static_definitions: [], base_static_definitions: [],
+    replacement_definitions: [], base_replacement_definitions: [], counters: {}, timestamp: 1, entered_battlefield_turn: 0, ...overrides,
+  };
+}
+
+function boardState({ seats, creatures, tapped: mode = "alternate", tappedCreatures, equipment = 0, extras = {} }: Setup) {
+  const isTapped = (alternate: boolean) => (tappedCreatures ? false : mode === "all" ? true : mode === "none" ? false : alternate);
+  const objects: ReturnType<typeof boardObject>[] = [];
+  let nextId = 100;
+  for (let seat = 0; seat < seats; seat++) {
+    // Distinct lands, the middle one untapped: identical permanents would form a staggered stack by design.
+    landKeys.forEach((key, index) => objects.push(boardObject(key, nextId++, seat, { tapped: isTapped(index !== 1) })));
+    objects.push(boardObject("sol ring", nextId++, seat));
+    if (extras.meld) {
+      // CR 701.42a: a melded permanent is one oversized object (1.4x), keyed on merge_kind.
+      objects.push(boardObject("serra angel", nextId++, seat, { name: "Brisela, Voice of Nightmares", base_name: "Brisela, Voice of Nightmares", merge_kind: "Meld", merged_components: [], tapped: isTapped(true), power: 9, base_power: 9, toughness: 10, base_toughness: 10 }));
+    }
+    if (extras.group) {
+      // Identical permanents group: a staggered pile (or an expanded row of cards, after the group control is used).
+      for (let copy = 0; copy < 3; copy++) objects.push(boardObject("savannah lions", nextId++, seat, { tapped: isTapped(true) }));
+    }
+    for (let index = 0; index < creatures; index++) {
+      const tapped = tappedCreatures ? tappedCreatures.includes(index) : isTapped(index % 2 === 1);
+      if (index === 2) {
+        const thopterTypes = { supertypes: [], core_types: ["Artifact", "Creature"], subtypes: ["Thopter"] };
+        objects.push(boardObject("grizzly bears", nextId++, seat, {
+          name: "Thopter", base_name: "Thopter", is_token: true, tapped, power: 1, base_power: 1, toughness: 1, base_toughness: 1,
+          card_types: thopterTypes, base_card_types: thopterTypes, keywords: ["Flying"], base_keywords: ["Flying"],
+        }));
+      } else {
+        objects.push(boardObject(creatureKeys[index % creatureKeys.length], nextId++, seat, { tapped }));
+      }
+    }
+    if (equipment > 0) {
+      // CR 301.5: Equipment is an artifact permanent attached to a creature; the host lists it and it points back (both sides of the link).
+      const host = objects.find((object) => object.owner === seat && object.name === "Serra Angel");
+      if (host) {
+        const attached = Array.from({ length: equipment }, (_, copy) => boardObject(copy % 2 === 0 ? "bonesplitter" : "short sword", nextId++, seat, { attached_to: { type: "Object", data: host.id } }));
+        Object.assign(host, { attachments: attached.map((object) => object.id) });
+        objects.push(...attached);
+      }
+    }
+  }
+  const stackObjects = extras.stack ? [boardObject("serra angel", nextId++, 0, { zone: "Stack" }), boardObject("grizzly bears", nextId++, 0, { zone: "Stack" })] : [];
+  const all = [...objects, ...stackObjects];
+  const formatConfig = extras.twoHG
+    ? { ...nativeDefaults.format_config as Record<string, unknown>, format: "TwoHeadedGiant", team_based: true, min_players: 4, max_players: 4, starting_life: 30 }
+    : nativeDefaults.format_config;
+  return {
+    ...nativeDefaults,
+    format_config: formatConfig,
+    rng_seed: 1, turn_number: 3, active_player: 0, phase: "PreCombatMain",
+    players: Array.from({ length: seats }, (_, id) => ({ ...nativePlayerDefaults, id, library: [], hand: [], graveyard: [] })),
+    seat_order: Array.from({ length: seats }, (_, id) => id),
+    objects: Object.fromEntries(all.map((object) => [object.id, object])),
+    battlefield: objects.map((object) => object.id),
+    stack: stackObjects.map((object) => ({ id: object.id, source_id: object.id, controller: 0, kind: { type: "Spell", data: { card_id: object.id, actual_mana_spent: 4 } } })), exile: [], command_zone: [], next_object_id: 5000,
+    priority_player: 0, priority_passes: [],
+    waiting_for: { type: "Priority", data: { player: 0 } },
+    priority_passing_modes: { 0: "FullControl" },
+  };
+}
+
+async function loadBoard(page: Page, setup: Setup) {
+  if (!setup.motion) await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
+  await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
+  await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
+  await page.route("https://api.scryfall.com/**", (route) => route.fulfill({ json: { object: "list", total_cards: 0, has_more: false, data: [] } }));
+  await page.addInitScript(({ display, tapRotation, layout, cardSize, log, motion }) => {
+    if (localStorage.getItem("phase-preferences") !== null) return;
+    localStorage.setItem("phase-preferences", JSON.stringify({
+      version: 42,
+      state: {
+        language: "en", cardSize, multiplayerBoardLayout: layout, multiplayerSplitLayoutNudgeDismissed: true,
+        animationSpeedMultiplier: motion ? 1 : 0, masterVolume: 0, sfxVolume: 0, musicVolume: 0,
+        battlefieldCardDisplay: display, tapRotation, logPanelLastChoice: log,
+        cardPreviewMode: "side", boardBackground: "none", nativeEngineEnabled: false, priorityPassingMode: "FullControl",
+      },
+    }));
+  }, { display: setup.display, tapRotation: setup.tapRotation, layout: setup.layout, cardSize: setup.cardSize ?? "medium", log: setup.log ?? "closed", motion: setup.motion ?? false });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Load Game State", exact: true }).click();
+  await page.getByRole("textbox").fill(JSON.stringify(boardState(setup)));
+  await page.getByRole("button", { name: "Load", exact: true }).click();
+  // Motion runs sample the board while it mounts and the tilt springs settle: the caller starts measuring at once.
+  if (setup.motion) return;
+  await expect(page.getByTestId("player-area-0")).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click({ timeout: 1500 }).catch(() => undefined);
+  await page.waitForTimeout(1200);
+  if (setup.extras?.group === "expanded") {
+    // Expand every identical-card group with its own control, as a player would.
+    // Each click re-renders the board, so take the first remaining control until none is left (a DOM click: the badge can sit under
+    // a neighbour in a small pane, and the player's own click is not what is under test).
+    for (let guard = 0; guard < 12; guard++) {
+      const clicked = await page.evaluate(() => {
+        const control = Array.from(document.querySelectorAll("button")).find((button) => /^Expand .* group$/.test(button.getAttribute("aria-label") ?? ""));
+        control?.click();
+        return Boolean(control);
+      });
+      if (!clicked) break;
+      await page.waitForTimeout(150);
+    }
+    await page.waitForTimeout(600);
+  }
+  // Rows fit and the tilt nudge applies over a few renders: measure once no card has moved for a second.
+  const boxes = () => page.evaluate(() => JSON.stringify(Array.from(document.querySelectorAll("[data-permanent-card]"), (card) => {
+    const rect = card.getBoundingClientRect();
+    return [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width)];
+  })));
+  let before = await boxes();
+  for (let guard = 0; guard < 8; guard++) {
+    await page.waitForTimeout(1000);
+    const after = await boxes();
+    if (after === before) break;
+    before = after;
+  }
+}
+
+/** Per seat: how many permanents were measured, painted overlaps (true rotated rectangles, separating-axis penetration deeper than
+ * 1.5px), permanents outside the window, and the centre-y spread of that seat's lands. The layout size comes from the painted box and
+ * the tap angle because the fitted opponent rows use CSS zoom, which offsetWidth ignores. */
+function measureSeats(page: Page, sampleMs = 0, command?: TapCommand) {
+  return page.evaluate(async ({ sampleMs, command }) => {
+    const transit = command !== undefined;
+    type Box = { cx: number; cy: number; ax: number[]; ay: number[]; hw: number; hh: number };
+    // The painted rotation is the composition of every ancestor's computed transform and the card's own, read now. data-tap-angle is only
+    // the spring's destination (and misses rotation inherited from an ancestor), so it cannot tell where the card is mid-spring.
+    const composedAngle = (element: Element) => {
+      const chain: Element[] = [];
+      for (let node: Element | null = element; node; node = node.parentElement) chain.unshift(node);
+      let matrix = new DOMMatrix();
+      for (const node of chain) {
+        const transform = getComputedStyle(node).transform;
+        if (transform && transform !== "none") matrix = matrix.multiply(new DOMMatrix(transform));
+      }
+      return Math.atan2(matrix.b, matrix.a);
+    };
+    // The unrotated size is the layout box times every scale above it (CSS zoom of fitted rows and seats, and transform scale), which
+    // stays exact at every angle (solving it from the bounding box is singular near 45 degrees).
+    const scaleOf = (element: Element) => {
+      let scale = 1;
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        const css = getComputedStyle(node);
+        scale *= Number(css.zoom) || 1;
+        if (css.transform && css.transform !== "none") { const m = new DOMMatrix(css.transform); scale *= Math.hypot(m.a, m.b); }
+      }
+      return scale;
+    };
+    const box = (card: Element): Box => {
+      const rect = card.getBoundingClientRect();
+      const rotated = card as HTMLElement;
+      const angle = composedAngle(rotated);
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const scale = scaleOf(rotated);
+      const size = getComputedStyle(rotated);
+      const w = (parseFloat(size.width) || rotated.offsetWidth) * scale, h = (parseFloat(size.height) || rotated.offsetHeight) * scale;
+      return { cx: (rect.left + rect.right) / 2, cy: (rect.top + rect.bottom) / 2, ax: [cos, sin], ay: [-sin, cos], hw: w / 2, hh: h / 2 };
+    };
+    const penetration = (p: Box, q: Box) => {
+      let min = Infinity;
+      for (const axis of [p.ax, p.ay, q.ax, q.ay]) {
+        const radius = (o: Box) => Math.abs(axis[0] * o.ax[0] + axis[1] * o.ax[1]) * o.hw + Math.abs(axis[0] * o.ay[0] + axis[1] * o.ay[1]) * o.hh;
+        min = Math.min(min, radius(p) + radius(q) - Math.abs((q.cx - p.cx) * axis[0] + (q.cy - p.cy) * axis[1]));
+      }
+      return min;
+    };
+    /** `frame` grown above and below by what a card tilted this far (45 degrees at most) paints past its own height. */
+    const withSpill = (frame: { left: number; right: number; top: number; bottom: number }, b: Box) => {
+      const sin = Math.abs(b.ax[1]), cos = Math.abs(b.ax[0]);
+      const spill = sin < cos ? Math.max(0, b.hw * sin + b.hh * cos - b.hh) : 0;
+      return { left: frame.left, right: frame.right, top: frame.top - spill, bottom: frame.bottom + spill };
+    };
+    const snapshot = () => {
+    const seatResults = Array.from(document.querySelectorAll('[data-testid^="player-area-"]')).map((area) => {
+      // A creature row that cannot fit its band scrolls (by design). Cards are not exempt: every card is measured wherever it sits in
+      // its scroller, a pair counts when both are inside the same scroller or both are visible, and a card cut by its scroller only
+      // counts against a card outside it where the VISIBLE part of that card (clipped to the scroller) overlaps it. A scroller itself
+      // must lie inside the window.
+      const scrollerOf = (card: Element) => {
+        for (let a = card.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+          const css = getComputedStyle(a);
+          if ((css.overflowY === "auto" || css.overflowY === "scroll") && a.scrollHeight > a.clientHeight + 1) return a;
+        }
+        return null;
+      };
+      const cards = Array.from(area.querySelectorAll("[data-permanent-card]")).filter((card) => card.getBoundingClientRect().width > 0);
+      const scrollers = cards.map(scrollerOf);
+      const visibleRect = (index: number) => {
+        const rect = cards[index].getBoundingClientRect();
+        const scroller = scrollers[index];
+        if (!scroller) return rect;
+        const b = scroller.getBoundingClientRect();
+        return { left: Math.max(rect.left, b.left), right: Math.min(rect.right, b.right), top: Math.max(rect.top, b.top), bottom: Math.min(rect.bottom, b.bottom) };
+      };
+      const boxes = cards.map(box);
+      // Live transitions (transit = true): a tap reflows the row and the neighbours slide to their new places, and two cards in flight
+      // may cross (the same happens on an untapped board). Only cards at rest in their layout are judged: a card or ancestor with a
+      // translation or scale of its own is in transit. The tilt itself is a pure rotation, so mid-spring tilt is still judged.
+      const inTransit = cards.map((card) => {
+        if (!transit) return false;
+        for (let node: Element | null = card; node && node !== area; node = node.parentElement) {
+          if (node.hasAttribute("data-attach-peek")) continue;
+          const value = getComputedStyle(node).transform;
+          if (!value || value === "none") continue;
+          const m = new DOMMatrix(value);
+          if (Math.abs(m.e) > 0.5 || Math.abs(m.f) > 0.5 || Math.abs(Math.hypot(m.a, m.b) - 1) > 0.005) return true;
+        }
+        return false;
+      });
+      // Members of a staggered pile overlap by design (each is offset a few px from the last): they share one pile wrapper.
+      const pileOf = (card: Element) => {
+        const slot = card.parentElement;
+        return slot && slot.classList.contains("absolute") && slot.style.left !== "" ? slot.parentElement : null;
+      };
+      const overlaps: string[] = [];
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const pile = pileOf(cards[i]);
+        if (pile && pile === pileOf(cards[j])) continue;
+        // An attachment is mounted inside its host and tucks under it by design: the pair is one object stack, not two neighbours.
+        if (cards[i].contains(cards[j]) || cards[j].contains(cards[i])) continue;
+        if (inTransit[i] || inTransit[j]) continue;
+        const depth = penetration(boxes[i], boxes[j]);
+        if (depth <= 0.25) continue;
+        if (scrollers[i] !== scrollers[j]) {
+          // Different scrollers (or one free card): only the visible parts can collide.
+          const p = visibleRect(i), q = visibleRect(j);
+          if (Math.min(p.right, q.right) - Math.max(p.left, q.left) <= 0.5 || Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) <= 0.5) continue;
+        }
+        overlaps.push(`${cards[i].getAttribute("aria-label") ?? cards[i].textContent?.slice(0, 12)} / ${cards[j].getAttribute("aria-label") ?? cards[j].textContent?.slice(0, 12)} by ${Math.round(depth * 10) / 10}px`);
+      }
+      // Containment is measured on the CARD'S painted rectangle (corners of the rotated card), never on a scroller. A free card must lie
+      // inside the window. A card inside a scroller must be reachable: its whole painted rectangle lies in the scroller's scrollable
+      // content, and the scroller itself lies inside the window.
+      const corners = (b: Box) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => [
+        b.cx + sx * b.hw * b.ax[0] + sy * b.hh * b.ay[0], b.cy + sx * b.hw * b.ax[1] + sy * b.hh * b.ay[1],
+      ]);
+      const extent = (b: Box) => { const c = corners(b); return { left: Math.min(...c.map((p) => p[0])), right: Math.max(...c.map((p) => p[0])), top: Math.min(...c.map((p) => p[1])), bottom: Math.max(...c.map((p) => p[1])) }; };
+      type Frame = { left: number; right: number; top: number; bottom: number };
+      // How far `inner` pokes out of `outer`, per side (empty when it is inside by half a pixel).
+      const pokes = (inner: Frame, outer: Frame) => [
+        outer.left - inner.left > 0.5 ? `left ${Math.round((outer.left - inner.left) * 10) / 10}` : "", inner.right - outer.right > 0.5 ? `right ${Math.round((inner.right - outer.right) * 10) / 10}` : "",
+        outer.top - inner.top > 0.5 ? `top ${Math.round((outer.top - inner.top) * 10) / 10}` : "", inner.bottom - outer.bottom > 0.5 ? `bottom ${Math.round((inner.bottom - outer.bottom) * 10) / 10}` : "",
+      ].filter(Boolean).join(", ");
+      const within = (inner: Frame, outer: Frame) => pokes(inner, outer) === "";
+      const windowRect = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+      const areaRect = area.getBoundingClientRect();
+      const outsideCards: string[] = [];
+      const unreachable: string[] = [];
+      const outsideRow: string[] = [];
+      const outsideSeat: string[] = [];
+      cards.forEach((card, index) => {
+        if (inTransit[index]) return;
+        const label = `${card.textContent?.slice(0, 12)}`;
+        const painted = extent(boxes[index]);
+        const scroller = scrollers[index];
+        // A fanned attachment turns about its host's centre, so it swings further than its own tilt: by its peek times the sine.
+        let swing = 0;
+        for (let node = card.parentElement; node && node !== area; node = node.parentElement) swing += Number(node.getAttribute("data-attach-peek") ?? 0);
+        swing *= Math.min(Math.abs(boxes[index].ax[1]), Math.abs(boxes[index].ax[0]));
+        const withSwing = (frame: Frame) => ({ ...frame, top: frame.top - swing, bottom: frame.bottom + swing });
+        if (!scroller) {
+          if (!within(painted, windowRect)) outsideCards.push(`${label} ${pokes(painted, windowRect)}`);
+        } else {
+          const sr = scroller.getBoundingClientRect();
+          if (!within(sr, windowRect)) outsideCards.push(`${label} (scroller)`);
+          const z = scaleOf(scroller);
+          const content = { left: sr.left - scroller.scrollLeft * z, top: sr.top - scroller.scrollTop * z, right: sr.left + (scroller.scrollWidth - scroller.scrollLeft) * z, bottom: sr.top + (scroller.scrollHeight - scroller.scrollTop) * z };
+          if (!within(painted, content)) unreachable.push(`${label} ${pokes(painted, content)}`);
+        }
+        // The card's paint must stay inside the row that mounts it (the row reserves the tilt; an opponent's fitted row carries the block clearance) and inside its seat.
+        const row = card.closest("[data-opponent-paint-row]") ?? card.closest("[data-battlefield-row]");
+        if (row) {
+          const rr = row.getBoundingClientRect();
+          const rz = scaleOf(row);
+          const rowFrame = scrollers[index] === row ? { left: rr.left - row.scrollLeft * rz, top: rr.top - row.scrollTop * rz, right: rr.left + (row.scrollWidth - row.scrollLeft) * rz, bottom: rr.top + (row.scrollHeight - row.scrollTop) * rz } : rr;
+          if (!within(painted, withSwing(withSpill(rowFrame, boxes[index])))) outsideRow.push(`${label} ${pokes(painted, withSwing(withSpill(rowFrame, boxes[index])))}`);
+        }
+        // A scrolled card is reached by scrolling (checked above): its scroller is what has to stay inside the seat.
+        const seatPokes = scroller ? pokes(scroller.getBoundingClientRect(), areaRect) : pokes(painted, withSwing(withSpill(areaRect, boxes[index])));
+        if (seatPokes) outsideSeat.push(`${label} ${seatPokes}`);
+      });
+      // A card whose painted rectangle is cut by any clipping ancestor (a band, a scrollport) shows less than all of itself. Reachable by
+      // scrolling is not the same as visible: boards that fit must show every card whole.
+      const clippedCards: string[] = [];
+      cards.forEach((card, index) => {
+        const painted = extent(boxes[index]);
+        let visible: Frame = painted;
+        for (let a = card.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+          const css = getComputedStyle(a);
+          if (css.overflowX === "visible" && css.overflowY === "visible") continue;
+          const r = a.getBoundingClientRect();
+          visible = { left: Math.max(visible.left, r.left), right: Math.min(visible.right, r.right), top: Math.max(visible.top, r.top), bottom: Math.min(visible.bottom, r.bottom) };
+        }
+        const cut = pokes(painted, visible);
+        if (cut) clippedCards.push(`${card.textContent?.slice(0, 12)} cut at ${cut}`);
+      });
+      const ownText = (card: Element) => { const copy = card.cloneNode(true) as Element; copy.querySelectorAll("[data-permanent-card]").forEach((nested) => nested.remove()); return copy.textContent ?? ""; };
+      const isLandCard = (card: Element) => ["Island", "Swamp", "Restless Reef"].some((name) => ownText(card).startsWith(name));
+      // Lands sit on one line when their layout slots share a baseline: cards are bottom-aligned in the row (self-end), so taller cards
+      // (Restless Reef) have a different centre by half the height difference. The layout bottom is the centre plus the layout
+      // half-height, independent of the tilt. A wrapped row has several lines: lines are clustered by baseline and the spread is the
+      // worst spread INSIDE one line, so a land that sits off its line always counts (no spread is ever zeroed).
+      const baselines = cards.filter(isLandCard).map((card) => { const b = box(card); return { y: b.cy + b.hh, h: b.hh * 2 }; }).sort((p, q) => p.y - q.y);
+      const lineGap = Math.max(0, ...baselines.map((l) => l.h)) / 2;
+      const lines: number[][] = [];
+      for (const land of baselines) { const last = lines[lines.length - 1]; if (last && land.y - last[last.length - 1] <= lineGap) last.push(land.y); else lines.push([land.y]); }
+      const landSpread = Math.max(0, ...lines.map((line) => Math.max(...line) - Math.min(...line)));
+      return {
+        seat: area.getAttribute("data-testid"), count: cards.length, overlaps, outside: outsideCards.length, outsideCards, unreachable, outsideRow, outsideSeat, clippedCards,
+        lands: baselines.length, landLines: lines.length, landSpread,
+        creatures: cards.filter((card) => !isLandCard(card) && !["Sol Ring", "Bonesplitter", "Short Sword"].some((name) => ownText(card).startsWith(name))).length,
+      };
+    });
+    const everyCard = Array.from(document.querySelectorAll('[data-testid^="player-area-"] [data-permanent-card]'))
+      .filter((card) => card.getBoundingClientRect().width > 0 && !card.parentElement?.closest("[data-permanent-card]"));
+    const everyBox = everyCard.map(box);
+    for (let i = 0; i < everyCard.length; i++) for (let j = i + 1; j < everyCard.length; j++) {
+      const a = everyCard[i].closest('[data-testid^="player-area-"]'), b = everyCard[j].closest('[data-testid^="player-area-"]');
+      if (a === b) continue;
+      const depth = penetration(everyBox[i], everyBox[j]);
+      const shown = (card: Element) => {
+        let r = card.getBoundingClientRect() as { left: number; right: number; top: number; bottom: number };
+        for (let node = card.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+          const css = getComputedStyle(node);
+          if (css.overflowX === "visible" && css.overflowY === "visible") continue;
+          const c = node.getBoundingClientRect();
+          r = { left: Math.max(r.left, c.left), right: Math.min(r.right, c.right), top: Math.max(r.top, c.top), bottom: Math.min(r.bottom, c.bottom) };
+        }
+        return r;
+      };
+      const p = shown(everyCard[i]), q = shown(everyCard[j]);
+      if (Math.min(p.right, q.right) - Math.max(p.left, q.left) <= 0.5 || Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) <= 0.5) continue;
+      if (depth > 0.25) seatResults.find((seat) => seat.seat === a?.getAttribute("data-testid"))?.overlaps.push(`across seats by ${Math.round(depth * 10) / 10}px`);
+    }
+    return seatResults;
+    };
+    // sampleMs > 0: sample every animation frame for that long and keep the worst frame of every seat (spring overshoot while tilting).
+    // command: press that item of the open card menu (a live tap or untap in the mounted board) and sample the frames that follow.
+    if (command) document.querySelector<HTMLElement>(`[data-tap-command="${command}"]`)?.click();
+    if (sampleMs === 0) return snapshot();
+    const severity = (seat: ReturnType<typeof snapshot>[number]) => seat.overlaps.length + seat.outsideCards.length + seat.unreachable.length + seat.outsideRow.length + seat.outsideSeat.length;
+    const end = performance.now() + sampleMs;
+    let worst = snapshot();
+    while (performance.now() < end) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const now = snapshot();
+      worst = worst.length !== now.length ? now : worst.map((seat, index) => (severity(now[index]) > severity(seat) ? now[index] : seat));
+    }
+    return worst;
+  }, { sampleMs, command });
+}
+
+type TapCommand = "Tap" | "Untap";
+
+/** Open the shipped sandbox card menu on one of the viewer's permanents, ready for its Tap or Untap item (a real engine action). */
+/** A real pointer click once the target stops moving. `locator.click()` retries a moving target by scrolling it into view, which can
+ *  scroll the board's clipping wrapper (a rail hint's close button hangs past its edge) and shift the whole board. */
+async function clickAtRest(target: Locator) {
+  await expect(target).toBeVisible();
+  let last = "";
+  await expect.poll(async () => {
+    const now = JSON.stringify(await target.boundingBox());
+    const still = now === last;
+    last = now;
+    return still;
+  }, { intervals: [100] }).toBe(true);
+  const box = (await target.boundingBox())!;
+  await target.page().mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+async function openCardMenu(page: Page, id: number, command: TapCommand) {
+  // A closing menu stays mounted for a moment: wait it out, or its stale item is the one found.
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await clickAtRest(page.getByTestId("player-area-0").locator(`[data-permanent-card="${id}"]`));
+  const item = page.getByRole("menu").getByRole("menuitem", { name: command, exact: true });
+  await expect(item).toBeEnabled();
+  // Marked so the frame sampler can press it from inside the page and measure from that same frame.
+  await item.evaluate((element, mark) => element.setAttribute("data-tap-command", mark), command);
+}
+
+async function tapThroughMenu(page: Page, id: number, command: TapCommand) {
+  await openCardMenu(page, id, command);
+  await clickAtRest(page.getByRole("menu").getByRole("menuitem", { name: command, exact: true }));
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+
+/** The viewer's creature `index` in boardState's numbering (three lands and Sol Ring come first). */
+const viewerCreature = (index: number) => 104 + index;
+
+/** A settled, motion-on board in the shipped Sandbox Click Mode; Full Control keeps the opponent from advancing the game. */
+async function loadSandbox(page: Page, setup: Setup) {
+  await loadBoard(page, setup);
+  await expect(page.getByTestId("player-area-0")).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click({ timeout: 1500 }).catch(() => undefined);
+  await page.waitForTimeout(3000);
+  await page.keyboard.press("k");
+}
+
+const sizes = {
+  phone: { width: 390, height: 844 },
+  ipad: { width: 1024, height: 768 },
+  desktop: { width: 1440, height: 900 },
+  wide: { width: 2000, height: 1212 },
+};
+/** Creatures a seat shows: the creature count plus a melded card and a group's three members. */
+const expectedCreatures = (setup: Setup) => setup.creatures + (setup.extras?.meld ? 1 : 0) + (setup.extras?.group ? 3 : 0);
+const cases: { name: string; viewport: { width: number; height: number }; setup: Setup; seats: number }[] = [];
+for (const display of ["art_crop", "full_card"] as const) {
+  for (const [sizeName, viewport] of Object.entries(sizes)) {
+    for (const [seats, layout] of [[2, "focused"], [3, "focused"], [4, "focused"], [4, "split"]] as const) {
+      for (const tapped of ["alternate", "all"] as const) for (const creatures of [1, 4, 8]) {
+        cases.push({
+          name: `${sizeName} ${seats} seats ${layout}, ${display}, ${creatures} creatures, ${tapped} tapped`, viewport, seats,
+          setup: { seats, layout, display, tapRotation: "mtga", creatures, tapped, log: sizeName === "wide" ? "open" : "closed" },
+        });
+      }
+    }
+  }
+  // Classic (90-degree) taps and the Card Size ends.
+  cases.push({ name: `desktop 2 seats, ${display}, classic taps, 6 creatures`, viewport: sizes.desktop, seats: 2, setup: { seats: 2, layout: "focused", display, tapRotation: "classic", creatures: 6 } });
+  cases.push({ name: `ipad 4 seats split, ${display}, Card Size large, 6 creatures`, viewport: sizes.ipad, seats: 4, setup: { seats: 4, layout: "split", display, tapRotation: "mtga", creatures: 6, cardSize: "large" } });
+}
+
+// Trouble the plain matrix does not reach: a melded card (1.4x), identical-card groups (staggered and expanded), two-headed giant
+// (team seats), and spells on the stack beside the board.
+for (const display of ["art_crop", "full_card"] as const) {
+  for (const [sizeName, viewport] of Object.entries(sizes)) {
+    for (const tapped of ["alternate", "all"] as const) {
+      const base = { display, tapRotation: "mtga" as const, creatures: 4, tapped, log: sizeName === "wide" ? "open" as const : "closed" as const };
+      const add = (name: string, seats: 2 | 3 | 4, layout: Layout, extras: NonNullable<Setup["extras"]>) =>
+        cases.push({ name: `${sizeName} ${name}, ${display}, ${tapped} tapped`, viewport, seats, setup: { ...base, seats, layout, extras } });
+      add("2 seats focused with a melded card", 2, "focused", { meld: true });
+      add("4 seats split with a melded card", 4, "split", { meld: true });
+      add("3 seats focused with a staggered group", 3, "focused", { group: "staggered" });
+      add("2 seats focused with an expanded group", 2, "focused", { group: "expanded" });
+      add("4 seats split with an expanded group", 4, "split", { group: "expanded" });
+      add("2HG focused", 4, "focused", { twoHG: true });
+      add("2HG split", 4, "split", { twoHG: true });
+    }
+  }
+}
+
+// The whole matrix is several hundred boards, far more than the browser job has time for. It runs by default as one board per
+// behaviour; PHASE_E2E_FULL=1 runs every one.
+const FULL = Boolean(process.env.PHASE_E2E_FULL);
+const sampled = <T,>(all: T[], label: (entry: T) => string, picks: string[]) => (FULL ? all : all.filter((entry) => picks.includes(label(entry))));
+const boardPicks = [
+  "desktop 2 seats focused, art_crop, 8 creatures, all tapped",
+  "ipad 3 seats focused, full_card, 8 creatures, alternate tapped",
+  "wide 4 seats split, art_crop, 4 creatures, all tapped",
+  "desktop 2 seats, art_crop, classic taps, 6 creatures",
+  "desktop 2 seats focused with a melded card, art_crop, all tapped",
+  "ipad 2 seats focused with an expanded group, full_card, all tapped",
+  "desktop 2HG focused, art_crop, all tapped",
+];
+
+for (const scenario of sampled(cases, (entry) => entry.name, boardPicks)) {
+  test(`${scenario.name}: tilted permanents never overlap a neighbour, leave the window, or break a land row`, async ({ page }) => {
+    await page.setViewportSize(scenario.viewport);
+    await loadBoard(page, scenario.setup);
+    const seats = await measureSeats(page);
+    // Presence: the focused layout mounts the viewer and one opponent, the split overview every seat.
+    expect(seats).toHaveLength(scenario.setup.layout === "split" ? scenario.seats : 2);
+    for (const seat of seats) {
+      // Exact counts, per seat: 3 lands + Sol Ring + every creature (a melded card is one object, a group's members are all mounted).
+      expect(seat.lands, `${seat.seat} lands measured`).toBe(3);
+      expect(seat.creatures, `${seat.seat} creatures measured`).toBe(expectedCreatures(scenario.setup));
+      expect(seat.count, `${seat.seat} mounted permanents`).toBe(4 + expectedCreatures(scenario.setup));
+      expect(seat.overlaps, `${seat.seat} painted overlaps`).toEqual([]);
+      expect(seat.outsideCards, `${seat.seat} permanents outside the window`).toEqual([]);
+      expect(seat.unreachable, `${seat.seat} cards a scroller cannot reach`).toEqual([]);
+      expect(seat.outsideRow, `${seat.seat} cards painted outside their row`).toEqual([]);
+      expect(seat.outsideSeat, `${seat.seat} cards painted outside their seat`).toEqual([]);
+      expect(seat.landSpread, `${seat.seat} lands on one line (lines: ${seat.landLines})`).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
+// Untapped boards are laid out exactly as before the tilt fix: only a tapped card's own slot grows. Same board all untapped: the gap
+// between neighbouring creature cards is the row's 8px (gap-2), at every size, so nothing is sparser than it was.
+for (const [name, viewport, seats, layout] of sampled([
+  ["desktop 2 seats", sizes.desktop, 2, "focused"], ["ipad 3 seats", sizes.ipad, 3, "focused"], ["wide 2 seats", sizes.wide, 2, "focused"],
+] as const, (entry) => entry[0], ["desktop 2 seats"])) {
+  test(`${name}: an untapped creature row keeps its 8px gaps`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await loadBoard(page, { seats, layout, display: "art_crop", tapRotation: "mtga", creatures: 4, tapped: "none" });
+    const gaps = await page.evaluate(() => Array.from(document.querySelectorAll('[data-debug-label="Creatures"], [data-debug-label="Opp Creatures"]')).map((row) => {
+      const cards = Array.from(row.querySelectorAll("[data-permanent-card]")).map((card) => card.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+      return cards.slice(1).map((rect, index) => Math.round((rect.left - cards[index].right) * 10) / 10);
+    }));
+    expect(gaps.flat().length).toBeGreaterThan(0);
+    for (const gap of gaps.flat()) expect(gap).toBeCloseTo(8, 0);
+  });
+}
+
+// Hit areas are unchanged by the tilt reserve: a tapped (tilted) card is hit anywhere inside its rotated rectangle, by mouse and by
+// touch, and the point just outside a corner (inside the old bounding box) is not that card. The probe points are derived from the
+// painted box and the tap angle, as in measureSeats.
+for (const [name, viewport, hasTouch] of [["desktop mouse", sizes.desktop, false], ["ipad touch", sizes.ipad, true]] as const) {
+  test.describe(`${name}`, () => {
+    test.use({ hasTouch });
+    test(`a tilted creature is hit inside its rotated rectangle and not at its bounding-box corner`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await loadBoard(page, { seats: 2, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 4 });
+      const probes = await page.evaluate(() => {
+        // Tapped creature of the viewer (player-area-0): the second creature is tapped (index 1).
+        const cards = Array.from(document.querySelectorAll('[data-testid="player-area-0"] [data-permanent-card][data-tap-angle]'))
+          .filter((card) => !["Island", "Swamp", "Restless Reef"].some((land) => (card.textContent ?? "").startsWith(land)));
+        const card = cards[0];
+        const rect = card.getBoundingClientRect();
+        const angle = (Number(card.getAttribute("data-tap-angle")) * Math.PI) / 180;
+        const cos = Math.cos(angle), sin = Math.sin(angle), det = cos * cos - sin * sin;
+        const w = (rect.width * cos - rect.height * sin) / det, h = (rect.height * cos - rect.width * sin) / det;
+        const cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
+        // A point 6px inside each rotated corner, and the bounding-box corner 2px inside the box (outside the rotated rectangle).
+        const inside = [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].map(([sx, sy]) => {
+          const lx = sx * (w / 2 - 6), ly = sy * (h / 2 - 6);
+          return [cx + lx * cos - ly * sin, cy + lx * sin + ly * cos];
+        });
+        const outside = [[rect.left + 2, rect.top + 2], [rect.right - 2, rect.bottom - 2]];
+        const id = card.getAttribute("data-permanent-card");
+        const hit = ([x, y]: number[]) => document.elementFromPoint(x, y)?.closest("[data-permanent-card]")?.getAttribute("data-permanent-card") ?? null;
+        return { id, inside: inside.map((p) => ({ p, hit: hit(p) })), outside: outside.map((p) => ({ p, hit: hit(p) })) };
+      });
+      for (const probe of probes.inside) expect(probe.hit, `inside point ${probe.p}`).toBe(probes.id);
+      for (const probe of probes.outside) expect(probe.hit, `bounding-box corner ${probe.p}`).not.toBe(probes.id);
+      // The input path itself: a click (mouse) or tap (touch) at a probe point lands on the card.
+      await page.evaluate(() => {
+        (window as unknown as { __down: string[] }).__down = [];
+        window.addEventListener("pointerdown", (event) => {
+          (window as unknown as { __down: string[] }).__down.push((event.target as Element).closest("[data-permanent-card]")?.getAttribute("data-permanent-card") ?? "none");
+        }, true);
+      });
+      const [x, y] = probes.inside[0].p;
+      if (hasTouch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+      expect(await page.evaluate(() => (window as unknown as { __down: string[] }).__down[0])).toBe(probes.id);
+    });
+  });
+}
+
+// The stack panel is a floating overlay (it takes no layout space): the same board lays out identically with spells on the stack, so a
+// stack neighbour cannot push a tilted card into anything. Card rectangles with and without a stack are compared.
+for (const [name, viewport] of sampled([["phone", sizes.phone], ["ipad", sizes.ipad], ["desktop", sizes.desktop]] as const, (entry) => entry[0], ["desktop"])) {
+  test(`${name}: spells on the stack move no battlefield card`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const rects = () => page.evaluate(() => Array.from(document.querySelectorAll("[data-permanent-card]"))
+      .filter((card) => card.getBoundingClientRect().width > 0)
+      .map((card) => { const r = card.getBoundingClientRect(); return [card.textContent?.slice(0, 10), Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; }));
+    await loadBoard(page, { seats: 2, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 6 });
+    const without = await rects();
+    await page.goto("about:blank");
+    await loadBoard(page, { seats: 2, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 6, extras: { stack: true } });
+    await expect(page.locator("[data-stack-entry]").first()).toBeVisible();
+    expect(await rects()).toEqual(without);
+  });
+}
+
+// ---- Assertions shared by the cases below ----
+function expectSeatClean(seat: Awaited<ReturnType<typeof measureSeats>>[number], creatures: number, equipment = 0) {
+  expect(seat.lands, `${seat.seat} lands measured`).toBe(3);
+  expect(seat.creatures, `${seat.seat} creatures measured`).toBe(creatures);
+  expect(seat.count, `${seat.seat} mounted permanents`).toBe(4 + creatures + equipment);
+  expect(seat.overlaps, `${seat.seat} painted overlaps`).toEqual([]);
+  expect(seat.outsideCards, `${seat.seat} permanents outside the window`).toEqual([]);
+  expect(seat.unreachable, `${seat.seat} cards a scroller cannot reach`).toEqual([]);
+  expect(seat.outsideRow, `${seat.seat} cards painted outside their row`).toEqual([]);
+  expect(seat.outsideSeat, `${seat.seat} cards painted outside their seat`).toEqual([]);
+  expect(seat.landSpread, `${seat.seat} lands on one line (lines: ${seat.landLines})`).toBeLessThanOrEqual(1);
+}
+function expectFrameClean(seat: Awaited<ReturnType<typeof measureSeats>>[number], when: string) {
+  expect(seat.overlaps, `${seat.seat} painted overlaps ${when}`).toEqual([]);
+  expect(seat.unreachable, `${seat.seat} cards a scroller cannot reach ${when}`).toEqual([]);
+  expect(seat.outsideCards, `${seat.seat} outside the window ${when}`).toEqual([]);
+  expect(seat.outsideRow, `${seat.seat} outside its row ${when}`).toEqual([]);
+  expect(seat.outsideSeat, `${seat.seat} outside its seat ${when}`).toEqual([]);
+}
+
+// Any player count (the rule is not "up to four"): 5 to 8 seats, focused and split, phone and iPad in both orientations.
+const orientations = { "phone portrait": { width: 390, height: 844 }, "phone landscape": { width: 844, height: 390 }, "ipad portrait": { width: 768, height: 1024 }, "ipad landscape": { width: 1024, height: 768 } };
+const manySeats = (["art_crop", "full_card"] as const).flatMap((display) => Object.entries(orientations).flatMap(([orientation, viewport]) => [5, 6, 7, 8].flatMap((seats) => (["focused", "split"] as const).flatMap((layout) => (["alternate", "all"] as const).map((tapped) => (
+  { name: `${orientation} ${seats} seats ${layout}, ${display}, 4 creatures, ${tapped} tapped`, viewport, seats, layout, display, tapped }
+))))));
+for (const { name, viewport, seats, layout, display, tapped } of sampled(manySeats, (entry) => entry.name, ["ipad landscape 8 seats split, art_crop, 4 creatures, all tapped"])) {
+  test(`${name}: tilted permanents stay inside their row and the window`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const setup: Setup = { seats, layout, display, tapRotation: "mtga", creatures: 4, tapped };
+    await loadBoard(page, setup);
+    const measured = await measureSeats(page);
+    expect(measured).toHaveLength(layout === "split" ? seats : 2);
+    for (const seat of measured) expectSeatClean(seat, 4);
+  });
+}
+
+// A selected host fans out its attachments (22px, then 44px past its right edge): they are part of the host's paint, so they must not
+// reach into the next creature, whatever the tap state.
+// Pointer layouts only: on a phone a tap previews the card instead of selecting it, so the attachments stay collapsed there.
+for (const [name, viewport] of sampled([["desktop", sizes.desktop], ["ipad", sizes.ipad]] as const, (entry) => entry[0], ["desktop"])) for (const tapped of sampled(["alternate", "all"] as const, (entry) => entry, ["all"])) {
+  test(`${name}: a selected creature with two Equipment keeps its attachments off its neighbour (${tapped} tapped)`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await loadBoard(page, { seats: 2, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 4, tapped, equipment: 2 });
+    for (const area of await page.locator('[data-testid^="player-area-"]').all()) {
+      await area.locator("[data-permanent-card]").filter({ hasText: "Serra Angel" }).first().click({ force: true });
+      await page.waitForTimeout(700);
+      const all = await measureSeats(page);
+      const id = await area.getAttribute("data-testid");
+      const measured = all.find((entry) => entry.seat === id);
+      expect(measured, `${id} measured`).toBeDefined();
+      if (measured) expectSeatClean(measured, 4, 2);
+    }
+  });
+}
+
+// A live tap or untap springs through every angle between rest and tilt. Frame by frame (real transforms, real springs) no frame may
+// overlap a neighbour or leave its row, window or seat, at either end of the sweep, with MTGA 8-degree and classic 90-degree taps.
+const liveTaps = ([["desktop", sizes.desktop], ["ipad", sizes.ipad]] as const).flatMap(([name, viewport]) => (["mtga", "classic"] as const).flatMap((tapRotation) => [6, 13].map((creatures) => ({ name, viewport, tapRotation, creatures }))));
+for (const { name, viewport, tapRotation, creatures } of sampled(liveTaps, (entry) => `${entry.name} ${entry.tapRotation} ${entry.creatures}`, ["desktop mtga 13", "ipad classic 6"])) {
+  test(`${name}: live tap and untap of neighbours, ${tapRotation} taps, ${creatures} creatures: no frame overlaps or leaves its row`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const setup: Setup = { seats: 2, layout: "focused", display: "art_crop", tapRotation, creatures, tappedCreatures: [], motion: true };
+    await loadSandbox(page, setup);
+    const target = tapRotation === "mtga" ? 8 : 90;
+    for (const [command, when, from, to] of [["Tap", "while tapping two neighbours", 0, target], ["Untap", "while untapping them", target, 0]] as const) {
+      // The neighbour first, then the watched Thopter (creature 2), whose frames are sampled.
+      await tapThroughMenu(page, viewerCreature(3), command);
+      await page.evaluate(() => {
+        const card = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="player-area-0"] [data-permanent-card]')).find((el) => el.textContent?.startsWith("Thopter"));
+        const probe = { card, angles: [] as number[], written: [] as number[] };
+        (window as unknown as { __probe: typeof probe }).__probe = probe;
+        const until = performance.now() + 4000;
+        if (card) {
+          new MutationObserver(() => {
+            const written = /rotate\((-?[\d.]+)deg\)/.exec(card.style.transform);
+            if (written) probe.written.push(Number(written[1]));
+          }).observe(card, { attributes: true, attributeFilter: ["style"] });
+        }
+        const record = () => {
+          if (card) { const css = getComputedStyle(card).transform; const m = css === "none" ? null : new DOMMatrix(css); probe.angles.push(m ? Math.atan2(m.b, m.a) * 180 / Math.PI : 0); }
+          if (performance.now() < until) requestAnimationFrame(record);
+        };
+        record();
+      });
+      await openCardMenu(page, viewerCreature(2), command);
+      const worst = await measureSeats(page, 2500, command);
+      await page.waitForTimeout(1600);
+      const probe = await page.evaluate(() => {
+        const { card, angles, written } = (window as unknown as { __probe: { card?: HTMLElement; angles: number[]; written: number[] } }).__probe;
+        return { mounted: card?.isConnected ?? false, angles, written };
+      });
+      expect(probe.mounted, `the same card stayed mounted ${when}`).toBe(true);
+      expect(probe.angles[0], `started ${when}`).toBeCloseTo(from, 0);
+      expect([...probe.angles, ...probe.written].some((angle) => Math.abs(angle) > 0.01 && Math.abs(angle - target) > 0.01), `passed through intermediate angles ${when}: ${JSON.stringify({ frames: probe.angles.slice(0, 12), written: probe.written.slice(0, 12) })}`).toBe(true);
+      expect(probe.angles[probe.angles.length - 1], `reached the destination ${when}`).toBeCloseTo(to, 0);
+      expect(worst.length).toBeGreaterThan(0);
+      for (const seat of worst) {
+        expect(seat.count, `${seat.seat} mounted permanents ${when}`).toBe(4 + creatures);
+        expectFrameClean(seat, when);
+      }
+    }
+  });
+}
+
+// A selected host's fan is part of the row's width budget: on a full row the last card must not be pushed out (Sol F1).
+test("1920x1080: selecting an equipped creature on a full tapped row keeps every card inside it", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await loadBoard(page, { seats: 2, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 12, tapped: "all", equipment: 2 });
+  await page.getByTestId("player-area-0").locator("[data-permanent-card]").filter({ hasText: "Serra Angel" }).first().click({ force: true });
+  await page.waitForTimeout(900);
+  const mine = (await measureSeats(page)).find((seat) => seat.seat === "player-area-0");
+  expect(mine).toBeDefined();
+  if (mine) expectSeatClean(mine, 12, 2);
+});
+
+// One creature untaps and another taps inside the settle hold: both still take room (Sol F2).
+test("1440x900: handing a tap from the first to the last of 12 creatures never pushes a card out", async ({ page }) => {
+  await page.setViewportSize(sizes.desktop);
+  const setup: Setup = { seats: 2, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 12, tappedCreatures: [0], motion: true };
+  await loadSandbox(page, setup);
+  await tapThroughMenu(page, viewerCreature(0), "Untap");
+  await openCardMenu(page, viewerCreature(11), "Tap");
+  const worst = await measureSeats(page, 700, "Tap");
+  await expect(page.getByTestId("player-area-0").locator(`[data-permanent-card="${viewerCreature(11)}"]`)).toHaveAttribute("data-tap-angle", "8");
+  for (const seat of worst) expectFrameClean(seat, "while the tap moves from the first card to the last");
+});
+
+// Every card of a board that small is on screen whole, not merely reachable by scrolling (an opponent's lands must not push the
+// creature row's last card past the band's edge).
+for (const [name, viewport] of sampled(Object.entries(sizes), (entry) => entry[0], ["desktop"])) for (const seats of sampled([2, 4], String, ["4"])) for (const tapped of sampled(["none", "alternate"] as const, (entry) => entry, ["alternate"])) {
+  test(`${name} ${seats} seats, 4 creatures, ${tapped} tapped: the opponent's cards are all shown whole`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await loadBoard(page, { seats, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 4, tapped });
+    const measured = await measureSeats(page);
+    const opponent = measured.find((seat) => seat.seat !== "player-area-0");
+    expect(opponent, "an opponent area").toBeDefined();
+    expect(opponent?.clippedCards).toEqual([]);
+  });
+}
+
+// "Shrink only if needed to fit": on every board where main's layout already fits (no overlap, nothing cut or outside), each card keeps
+// main's size. mainCardSizes.json holds main's measurements of exactly those boards (measured on f55f627721 with this spec's setup).
+const cardSizes = (page: Page) => page.evaluate(() => Array.from(document.querySelectorAll('[data-testid^="player-area-"]')).map((area) => ({
+  seat: area.getAttribute("data-testid"),
+  cards: Array.from(area.querySelectorAll("[data-permanent-card]")).filter((card) => card.getBoundingClientRect().width > 0 && !card.parentElement?.closest("[data-permanent-card]")).map((card) => {
+    let zoom = 1;
+    for (let node: Element | null = card; node; node = node.parentElement) zoom *= Number(getComputedStyle(node).zoom) || 1;
+    const css = getComputedStyle(card);
+    return [(card.textContent ?? "").slice(0, 8), parseFloat(css.width) * zoom, parseFloat(css.height) * zoom] as const;
+  }),
+})));
+const tableViewports: Record<string, { width: number; height: number }> = { p390: { width: 390, height: 844 }, p768: { width: 768, height: 1024 }, p1440: { width: 1440, height: 900 }, p2560: { width: 2560, height: 1440 } };
+const mainSizes = JSON.parse(readFileSync(new URL("./mainCardSizes.json", import.meta.url), "utf8")) as Record<string, { seat: string; cards: [string, number, number][] }[]>;
+for (const [name, expected] of sampled(Object.entries(mainSizes), (entry) => entry[0], ["p1440-2p-art_crop-8c-none", "p768-4p-full_card-4c-none", "p1440-4p-art_crop-4c-none-split"])) {
+  test(`${name}: a board main already fits keeps cards at least main's size`, async ({ page }) => {
+    const [viewportName, seats, display, creatures, tapped, layout = "focused"] = name.split("-");
+    await page.setViewportSize(tableViewports[viewportName]);
+    await loadBoard(page, { seats: parseInt(seats, 10), layout: layout as Layout, display: display as Setup["display"], tapRotation: "mtga", creatures: parseInt(creatures, 10), tapped: tapped as "none" | "alternate" });
+    const actual = await cardSizes(page);
+    expect(actual.map((seat) => seat.seat)).toEqual(expected.map((seat) => seat.seat));
+    for (const [index, seat] of expected.entries()) {
+      expect(actual[index].cards.map((card) => card[0]), `${seat.seat} cards`).toEqual(seat.cards.map((card) => card[0]));
+      for (const [position, [label, width, height]] of seat.cards.entries()) {
+        expect(width - actual[index].cards[position][1], `${seat.seat} ${label} narrower than main`).toBeLessThanOrEqual(0.5);
+        expect(height - actual[index].cards[position][2], `${seat.seat} ${label} shorter than main`).toBeLessThanOrEqual(0.5);
+      }
+    }
+  });
+}

@@ -18,7 +18,7 @@ export interface RowFootprint {
 /** Preserve order and retain the least total height for each prefix. */
 export function fitBattlefieldLines(
   items: readonly RowFootprint[], width: number, height: number,
-  demand: number, floor: number, gap: number, rowGap: number,
+  demand: number, floor: number, gap: number, rowGap: number, rowGapFactor = 0,
 ) {
   const end = items.length;
   const used = new Float64Array(end + 1);
@@ -33,7 +33,7 @@ export function fitBattlefieldLines(
         w += item.widthFactor * h + item.extraWidth + (j === i ? 0 : gap);
         if (w > width) break;
         tallest = Math.max(tallest, item.heightFactor * h + item.extraHeight);
-        const y = used[i] + (i ? rowGap : 0) + tallest;
+        const y = used[i] + (i ? Math.max(rowGap, rowGapFactor * h) : 0) + tallest;
         if (y > height) break;
         if (y < used[j + 1]) {
           used[j + 1] = y;

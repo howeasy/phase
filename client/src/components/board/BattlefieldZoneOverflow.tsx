@@ -164,7 +164,7 @@ export function BattlefieldZoneOverflow({
   const row = <BattlefieldRow groups={groups} rowType={zone}
     dividerBeforeIndex={dividerBeforeIndex} className={className}
     splitOverview={splitOverview} opponentCards={opponentCards}
-    fitted={fitted} overflow={launcher} />;
+    fitted={fitted} overflow={launcher} reserveBlock={!renderInlineRow} />;
 
   return (
     <>
@@ -768,7 +768,7 @@ function BattlefieldZoneDrawer({
             rowType={zone}
             fixedSize={zone === "creatures"}
             dividerBeforeIndex={dividerBeforeIndex}
-            className={`${zone === "lands" ? "justify-start" : zone === "creatures" ? "justify-center" : "justify-end"} ${className ?? ""}`}
+            className={`${zone === "lands" ? "justify-start" : zone === "creatures" ? "[justify-content:safe_center]" : "[justify-content:safe_flex-end]"} ${className ?? ""}`}
           />
         </div>
       </div>
