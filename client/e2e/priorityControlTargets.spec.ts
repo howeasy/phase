@@ -219,9 +219,9 @@ type ReachWindow = { reachOf: (button: Element) => Reach };
  *  is the union of those two boxes' extents that contains the centre, measured
  *  on screen from their fractional geometry (an ancestor scale included, a
  *  rotation not); it must reach 44px. Presses along that
- *  centre line, a pixel apart and at least 1px in from its ends (Chromium
- *  hit-tests a 1x1px area), must all land on the tile: a sample that nothing
- *  else sits over the span, not proof for every point of it. */
+ *  centre line, a pixel apart from 1px in, plus one a quarter pixel in from
+ *  each end, must all land on the tile: a sample that nothing else sits over
+ *  the span, not proof for every point of it. */
 function installReach(): void {
   const reachOf = (button: Element): Reach => {
     const box = button.getBoundingClientRect();
@@ -266,7 +266,8 @@ function installReach(): void {
     const [y0, y1] = extent(rects.filter((r) => r.left <= cx && r.right > cx).map((r) => [r.top, r.bottom]), cy);
     const clear = (from: number, to: number, at: (p: number) => boolean) => {
       for (let p = from + 1; p <= to - 1; p += 1) if (!at(p)) return false;
-      return true;
+      // The ends too, so an end clipped or covered by under a pixel still fails.
+      return at(from + 0.25) && at(to - 0.25);
     };
     return {
       centre: lands(cx, cy),
@@ -309,7 +310,8 @@ for (const form of FORMS) test.describe(form.name, () => {
 // The measure itself, on boxes whose hittable span is known exactly: it rejects
 // 43.5px (from a fractional edge, 100.75 to 144.25) and 43.984375px, and
 // accepts 44px, across and down, for a bare box and for a tile-shaped box with
-// a ::after; and it stops at a gap rather than adding the island beyond it.
+// a ::after; it stops at a gap rather than adding the island beyond it; and it
+// rejects a 44px box whose last half pixel is covered by something else.
 test("the 44px reach measure rejects 43.5px and a gap, and accepts 44px", async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await page.setContent(`<style>
@@ -332,7 +334,11 @@ test("the 44px reach measure rejects 43.5px and a gap, and accepts 44px", async 
   </div>
   <div style="position: absolute; left: 400px; top: 300px; transform: scale(2); transform-origin: 0 0">
     <button class="tile" id="tile-grown" style="left: 0; top: 10px; width: 30px; height: 10px"></button>
-  </div>`);
+  </div>
+  <button id="covered-tall" style="left: 600px; top: 100.75px; width: 60px; height: 44px"></button>
+  <div style="position: absolute; left: 600px; top: 144.25px; width: 60px; height: 0.5px"></div>
+  <button id="covered-wide" style="left: 600.75px; top: 300px; width: 44px; height: 60px"></button>
+  <div style="position: absolute; left: 600.75px; top: 300px; width: 0.5px; height: 60px"></div>`);
   await page.evaluate(installReach);
   const reachOf = (id: string) => page.locator(`#${id}`).evaluate((button) => (window as unknown as ReachWindow).reachOf(button));
   expect(await reachOf("short-tall")).toEqual({ centre: true, wide: true, tall: false });
@@ -355,4 +361,10 @@ test("the 44px reach measure rejects 43.5px and a gap, and accepts 44px", async 
   // with its ::after reaches 43.5px; 10px at 2x reaches exactly 44px.
   expect(await reachOf("tile-shrunk")).toEqual({ centre: true, wide: true, tall: false });
   expect(await reachOf("tile-grown")).toEqual({ centre: true, wide: true, tall: true });
+  // 44px boxes with their last (or first) half pixel under another element:
+  // presses a whole pixel in miss the cover, the quarter-pixel end press finds it.
+  expect(await page.evaluate(() => document.elementFromPoint(630, 144.5)?.id)).not.toBe("covered-tall");
+  expect(await reachOf("covered-tall")).toEqual({ centre: true, wide: true, tall: false });
+  expect(await page.evaluate(() => document.elementFromPoint(601, 330)?.id)).not.toBe("covered-wide");
+  expect(await reachOf("covered-wide")).toEqual({ centre: true, wide: false, tall: true });
 });
