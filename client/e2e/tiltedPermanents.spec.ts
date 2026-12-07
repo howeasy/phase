@@ -689,7 +689,11 @@ for (const { name, viewport, seats, layout, display, tapped } of sampled(manySea
     await loadBoard(page, setup);
     const measured = await measureSeats(page);
     expect(measured).toHaveLength(layout === "split" ? seats : 2);
-    for (const seat of measured) expectSeatClean(seat, 4);
+    // A seat too small for its creatures shows one of them and a counted pile.
+    for (const seat of measured) {
+      const piled = await page.getByTestId(seat.seat!).getByText("Creatures · 4", { exact: true }).count();
+      expectSeatClean(seat, piled ? 1 : 4);
+    }
   });
 }
 

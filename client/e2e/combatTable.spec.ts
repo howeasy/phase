@@ -205,8 +205,8 @@ test("declaring attackers outlines eligible cards and draws chosen attack arrows
 });
 
 for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const) {
-  // Red proof: PlayerArea.tsx's creatureGutter paddingTop/paddingBottom and
-  // attackSlide.ts's attackRoomPx allowance; PermanentCard.tsx's attack slide.
+  // Red proof: freeAttackRoom in attackSlide.ts, which shortens the step to the
+  // gap before the cards across the table (no room is reserved for it).
   test(`2 players ${width}x${height}: a sliding tapped attacker never covers opposing name bars`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await load(page, 2, "attack", false, "art_crop", true);
@@ -221,7 +221,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
         const attacker = document.querySelector<HTMLElement>('[data-permanent-card="100"]')!;
         const a = attacker.getBoundingClientRect();
         const matrix = new DOMMatrixReadOnly(getComputedStyle(attacker).transform);
-        slid ||= matrix.f < -10;
+        slid ||= matrix.f < -1;
         tapped ||= Math.abs(matrix.b) > .01;
         let compared = 0;
         for (const opponent of Array.from(document.querySelectorAll<Element>('[data-testid="player-area-1"] [data-permanent-card]'))) {
@@ -269,7 +269,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
       });
       return { dy: matrix.f, rotation: matrix.b, names };
     });
-    expect(incoming.dy).toBeGreaterThan(10);
+    expect(incoming.dy).toBeGreaterThan(1);
     expect(Math.abs(incoming.rotation)).toBeGreaterThan(.01);
     expect(incoming.names).toHaveLength(8);
     expect(incoming.names.every((name) => !name.overlaps && name.hit)).toBe(true);

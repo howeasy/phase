@@ -1982,6 +1982,23 @@ async function expectArrowAtVisibleTarget(arrow: Locator, target: Locator) {
   }).toBeLessThan(0.75);
 }
 
+/** An attack arrow ends on the visible part of its target, or at most ARROW_ENDPOINT_GAP (6px) short of it. */
+async function expectAttackArrowAtVisibleTarget(arrow: Locator, target: Locator) {
+  await expect(arrow).toBeVisible();
+  await expect.poll(async () => {
+    const g = await targetGeometry(target);
+    const { x, y, left, right } = await arrow.evaluate((element, id) => {
+      if (!(element instanceof SVGPathElement)) throw new Error("Not an SVG arrow");
+      const point = element.getPointAtLength(element.getTotalLength());
+      const box = document.querySelector(`[data-permanent-card="${id}"]`)!.getBoundingClientRect();
+      return { x: point.x, y: point.y, left: box.left, right: box.right };
+    }, await target.getAttribute("data-permanent-card"));
+    const top = Math.min(Math.max(g.top, g.bandTop), g.bandBottom);
+    const bottom = Math.max(Math.min(g.bottom, g.bandBottom), g.bandTop);
+    return Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
+  }).toBeLessThanOrEqual(6.75);
+}
+
 async function partiallyClipTarget(rows: Locator, targetId: number, edge: "top" | "bottom") {
   await rows.evaluate((element, { targetId, edge }) => {
     const target = element.querySelector(`[data-permanent-card="${targetId}"]`);
@@ -2037,23 +2054,23 @@ test("compact opponent: Bears attacking their controller's Siege track the visib
   const rows = area.locator('[data-debug-label="Middle Row"]').locator("../..");
   const target = area.locator('[data-permanent-card="131"]');
   const arrows = page.locator('path[marker-end="url(#attack-arrow-head)"]');
-  await expect(arrows).toHaveCount(2); // Black underlay and red committed-attack path.
+  await expect(arrows).toHaveCount(1); // The committed-attack path; the dark under-stroke has no head.
   await expect(area.locator('[data-permanent-card="102"]')).toBeVisible();
   await rows.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await expect.poll(async () => {
     const g = await targetGeometry(target);
     return g.bandTop - g.bottom;
   }).toBeGreaterThan(1);
-  await expectArrowAtVisibleTarget(arrows.last(), target);
+  await expectAttackArrowAtVisibleTarget(arrows.last(), target);
 
   await partiallyClipTarget(rows, 131, "top");
   const partial = await targetGeometry(target);
   expect(partial.visibleHeight).toBeGreaterThan(0);
   expect(partial.visibleHeight).toBeLessThan(partial.height);
   expect(Math.abs(partial.rawY - partial.y)).toBeGreaterThan(2);
-  await expectArrowAtVisibleTarget(arrows.last(), target);
+  await expectAttackArrowAtVisibleTarget(arrows.last(), target);
   await rows.evaluate((element) => { element.scrollTop = 0; });
-  await expectArrowAtVisibleTarget(arrows.last(), target);
+  await expectAttackArrowAtVisibleTarget(arrows.last(), target);
 });
 
 async function supportIsPainted(target: Locator) {

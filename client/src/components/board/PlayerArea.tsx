@@ -1,4 +1,3 @@
-import { attackRoomPx } from "../../animation/attackSlide.ts";
 import type { ParseKeys } from "i18next";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Reorder, useDragControls } from "framer-motion";
@@ -714,7 +713,6 @@ export function PlayerArea({
       ? "justify-start py-1"
       : isCompactHeight ? "justify-end py-0" : "justify-end py-1";
   const mirroredCreatureAlign = "items-end";
-  const creatureGutter = attackRoomPx(isCompactHeight);
 
   return (
     <div
@@ -767,7 +765,6 @@ export function PlayerArea({
             </div>
             <div
               className={`flex min-h-0 flex-1 ${mirroredCreatureAlign} px-2`}
-              style={{ paddingBottom: creatureGutter }}
               data-debug-label="Opp Creatures"
             >
               <BattlefieldZoneOverflow
@@ -783,7 +780,7 @@ export function PlayerArea({
           </>
         ) : (
           <>
-            <div className="min-h-0 flex-1 px-2 [--tilt-away:1]" style={{ paddingTop: creatureGutter }} data-debug-label="Creatures">
+            <div className="min-h-0 flex-1 px-2 [--tilt-away:1]" data-debug-label="Creatures">
               <BattlefieldZoneOverflow
                 groups={creatures}
                 zone="creatures"

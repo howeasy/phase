@@ -1,7 +1,6 @@
 import { Fragment, useRef, useState, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { attackSlidePx } from "../../animation/attackSlide.ts";
 import { creatureHeightDemand, fitBattlefieldLines } from "./boardSizing.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -449,7 +448,7 @@ interface RowEntry {
 
 /** Below this face height a card's name bar can no longer be read, so a
  *  crowded lane shows the counted pile instead. */
-const MIN_FITTED_FACE_PX = 48;
+const MIN_FITTED_FACE_PX = 44;
 
 interface Outsets {
   left: number; right: number; top: number; bottom: number;
@@ -589,7 +588,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   const tapAngle = permanentTapAngle(compact, tapRotation);
   useTiltClearance(rowRef, tapAngle <= 45);
   const ink = useGroupOutsets(probe, entries);
-  const [lane, setLane] = useState<{ width: number; height: number; gutter: number; scale: number }>();
+  const [lane, setLane] = useState<{ width: number; height: number; scale: number }>();
   const hasRegroup = Boolean(regroup);
   useLayoutEffect(() => {
     const cell = probe.current?.parentElement?.parentElement;
@@ -602,14 +601,13 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
       let zoom = 1;
       for (let node: Element | null = cell; node; node = node.parentElement) zoom *= Number(getComputedStyle(node).zoom) || 1;
       const width = (cell.clientWidth - px(css.paddingLeft) - px(css.paddingRight)) * zoom;
-      const gutter = (px(css.paddingTop) + px(css.paddingBottom)) * zoom;
       // On touch the regroup control owns a separate 44px header and a row gap.
       // Reserve it before fitting faces, rather than covering one with the control.
       const controls = hasRegroup && matchMedia("(pointer: coarse)").matches ? 56 : 0;
-      const height = Math.max(0, cell.clientHeight * zoom - gutter - controls);
+      const height = Math.max(0, (cell.clientHeight - px(css.paddingTop) - px(css.paddingBottom)) * zoom - controls);
       const scale = screenScale();
-      setLane(prev => prev?.width === width && prev.height === height && prev.gutter === gutter && prev.scale === scale
-        ? prev : { width, height, gutter, scale });
+      setLane(prev => prev?.width === width && prev.height === height && prev.scale === scale
+        ? prev : { width, height, scale });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -624,7 +622,6 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   const ceiling = compact ? 90 : Math.round(150 * (lane?.scale ?? screenScale()));
   const preference = cardSize === "small" ? .8 : cardSize === "large" ? 1.25 : 1;
   const demand = creatureHeightDemand(ceiling, preference, { opponent, splitOverview });
-  const advance = attackSlidePx(compact);
   const geometry = ({ group, renderMode }: RowEntry, representativeId = group.ids[0]) => {
     const scale = groupCardScale(group);
     const tappedSlots = renderMode === "expanded"
@@ -640,7 +637,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
       widthFactor: visibleCardSlotWidth(renderMode, group) * ar + 2 * tappedSlots * scale * overhang.inline,
       heightFactor: scale + 2 * dy,
       extraWidth: extra.left + extra.right + (extra.flowRight ?? 0) + visibleStaggerCount(renderMode, group) * groupStaggerPx("creatures") + (slots - 1) * 4 + 2 * tappedSlots * fixedInline,
-      extraHeight: extra.top + extra.bottom + (extra.flowBottom ?? 0) + advance,
+      extraHeight: extra.top + extra.bottom + (extra.flowBottom ?? 0),
       topFactor: dy + (scale > 1 || extra.flowRight ? 2 * spill : 0),
       dy, spill, extra, scale,
     };
@@ -655,19 +652,17 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     unit.extra = { ...unit.extra, top, bottom };
     unit.dy = dy;
     unit.topFactor = topFactor;
-    unit.extraHeight = top + bottom + (unit.extra.flowBottom ?? 0) + advance;
+    unit.extraHeight = top + bottom + (unit.extra.flowBottom ?? 0);
     unit.heightFactor = unit.scale + topFactor + dy;
   }
   const ruler = <span aria-hidden className="pointer-events-none absolute h-0 w-0 overflow-hidden invisible">
     <span ref={probe} />
   </span>;
-  const min = splitOverview ? 44 : compact ? 56 : 80;
-  const bodyRoom = lane ? Math.max(lane.height, Math.min(min, lane.height + lane.gutter)) : 0;
-  const limit = Math.min(demand, bodyRoom);
+  const limit = Math.min(demand, lane?.height ?? 0);
   const singleFront = entries.length === 1 && visibleCardSlotCount(entries[0].renderMode, entries[0].group) === 1;
   const floor = Math.min(limit, singleFront ? 0 : MIN_FITTED_FACE_PX);
   const fit = lane && limit > 0
-    ? fitBattlefieldLines(units, lane.width, lane.height + lane.gutter, limit, floor, 8, 12, rowGapFactor)
+    ? fitBattlefieldLines(units, lane.width, lane.height, limit, floor, 8, 12, rowGapFactor)
     : null;
   const display = (entry: RowEntry, representativeId?: number) => <GroupedPermanentDisplay group={entry.group} rowType="creatures"
     renderMode={entry.renderMode} representativeId={representativeId} onExpand={() => onExpand(entry.group.ids[0])} />;
@@ -680,7 +675,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     // its lane paints out of the seat and the whole seat is zoomed to bring it back.
     const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor + 2 * m.spill}))`;
     return <>{ruler}<div ref={rowRef} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined} className="relative flex w-full min-w-0 items-center gap-2"
-      style={{ height: lane.height + lane.gutter, marginBottom: -lane.gutter }}>
+      style={{ height: lane.height }}>
       <div className="flex h-full min-w-0 flex-1 items-center justify-center [container-type:size]">
         <div style={{
           "--art-crop-h": frontH, "--art-crop-w": `calc(var(--art-crop-h) * ${ART_CROP_AR})`,
@@ -688,14 +683,13 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
           paddingLeft: m.extra.left, paddingRight: m.extra.right,
           display: "flex",
           paddingTop: `calc(${frontH} * ${m.topFactor + m.spill} + ${m.extra.top}px)`,
-          paddingBottom: `calc(${frontH} * ${m.dy + m.spill} + ${m.extra.bottom + advance}px)`,
+          paddingBottom: `calc(${frontH} * ${m.dy + m.spill} + ${m.extra.bottom}px)`,
         } as React.CSSProperties}>{display(entry, representativeId)}</div>
       </div>
       <div className="relative min-w-0 max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2">{overflow}{regroup}</div>
     </div></>;
   }
   const h = fit?.height;
-  const gutterUsed = fit && lane ? Math.min(lane.gutter, Math.max(advance, fit.paintedHeight - lane.height)) : 0;
   const faceVar = displayMode === "art_crop" ? "--art-crop" : "--card";
   const edge = heldTapIds.length ? tapInlineOvershootCss(faceVar, tapAngle) : "0px";
   const style = {
@@ -706,7 +700,6 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     ...(h === undefined ? {} : {
       "--art-crop-w": `${h * ART_CROP_AR}px`, "--art-crop-h": `${h}px`,
       "--card-w": `${h * FULL_CARD_AR}px`, "--card-h": `${h}px`,
-      marginBottom: -gutterUsed,
     }),
   } as React.CSSProperties;
   const ends = fit?.ends ?? [entries.length];
@@ -721,7 +714,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
           const pad = (factor: number, extra: number) => factor ? `calc(${faceHeight} * ${factor} + ${extra}px)` : extra;
           return <div key={entry.group.ids[0]} data-row-unit={entry.group.ids[0]} className={`flex items-end ${fit ? "shrink-0" : "max-w-full"}`} style={{
             paddingLeft: m.extra.left, paddingRight: m.extra.right,
-            paddingTop: pad(m.topFactor, m.extra.top), paddingBottom: pad(m.dy, m.extra.bottom + advance),
+            paddingTop: pad(m.topFactor, m.extra.top), paddingBottom: pad(m.dy, m.extra.bottom),
           }}>{display(entry)}</div>;
         })}
       </div>;

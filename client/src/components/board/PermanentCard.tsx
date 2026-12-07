@@ -27,7 +27,7 @@ import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
-import { attackSlidePx } from "../../animation/attackSlide.ts";
+import { attackSlidePx, freeAttackRoom, useAttackStep } from "../../animation/attackSlide.ts";
 import { ownCombatMotion } from "../animation/CardSlamAnimation.tsx";
 import {
   forgetEndedAttacks,
@@ -636,14 +636,18 @@ export const PermanentCard = memo(function PermanentCard({
       // the direction because its slide already points the other way. Direction
       // follows the area that renders the card: the perspective seat's own area
       // is at the bottom, every other seat's is mirrored above it.
-      const magnitude = attackSlidePx(isCompactHeight);
+      const full = attackSlidePx(isCompactHeight);
       const direction = obj.controller === perspectivePlayerId ? -1 : 1;
-      const from = currentTranslateY(movesWithPile
-        ? cardRef.current?.closest<HTMLElement>("[data-group-visual]") ?? null : cardRef.current);
+      const moving = movesWithPile
+        ? cardRef.current?.closest<HTMLElement>("[data-group-visual]") ?? null : cardRef.current;
+      // The thrust and the rest both stop short of the cards across the table.
+      const room = freeAttackRoom(moving, direction, obj.tapped ? tapAngle : 0);
+      const magnitude = Math.min(full, room);
+      const from = currentTranslateY(moving);
       // Wind-up pulls back from wherever the card sits; the thrust is measured
       // from the card's slot.
       const windUp = from - direction * magnitude * band.windUp;
-      const thrust = direction * magnitude * band.thrust;
+      const thrust = direction * Math.min(magnitude * band.thrust, room);
       const rest = direction * magnitude;
       const hanging = band.hang > 0;
       const next: CardLunge = {
@@ -724,6 +728,18 @@ export const PermanentCard = memo(function PermanentCard({
     };
     return { rotate: spring, opacity: spring, y: keyframes, scale: keyframes };
   }, [lunge]);
+
+  // Attacker slide-forward: the perspective player's creatures slide up, every
+  // other area's slide down; the card follows the area that renders it, and
+  // stops short of the cards across the table.
+  const attackDirection = obj?.controller === perspectivePlayerId ? -1 : 1;
+  const attackStep = useAttackStep(
+    cardRef,
+    !movesWithPile && (committedAttackerIds.has(objectId) || (combatMode === "attackers" && selectedAttackers.includes(objectId))),
+    attackDirection,
+    attackSlidePx(isCompactHeight),
+    obj?.tapped ? tapAngle : 0,
+  );
 
   if (!obj) return null;
 
@@ -894,12 +910,7 @@ export const PermanentCard = memo(function PermanentCard({
   const tapOpacity = isPhasedOut ? Math.min(tapBaseOpacity, 0.7) : tapBaseOpacity;
   const isRotatedFull = obj.tapped;
 
-  // Attacker slide-forward: the perspective player's creatures slide up, every
-  // other area's slide down; the card follows the area that renders it.
-  // Reduced on compact-height where 30px would overflow the small creature row.
-  const attackSlideMagnitude = attackSlidePx(isCompactHeight);
-  const attacksUpward = obj.controller === perspectivePlayerId;
-  const attackSlide = isAttacking ? (attacksUpward ? -attackSlideMagnitude : attackSlideMagnitude) : 0;
+  const attackSlide = isAttacking ? attackDirection * attackStep : 0;
 
   const handleClick = (e: React.MouseEvent) => {
     if (longPressFired.current) { longPressFired.current = false; return; }
@@ -1121,7 +1132,7 @@ export const PermanentCard = memo(function PermanentCard({
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
     >
-      {isAttacking && <AttackArrow upward={attacksUpward} />}
+      {isAttacking && <AttackArrow upward={attackDirection === -1} />}
       {isManaPaymentPreviewSource && (
         <div
           aria-hidden

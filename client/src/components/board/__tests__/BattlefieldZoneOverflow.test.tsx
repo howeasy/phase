@@ -455,7 +455,7 @@ describe("BattlefieldZoneOverflow", () => {
       expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
       expect(container.querySelectorAll("[data-object-id]")).toHaveLength(13);
       const row = container.querySelector<HTMLElement>('[data-battlefield-row="creatures"]')!;
-      expect(parseFloat(row.style.getPropertyValue("--card-h"))).toBeGreaterThanOrEqual(48);
+      expect(parseFloat(row.style.getPropertyValue("--card-h"))).toBeGreaterThanOrEqual(44);
       lane = new DOMRect(0, 0, 120, 90);
       act(() => resize.forEach(callback => callback([], {} as ResizeObserver)));
       expect(screen.getByRole("button", { name: /open creatures drawer/i })).toHaveTextContent("Creatures · 13");

@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { useReducedMotion } from "framer-motion";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
-import { attackSlidePx } from "../../animation/attackSlide.ts";
+import { attackSlidePx, useAttackStep } from "../../animation/attackSlide.ts";
 
 import type { AttackerInfo, GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
 import { ATTACK_MARK, ATTACK_RING, BLOCK_MARK, BLOCK_RING } from "../../viewmodel/boardAffordance.ts";
@@ -143,8 +143,12 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const pileObject = gameObjects?.[representativeId];
   const pileAttacking = group.ids.some(id => committedAttackerIds.has(id)
     || (combatMode === "attackers" && selectedAttackers.includes(id)));
+  const pileVisualRef = useRef<HTMLDivElement>(null);
+  const pileDirection = pileObject?.controller === perspectivePlayerId ? -1 : 1;
+  const pileStep = useAttackStep(pileVisualRef, pileAttacking, pileDirection, attackSlidePx(compact),
+    pileObject?.tapped ? permanentTapAngle(compact, tapRotation) : 0);
   const pileTransform = [
-    pileAttacking ? `translateY(${(pileObject?.controller === perspectivePlayerId ? -1 : 1) * attackSlidePx(compact)}px)` : "",
+    pileAttacking ? `translateY(${pileDirection * pileStep}px)` : "",
     pileObject?.tapped ? `rotate(${permanentTapAngle(compact, tapRotation)}deg)` : "",
   ].filter(Boolean).join(" ");
 
@@ -323,7 +327,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   if (renderMode === "collapsed") {
     return (
       <div ref={collapsedAnchorRef} data-group-shell="" className={`relative ${canOpenPicker ? "z-40" : ""}`} data-board-surface="">
-        <div data-group-visual="" className={`relative rounded-lg ${aggregateRingClass}`}
+        <div ref={pileVisualRef} data-group-visual="" className={`relative rounded-lg ${aggregateRingClass}`}
           style={{ transform: pileTransform || undefined, transition: reduced ? "none" : "transform 220ms cubic-bezier(.3,.8,.3,1)" }}>
           <PermanentCard
             objectId={representativeId}
