@@ -91,7 +91,7 @@ function board(seats: 2 | 4, scene: Scene, duplicate: boolean, crowd: number) {
     priority_passing_modes: Object.fromEntries(Array.from({ length: seats }, (_, id) => [id, "FullControl"])),
   };
 }
-async function load(page: Page, seats: 2 | 4, scene: Scene = "priority", duplicate = false, display: "art_crop" | "full_card" = "full_card", motion = false, crowd = 8) {
+async function load(page: Page, seats: 2 | 4, scene: Scene = "priority", duplicate = false, display: "art_crop" | "full_card" = "art_crop", motion = false, crowd = 8) {
   await page.emulateMedia({ reducedMotion: motion ? "no-preference" : "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
