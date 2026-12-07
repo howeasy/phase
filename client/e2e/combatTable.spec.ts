@@ -29,7 +29,11 @@ const database = {
   },
 };
 type Scene = "priority" | "attack" | "block";
-const ids = (seat: number, duplicate = false) => Array.from({ length: duplicate ? 9 : 8 }, (_, index) => 100 + seat * 100 + index);
+// Enough opposing creatures that a four-seat table cannot draw them all at a
+// readable size on a laptop or tablet, while a 2560 table still can.
+const CROWD = 30;
+const ids = (seat: number, duplicate = false, crowd = 8) =>
+  Array.from({ length: (seat === 0 ? 8 : crowd) + Number(duplicate) }, (_, index) => 100 + seat * 100 + index);
 function object(id: number, owner: number, key: keyof typeof database, overrides: Record<string, unknown> = {}) {
   const card = database[key];
   const power = card.power?.value ?? null;
@@ -46,16 +50,16 @@ function object(id: number, owner: number, key: keyof typeof database, overrides
     counters: {}, timestamp: 1, entered_battlefield_turn: 0, ...overrides,
   };
 }
-function board(seats: 2 | 4, scene: Scene, duplicate: boolean) {
+function board(seats: 2 | 4, scene: Scene, duplicate: boolean, crowd: number) {
   const objects = Array.from({ length: seats }, (_, seat) => [
-    ...ids(seat, duplicate).map((id, index) => object(id, seat, "grizzly bears", {
-      counters: index > 0 && index < 8 ? { P1P1: index } : {},
+    ...ids(seat, duplicate, crowd).map((id, index) => object(id, seat, "grizzly bears", {
+      counters: index > 0 && index < (seat === 0 ? 8 : crowd) ? { P1P1: index } : {},
       tapped: scene === "block" && seat === 1,
     })),
     object(180 + seat * 100, seat, "forest"),
     ...Array.from({ length: 20 }, (_, index) => object(1000 + seat * 100 + index, seat, "forest", { zone: "Library" })),
   ]).flat();
-  const attackers = scene === "block" ? ids(1, duplicate) : [];
+  const attackers = scene === "block" ? ids(1, duplicate, crowd) : [];
   return {
     ...native, rng_seed: 1, turn_number: 3, active_player: scene === "block" ? 1 : 0,
     phase: scene === "attack" ? "DeclareAttackers" : scene === "block" ? "DeclareBlockers" : "PreCombatMain",
@@ -87,7 +91,7 @@ function board(seats: 2 | 4, scene: Scene, duplicate: boolean) {
     priority_passing_modes: Object.fromEntries(Array.from({ length: seats }, (_, id) => [id, "FullControl"])),
   };
 }
-async function load(page: Page, seats: 2 | 4, scene: Scene = "priority", duplicate = false, display: "art_crop" | "full_card" = "full_card", motion = false) {
+async function load(page: Page, seats: 2 | 4, scene: Scene = "priority", duplicate = false, display: "art_crop" | "full_card" = "full_card", motion = false, crowd = 8) {
   await page.emulateMedia({ reducedMotion: motion ? "no-preference" : "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
@@ -99,20 +103,20 @@ async function load(page: Page, seats: 2 | 4, scene: Scene = "priority", duplica
       battlefieldCardDisplay: display, tapRotation: "mtga", animationSpeedMultiplier: motion ? 1 : 0,
       masterVolume: 0, sfxVolume: 0, musicVolume: 0, cardPreviewMode: "side", boardBackground: "none",
       nativeEngineEnabled: false, priorityPassingMode: "FullControl", logPanelLastChoice: "closed",
-      dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true,
+      dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true, telemetryEnabled: false,
     } }));
   }, { display, motion });
   await page.goto("/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
-  await page.getByRole("textbox").fill(JSON.stringify(board(seats, scene, duplicate)));
+  await page.getByRole("textbox").fill(JSON.stringify(board(seats, scene, duplicate, crowd)));
   await page.getByRole("button", { name: "Load", exact: true }).click();
   await expect(page.getByTestId("player-area-0")).toBeVisible();
-  const dismiss = page.getByRole("button", { name: "Dismiss", exact: true });
-  if (await dismiss.isVisible()) await dismiss.click();
   await settle(page);
 }
 async function settle(page: Page) {
-  // Consecutive rendered rectangles, not an assumed animation duration.
+  // Consecutive rendered rectangles, not an assumed animation duration. A seat
+  // re-fits its zoom once its cards stop gliding (900ms after a change), so a
+  // rest shorter than that can be the seat still waiting to take its size back.
   let previous = "";
   let stable = 0;
   await expect.poll(async () => {
@@ -123,7 +127,7 @@ async function settle(page: Page) {
     stable = current === previous ? stable + 1 : 0;
     previous = current;
     return stable;
-  }, { intervals: [100], timeout: 15_000 }).toBeGreaterThanOrEqual(3);
+  }, { intervals: [100], timeout: 30_000 }).toBeGreaterThanOrEqual(12);
 }
 const card = (page: Page, id: number) => page.locator(`[data-permanent-card="${id}"]`);
 const pile = (page: Page, seat = 1) => page.getByTestId(`player-area-${seat}`).getByRole("button", { name: /^Open creatures drawer/ });
@@ -142,7 +146,16 @@ async function point(page: Page, target: Locator, touch = false) {
   if (touch) await page.touchscreen.tap(x, y);
   else await page.mouse.click(x, y);
 }
-async function outlined(target: Locator, color: string) {
+// Tailwind publishes its palette in oklch, so compare against the token as the
+// browser computes it, never an rgb literal.
+async function outlined(target: Locator, token: "orange-400" | "sky-400") {
+  const color = await target.evaluate((element, token) => {
+    const probe = element.appendChild(document.createElement("span"));
+    probe.style.color = `var(--color-${token})`;
+    const computed = getComputedStyle(probe).color;
+    probe.remove();
+    return computed;
+  }, token);
   await expect.poll(() => target.evaluate((element, color) => Array.from(element.querySelectorAll("*"), (child) => {
     const css = getComputedStyle(child);
     const r = child.getBoundingClientRect();
@@ -152,18 +165,21 @@ async function outlined(target: Locator, color: string) {
 async function expectArc(page: Page, marker: "attack" | "block", source: Locator, destination: Locator) {
   const arrow = page.locator(`path[marker-end="url(#${marker}-arrow-head)"]`).last();
   await expect(arrow).toBeVisible();
-  const geometry = await arrow.evaluate((element) => {
-    const path = element as SVGPathElement;
-    const transform = path.getScreenCTM()!;
-    const a = path.getPointAtLength(0).matrixTransform(transform);
-    const b = path.getPointAtLength(path.getTotalLength()).matrixTransform(transform);
-    return { length: path.getTotalLength(), width: parseFloat(getComputedStyle(path).strokeWidth), a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y } };
-  });
-  expect(geometry.length).toBeGreaterThan(20);
-  expect(geometry.width).toBeGreaterThanOrEqual(2.5);
-  for (const [p, r] of [[geometry.a, await box(source)], [geometry.b, await box(destination)]] as const) {
-    expect(Math.hypot(Math.max(r.x - p.x, 0, p.x - r.x - r.width), Math.max(r.y - p.y, 0, p.y - r.y - r.height))).toBeLessThan(20);
-  }
+  // The head grows out from its source, so read the path until it has arrived.
+  await expect.poll(async () => {
+    const geometry = await arrow.evaluate((element) => {
+      const path = element as SVGPathElement;
+      const transform = path.getScreenCTM()!;
+      const a = path.getPointAtLength(0).matrixTransform(transform);
+      const b = path.getPointAtLength(path.getTotalLength()).matrixTransform(transform);
+      return { length: path.getTotalLength(), width: parseFloat(getComputedStyle(path).strokeWidth), a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y } };
+    });
+    const gaps = [[geometry.a, await box(source)], [geometry.b, await box(destination)]].map((pair) => {
+      const [p, r] = pair as [{ x: number; y: number }, { x: number; y: number; width: number; height: number }];
+      return Math.hypot(Math.max(r.x - p.x, 0, p.x - r.x - r.width), Math.max(r.y - p.y, 0, p.y - r.y - r.height));
+    });
+    return geometry.length > 20 && geometry.width >= 2.5 && gaps.every((gap) => gap < 20) ? "anchored" : JSON.stringify({ geometry, gaps });
+  }, { timeout: 15_000 }).toBe("anchored");
 }
 
 // Red proof: PermanentCard.tsx's canAttackNow -> ATTACK_MARK branch, its
@@ -171,7 +187,7 @@ async function expectArc(page: Page, marker: "attack" | "block", source: Locator
 test("declaring attackers outlines eligible cards and draws chosen attack arrows", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await load(page, 4, "attack");
-  for (const id of ids(0)) await outlined(card(page, id), "rgb(251, 146, 60)");
+  for (const id of ids(0)) await outlined(card(page, id), "orange-400");
   await expect(page.locator('path[marker-end="url(#attack-arrow-head)"]')).toHaveCount(0);
   await point(page, card(page, 100));
   const chevron = card(page, 100).locator("svg").first();
@@ -181,7 +197,7 @@ test("declaring attackers outlines eligible cards and draws chosen attack arrows
   expect(chevronBox.y).toBeLessThan(chosenBox.y);
   expect(chevronBox.width).toBeGreaterThan(chosenBox.width / 2);
   await point(page, page.getByRole("button", { name: "Confirm Attackers (1)", exact: true }));
-  await point(page, page.getByRole("button", { name: /Attack.*Opp 2.*with 1|Attack.*Opp 2.*1 creature/i }));
+  await point(page, page.getByRole("button", { name: /^Attack .* with 1 creature$/ }).first());
   await settle(page);
   await expectArc(page, "attack", card(page, 100), page.locator('div[data-player-hud="1"]').first());
   const transform = await card(page, 100).evaluate((element) => new DOMMatrixReadOnly(getComputedStyle(element).transform).b);
@@ -269,15 +285,16 @@ for (const touch of [false, true]) {
     // overflow launcher, or BattlefieldZoneDrawer's real BattlefieldRow mount.
     test(`4 players: ${touch ? "tap" : "click"} opens the counted pile for a block target; wide tables show every creature`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
-      await load(page, 4, "block");
+      await load(page, 4, "block", false, "art_crop", false, CROWD);
       for (const seat of [1, 2, 3]) {
-        await expect(pile(page, seat)).toHaveText("Creatures · 8");
+        await expect(pile(page, seat)).toHaveText(`Creatures · ${CROWD}`);
         await expect(page.getByTestId(`player-area-${seat}`).locator("[data-permanent-card]")).toHaveCount(2); // Front creature and Forest.
       }
-      await outlined(card(page, 100), "rgb(56, 189, 248)");
+      await outlined(card(page, 100), "sky-400");
       await point(page, card(page, 100), touch);
       await point(page, pile(page), touch);
       await expect(drawer(page)).toBeVisible();
+      await settle(page);
       // 207 is absent from the board's single front card, but is a real attack
       // target in the drawer. Choosing it must wire a block, not just inspect.
       const hiddenAttacker = drawer(page).locator('[data-permanent-card="207"]');
@@ -291,7 +308,7 @@ for (const touch of [false, true]) {
       await settle(page);
       for (const seat of [1, 2, 3]) {
         await expect(pile(page, seat)).toHaveCount(0);
-        for (const id of ids(seat)) {
+        for (const id of ids(seat, false, CROWD)) {
           const creature = card(page, id);
           const r = await box(creature);
           expect(r.x).toBeGreaterThanOrEqual(0);
@@ -337,8 +354,11 @@ async function touchBox(target: Locator, scope: Locator) {
   expect(r.height).toBeGreaterThanOrEqual(44);
   expect(await target.evaluate((element) => {
     const r = element.getBoundingClientRect();
-    return [r.left + 1, r.left + r.width / 2, r.right - 1].every((x) =>
-      [r.top + 1, r.top + r.height / 2, r.bottom - 1].every((y) => element.contains(document.elementFromPoint(x, y))));
+    // Centre and the four edge middles: rounded corners are outside the hit area by design.
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    return [[x, y], [x, r.top + 4], [x, r.bottom - 4], [r.left + 4, y], [r.right - 4, y]]
+      .every(([px, py]) => element.contains(document.elementFromPoint(px, py)));
   })).toBe(true);
   const collisions = await scope.locator("[data-permanent-card], button").evaluateAll((elements, r) => elements.flatMap((element) => {
     const other = element.getBoundingClientRect();
@@ -371,7 +391,7 @@ for (const [width, height] of [[1024, 768], [768, 1024]] as const) {
       const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, serviceWorkers: "block", viewport: { width, height }, hasTouch: touch });
       try {
         const page = await context.newPage();
-        await load(page, 4, "priority", true);
+        await load(page, 4, "priority", true, "art_crop", false, CROWD);
         expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(touch);
         const launcher = pile(page);
         if (touch) await touchBox(launcher, page.getByTestId("player-area-1"));
@@ -379,6 +399,7 @@ for (const [width, height] of [[1024, 768], [768, 1024]] as const) {
         await point(page, launcher, touch);
         const panel = drawer(page);
         await expect(panel).toBeVisible();
+        await settle(page);
         const close = panel.getByRole("button", { name: "Close", exact: true });
         const total = panel.locator("span[data-board-surface]").first();
         if (touch) {

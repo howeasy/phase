@@ -676,7 +676,9 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     const entry: RowEntry = { ...frontEntry, renderMode: frontEntry.group.count > 1 ? "collapsed" : "single" };
     const representativeId = entry.group.ids.find(id => combatParticipants.has(id)) ?? entry.group.ids[0];
     const m = geometry(entry, representativeId);
-    const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor}))`;
+    // A tilted front card's corners reach past its upright box. Reserve them above and below, or a pile that fills
+    // its lane paints out of the seat and the whole seat is zoomed to bring it back.
+    const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor + 2 * m.spill}))`;
     return <>{ruler}<div ref={rowRef} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined} className="relative flex w-full min-w-0 items-center gap-2"
       style={{ height: lane.height + lane.gutter, marginBottom: -lane.gutter }}>
       <div className="flex h-full min-w-0 flex-1 items-center justify-center [container-type:size]">
@@ -685,8 +687,8 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
           "--card-h": frontH, "--card-w": `calc(var(--card-h) * ${FULL_CARD_AR})`,
           paddingLeft: m.extra.left, paddingRight: m.extra.right,
           display: "flex",
-          paddingTop: `calc(${frontH} * ${m.topFactor} + ${m.extra.top}px)`,
-          paddingBottom: `calc(${frontH} * ${m.dy} + ${m.extra.bottom + advance}px)`,
+          paddingTop: `calc(${frontH} * ${m.topFactor + m.spill} + ${m.extra.top}px)`,
+          paddingBottom: `calc(${frontH} * ${m.dy + m.spill} + ${m.extra.bottom + advance}px)`,
         } as React.CSSProperties}>{display(entry, representativeId)}</div>
       </div>
       <div className="relative min-w-0 max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2">{overflow}{regroup}</div>
