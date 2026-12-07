@@ -648,11 +648,15 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
           so opening it never toggles the hand-lift. */}
       {!isMobile && handCardIds.length > 0 && (
         <div className="absolute right-2 top-0 z-50" onClick={(e) => e.stopPropagation()}>
-          <PopoverMenu ariaLabel={t("hand.organizeLabel")} menuWidthPx={220}>
+          <PopoverMenu
+            ariaLabel={t("hand.organizeLabel")}
+            menuWidthPx={220}
+            triggerClassName="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-black/35 text-gray-400 transition-colors hover:bg-white/15 hover:text-white touch-tablet:before:absolute touch-tablet:before:-inset-[10px] touch-tablet:before:content-['']"
+          >
             {() => (
               <div className="flex flex-col gap-2 px-3 py-2">
                 <CardOrganizerToolbar
-                  className="flex flex-col gap-2 text-xs text-slate-300"
+                  className="flex flex-col gap-2 text-xs text-slate-300 touch-tablet:[&_select]:min-h-11 touch-tablet:[&_select]:min-w-11"
                   sort={handSort}
                   onSortChange={setHandSort}
                   filter={handFilter}

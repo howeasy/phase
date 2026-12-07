@@ -215,12 +215,13 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
                       ref={closeRef}
                       type="button"
                       onClick={() => setOpen(false)}
-                      className="rounded-lg px-3 py-1 text-xs font-medium text-white/70 hover:bg-white/10 active:bg-white/20"
+                      className="rounded-lg px-3 py-1 text-xs font-medium text-white/70 hover:bg-white/10 active:bg-white/20 touch-tablet:min-h-11 touch-tablet:min-w-11"
                     >
                       {t("common:actions.close")}
                     </button>
                   </div>
                   <CardOrganizerToolbar
+                    className="flex flex-wrap items-center gap-2 text-xs text-slate-300 touch-tablet:[&_select]:min-h-11 touch-tablet:[&_select]:min-w-11"
                     sort={organizer.sort}
                     onSortChange={organizer.setSort}
                     filter={organizer.filter}
