@@ -84,7 +84,7 @@ describe("BattlefieldRow responsive ceiling", () => {
     expect(row!.style.getPropertyValue("--card-h")).toBe("90px");
   });
 
-  it.each(["paddingTop", "paddingBottom"] as const)("keeps the two-player face budget with %s combat clearance", (padding) => {
+  it.each(["paddingTop", "paddingBottom"] as const)("reserves %s attack room without shrinking faces when both fit", (padding) => {
     vi.stubGlobal("ResizeObserver", MeasuredResizeObserver);
     size(1920, 1080);
     const bear = gameObjectFactory.creature(2, 2).named("Grizzly Bears").onBattlefield().ownedBy(0).withId(101).build();
@@ -97,8 +97,13 @@ describe("BattlefieldRow responsive ceiling", () => {
     </div>);
     const row = container.querySelector<HTMLElement>("div > div > div")!;
     const target = row.parentElement!;
-    act(() => observers.find(observer => observer.targets.has(target))!.deliver(target, 1200, 98));
+    const observer = observers.find(candidate => candidate.targets.has(target))!;
+    // Content height excludes the lane's 52px of attack clearance.
+    act(() => observer.deliver(target, 1200, 150));
     expect(row.style.getPropertyValue("--card-h")).toBe("150px");
+    act(() => observer.deliver(target, 1200, 98));
+    expect(row.style.getPropertyValue("--card-h")).toBe("98px");
+    expect(parseFloat(row.style.getPropertyValue("--card-h")) + 52).toBe(150);
   });
 });
 

@@ -46,13 +46,19 @@ const presentCombatDamage: Choreography = (effect, context) => {
   const targetNode = "Object" in target
     ? classic.cardElement(target.Object)
     : document.querySelector<HTMLElement>(`[data-player-hud="${target.Player}"]`);
+  const objectRecoil = "Object" in target && context.cardVfx.available;
+  let knockBack = () => {
+    if (signal?.aborted || !targetNode?.isConnected || still || paired
+        || context.vfxQuality === "minimal" || ("Object" in target && travellingCard(target.Object))) return;
+    // Object recoil belongs to the New presenter; Classic keeps its impact burst.
+    if ("Object" in target && !objectRecoil) return;
+    const at = classic.damageTargetPosition(target, true);
+    applyCombatKnockback(targetNode, at.x - (sourceAt?.x ?? at.x), at.y - (sourceAt?.y ?? at.y), band, pace, signal);
+  };
   const hit = () => {
     if (signal?.aborted || (targetNode && !targetNode.isConnected)) return;
+    knockBack();
     const at = classic.damageTargetPosition(target, true);
-    if (!still && context.vfxQuality !== "minimal" && !paired && targetNode
-        && !("Object" in target && travellingCard(target.Object))) {
-      applyCombatKnockback(targetNode, at.x - (sourceAt?.x ?? at.x), at.y - (sourceAt?.y ?? at.y), band, pace, signal);
-    }
     classic.landDamageHit(at, amount, "Player" in target, showsDamageNumber(stepEffects, target));
   };
   if (!source) {
@@ -65,11 +71,25 @@ const presentCombatDamage: Choreography = (effect, context) => {
     if ("Player" in target) classic.particles.playerDamage(pos.x, pos.y, amount);
     else classic.particles.slamImpact(pos.x, pos.y, amount);
   };
+  const slam = { amount, pace, startMs: performance.now(), impactDelayMs: band.flightMs * pace };
   applyCombatSlam(source, source_id, pos.x, pos.y, pace, band, () => { blow(); hit(); }, signal);
   blow = context.cardVfx.presentBlow(
-    { kind: "blow", sourceId: source_id, target, amount, pace, startMs: performance.now(), impactDelayMs: band.flightMs * pace },
+    { kind: "blow", sourceId: source_id, target, ...slam },
     blow,
   );
+  if ("Object" in target && targetNode && context.cardVfx.available) {
+    knockBack = context.cardVfx.presentBlow(
+      {
+        kind: "knockback",
+        objectId: target.Object,
+        face: visiblePreEventSnapshot(target.Object),
+        sourceId: source_id,
+        owningStepMs: context.owningStepMs,
+        ...slam,
+      },
+      knockBack,
+    );
+  }
 };
 
 /** Hits whose card slam actually started, so a pair's return can follow it. */

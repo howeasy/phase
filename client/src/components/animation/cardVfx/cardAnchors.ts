@@ -110,6 +110,13 @@ export function measureSurface(
       }
     }
   }
+  // Some surfaces expose a viewport box before layout metrics are available.
+  // Recover their untransformed dimensions from that box when the axes permit it.
+  const determinant = Math.abs(a) * Math.abs(d) - Math.abs(b) * Math.abs(c);
+  if ((!layoutW || !layoutH) && Math.abs(determinant) > 1e-6) {
+    layoutW ||= Math.max(0, (rect.width * Math.abs(d) - rect.height * Math.abs(c)) / determinant);
+    layoutH ||= Math.max(0, (rect.height * Math.abs(a) - rect.width * Math.abs(b)) / determinant);
+  }
   return {
     pose: {
       x: rect.left + rect.width / 2 - origin.left,

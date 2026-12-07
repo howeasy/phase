@@ -93,6 +93,7 @@ function renderOverflow(options: {
   selectableSacrificeObjectIds?: Set<number>;
   validTargetObjectIds?: Set<number>;
   committedAttackerIds?: Set<number>;
+  incomingAttackerCounts?: Map<number, number>;
   zone?: "lands" | "support" | "creatures";
   multiplayerOpponent?: boolean;
   splitOverview?: boolean;
@@ -113,7 +114,7 @@ function renderOverflow(options: {
         boardChoiceObjectIds: options.boardChoiceObjectIds ?? new Set(),
         committedAttackerIds: options.committedAttackerIds ?? new Set(),
         committedBlockerIds: new Set<number>(),
-        incomingAttackerCounts: new Map(),
+        incomingAttackerCounts: options.incomingAttackerCounts ?? new Map(),
         manaTappableObjectIds: new Set([1]),
         selectableSacrificeObjectIds: options.selectableSacrificeObjectIds ?? new Set(),
         selectableManaCostCreatureIds: new Set(),
@@ -187,6 +188,7 @@ describe("BattlefieldZoneOverflow", () => {
     vi.useRealTimers();
     cleanup();
     restoreEnvironment();
+    vi.restoreAllMocks();
     vi.clearAllMocks();
   });
 
@@ -435,12 +437,65 @@ describe("BattlefieldZoneOverflow", () => {
       return renderOverflow({ groups, objects, zone: "creatures" });
     }
 
-    it("replaces the crowded overview with one counted launcher", () => {
+    it("fits crowded real cards until their faces would fall below the readable floor", () => {
+      let lane = new DOMRect(0, 0, 1600, 600);
+      const resize: ResizeObserverCallback[] = [];
+      globalThis.ResizeObserver = class {
+        constructor(callback: ResizeObserverCallback) { resize.push(callback); }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => lane);
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => lane.height);
+      usePreferencesStore.setState({ battlefieldCardDisplay: "full_card", tapRotation: "mtga", cardSize: "medium" });
       const { container } = renderCreatures(13);
+      expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
+      expect(container.querySelectorAll("[data-object-id]")).toHaveLength(13);
+      const row = container.querySelector<HTMLElement>("[data-opponent-cards]")!;
+      expect(parseFloat(row.style.getPropertyValue("--card-h"))).toBeGreaterThanOrEqual(48);
+      lane = new DOMRect(0, 0, 120, 90);
+      act(() => resize.forEach(callback => callback([], {} as ResizeObserver)));
       expect(screen.getByRole("button", { name: /open creatures drawer/i })).toHaveTextContent("Creatures · 13");
-      expect(container.querySelector("[data-object-id]")).toBeNull();
+      expect(container.querySelectorAll("[data-object-id]")).toHaveLength(1);
+      expect(container.querySelector('[data-object-id="1"]')).not.toBeNull();
+      expect(container.querySelector('[data-grouped-ids~="13"]')).not.toBeNull();
       expect(screen.queryByText(/click to view all/i)).not.toBeInTheDocument();
     });
+
+    it.each(["selected", "committed", "blocker", "incoming"] as const)(
+      "prioritizes a %s combat participant in the fallback and drawer, not a fully fitted row", (kind) => {
+        let lane = new DOMRect(0, 0, 1600, 600);
+        const resize: ResizeObserverCallback[] = [];
+        globalThis.ResizeObserver = class {
+          constructor(callback: ResizeObserverCallback) { resize.push(callback); }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        } as unknown as typeof ResizeObserver;
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => lane);
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => lane.height);
+        const groups = makeGroups(13);
+        const objects = buildObjectMap(...groups.map(group => makeCreature(group.ids[0])));
+        useUiStore.setState({
+          selectedAttackers: kind === "selected" ? [12, 13] : [],
+          blockerAssignments: kind === "blocker" ? new Map([[12, [1]], [13, [1]]]) : new Map(),
+        });
+        const { container } = renderOverflow({
+          groups, objects, zone: "creatures",
+          committedAttackerIds: kind === "committed" ? new Set([12, 13]) : new Set(),
+          incomingAttackerCounts: kind === "incoming" ? new Map([[12, 1], [13, 1]]) : new Map(),
+        });
+        const ids = (root: ParentNode) => Array.from(root.querySelectorAll("[data-object-id]"),
+          element => Number(element.getAttribute("data-object-id")));
+        expect(ids(container)).toEqual(groups.flatMap(group => group.ids));
+        lane = new DOMRect(0, 0, 120, 90);
+        act(() => resize.forEach(callback => callback([], {} as ResizeObserver)));
+        expect(ids(container)).toEqual([12]);
+        fireEvent.click(screen.getByRole("button", { name: /open creatures drawer/i }));
+        expect(ids(screen.getByRole("dialog"))).toEqual([12, 13, ...Array.from({ length: 11 }, (_, i) => i + 1)]);
+      },
+    );
 
     it("keeps a moderate creature count inline (does not reuse the lower land threshold)", () => {
       // 9 groups would collapse a lands zone, but creatures get more room.

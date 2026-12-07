@@ -291,7 +291,8 @@
       "open_one": "Open creatures drawer ({{count}} creature)",
       "open_other": "Open creatures drawer ({{count}} creatures)",
       "title_one": "Creatures ({{count}})",
-      "title_other": "Creatures ({{count}})"
+      "title_other": "Creatures ({{count}})",
+      "totalPower": "{{power}}/{{toughness}} total power and toughness"
     },
     "support": {
       "label": "Support",

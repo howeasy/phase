@@ -674,6 +674,27 @@ function SupportCounts({ counts }: { counts: SupportTypeCounts }) {
   );
 }
 
+/** The drawer retains the aggregate board presence alongside its readable cards. */
+function CreatureSummary({ groups }: { groups: GroupedPermanent[] }) {
+  const { t } = useTranslation("game");
+  const objects = useGameStore(s => s.gameState?.objects);
+  let power = 0;
+  let toughness = 0;
+  for (const group of groups) for (const id of group.ids) {
+    power += objects?.[id]?.power ?? 0;
+    toughness += objects?.[id]?.toughness ?? 0;
+  }
+  return (
+    <span data-board-surface="" className="group relative inline-flex h-5 items-center gap-1 rounded-full bg-black/45 px-2 text-[10px] font-black tabular-nums text-slate-100 ring-1 ring-white/12">
+      <span aria-hidden>⚔</span>
+      <span>{`${power}/${toughness}`}</span>
+      <GameplayTooltip className="left-0 right-auto w-52" touch="toggle">
+        {t("battlefieldOverflow.creatures.totalPower", { power, toughness })}
+      </GameplayTooltip>
+    </span>
+  );
+}
+
 interface BattlefieldZoneDrawerProps {
   groups: GroupedPermanent[];
   zone: OverflowZone;
@@ -722,6 +743,7 @@ function BattlefieldZoneDrawer({
             <p className="text-[11px] text-slate-400">
               {t("battlefieldOverflow.groupCount", { count: groups.length })}
             </p>
+            {zone === "creatures" && <CreatureSummary groups={groups} />}
           </div>
           <button
             type="button"

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { attackSlidePx } from "../../animation/attackSlide.ts";
 import { creatureHeightDemand, fitBattlefieldLines } from "./boardSizing.ts";
+import { permanentTapAngle } from "./tapGeometry.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
@@ -100,7 +101,17 @@ export function BattlefieldRow({
   const combatMode = useUiStore((s) => s.combatMode);
   const [viewportScale, setViewportScale] = useState(screenScale);
   useEffect(() => observeViewportSize(() => setViewportScale(screenScale())), []);
-  const { blockableAttackerIds } = useBoardInteractionState();
+  const { blockableAttackerIds, committedAttackerIds, incomingAttackerCounts } = useBoardInteractionState();
+  const selectedAttackers = useUiStore(s => s.selectedAttackers);
+  const blockerAssignments = useUiStore(s => s.blockerAssignments);
+  const combatParticipants = useMemo(() => new Set([
+    ...selectedAttackers, ...committedAttackerIds, ...blockerAssignments.keys(), ...incomingAttackerCounts.keys(),
+  ]), [selectedAttackers, committedAttackerIds, blockerAssignments, incomingAttackerCounts]);
+  const orderedGroups = useMemo(() => {
+    if (rowType !== "creatures" || !fixedSize || !combatParticipants.size) return groups;
+    return [...groups].sort((a, b) =>
+      Number(b.ids.some(id => combatParticipants.has(id))) - Number(a.ids.some(id => combatParticipants.has(id))));
+  }, [groups, rowType, fixedSize, combatParticipants]);
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number } | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<number>>(() => new Set());
@@ -159,7 +170,7 @@ export function BattlefieldRow({
   /** Maximum creature card height — prevents oversized cards with few creatures */
   const MAX_CARD_H = isCompactHeight ? 90 : Math.round(150 * viewportScale);
   let creatureWrap = false;
-  const renderedGroups = useMemo(() => groups.map((group) => {
+  const renderedGroups = useMemo(() => orderedGroups.map((group) => {
     const manualExpanded = expandedGroupIds.has(group.ids[0]);
     const containsBlockableAttackerDuringBlockers =
       rowType === "creatures"
@@ -170,7 +181,7 @@ export function BattlefieldRow({
       containsBlockableAttackerDuringBlockers,
     });
     return { group, manualExpanded, renderMode };
-  }), [groups, expandedGroupIds, rowType, combatMode, blockableAttackerIds]);
+  }), [orderedGroups, expandedGroupIds, rowType, combatMode, blockableAttackerIds]);
 
   if (!hasGroups) return null;
   const totalVisibleCardSlots = renderedGroups.reduce(
@@ -295,7 +306,8 @@ export function BattlefieldRow({
   ) : null;
   if (rowType === "creatures" && fitted && !fixedSize) {
     return <FittedCreatures entries={renderedGroups} splitOverview={splitOverview} opponent={opponentCards}
-      className={className} overflow={overflow} regroup={regroup} onExpand={toggleGroup} />;
+      className={className} overflow={overflow} regroup={regroup} onExpand={toggleGroup}
+      frontEntry={renderedGroups.find(entry => entry.group.ids.some(id => combatParticipants.has(id))) ?? renderedGroups[0]} />;
   }
 
   return (
@@ -395,31 +407,43 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
         }) ? prev : settled;
       });
     };
-    const observer = new ResizeObserver(measure);
-    const bind = () => {
-      observer.disconnect();
-      for (const el of cell.querySelectorAll("[data-row-unit], [data-row-unit] .absolute, [data-row-unit] button")) observer.observe(el);
-      measure();
+    let frame: number | null = null;
+    let rebind = false;
+    const schedule = () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        if (rebind) {
+          rebind = false;
+          observer.disconnect();
+          for (const el of cell.querySelectorAll("[data-row-unit], [data-row-unit] .absolute, [data-row-unit] button")) observer.observe(el);
+        }
+        measure();
+      });
     };
+    const observer = new ResizeObserver(schedule);
+    const bind = () => { rebind = true; schedule(); };
     bind();
     const changes = new MutationObserver(bind);
     changes.observe(cell, { subtree: true, childList: true, attributeFilter: ["data-tap-angle"] });
-    cell.addEventListener("transitionend", measure);
-    cell.addEventListener("pointerout", measure);
-    cell.addEventListener("focusout", measure);
+    cell.addEventListener("transitionend", schedule);
+    cell.addEventListener("pointerout", schedule);
+    cell.addEventListener("focusout", schedule);
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
       changes.disconnect();
       observer.disconnect();
-      cell.removeEventListener("transitionend", measure);
-      cell.removeEventListener("pointerout", measure);
-      cell.removeEventListener("focusout", measure);
+      cell.removeEventListener("transitionend", schedule);
+      cell.removeEventListener("pointerout", schedule);
+      cell.removeEventListener("focusout", schedule);
     };
   }, [probe, entries]);
   return ink;
 }
 
-function FittedCreatures({ entries, splitOverview, opponent, className, overflow, regroup, onExpand }: {
+function FittedCreatures({ entries, frontEntry, splitOverview, opponent, className, overflow, regroup, onExpand }: {
   entries: RowEntry[];
+  frontEntry: RowEntry;
   splitOverview: boolean;
   opponent: boolean;
   className?: string;
@@ -457,7 +481,7 @@ function FittedCreatures({ entries, splitOverview, opponent, className, overflow
   }, []);
 
   const ar = displayMode === "art_crop" ? ART_CROP_AR : FULL_CARD_AR;
-  const angle = (compact ? 12 : tapRotation === "mtga" ? 17 : 90) * Math.PI / 180;
+  const angle = permanentTapAngle(compact, tapRotation) * Math.PI / 180;
   const ceiling = compact ? 90 : Math.round(150 * (lane?.scale ?? screenScale()));
   const preference = cardSize === "small" ? .8 : cardSize === "large" ? 1.25 : 1;
   const demand = creatureHeightDemand(ceiling, preference, { opponent, splitOverview });
@@ -501,7 +525,7 @@ function FittedCreatures({ entries, splitOverview, opponent, className, overflow
     renderMode={entry.renderMode} onExpand={() => onExpand(entry.group.ids[0])} />;
 
   if (lane && !fit) {
-    const entry = { ...entries[0], renderMode: "single" as const };
+    const entry = { ...frontEntry, renderMode: "single" as const };
     const m = geometry(entry);
     const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor}))`;
     return <>{ruler}<div data-opponent-cards="" className="flex w-full min-w-0 items-center gap-2"

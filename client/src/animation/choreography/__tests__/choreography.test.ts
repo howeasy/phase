@@ -308,10 +308,10 @@ const cases: Case[] = [
     effect: slamAtCreature,
     seed: () => seed(gameState(damageSource, damageTarget), gameState(damageSource, damageTarget)),
     cardElement: boardObjectElement,
-    specKinds: ["blow"],
+    specKinds: ["blow", "knockback"],
     none: ["particles.slamImpact", "landDamageHit:3:false"],
     accept: ["landDamageHit:3:false"],
-    knockbacks: { none: 1, decline: 1, accept: 1 },
+    knockbacks: { none: 0, decline: 1, accept: 0 },
   },
   {
     name: "DamageDealt (creature-to-player slam)",
