@@ -13,7 +13,6 @@ import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
 import { ScoreBadge } from "../draft/ScoreBadge.tsx";
-import { ManualManaToggle } from "../board/ManualManaToggle.tsx";
 import { SandboxLifeCorrection } from "../board/SandboxLifeCorrection.tsx";
 import { UndoButton } from "../board/UndoButton.tsx";
 import { LifeBarTrack } from "../controls/LifeBar.tsx";
@@ -195,8 +194,7 @@ export function PlayerHud({ ref }: PlayerHudProps) {
         slimBar ? "bottom-0 touch-tablet:pb-[11px]" : "top-1/2 -translate-y-1/2"
       }`}
     >
-      {/* MOCK-UP: on the slim bar, Manual lives in the pass-mode control. */}
-      {slimBar ? null : <ManualManaToggle />}
+      {/* MOCK-UP: Manual lives beside the pass-mode chip. */}
       <SandboxLifeCorrection />
       <UndoButton />
     </div>

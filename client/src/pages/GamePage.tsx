@@ -86,7 +86,7 @@ import { CardReportDialog } from "../components/card/CardReportDialog.tsx";
 import { isFocusTargetAvailable } from "../components/ui/focusTarget.ts";
 import { ActionButton } from "../components/board/ActionButton.tsx";
 import { ActionRailStatusRow } from "../components/board/ActionRailStatusRow.tsx";
-import { PriorityControl } from "../components/controls/PriorityControl.tsx";
+import { PriorityModeChip } from "../components/controls/PriorityModeChip.tsx";
 import { CombatPhaseIndicator, PhaseTick } from "../components/controls/PhaseStopBar.tsx";
 import { MobilePhaseChip } from "../components/controls/MobilePhaseChip.tsx";
 import { MayTriggerAutoChoiceList } from "../components/board/MayTriggerAutoChoiceList.tsx";
@@ -2037,8 +2037,13 @@ function GamePageContent({
                 // says: the bar is placed from it.
                 className={`flex min-w-[15rem] ${slimBar ? "w-[21.5rem]" : "w-fit"} flex-col gap-1.5 max-lg:portrait:w-full max-lg:portrait:min-w-0 tight-rail:w-full tight-rail:min-w-0 tight-rail:[&>:last-child_button]:!min-h-12`}
               >
-                {/* MOCK-UP: the slim bar carries the mode; short and phone layouts keep the control. */}
-                {slimBar ? null : <PriorityControl className="w-0 min-w-full" />}
+                {/* MOCK-UP: the slim bar carries the mode; where there is no bar the
+                    same chips sit above the pass button. */}
+                {slimBar ? null : (
+                  <div className="flex justify-end pointer-coarse:py-2">
+                    <PriorityModeChip />
+                  </div>
+                )}
                 <ActionButton />
               </div>
             </>
