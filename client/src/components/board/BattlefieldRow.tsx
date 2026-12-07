@@ -113,12 +113,12 @@ export function BattlefieldRow({
   const combatMode = useUiStore((s) => s.combatMode);
   const [viewportScale, setViewportScale] = useState(screenScale);
   useEffect(() => observeViewportSize(() => setViewportScale(screenScale())), []);
-  const { blockableAttackerIds, committedAttackerIds, incomingAttackerCounts } = useBoardInteractionState();
+  const { blockableAttackerIds, committedAttackerIds, committedBlockerIds, incomingAttackerCounts } = useBoardInteractionState();
   const selectedAttackers = useUiStore(s => s.selectedAttackers);
   const blockerAssignments = useUiStore(s => s.blockerAssignments);
   const combatParticipants = useMemo(() => new Set([
-    ...selectedAttackers, ...committedAttackerIds, ...blockerAssignments.keys(), ...incomingAttackerCounts.keys(),
-  ]), [selectedAttackers, committedAttackerIds, blockerAssignments, incomingAttackerCounts]);
+    ...selectedAttackers, ...committedAttackerIds, ...committedBlockerIds, ...blockerAssignments.keys(), ...incomingAttackerCounts.keys(),
+  ]), [selectedAttackers, committedAttackerIds, committedBlockerIds, blockerAssignments, incomingAttackerCounts]);
   const orderedGroups = useMemo(() => {
     if (rowType !== "creatures" || !fixedSize || !combatParticipants.size) return groups;
     return [...groups].sort((a, b) =>
@@ -384,7 +384,7 @@ export function BattlefieldRow({
   ) : null;
   if (rowType === "creatures" && fitted && !fixedSize) {
     return <FittedCreatures entries={renderedGroups} splitOverview={splitOverview} opponent={opponentCards}
-      className={className} overflow={overflow} regroup={regroup} onExpand={toggleGroup} heldTapIds={heldIds}
+      className={className} overflow={overflow} regroup={regroup} onExpand={toggleGroup} heldTapIds={heldIds} combatParticipants={combatParticipants}
       frontEntry={renderedGroups.find(entry => entry.group.ids.some(id => combatParticipants.has(id))) ?? renderedGroups[0]} />;
   }
 
@@ -568,7 +568,7 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
   return ink;
 }
 
-function FittedCreatures({ entries, frontEntry, splitOverview, opponent, className, overflow, regroup, onExpand, heldTapIds }: {
+function FittedCreatures({ entries, frontEntry, splitOverview, opponent, className, overflow, regroup, onExpand, heldTapIds, combatParticipants }: {
   entries: RowEntry[];
   frontEntry: RowEntry;
   splitOverview: boolean;
@@ -578,6 +578,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   regroup: ReactNode;
   onExpand(id: number): void;
   heldTapIds: readonly number[];
+  combatParticipants: ReadonlySet<number>;
 }) {
   const displayMode = usePreferencesStore(s => s.battlefieldCardDisplay);
   const cardSize = usePreferencesStore(s => s.cardSize);
@@ -624,11 +625,11 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   const preference = cardSize === "small" ? .8 : cardSize === "large" ? 1.25 : 1;
   const demand = creatureHeightDemand(ceiling, preference, { opponent, splitOverview });
   const advance = attackSlidePx(compact);
-  const geometry = ({ group, renderMode }: RowEntry) => {
+  const geometry = ({ group, renderMode }: RowEntry, representativeId = group.ids[0]) => {
     const scale = groupCardScale(group);
     const tappedSlots = renderMode === "expanded"
       ? group.ids.filter(id => heldTapIds.includes(id)).length
-      : Number(heldTapIds.includes(group.ids[0]));
+      : Number(heldTapIds.includes(representativeId));
     const dy = tappedSlots ? scale * overhang.block : 0;
     const spill = tappedSlots && tapAngle <= 45 ? scale * tapSpill(ar, tapAngle) : 0;
     const extra = ink.get(group.ids[0]) ?? NO_OUTSETS;
@@ -644,7 +645,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
       dy, spill, extra, scale,
     };
   };
-  const units = entries.map(geometry);
+  const units = entries.map(entry => geometry(entry));
   const top = Math.max(0, ...units.map(m => m.extra.top));
   const bottom = Math.max(0, ...units.map(m => m.extra.bottom));
   const dy = Math.max(0, ...units.map(m => m.dy));
@@ -668,12 +669,13 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   const fit = lane && limit > 0
     ? fitBattlefieldLines(units, lane.width, lane.height + lane.gutter, limit, floor, 8, 12, rowGapFactor)
     : null;
-  const display = (entry: RowEntry) => <GroupedPermanentDisplay group={entry.group} rowType="creatures"
-    renderMode={entry.renderMode} onExpand={() => onExpand(entry.group.ids[0])} />;
+  const display = (entry: RowEntry, representativeId?: number) => <GroupedPermanentDisplay group={entry.group} rowType="creatures"
+    renderMode={entry.renderMode} representativeId={representativeId} onExpand={() => onExpand(entry.group.ids[0])} />;
 
   if (lane && !fit) {
-    const entry = { ...frontEntry, renderMode: "single" as const };
-    const m = geometry(entry);
+    const entry: RowEntry = { ...frontEntry, renderMode: frontEntry.group.count > 1 ? "collapsed" : "single" };
+    const representativeId = entry.group.ids.find(id => combatParticipants.has(id)) ?? entry.group.ids[0];
+    const m = geometry(entry, representativeId);
     const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor}))`;
     return <>{ruler}<div ref={rowRef} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined} className="relative flex w-full min-w-0 items-center gap-2"
       style={{ height: lane.height + lane.gutter, marginBottom: -lane.gutter }}>
@@ -685,7 +687,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
           display: "flex",
           paddingTop: `calc(${frontH} * ${m.topFactor} + ${m.extra.top}px)`,
           paddingBottom: `calc(${frontH} * ${m.dy} + ${m.extra.bottom + advance}px)`,
-        } as React.CSSProperties}>{display(entry)}</div>
+        } as React.CSSProperties}>{display(entry, representativeId)}</div>
       </div>
       <div className="relative min-w-0 max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2">{overflow}{regroup}</div>
     </div></>;

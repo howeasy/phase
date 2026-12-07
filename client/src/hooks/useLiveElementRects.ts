@@ -252,6 +252,7 @@ export function useLiveElementRects(
       const next = new Map<string, LiveRect>();
       const seen = new Set<Element>();
       const measured = new Map<Element, LiveRect | null>();
+      const matches = new Map<string, NodeListOf<Element>>();
       let changed = false;
 
       // Walk every match of every selector instead of taking the first: a
@@ -261,7 +262,18 @@ export function useLiveElementRects(
       // `measure` may report a zero-height anchor pinned to a scrollport edge.
       function firstVisible(selectors: AnchorTargets): LiveRect | null {
         for (const selector of selectors) {
-          for (const element of typeof selector === "string" ? document.querySelectorAll(selector) : [selector]) {
+          let elements: Iterable<Element>;
+          if (typeof selector === "string") {
+            let found = matches.get(selector);
+            if (!found) {
+              found = document.querySelectorAll(selector);
+              matches.set(selector, found);
+            }
+            elements = found;
+          } else {
+            elements = [selector];
+          }
+          for (const element of elements) {
             seen.add(element);
             observe(element);
             if (measured.has(element)) {
@@ -274,8 +286,11 @@ export function useLiveElementRects(
               measured.set(element, null);
               continue;
             }
-            // This tree pins fully clipped board anchors to the scrollport edge.
-            const shown = rect.width > 0 && rect.height === 0 ? rect : visiblePart(element, rect);
+            // Board rows retain edge-pinned anchors; an unseen drawer member
+            // must yield to its counted pile or seat instead.
+            const shown = rect.width > 0 && rect.height === 0
+              ? element.closest("[data-card-swing-clip]") ? null : rect
+              : visiblePart(element, rect);
             measured.set(element, shown);
             if (shown) return shown;
           }

@@ -418,10 +418,21 @@ export function applyCombatSlam(
   signal?: AbortSignal,
 ): () => void {
   if (signal?.aborted || !element.isConnected || !(pace > 0)) return () => {};
-  const { pose, opacity } = measureSurface(element, { left: 0, top: 0 } as DOMRectReadOnly);
+  // A counted launcher supplies the origin, not the image: borrow the front
+  // card's face and dimensions while leaving both the card and button in place.
+  const source = element.hasAttribute("data-creature-pile-launcher")
+    ? element.closest("[data-battlefield-row]")?.querySelector<HTMLElement>("[data-permanent-card]")
+    : element;
+  if (!source) return () => {};
+  const { pose, opacity } = measureSurface(source, { left: 0, top: 0 } as DOMRectReadOnly);
+  if (source !== element) {
+    const origin = element.getBoundingClientRect();
+    pose.x = origin.left + origin.width / 2;
+    pose.y = origin.top + origin.height / 2;
+  }
   if (!(pose.w > 0 && pose.h > 0)) return () => {};
-  const layoutW = element.offsetWidth || pose.w;
-  const layoutH = element.offsetHeight || pose.h;
+  const layoutW = source.offsetWidth || pose.w;
+  const layoutH = source.offsetHeight || pose.h;
   const { w, h } = pose;
   const unit = h / DRAWN_CARD_HEIGHT_PX;
   const dx = targetX - pose.x, dy = targetY - pose.y;
@@ -440,12 +451,12 @@ export function applyCombatSlam(
   Object.assign(shadow.style, { background: "#000", filter: `blur(${7 * unit}px)`, opacity: "0" });
   const turn = document.createElement("div");
   Object.assign(turn.style, { width: "100%", height: "100%", transform: `rotate(${pose.angleDeg}deg)` });
-  const heldVeil = combatVeils.get(element);
-  if (heldVeil) element.style.visibility = heldVeil.visibility;
-  const copy = combatCardCopy(element);
-  if (heldVeil) element.style.visibility = "hidden";
+  const heldVeil = combatVeils.get(source);
+  if (heldVeil) source.style.visibility = heldVeil.visibility;
+  const copy = combatCardCopy(source);
+  if (heldVeil) source.style.visibility = "hidden";
   const filters: string[] = [];
-  for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+  for (let node: HTMLElement | null = source; node; node = node.parentElement) {
     const filter = getComputedStyle(node).filter;
     if (filter && filter !== "none") filters.push(filter);
   }
@@ -459,7 +470,7 @@ export function applyCombatSlam(
   motion.append(turn);
   layer.append(shadow, motion);
   document.body.append(layer);
-  const shared = (element.dataset.groupedIds ?? "").trim().includes(" ");
+  const shared = source !== element || (element.dataset.groupedIds ?? "").trim().includes(" ");
   const veil = shared ? null : combatVeils.get(element) ?? { count: 0, visibility: element.style.visibility };
   if (veil) {
     veil.count++;

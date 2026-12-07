@@ -93,6 +93,7 @@ function renderOverflow(options: {
   selectableSacrificeObjectIds?: Set<number>;
   validTargetObjectIds?: Set<number>;
   committedAttackerIds?: Set<number>;
+  committedBlockerIds?: Set<number>;
   incomingAttackerCounts?: Map<number, number>;
   zone?: "lands" | "support" | "creatures";
   multiplayerOpponent?: boolean;
@@ -113,7 +114,7 @@ function renderOverflow(options: {
         blockableAttackerIds: new Set(),
         boardChoiceObjectIds: options.boardChoiceObjectIds ?? new Set(),
         committedAttackerIds: options.committedAttackerIds ?? new Set(),
-        committedBlockerIds: new Set<number>(),
+        committedBlockerIds: options.committedBlockerIds ?? new Set<number>(),
         incomingAttackerCounts: options.incomingAttackerCounts ?? new Map(),
         manaTappableObjectIds: new Set([1]),
         selectableSacrificeObjectIds: options.selectableSacrificeObjectIds ?? new Set(),
@@ -453,18 +454,19 @@ describe("BattlefieldZoneOverflow", () => {
       const { container } = renderCreatures(13);
       expect(screen.queryByRole("button", { name: /open creatures drawer/i })).toBeNull();
       expect(container.querySelectorAll("[data-object-id]")).toHaveLength(13);
-      const row = container.querySelector<HTMLElement>("[data-opponent-cards]")!;
+      const row = container.querySelector<HTMLElement>('[data-battlefield-row="creatures"]')!;
       expect(parseFloat(row.style.getPropertyValue("--card-h"))).toBeGreaterThanOrEqual(48);
       lane = new DOMRect(0, 0, 120, 90);
       act(() => resize.forEach(callback => callback([], {} as ResizeObserver)));
       expect(screen.getByRole("button", { name: /open creatures drawer/i })).toHaveTextContent("Creatures · 13");
+      expect(screen.getByRole("button", { name: /open creatures drawer/i })).toHaveAttribute("data-creature-pile-launcher");
       expect(container.querySelectorAll("[data-object-id]")).toHaveLength(1);
       expect(container.querySelector('[data-object-id="1"]')).not.toBeNull();
       expect(container.querySelector('[data-grouped-ids~="13"]')).not.toBeNull();
       expect(screen.queryByText(/click to view all/i)).not.toBeInTheDocument();
     });
 
-    it.each(["selected", "committed", "blocker", "incoming"] as const)(
+    it.each(["selected", "committed", "blocker", "committedBlocker", "incoming"] as const)(
       "prioritizes a %s combat participant in the fallback and drawer, not a fully fitted row", (kind) => {
         let lane = new DOMRect(0, 0, 1600, 600);
         const resize: ResizeObserverCallback[] = [];
@@ -486,6 +488,7 @@ describe("BattlefieldZoneOverflow", () => {
         const { container } = renderOverflow({
           groups, objects, zone: "creatures",
           committedAttackerIds: kind === "committed" ? new Set([12, 13]) : new Set(),
+          committedBlockerIds: kind === "committedBlocker" ? new Set([12, 13]) : new Set(),
           incomingAttackerCounts: kind === "incoming" ? new Map([[12, 1], [13, 1]]) : new Map(),
         });
         const ids = (root: ParentNode) => Array.from(root.querySelectorAll("[data-object-id]"),
@@ -496,6 +499,50 @@ describe("BattlefieldZoneOverflow", () => {
         expect(ids(container)).toEqual([12]);
         fireEvent.click(screen.getByRole("button", { name: /open creatures drawer/i }));
         expect(ids(screen.getByRole("dialog"))).toEqual([12, 13, ...Array.from({ length: 11 }, (_, i) => i + 1)]);
+      },
+    );
+
+    it.each(["selected", "committed", "blocker", "committedBlocker", "incoming"] as const)(
+      "shows a buried %s participant with group coverage and combat marks in the fallback", (kind) => {
+        let lane = new DOMRect(0, 0, 1600, 600);
+        const resize: ResizeObserverCallback[] = [];
+        globalThis.ResizeObserver = class {
+          constructor(callback: ResizeObserverCallback) { resize.push(callback); }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        } as unknown as typeof ResizeObserver;
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => lane);
+        vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => lane.height);
+        vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => lane.width);
+        const groups = makeGroups(13);
+        groups[11] = { ...groups[11], ids: [12, 14, 15, 16, 17], count: 5 };
+        const objects = buildObjectMap(...groups.flatMap(group => group.ids).map(id => makeCreature(id)));
+        useUiStore.setState({
+          selectedAttackers: kind === "selected" ? [14] : [],
+          blockerAssignments: kind === "blocker" ? new Map([[14, [1]]]) : new Map(),
+        });
+        const { container } = renderOverflow({
+          groups, objects, zone: "creatures",
+          committedAttackerIds: kind === "committed" ? new Set([14]) : new Set(),
+          committedBlockerIds: kind === "committedBlocker" ? new Set([14]) : new Set(),
+          incomingAttackerCounts: kind === "incoming" ? new Map([[14, 1]]) : new Map(),
+        });
+        lane = new DOMRect(0, 0, 120, 90);
+        act(() => resize.forEach(callback => callback([], {} as ResizeObserver)));
+        const face = container.querySelector('[data-object-id="14"]')!;
+        expect(face).not.toBeNull();
+        expect(container.querySelectorAll("[data-object-id]")).toHaveLength(1);
+        expect(face.getAttribute("data-grouped-ids")?.split(" ")).toEqual(["12", "14", "15", "16", "17"]);
+        const shell = face.closest("[data-group-shell]")!;
+        expect(shell).toHaveTextContent("×5");
+        if (kind !== "incoming") {
+          expect(shell.querySelector("[data-group-visual]")).toHaveClass(
+            kind === "blocker" || kind === "committedBlocker" ? "ring-sky-400" : "ring-orange-400",
+          );
+        }
+        if (kind === "selected" || kind === "blocker") expect(shell).toHaveTextContent("sel 1");
+        if (kind === "committed") expect(shell).toHaveTextContent("atk 1");
       },
     );
 

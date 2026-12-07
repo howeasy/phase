@@ -94,14 +94,30 @@ describe("combat surface geometry", () => {
   });
 
   it("lets non-rendered members swing independently while their counted launcher remains", () => {
-    const launcher = surface();
-    launcher.removeAttribute("data-permanent-card");
+    const row = document.createElement("div");
+    row.dataset.battlefieldRow = "creatures";
+    document.body.append(row);
+    const card = surface(row);
+    const launcher = document.createElement("button");
+    launcher.type = "button";
+    launcher.dataset.creaturePileLauncher = "";
     launcher.dataset.groupedIds = "1 2 3 4 5";
+    launcher.setAttribute("aria-label", "Open creatures drawer (5)");
+    launcher.textContent = "Creatures · 5";
+    launcher.getBoundingClientRect = () => new DOMRect(400, 300, 80, 24);
+    row.append(launcher);
     const first = vi.fn(), second = vi.fn();
     applyCombatSlam(launcher, 2, 700, 400, 1, band, first);
     applyCombatSlam(launcher, 5, 300, 400, 1, band, second);
     expect(document.querySelectorAll("[data-combat-strike]")).toHaveLength(2);
     expect(launcher.style.visibility).toBe("");
+    expect(card.style.visibility).toBe("");
+    for (const layer of document.querySelectorAll("[data-combat-strike]")) {
+      expect(layer.textContent).toBe("Grizzly Bears 2/2");
+      expect(layer.querySelector("button")).toBeNull();
+    }
+    expect(travellingCard(2)).toMatchObject({ x: 440, y: 312, w: 60, h: 100 });
+    expect(travellingCard(5)).toMatchObject({ x: 440, y: 312, w: 60, h: 100 });
     vi.advanceTimersByTime(band.flightMs);
     expect(first).toHaveBeenCalledOnce();
     expect(second).toHaveBeenCalledOnce();

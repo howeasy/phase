@@ -158,6 +158,73 @@ describe("useLiveElementRects", () => {
     expect(result.current.get("card")?.left).toBe(300);
   });
 
+  it.each(["pile", "seat"] as const)("falls back from a fully clipped drawer card to its %s", (fallback) => {
+    const drawer = document.createElement("div");
+    drawer.dataset.cardSwingClip = "";
+    drawer.style.overflowY = "auto";
+    drawer.getBoundingClientRect = () => new DOMRect(0, 100, 400, 100);
+    const card = document.createElement("div");
+    card.dataset.objectId = "1";
+    let cardTop = 260;
+    card.getBoundingClientRect = () => new DOMRect(20, cardTop, 60, 84);
+    drawer.append(card);
+    const pile = document.createElement("button");
+    pile.dataset.groupedIds = "1 2";
+    pile.getBoundingClientRect = () => fallback === "pile"
+      ? new DOMRect(250, 300, 80, 24) : new DOMRect();
+    const seat = document.createElement("div");
+    seat.dataset.playerHud = "1";
+    seat.getBoundingClientRect = () => new DOMRect(300, 400, 120, 48);
+    document.body.append(drawer, pile, seat);
+    const anchors = new Map([["card", ['[data-object-id="1"]', '[data-grouped-ids~="1"]', '[data-player-hud="1"]']]]);
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+    act(() => flushFrames(1));
+    expect(result.current.get("card")).toMatchObject(fallback === "pile"
+      ? { left: 250, top: 300, width: 80, height: 24 }
+      : { left: 300, top: 400, width: 120, height: 48 });
+    cardTop = 190;
+    act(() => { window.dispatchEvent(new Event("scroll")); flushFrames(1); });
+    expect(result.current.get("card")).toEqual({ left: 20, top: 190, width: 60, height: 10 });
+  });
+
+  it("keeps fully clipped board row anchors pinned to the row edge", () => {
+    const row = document.createElement("div");
+    row.dataset.opponentRowsScroller = "";
+    row.style.overflowY = "auto";
+    row.getBoundingClientRect = () => new DOMRect(0, 100, 400, 100);
+    const card = document.createElement("div");
+    card.getBoundingClientRect = () => new DOMRect(20, 260, 60, 84);
+    row.append(card);
+    document.body.append(row);
+    const { result } = renderHook(() => useLiveElementRects(new Map([["card", [card]]])));
+    act(() => flushFrames(1));
+    expect(result.current.get("card")).toEqual({ left: 20, top: 200, width: 60, height: 0, outline: undefined });
+  });
+
+  it("resolves a shared defending seat selector once per frame and refreshes it next frame", () => {
+    const seat = document.createElement("div");
+    seat.dataset.playerHud = "1";
+    seat.getBoundingClientRect = () => new DOMRect(300, 400, 120, 48);
+    document.body.append(seat);
+    const selector = '[data-player-hud="1"]';
+    const query = vi.spyOn(document, "querySelectorAll");
+    const anchors = new Map(Array.from({ length: 80 }, (_, id) => [`attack-${id}`, [selector]]));
+    const { result } = renderHook(() => useLiveElementRects(anchors));
+    act(() => flushFrames(1));
+    expect(query.mock.calls.filter(([value]) => value === selector)).toHaveLength(1);
+    expect(result.current.size).toBe(80);
+    expect(result.current.get("attack-79")).toMatchObject({ left: 300 });
+    seat.remove();
+    const replacement = document.createElement("div");
+    replacement.dataset.playerHud = "1";
+    replacement.getBoundingClientRect = () => new DOMRect(500, 400, 120, 48);
+    document.body.append(replacement);
+    query.mockClear();
+    act(() => flushFrames(1));
+    expect(query.mock.calls.filter(([value]) => value === selector)).toHaveLength(1);
+    expect(result.current.get("attack-79")).toMatchObject({ left: 500 });
+  });
+
   it("cuts a partly scrolled card to what shows, in both directions, until it scrolls back", () => {
     const grid = document.createElement("div");
     grid.style.overflow = "auto";

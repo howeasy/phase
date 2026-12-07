@@ -150,7 +150,7 @@ export function BattlefieldZoneOverflow({
   }, [open]);
 
   const launcher = isCreatures ? (
-    <button type="button" data-grouped-ids={objectIds.join(" ")}
+    <button type="button" data-creature-pile-launcher="" data-grouped-ids={objectIds.join(" ")}
       className="max-w-full truncate rounded border border-white/30 bg-slate-950 px-1 text-xs text-white [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
       aria-label={t("battlefieldOverflow.creatures.open", { count: objectIds.length })}
       onClick={() => setOpen(true)}>

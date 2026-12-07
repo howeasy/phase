@@ -208,7 +208,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
         slid ||= matrix.f < -10;
         tapped ||= Math.abs(matrix.b) > .01;
         let compared = 0;
-        for (const opponent of document.querySelectorAll('[data-testid="player-area-1"] [data-permanent-card]')) {
+        for (const opponent of Array.from(document.querySelectorAll<Element>('[data-testid="player-area-1"] [data-permanent-card]'))) {
           const name = Array.from(opponent.querySelectorAll("span")).find((span) => span.textContent === "Grizzly Bears");
           if (!name) continue;
           compared++;

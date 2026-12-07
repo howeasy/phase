@@ -44,6 +44,8 @@ interface GroupedPermanentProps {
   group: GroupedPermanentType;
   rowType: BattlefieldRowType;
   renderMode: GroupRenderMode;
+  /** A fitted lane can show a participating copy without losing the group's coverage. */
+  representativeId?: ObjectId;
   onExpand: () => void;
 }
 
@@ -103,6 +105,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   group,
   rowType,
   renderMode,
+  representativeId = group.ids[0],
   onExpand,
 }: GroupedPermanentProps) {
   const { t } = useTranslation("game");
@@ -137,7 +140,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const perspectivePlayerId = usePerspectivePlayerId();
   const compact = isCompactHeight;
   const reduced = useReducedMotion() === true;
-  const pileObject = gameObjects?.[group.ids[0]];
+  const pileObject = gameObjects?.[representativeId];
   const pileAttacking = group.ids.some(id => committedAttackerIds.has(id)
     || (combatMode === "attackers" && selectedAttackers.includes(id)));
   const pileTransform = [
@@ -271,7 +274,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     if (group.isUnboundedPile) {
       return (
         <div className="relative" data-board-surface="">
-          <PermanentCard objectId={group.ids[0]} />
+          <PermanentCard objectId={representativeId} />
           <span className="absolute left-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500">
             ∞
           </span>
@@ -281,11 +284,11 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
     if (group.representative?.isMelded) {
       return (
         <MeldedCardFrame>
-          <PermanentCard objectId={group.ids[0]} />
+          <PermanentCard objectId={representativeId} />
         </MeldedCardFrame>
       );
     }
-    return <PermanentCard objectId={group.ids[0]} />;
+    return <PermanentCard objectId={representativeId} />;
   }
 
   if (renderMode === "expanded") {
@@ -323,7 +326,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         <div data-group-visual="" className={`relative rounded-lg ${aggregateRingClass}`}
           style={{ transform: pileTransform || undefined, transition: reduced ? "none" : "transform 220ms cubic-bezier(.3,.8,.3,1)" }}>
           <PermanentCard
-            objectId={group.ids[0]}
+            objectId={representativeId}
             coveredIds={group.ids}
             movesWithPile
             onPrimaryClickOverride={canOpenPicker ? () => setPickerOpen(true) : undefined}
