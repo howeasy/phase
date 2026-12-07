@@ -427,7 +427,8 @@ export function PlayerBar({
               it, truncating within that width; its full line stays the
               accessible name and the tooltip. `collapsed` keeps the same width
               (it is entered only when this row's content cannot fit). */}
-          <div className="flex w-[104px] min-w-[104px] flex-col items-start">
+          {/* MOCK-UP: the narrowest bar shortens the life block to make room for the mode chip. */}
+          <div className={`flex flex-col items-start ${tight ? "w-[76px] min-w-[76px]" : "w-[104px] min-w-[104px]"}`}>
             <span className="flex max-w-full items-center gap-1">
               <span
                 data-testid="bar-turn-owner"
