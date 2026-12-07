@@ -23,15 +23,6 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
 import { PRIORITY_MODE_ICONS } from "./priorityModeIcons.tsx";
 
-type Concept = "cycle" | "menu";
-
-function readConcept(): Concept {
-  const asked = new URLSearchParams(window.location.search).get("concept");
-  if (asked === "cycle" || asked === "menu") localStorage.setItem("mock-concept", asked);
-  return localStorage.getItem("mock-concept") === "menu" ? "menu" : "cycle";
-}
-const concept = readConcept();
-
 const LONG_PRESS_MS = 500;
 const TOAST_MS = 1600;
 
@@ -91,6 +82,8 @@ export function PriorityModeChip({ showLabel }: { showLabel: boolean }) {
     return () => window.clearTimeout(timer);
   }, [toast]);
   if (spectating) return null;
+
+  const concept = localStorage.getItem("mock-concept") === "menu" ? "menu" : "cycle";
 
   const CurrentIcon = PRIORITY_MODE_ICONS[mode];
   const current = t(`priorityControl.${mode}`);
