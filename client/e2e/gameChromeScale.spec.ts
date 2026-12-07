@@ -775,7 +775,7 @@ for (const display of ["art_crop", "full_card"] as const) {
       // the mounted PermanentCard's spring. No DOM transform or store injection.
       // Local Full Control holds priority so the AI cannot advance this scene.
       await page.keyboard.press("k");
-      const tapAngle = tapRotation === "mtga" ? 17 : 90;
+      const tapAngle = tapRotation === "mtga" ? 8 : 90;
       const badgeSweeps: { label: string; badges: number[][] }[] = [];
       for (const { label, target } of [{ label: "Tap", target: tapAngle }, { label: "Untap", target: 0 }]) {
         await land.click();
@@ -903,12 +903,12 @@ for (const display of ["art_crop", "full_card"] as const) {
       // mana ability has left it tapped; local priority holds the snapshot.
       await expect(support).toHaveCount(0);
       await expect(area.locator('[data-permanent-card="131"]')).toHaveCount(0);
-      await expect(land).toHaveAttribute("data-tap-angle", tapRotation === "mtga" ? "17" : "90");
+      await expect(land).toHaveAttribute("data-tap-angle", tapRotation === "mtga" ? "8" : "90");
       await rows.evaluate((element) => { element.scrollTop = 0; });
       await expect.poll(() => land.evaluate((element) => {
         const transform = new DOMMatrixReadOnly(getComputedStyle(element).transform);
         return Math.atan2(transform.b, transform.a) * 180 / Math.PI;
-      })).toBeCloseTo(tapRotation === "mtga" ? 17 : 90, 1);
+      })).toBeCloseTo(tapRotation === "mtga" ? 8 : 90, 1);
       const premise = await land.evaluate((element) => {
         if (!(element instanceof HTMLElement)) throw new Error("Not a permanent");
         return { width: element.offsetWidth, height: element.offsetHeight };
@@ -1021,10 +1021,10 @@ for (const display of ["art_crop", "full_card"] as const) {
       }
 
       // Restore the constrained support/Battle scene through the same shipped
-      // UI and WASM, not injected DOM geometry. Compact tapping uses 12°.
+      // UI and WASM, not injected DOM geometry. Compact tapping uses 12° classic, 8° MTGA.
       await page.setViewportSize({ width: 844, height: 330 });
       await loadBoard(page, { seats: 2, scene: "tapped", display, tapRotation, withBattle: true, auraCount: settledAuraCount });
-      await expect(land).toHaveAttribute("data-tap-angle", "12");
+      await expect(land).toHaveAttribute("data-tap-angle", tapRotation === "mtga" ? "8" : "12");
       await expect.poll(() => rows.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(1);
       await rows.evaluate((element) => { element.scrollTop = 0; });
       await expect.poll(async () => {
@@ -1708,13 +1708,14 @@ test("4-seat split, normal motion: a first-run hint due as the last stack entry 
   await expect(bears).not.toHaveAttribute("data-tap-angle");
   await expect(hint).toHaveCount(0);
 
-  // Park the rail so the hint, when it is due, would start 4 px below the
-  // untapped Bears: clear of them as they stand, inside their tapped picture.
+  // Park the rail so the hint, when it is due, would start 1 px below the
+  // untapped Bears (an 8-degree tilt reaches only a few px further):
+  // clear of them as they stand, inside their tapped picture.
   const untapped = (await bears.boundingBox())!;
   const untappedBottom = untapped.y + untapped.height;
   const railBox = (await rail.boundingBox())!;
   await openCustomizeLayout(page);
-  await dragRail(page, untappedBottom + 4 + footprint.height - railBox.y);
+  await dragRail(page, untappedBottom + 1 + footprint.height - railBox.y);
   await page.getByRole("button", { name: "Done", exact: true }).click();
   const parkedRail = (await rail.boundingBox())!;
   const band = {
@@ -1731,11 +1732,11 @@ test("4-seat split, normal motion: a first-run hint due as the last stack entry 
   // Resolve: the stack empties (the hint is due) as the Bears start to turn.
   await startHintFrames(page, '[data-testid="player-area-3"] [data-permanent-card="104"]');
   await page.getByRole("button", { name: "Resolve", exact: true }).click();
-  await expect(bears).toHaveAttribute("data-tap-angle", "17");
+  await expect(bears).toHaveAttribute("data-tap-angle", "8");
   await expect.poll(() => bears.evaluate((element) => {
     const { a, b } = new DOMMatrixReadOnly(getComputedStyle(element).transform);
     return Math.atan2(b, a) * 180 / Math.PI;
-  })).toBeCloseTo(17, 0);
+  })).toBeCloseTo(8, 0);
   // Settled and a while longer.
   await railHintCountsOverFrames(page, 30);
   const frames = await stopHintFrames(page);
@@ -1744,9 +1745,9 @@ test("4-seat split, normal motion: a first-run hint due as the last stack entry 
   // tapped (reaching into its band) it stays yielded.
   expect(frames.filter((frame) => frame.overlap), "frames with the hint over the Bears").toEqual([]);
   expect(new Set(frames.slice(-30).map((frame) => frame.drawn)), "yielded over the tapped Bears").toEqual(new Set([false]));
-  // Premise: the tapped Bears do reach 4 px or more into the band.
+  // Premise: the tapped Bears do reach 2 px or more into the band.
   const tapped = (await bears.boundingBox())!;
-  expect(tapped.y + tapped.height).toBeGreaterThan(band.top + 4);
+  expect(tapped.y + tapped.height).toBeGreaterThan(band.top + 2);
 
   // On the same board, moved 8 px clear of the tapped Bears, the hint draws.
   await openCustomizeLayout(page);
@@ -2275,8 +2276,32 @@ for (const seats of [2, 4] as const) {
         await expect(support).toBeVisible();
         // Strict painted growth, not merely an inherited CSS token. The
         // reviewed subtree override leaves both widths constant and fails.
-        await expect.poll(async () => (await land.boundingBox())?.width ?? 0).toBeGreaterThan(previousLandWidth * 1.2);
-        await expect.poll(async () => (await support.boundingBox())?.width ?? 0).toBeGreaterThan(previousSupportWidth * 1.2);
+        // "Fitted" means the row carries a zoom (non-empty style) below 1; an
+        // unzoomed row reads Number("") = 0 and keeps the original 20% step.
+        // A band too short for the chosen size shrinks the lands and support rows
+        // to fit it (OpponentPaintRow) instead of cutting them: each must still
+        // outgrow the previous size, but by the fitted amount, not the full 20%
+        // step. Measured at 4 seats, 1920x1080, Large: the band is 166px, Large
+        // lands need 186px (fit zoom 0.89, growth x1.17) and Large support
+        // needs 227px (fit zoom 0.73, growth x1.15). The 20% step assumed a
+        // band tall enough for the largest size; 10% still fails a row that
+        // ignores Card Size.
+        await expect.poll(async () => {
+          const width = (await land.boundingBox())?.width ?? 0;
+          const fitted = await land.evaluate((element) => {
+            const row = element.closest('[data-opponent-paint-row="lands"]');
+            return row instanceof HTMLElement && row.style.zoom !== "" && Number(row.style.zoom) < 1;
+          });
+          return width / previousLandWidth >= (fitted ? 1.1 : 1.2);
+        }).toBe(true);
+        await expect.poll(async () => {
+          const width = (await support.boundingBox())?.width ?? 0;
+          const fitted = await support.evaluate((element) => {
+            const row = element.closest('[data-opponent-paint-row="support"]');
+            return row instanceof HTMLElement && row.style.zoom !== "" && Number(row.style.zoom) < 1;
+          });
+          return width / previousSupportWidth >= (fitted ? 1.1 : 1.2);
+        }).toBe(true);
         const landBox = (await land.boundingBox())!;
         const supportBox = (await support.boundingBox())!;
         const rowBox = (await middle.boundingBox())!;
