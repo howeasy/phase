@@ -1,0 +1,342 @@
+// The page callbacks below run in the browser; the Node project this spec is
+// type-checked in has no DOM types of its own.
+/// <reference lib="dom" />
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+
+// The docked desktop bar against what shares its edge: the game log, the action
+// rail and a carried hand card. Loaded through the shipped Load Game State UI.
+const envelope = JSON.parse(readFileSync(new URL("../../fixtures/adapter-contract/state_update.json", import.meta.url), "utf8")) as {
+  data: { state: { players: Record<string, unknown>[] } & Record<string, unknown> };
+};
+const native = envelope.data.state;
+const forest = {
+  name: "Forest", mana_cost: { type: "NoCost" },
+  card_type: { supertypes: ["Basic"], core_types: ["Land"], subtypes: ["Forest"] },
+  power: null, toughness: null, loyalty: null, defense: null, oracle_text: "({T}: Add {G}.)",
+  abilities: [], triggers: [], static_abilities: [], replacements: [], keywords: [],
+};
+
+function stateWithHand(cards: number, seats = 2) {
+  const ids = Array.from({ length: cards }, (_, index) => index + 1);
+  const objects = Object.fromEntries(ids.map((id) => [id, {
+    id, card_id: id, owner: 0, controller: 0, zone: "Hand", tapped: false, face_down: false,
+    flipped: false, transformed: false, damage_marked: 0, dealt_deathtouch_damage: false,
+    attached_to: null, attachments: [], counters: {}, name: forest.name, power: null,
+    toughness: null, loyalty: null, card_types: forest.card_type, mana_cost: forest.mana_cost,
+    keywords: [], abilities: [], trigger_definitions: [], replacement_definitions: [],
+    static_definitions: [], color: [], base_power: null, base_toughness: null,
+    base_keywords: [], base_color: [], timestamp: id, entered_battlefield_turn: null,
+  }]));
+  return {
+    ...native,
+    objects, battlefield: [], stack: [], exile: [], command_zone: [], next_object_id: cards + 1,
+    players: Array.from({ length: seats }, (_, seat) => ({ ...native.players[0], id: seat, hand: seat === 0 ? ids : [], library: [], graveyard: [] })),
+    seat_order: Array.from({ length: seats }, (_, seat) => seat),
+    format_config: seats === 2 ? native.format_config : { ...(native.format_config as object), format: "FreeForAll", min_players: 2, max_players: seats },
+    phase: "PreCombatMain", active_player: 0, priority_player: 0,
+    waiting_for: { type: "Priority", data: { player: 0 } },
+  };
+}
+
+
+async function load(page: Page, width: number, height: number, log: "open" | "closed", cards = 7, seats = 2, motion: "reduce" | "no-preference" = "reduce") {
+  await page.setViewportSize({ width, height });
+  await page.emulateMedia({ reducedMotion: motion });
+  await page.route("**/card-data.json", (route) => route.fulfill({ json: { forest } }));
+  await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
+  await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
+  await page.addInitScript((logPanelLastChoice) => {
+    if (localStorage.getItem("phase-preferences") !== null) return;
+    localStorage.setItem("phase-preferences", JSON.stringify({
+      version: 41,
+      state: {
+        language: "en", animationSpeedMultiplier: 0, boardBackground: "none", nativeEngineEnabled: false,
+        logPanelLastChoice, priorityPassingMode: "FullControl",
+        dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true,
+      },
+    }));
+  }, log);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Load Game State", exact: true }).click();
+  await page.getByRole("textbox").fill(JSON.stringify(stateWithHand(cards, seats)));
+  await page.getByRole("button", { name: "Load", exact: true }).click();
+  await expect(page.locator("[data-hand-card]")).toHaveCount(cards);
+}
+
+/** The bar's arrangement over `frames` animation frames, consecutive repeats removed. */
+function barLayouts(page: Page, frames = 30) {
+  return page.evaluate((frames) => new Promise<string[]>((done) => {
+    const seen: string[] = [];
+    let count = 0;
+    const tick = () => {
+      const value = document.querySelector("[data-player-bar-layout]")?.getAttribute("data-player-bar-layout") ?? "none";
+      if (seen[seen.length - 1] !== value) seen.push(value);
+      if (++count < frames) requestAnimationFrame(tick);
+      else done(seen);
+    };
+    tick();
+  }), frames);
+}
+
+test("the bar widens again when the game log closes, and settles", async ({ page }) => {
+  await load(page, 1440, 900, "open");
+  const bar = page.locator("[data-player-bar-layout]");
+  await expect(bar).toHaveAttribute("data-player-bar-layout", "compact");
+  expect(await barLayouts(page)).toEqual(["compact"]);
+  await page.getByRole("button", { name: /close/i }).first().click();
+  await expect(bar).toHaveAttribute("data-player-bar-layout", "full");
+  expect(await barLayouts(page)).toEqual(["full"]);
+});
+
+/** Customize Layout, then drag the action rail's corner grip as a player would.
+ *  The grip carries the rail along with it, so drag it back to its corner. */
+async function enlargeRail(page: Page, pixels: number) {
+  const rail = page.locator('[data-flex-zone="actionRail"]');
+  const drag = async (x: number, y: number, dx: number, dy: number) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 10 });
+    await page.mouse.up();
+  };
+  const home = (await rail.boundingBox())!;
+  await page.keyboard.press("Control+Shift+L");
+  const grip = (await rail.locator(".cursor-nesw-resize").boundingBox())!;
+  await drag(grip.x + grip.width / 2, grip.y + grip.height / 2, -pixels, 0);
+  const moved = (await rail.boundingBox())!;
+  await drag(
+    moved.x + moved.width / 2,
+    moved.y + moved.height / 2,
+    home.x + home.width - (moved.x + moved.width),
+    home.y + home.height - (moved.y + moved.height),
+  );
+  const docked = (await rail.boundingBox())!;
+  expect(Math.abs(docked.x + docked.width - (home.x + home.width))).toBeLessThan(8);
+  expect(docked.width).toBeGreaterThan(home.width * 1.2);
+}
+
+/** The hand cards and the bar whose drawn box intersects the action rail's.
+ *  The outer cards of a full fan are tilted, so their corners may reach a few
+ *  pixels past the slot into the rail's empty edge. */
+function coveredByRail(page: Page) {
+  return page.evaluate(() => {
+    const rail = document.querySelector('[data-flex-zone="actionRail"]')!.getBoundingClientRect();
+    return Array.from(document.querySelectorAll("[data-hand-card], [data-player-bar-layout]")).flatMap((node, index) => {
+      const box = node.getBoundingClientRect();
+      const x = Math.min(box.right, rail.right) - Math.max(box.left, rail.left);
+      const y = Math.min(box.bottom, rail.bottom) - Math.max(box.top, rail.top);
+      const name = node.hasAttribute("data-hand-card") ? `card ${index}` : "bar";
+      return x > 8 && y > 1 ? [`${name}: ${Math.round(x)}x${Math.round(y)}px`] : [];
+    });
+  });
+}
+
+test("the hand and the bar keep clear of an action rail that Flex Layout scales up", async ({ page }) => {
+  await load(page, 1920, 1080, "open", 24);
+  expect(await coveredByRail(page)).toEqual([]);
+  await enlargeRail(page, 160);
+  // Let the fan and the bar settle on the new reserve before reading them once.
+  await page.waitForTimeout(600);
+  expect(await coveredByRail(page)).toEqual([]);
+});
+
+// The buttons beside the bar sit outside it; the action panel must not take
+// their clicks. Sizes where the bar fills its slot, with each log setting.
+for (const [width, height, log, seats] of [
+  [1024, 768, "closed", 2],
+  [1024, 768, "open", 2],
+  [1366, 1024, "closed", 2],
+  [1366, 1024, "open", 2],
+  [1024, 768, "open", 4],
+] as const) {
+  test(`the buttons beside the bar stay clickable at ${width}x${height} with the log ${log} and ${seats} players`, async ({ page }) => {
+    await load(page, width, height, log, 7, seats);
+    const buttons = page.locator("[data-player-hud-side-controls] button");
+    const clickable = () => buttons.evaluateAll((nodes) => nodes.map((node) => {
+      const box = node.getBoundingClientRect();
+      return [0.2, 0.5, 0.8].every((at) => node.contains(document.elementFromPoint(box.left + box.width * at, box.top + box.height / 2)));
+    }));
+    await expect.poll(clickable).toEqual([true]);
+    // Passing priority once is undoable, which brings up the second button.
+    await page.locator('[data-flex-zone="actionRail"]').getByRole("button", { name: "To Begin Combat" }).click();
+    await expect(buttons).toHaveCount(2);
+    await expect.poll(clickable).toEqual([true, true]);
+    // Nor may making room for them squeeze the bar: a tight table gives up the
+    // centring first.
+    expect((await page.locator("[data-player-bar-layout]").boundingBox())!.width).toBeGreaterThan(220);
+  });
+}
+
+test.describe("on a touch tablet", () => {
+  test.use({ hasTouch: true });
+  for (const [width, height] of [[1024, 768], [768, 1024], [1366, 1024]] as const) {
+    test(`the panel's targets are at least 44px tall at ${width}x${height}`, async ({ page }) => {
+      await load(page, width, height, "closed");
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+      const rail = page.locator('[data-flex-zone="actionRail"]');
+      // The height that actually takes a tap, which a button may extend past
+      // what it draws.
+      const tapHeights = (nodes: Element[]) => nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        let height = 0;
+        for (let y = Math.floor(box.top) - 20; y <= box.bottom + 20; y += 1) {
+          if (node.contains(document.elementFromPoint(box.left + box.width / 2, y + 0.5))) height += 1;
+        }
+        return `${node.textContent?.trim() || node.getAttribute("aria-label")}: ${height >= 44 ? "ok" : `${height}px`}`;
+      });
+      const targets = {
+        actions: rail.getByRole("button", { name: /^(To Begin Combat|Pass)/ }),
+        modes: rail.getByTestId("priority-control").getByRole("group").getByRole("button"),
+        hand: rail.getByRole("button", { name: /hand/i }),
+      };
+      await expect(targets.actions).toHaveCount(2);
+      await expect(targets.modes).toHaveCount(4);
+      await expect(targets.hand).toHaveCount(1);
+      for (const [name, locator] of Object.entries(targets)) {
+        const short = (await locator.evaluateAll(tapHeights)).filter((read) => !read.endsWith(": ok"));
+        expect(short, name).toEqual([]);
+      }
+    });
+  }
+});
+
+test("a life change amount rising out of the bar is not clipped", async ({ page }) => {
+  // With motion on: a reduced-motion readout draws no amount at all.
+  await load(page, 1280, 800, "closed", 7, 2, "no-preference");
+  // The amount the life readout draws on a change, held half way up its rise.
+  const drawn = await page.locator("[data-player-bar-layout] [data-life-pop-host]").evaluate((host) => {
+    const pop = document.createElement("span");
+    pop.className = "life-pop life-pop-loss";
+    pop.dataset.pop = "-13";
+    Object.assign(pop.style, { animationDelay: "-0.45s", animationPlayState: "paused", pointerEvents: "auto" });
+    host.append(pop);
+    const box = pop.getBoundingClientRect();
+    const bar = host.closest("[data-player-bar-layout]")!.getBoundingClientRect();
+    return {
+      aboveBar: box.top < bar.top,
+      inView: box.top >= 0 && box.left >= 0 && box.right <= window.innerWidth,
+      painted: [2, box.height / 2, box.height - 2].map((at) => document.elementFromPoint(box.left + box.width / 2, box.top + at) === pop),
+    };
+  });
+  expect(drawn).toEqual({ aboveBar: true, inView: true, painted: [true, true, true] });
+});
+
+/** The controls whose tap area, which may reach past what they draw, is under
+ *  `min` wide or tall through their centre. */
+function smallTargets(nodes: Element[], min: { width: number; height: number }) {
+  return nodes.filter((node) => node.getBoundingClientRect().width > 0).flatMap((node) => {
+    const box = node.getBoundingClientRect();
+    const [cx, cy] = [box.left + box.width / 2, box.top + box.height / 2];
+    const run = (dx: number, dy: number) => {
+      let steps = 0;
+      while (steps < 80 && node.contains(document.elementFromPoint(cx + dx * (steps + 0.5), cy + dy * (steps + 0.5)))) steps += 1;
+      return steps;
+    };
+    const width = run(-1, 0) + run(1, 0);
+    const height = run(0, -1) + run(0, 1);
+    return width >= min.width && height >= min.height
+      ? []
+      : [`${node.getAttribute("aria-label") || node.textContent?.trim()}: ${width}x${height}`];
+  });
+}
+
+test.describe("the bar's controls on a touch tablet", () => {
+  test.use({ hasTouch: true });
+  for (const [width, height] of [[1024, 768], [1366, 1024]] as const) {
+    for (const log of ["open", "closed"] as const) {
+      test(`take a finger at ${width}x${height} with the log ${log}`, async ({ page }) => {
+        await load(page, width, height, log);
+        await page.locator('[data-flex-zone="actionRail"]').getByRole("button", { name: "To Begin Combat" }).click();
+        const bar = page.locator("[data-player-bar-layout]");
+        const side = page.locator("[data-player-hud-side-controls] button");
+        await expect(side).toHaveCount(2);
+        // 44px both ways for the menu buttons and Manual. Undo, under it and
+        // 4px away, gets what is left down to the screen edge.
+        const finger = { width: 44, height: 44 };
+        const undo = side.and(page.locator("[data-undo-button]"));
+        const manual = side.and(page.locator(":not([data-undo-button])"));
+        await expect.poll(() => manual.evaluateAll(smallTargets, finger)).toEqual([]);
+        await expect.poll(() => undo.evaluateAll(smallTargets, { width: 44, height: 31 })).toEqual([]);
+        const [upper, lower] = [(await manual.boundingBox())!, (await undo.boundingBox())!];
+        expect(Math.round(lower.y - upper.y - upper.height)).toBe(4);
+        // Stop tiles sit 31px apart: 44px tall, and their whole pitch wide.
+        const tiles = bar.locator("button[aria-pressed]:visible");
+        expect(await tiles.count()).toBeGreaterThan(0);
+        expect(await tiles.evaluateAll(smallTargets, { width: 30, height: 44 })).toEqual([]);
+        const triggers = bar.locator('button[aria-haspopup]:visible');
+        expect(await triggers.evaluateAll(smallTargets, finger)).toEqual([]);
+        if (await triggers.count()) {
+          await triggers.first().click();
+          const stops = page.getByTestId("bar-phase-stops").getByRole("button");
+          await expect(stops).toHaveCount(11);
+          expect(await stops.evaluateAll(smallTargets, finger)).toEqual([]);
+        }
+      });
+    }
+  }
+});
+
+test("a card dragged from the lifted hand is drawn over the bar", async ({ page }) => {
+  await load(page, 1280, 800, "closed");
+  const liftTop = () => page.locator("[data-hand-lift]").evaluate((node) => node.getBoundingClientRect().top);
+  const resting = await liftTop();
+  await page.locator("[data-player-hand]").dispatchEvent("click");
+  // The lift has finished once the cards stop moving.
+  await page.waitForTimeout(600);
+  const lifted = await liftTop();
+  expect(resting - lifted).toBeGreaterThan(40);
+  const card = (await page.locator("[data-hand-card]").nth(3).boundingBox())!;
+  const bar = (await page.locator("[data-player-bar-layout]").boundingBox())!;
+  const x = bar.x + bar.width / 2;
+  const y = bar.y + bar.height / 2;
+  await page.mouse.move(card.x + card.width / 2, card.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(card.x + card.width / 2 + 5, card.y - 60, { steps: 6 });
+  await page.mouse.move(x, y - 20, { steps: 12 });
+  // One read for both: a hand that has dropped back would win the hit-test
+  // whether or not a lifted one does.
+  await expect.poll(() => page.evaluate(
+    ([x, y, lifted]) => ({
+      card: document.elementFromPoint(x, y)?.closest("[data-hand-card]") != null,
+      lifted: Math.abs(document.querySelector("[data-hand-lift]")!.getBoundingClientRect().top - lifted) < 2,
+    }),
+    [x, y, lifted],
+  )).toEqual({ card: true, lifted: true });
+  await page.mouse.up();
+});
+
+// Under 1024 wide the plate carries no step line, so the action panel's phase
+// chip is what names the step on portrait tablets and phones.
+for (const [width, height, name] of [
+  [744, 1133, "Main Phase 1"],
+  [768, 1024, "Main Phase 1"],
+  [820, 1180, "Main Phase 1"],
+  [390, 844, "Main Phase 1"],
+  [844, 390, "Main 1"],
+] as const) {
+  test(`the phase chip names the step at ${width}x${height}`, async ({ page }) => {
+    await load(page, width, height, "closed");
+    const chip = page.getByRole("button", { name: /^Current phase:/ }).filter({ visible: true });
+    await expect(chip).toHaveCount(1);
+    await expect(chip).toContainText(name);
+    await expect(chip).toBeInViewport({ ratio: 1 });
+    // Nothing is drawn over it, and a tap opens the phase stops.
+    await chip.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+}
+
+// The narrowed desktop panel wraps the mode tiles to two rows, as a portrait
+// tablet does, but is wide enough to keep each mode's name.
+test("the narrowed panel keeps the mode names", async ({ page }) => {
+  await load(page, 1024, 768, "open");
+  const tiles = page.getByTestId("priority-control").getByRole("group").getByRole("button");
+  await expect(tiles).toHaveCount(4);
+  expect(await tiles.evaluateAll((buttons) => buttons.map((button) => {
+    const name = button.querySelector("span")!;
+    return {
+      text: name.getBoundingClientRect().width > 0 && button.scrollWidth <= button.clientWidth,
+      glyph: button.querySelector("svg")!.getBoundingClientRect().width > 0,
+    };
+  }))).toEqual(Array(4).fill({ text: true, glyph: false }));
+});
