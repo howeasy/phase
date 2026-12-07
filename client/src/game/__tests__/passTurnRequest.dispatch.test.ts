@@ -87,6 +87,21 @@ describe("dispatchPassTurn on Fewer stops", () => {
     expect(submitted).toEqual([MODE, REQUEST]);
   });
 
+  // The engine passes some "Fewer stops" windows by itself a beat later; a
+  // request that waited for a needless write would queue behind that pass.
+  it("sends a held mode's request at once, ahead of a pass queued after the press", async () => {
+    const { submitted } = seed();
+    useGameStore.setState({
+      gameState: { ...clicked, priority_passing_modes: { 0: "SkipLowUseWindows" } },
+    });
+    const sent = dispatchPassTurn();
+    const automatic = dispatchAction({ type: "PassPriority" });
+    await Promise.all([sent, automatic]);
+
+    expect(submitted[0]).toEqual(REQUEST);
+    expect(submitted.map((action) => action.type)).not.toContain("SetPriorityPassingMode");
+  });
+
   it("drops the request when an undo, restore or new game abandons the press", async () => {
     const { submitted, release } = seed();
     const sent = dispatchPassTurn();

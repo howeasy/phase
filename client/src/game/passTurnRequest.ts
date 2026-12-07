@@ -48,9 +48,11 @@ function decisionKey(): string {
 /**
  * Send the Pass turn for the local player's saved mode.
  *
- * On "Fewer stops" the mode goes to the engine first. The engine decides from
- * its own copy, and a press that outran the preference sync would otherwise be
- * installed as a plain pass. Re-sending an unchanged mode changes nothing.
+ * On "Fewer stops" a mode the engine does not hold yet goes to it first. The
+ * engine decides from its own copy, and a press that outran the preference sync
+ * would otherwise be installed as a plain pass. A mode it already holds is not
+ * re-sent: waiting for that write would let the automatic pass of this window
+ * queue ahead of the request, and the press would be lost.
  *
  * The press was made on one decision, so the request is dropped rather than sent
  * if the engine did not take the mode, or if the game or the decision changed
@@ -66,9 +68,11 @@ export async function dispatchPassTurn(): Promise<void> {
   const actor = getPlayerId();
   const sameGame = captureDispatchBoundary();
   const decision = decisionKey();
-  const write = { type: "SetPriorityPassingMode", data: { mode } } as const;
-  const outcome = await dispatchActionWithOutcome(write, actor);
-  if (outcome.status === "refused") reportActionError(outcome.error, write);
-  if (!reachedEngine(outcome)) return;
+  if (useGameStore.getState().gameState?.priority_passing_modes?.[actor] !== mode) {
+    const write = { type: "SetPriorityPassingMode", data: { mode } } as const;
+    const outcome = await dispatchActionWithOutcome(write, actor);
+    if (outcome.status === "refused") reportActionError(outcome.error, write);
+    if (!reachedEngine(outcome)) return;
+  }
   await dispatchActionWhile(request, actor, () => sameGame() && decisionKey() === decision);
 }
