@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useEffect, useState } from "react";
 
 /** Longer than the permanent tap spring takes to settle. */
 const TILT_SETTLE_MS = 900;
@@ -25,14 +25,19 @@ export function useTiltHold(tapped: number): number {
  */
 export function useHeldTapIds(tapped: readonly number[]): readonly number[] {
   const [held, setHeld] = useState(tapped);
-  const arrived = tapped.filter((id) => !held.includes(id));
+  const heldSet = new Set(held);
+  const arrived = tapped.filter((id) => !heldSet.has(id));
   if (arrived.length > 0) setHeld([...held, ...arrived]);
   const key = tapped.join(",");
   useEffect(() => {
     const current = key ? key.split(",").map(Number) : [];
-    if (held.every((id) => current.includes(id))) return;
+    const currentSet = new Set(current);
+    if (held.every((id) => currentSet.has(id))) return;
     const timeout = setTimeout(() => setHeld(current), TILT_SETTLE_MS);
     return () => clearTimeout(timeout);
   }, [key, held]);
   return arrived.length > 0 ? [...held, ...arrived] : held;
 }
+
+/** True while a row has room for every card's tilt: each card then keeps its tap room untapped, so a tap moves nothing. */
+export const TapRoomContext = createContext(false);
