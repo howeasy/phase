@@ -1,6 +1,6 @@
 import { useObjectBack } from "../../hooks/useObjectBack.ts";
 import { AbilityChoiceRing, useAbilityChoiceRing } from "../card/AbilityChoiceRing.tsx";
-import { animate as animateMotion, motion, useReducedMotion, type Easing, type Transition } from "framer-motion";
+import { animate as animateMotion, motion, useReducedMotion, visualElementStore, type Easing, type Transition } from "framer-motion";
 import type React from "react";
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -668,6 +668,7 @@ export const PermanentCard = memo(function PermanentCard({
   const rewindCount = useGameStore((s) => s.rewindCount);
   const effectPace = usePreferencesStore((s) => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
   const tapped = obj?.tapped === true;
+  const restingRotate = tapped ? tapAngle : 0;
   const incarnation = obj?.incarnation;
   const tapVisible = obj != null && !isVeiledByAnimation && !flightHidden;
   const tapEvents = useGameStore((s) => s.events);
@@ -695,7 +696,9 @@ export const PermanentCard = memo(function PermanentCard({
       pendingTap = { edge, member: id !== objectId };
     }
   }
-  const [tapEdge, setTapEdge] = useState<{ sequence: number; tapped: boolean; from: boolean | null } | null>(null);
+  const [tapEdge, setTapEdge] = useState<{
+    sequence: number; tapped: boolean; from: boolean | null; angle: number; pace: number;
+  } | null>(null);
   const [completedTapTurn, setCompletedTapTurn] = useState<number | null>(null);
   const [expiredTapFlash, setExpiredTapFlash] = useState<number | null>(null);
   const previousTap = tapSeen.objectId === objectId ? tapSeen.painted : undefined;
@@ -727,19 +730,36 @@ export const PermanentCard = memo(function PermanentCard({
       return;
     }
     if (pendingTap) {
-      setTapEdge(document.visibilityState !== "hidden"
-        ? { sequence: pendingTap.edge.sequence, tapped, from: tapRemounted || pendingTap.member ? !tapped : null }
-        : null);
+      setTapEdge(document.visibilityState !== "hidden" ? {
+        sequence: pendingTap.edge.sequence,
+        tapped,
+        from: tapRemounted || pendingTap.member ? !tapped : null,
+        angle: tapAngle,
+        pace: effectPace,
+      } : null);
     } else if (previousTap?.tapped !== tapped) {
       setTapEdge(null);
     }
-  }, [objectId, incarnation, sessionGeneration, rewindCount, tapped, tapVisible, tapEvents, tapEdgeEligible, previousTap?.tapped, coveredIds, gameObjects, pendingTap, tapRemounted]);
+  }, [objectId, incarnation, sessionGeneration, rewindCount, tapped, tapVisible, tapEvents, tapEdgeEligible, previousTap?.tapped, coveredIds, gameObjects, pendingTap, tapRemounted, tapAngle, effectPace]);
 
   useEffect(() => {
     if (!tapEdge) return;
-    const timer = window.setTimeout(() => setExpiredTapFlash(tapEdge.sequence), 300 * effectPace);
-    return () => window.clearTimeout(timer);
-  }, [tapEdge, effectPace]);
+    // The flash keeps the pace its edge started with, as the turn does: a pace
+    // change mid-flash must not cut it short or stretch it.
+    const { sequence } = tapEdge;
+    const timer = window.setTimeout(() => setExpiredTapFlash(sequence), 300 * tapEdge.pace);
+    // A hidden page spends the flash, whether or not its turn is still running
+    // (a layout change settles the turn and removes the turn's own listener).
+    const expireIfHidden = () => {
+      if (document.visibilityState === "hidden") setExpiredTapFlash(sequence);
+    };
+    expireIfHidden();
+    document.addEventListener("visibilitychange", expireIfHidden);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", expireIfHidden);
+    };
+  }, [tapEdge]);
   const seenAttack = useRef<{ generation: number; attacking: boolean } | null>(null);
 
   useLayoutEffect(() => {
@@ -833,35 +853,38 @@ export const PermanentCard = memo(function PermanentCard({
 
   const lungeY = lunge?.yKeyframes ?? null;
   const lungeScale = lunge?.scaleKeyframes ?? null;
-  const tapFlashActive = tapEdge?.tapped === tapped && !reduceMotion && effectPace > 0;
+  const tapFlashActive = tapEdge?.tapped === tapped && tapVisible && !reduceMotion && effectPace > 0;
   const tapTurnCompleted = completedTapTurn === tapEdge?.sequence;
-  const tapEdgeActive = tapFlashActive && !tapTurnCompleted;
+  const activeTapTurn = tapFlashActive && !tapTurnCompleted ? tapEdge : null;
   // Keep the last declarative target while the imperative edge owns rotation.
   // Removing the key makes Motion start a competing fallback animation.
   const tapTurnPending = pendingTap !== undefined && tapEdgeEligible && document.visibilityState !== "hidden";
-  const restingRotate = tapped ? tapAngle : 0;
   const previousRotate = useRef<number | (number | null)[]>(restingRotate);
   const previousTurnOwned = useRef(false);
-  const tapTurnOwned = tapEdgeActive || tapTurnPending;
+  const tapTurnOwned = activeTapTurn !== null || tapTurnPending;
   const declarativeRotate = useMemo(() => {
     if (tapTurnOwned) return previousRotate.current;
-    // A cancelled edge may return to the unchanged pre-edge target. Give Motion
-    // a new target so it settles from the actual paint, not its cached target.
-    return previousTurnOwned.current && !tapTurnCompleted ? [null, restingRotate] : restingRotate;
+    // Only force a keyframe target when Motion cached this same scalar. If it
+    // cached a previous cancellation's keyframes, the scalar already differs.
+    return previousTurnOwned.current && !tapTurnCompleted && previousRotate.current === restingRotate
+      ? [null, restingRotate] : restingRotate;
   }, [tapTurnOwned, tapTurnCompleted, restingRotate]);
   useLayoutEffect(() => {
     previousRotate.current = declarativeRotate;
     previousTurnOwned.current = tapTurnOwned;
   }, [declarativeRotate, tapTurnOwned]);
-  const tapTurnTransition = useMemo(() => ({
-    type: "tween" as const, duration: 0.22 * effectPace, times: [0, 0.7, 1], ease: "easeOut" as const,
-  }), [effectPace]);
-  // An edge keeps the pace it started with: a pacing change mid-edge must not
-  // restart the same turn (a second rotation start, or a snap back to `from`).
-  const tapTurnTransitionRef = useRef(tapTurnTransition);
+  const settleTapTurn = useCallback((sequence: number, angle: number) => {
+    const card = cardRef.current;
+    // Use the value already shared by animate(element) and animate={rotate}.
+    if (card) visualElementStore.get(card)?.getValue("rotate", angle)?.jump(angle);
+    setCompletedTapTurn(sequence);
+  }, []);
   useLayoutEffect(() => {
-    tapTurnTransitionRef.current = tapTurnTransition;
-  }, [tapTurnTransition]);
+    if (!activeTapTurn || tapTurnPending || activeTapTurn.angle === tapAngle) return;
+    // The old sweep may not fit the new layout. Settle at its resting angle
+    // without replaying the edge or restarting its independent flash.
+    settleTapTurn(activeTapTurn.sequence, restingRotate);
+  }, [activeTapTurn, tapTurnPending, tapAngle, restingRotate, settleTapTurn]);
   const instantMoves = useContext(InstantMovesContext);
   const cardTransition = useMemo<Transition>(() => {
     const spring = PERMANENT_SPRING;
@@ -878,27 +901,38 @@ export const PermanentCard = memo(function PermanentCard({
     };
     return { rotate: spring, opacity: spring, y: keyframes, scale: keyframes, ...moves };
   }, [lunge, instantMoves]);
-  const tapTurnTarget = useMemo(() =>
-    [tapEdge?.from === null ? null : tapEdge?.from ? tapAngle : 0, tapped ? tapAngle + permanentTapOvershoot(tapAngle) : -permanentTapOvershoot(tapAngle), tapped ? tapAngle : 0],
-  [tapEdge?.from, tapAngle, tapped]);
   useEffect(() => {
-    const sequence = tapEdge?.sequence;
-    if (!tapEdgeActive || sequence === undefined || !cardRef.current) return;
-    // One owner per edge: a new sequence must restart even identical keyframes,
-    // without a competing declarative rotation on the same element. Only the
-    // tween's completion hands rotation back; the flash can expire before RAF.
+    if (!activeTapTurn || !cardRef.current) return;
+    const { sequence, from, tapped: turningTapped, angle, pace } = activeTapTurn;
+    const rest = turningTapped ? angle : 0;
+    const settleIfHidden = () => {
+      if (document.visibilityState !== "hidden") return false;
+      // RAF may be suspended even before Motion resolves its first keyframe.
+      // Stop the turn before it can replay on resume; the flash effect spends
+      // the flash.
+      settleTapTurn(sequence, rest);
+      return true;
+    };
+    if (settleIfHidden()) return;
+
+    const overshoot = permanentTapOvershoot(angle);
     let cancelled = false;
-    const turn = animateMotion(cardRef.current, { rotate: tapTurnTarget }, {
-      ...tapTurnTransitionRef.current,
+    const turn = animateMotion(cardRef.current, {
+      rotate: [from === null ? null : from ? angle : 0, turningTapped ? angle + overshoot : -overshoot, rest],
+    }, {
+      // Geometry and pace belong to the edge, not later renders.
+      type: "tween", duration: 0.22 * pace, times: [0, 0.7, 1], ease: "easeOut",
       onComplete: () => {
         if (!cancelled) setCompletedTapTurn(sequence);
       },
     });
+    document.addEventListener("visibilitychange", settleIfHidden);
     return () => {
+      document.removeEventListener("visibilitychange", settleIfHidden);
       cancelled = true;
       turn.stop();
     };
-  }, [tapEdgeActive, tapEdge?.sequence, tapTurnTarget]);
+  }, [activeTapTurn, settleTapTurn]);
 
   if (!obj) return null;
 
@@ -1295,7 +1329,7 @@ export const PermanentCard = memo(function PermanentCard({
           className="pointer-events-none absolute inset-0 z-[70] rounded-lg bg-white"
           initial={{ opacity: 0.75 }}
           animate={{ opacity: 0 }}
-          transition={{ duration: 0.3 * effectPace, ease: "easeOut" }}
+          transition={{ duration: 0.3 * (tapEdge?.pace ?? effectPace), ease: "easeOut" }}
         />
       )}
       {isManaPaymentPreviewSource && (

@@ -24,7 +24,7 @@ interface MotionSpec {
   transition?: Record<string, unknown>;
 }
 const drawn = vi.hoisted(() => ({
-  reduced: false, compact: false, card: {} as MotionSpec, flash: {} as MotionSpec,
+  reduced: false, card: {} as MotionSpec, flash: {} as MotionSpec,
   turns: [] as { element: Element; rotate: unknown }[],
   turnTransition: {} as Motion.AnimationOptions,
   rotationStarts: [] as Element[],
@@ -76,7 +76,6 @@ vi.mock("framer-motion", async (importOriginal) => {
   };
 });
 vi.mock("../../card/CardImage.tsx", () => ({ CardImage: () => <div /> }));
-vi.mock("../../../hooks/useIsCompactHeight.ts", () => ({ useIsCompactHeight: () => drawn.compact }));
 
 // Island: "({T}: Add {U}.)". Only the engine-published tapped state changes.
 function seed(tapped: boolean, incarnation = 1, grouped = false, events?: GameEvent[]) {
@@ -151,7 +150,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   MotionGlobalConfig.useManualTiming = true;
   drawn.reduced = false;
-  drawn.compact = false;
+  vi.stubGlobal("innerHeight", 600);
   drawn.card = {};
   drawn.flash = {};
   drawn.turns = [];
@@ -511,6 +510,136 @@ describe("PermanentCard tap edges", () => {
     expect(drawn.rotationStarts).toEqual([card, card]);
   });
 
+  it("settles two consecutive mid-turn eventless reversals on the same card", async () => {
+    const { container } = render(<PermanentCard objectId={7} />);
+    const card = container.querySelector<HTMLElement>('[data-permanent-card="7"]')!;
+    const rotate = visualElementStore.get(card)!.getValue("rotate")!;
+    await advanceMotionTime(20);
+
+    for (let reversal = 1; reversal <= 2; reversal++) {
+      act(() => seed(true));
+      await advanceMotionTime(100);
+      expect(rotate.get()).toBeGreaterThan(0);
+      expect(rotate.get()).toBeLessThan(90);
+      expect(drawn.rotationStarts).toHaveLength(2 * reversal - 1);
+
+      act(() => seed(false, 1, false, []));
+      await advanceMotionTime(1000);
+      expect(container.querySelector('[data-permanent-card="7"]')).toBe(card);
+      expect(rotate.get(), `reversal ${reversal}`).toBe(0);
+      expect(rotate.isAnimating()).toBe(false);
+      expect(card.style.transform).toBe("none");
+      expect(card.querySelector("[data-tap-flash]")).toBeNull();
+      expect(drawn.rotationStarts).toEqual(Array(2 * reversal).fill(card));
+    }
+  });
+
+  it("keeps one turn and flash across the compact-height breakpoint mid-edge", async () => {
+    const island = useGameStore.getState().gameState!.objects[7];
+    const objects = Array.from({ length: 6 }, (_, index) => ({
+      ...island, id: 7 + index, tapped: index < 5,
+    }));
+    publish(objects, []);
+    const { container } = render(<GroupedLands />);
+    const card = container.querySelector<HTMLElement>('[data-permanent-card="7"]')!;
+    await advanceMotionTime(1000);
+    drawn.rotationStarts = [];
+    act(() => publish(objects.map((obj) => ({ ...obj, tapped: true })), [{
+      type: "PermanentTapped", data: { object_id: 12 },
+    }]));
+    expect(drawn.turns.at(-1)).toEqual({ element: card, rotate: [0, 95, 90] });
+    const rotate = visualElementStore.get(card)!.getValue("rotate")!;
+    await advanceMotionTime(100);
+    expect(rotate.get()).toBeGreaterThan(12);
+    expect(rotate.get()).toBeLessThan(90);
+    expect(drawn.rotationStarts).toEqual([card]);
+    const flash = card.querySelector("[data-tap-flash]");
+    expect(flash).not.toBeNull();
+
+    act(() => {
+      vi.stubGlobal("innerHeight", 499);
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(container.querySelector('[data-permanent-card="7"]')).toBe(card);
+    expect(card.querySelector("[data-tap-flash]")).toBe(flash);
+    expect(drawn.rotationStarts).toEqual([card]);
+    await advanceMotionTime(1000);
+
+    expect(rotate.get()).toBe(12);
+    expect(rotate.isAnimating()).toBe(false);
+    expect(card.style.transform).toBe("rotate(12deg)");
+    expect(card.querySelector("[data-tap-flash]")).toBeNull();
+    expect(drawn.rotationStarts).toEqual([card]);
+    expect(drawn.flashes).toEqual([card]);
+  });
+
+  it("spends the flash on hide after a breakpoint change has settled the turn", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const island = useGameStore.getState().gameState!.objects[7];
+    const objects = Array.from({ length: 6 }, (_, index) => ({
+      ...island, id: 7 + index, tapped: index < 5,
+    }));
+    publish(objects, []);
+    const { container } = render(<GroupedLands />);
+    const card = container.querySelector<HTMLElement>('[data-permanent-card="7"]')!;
+    await advanceMotionTime(1000);
+    act(() => publish(objects.map((obj) => ({ ...obj, tapped: true })), [{
+      type: "PermanentTapped", data: { object_id: 12 },
+    }]));
+    expect(card.querySelector("[data-tap-flash]")).not.toBeNull();
+    act(() => {
+      vi.stubGlobal("innerHeight", 499);
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(card.querySelector("[data-tap-flash]")).not.toBeNull();
+
+    act(() => {
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    act(() => {
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(card.querySelector("[data-tap-flash]")).toBeNull();
+  });
+
+  it("discards a turn hidden before its first frame instead of replaying it on resume", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const { container } = render(<PermanentCard objectId={7} />);
+    const card = container.querySelector<HTMLElement>('[data-permanent-card="7"]')!;
+    const rotate = visualElementStore.get(card)!.getValue("rotate")!;
+    await advanceMotionTime(20);
+    act(() => seed(true));
+    expect(rotate.get()).toBe(0);
+    expect(rotate.isAnimating()).toBe(true);
+    expect(drawn.rotationStarts).toEqual([card]);
+    expect(card.querySelector("[data-tap-flash]")).not.toBeNull();
+
+    act(() => {
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    // Resume well inside the flash's own 300 ms, so only the hide can end it.
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    act(() => {
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(card.querySelector("[data-tap-flash]")).toBeNull();
+    expect(rotate.get()).toBe(90);
+    expect(rotate.isAnimating()).toBe(false);
+    for (const elapsed of [10, 160, 1000]) {
+      await advanceMotionTime(elapsed);
+      expect(rotate.get()).toBe(90);
+      expect(rotate.isAnimating()).toBe(false);
+      expect(card.style.transform).toBe("rotate(90deg)");
+    }
+    expect(card.querySelector("[data-tap-flash]")).toBeNull();
+    expect(drawn.rotationStarts).toEqual([card]);
+    expect(drawn.flashes).toEqual([card]);
+  });
+
   it.each([false, true])("finishes exactly one turn at fastest positive pacing before any frame, initiallyTapped=%s", async (initiallyTapped) => {
     seed(initiallyTapped);
     usePreferencesStore.setState({
@@ -549,6 +678,10 @@ describe("PermanentCard tap edges", () => {
       pacingMultipliers: { effects: 2, combat: 1, banners: 1 },
     }));
     expect(drawn.rotationStarts).toEqual([card]);
+    // The turn still ends at its original 220 ms deadline, not a stretched 440 ms.
+    await advanceMotionTime(130);
+    expect(rotate.get()).toBe(initiallyTapped ? 0 : 90);
+    expect(rotate.isAnimating()).toBe(false);
     await advanceMotionTime(2000);
 
     expect(rotate.get()).toBe(initiallyTapped ? 0 : 90);
@@ -556,6 +689,35 @@ describe("PermanentCard tap edges", () => {
     expect(card.style.transform).toBe(initiallyTapped ? "none" : "rotate(90deg)");
     expect(card.querySelector("[data-tap-flash]")).toBeNull();
     expect(drawn.rotationStarts).toEqual([card]);
+  });
+
+  it.each([
+    { effects: 0.2, label: "faster" },
+    { effects: 3, label: "slower" },
+  ])("keeps the flash for its original 300 ms when effects pacing turns $label mid-flash", async ({ effects }) => {
+    seed(false);
+    const { container } = render(<PermanentCard objectId={7} />);
+    const card = container.querySelector<HTMLElement>('[data-permanent-card="7"]')!;
+    await advanceMotionTime(1000);
+    act(() => seed(true));
+    await advanceMotionTime(100);
+    expect(card.querySelector("[data-tap-flash]")).not.toBeNull();
+
+    act(() => usePreferencesStore.setState({
+      pacingMultipliers: { effects, combat: 1, banners: 1 },
+    }));
+    await advanceMotionTime(190);
+    expect(card.querySelector("[data-tap-flash]")).not.toBeNull();
+    await advanceMotionTime(10);
+    expect(card.querySelector("[data-tap-flash]")).toBeNull();
+
+    // The next edge takes the new pace.
+    await advanceMotionTime(5000);
+    act(() => seed(false));
+    await advanceMotionTime(300 * effects - 1);
+    expect(card.querySelector("[data-tap-flash]")).not.toBeNull();
+    await advanceMotionTime(1);
+    expect(card.querySelector("[data-tap-flash]")).toBeNull();
   });
 
   it.each([false, true])("supersedes a moving edge with a published opposite edge at fastest pacing, initiallyTapped=%s", async (initiallyTapped) => {
@@ -690,7 +852,7 @@ describe("PermanentCard tap edges", () => {
     { rotation: "classic", compact: true, angle: 12 },
     { rotation: "classic", compact: false, angle: 90 },
   ] as const)("keeps the $rotation compact=$compact peak inside existing clearance", ({ rotation, compact, angle }) => {
-    drawn.compact = compact;
+    vi.stubGlobal("innerHeight", compact ? 499 : 500);
     usePreferencesStore.setState({ tapRotation: rotation });
     render(<PermanentCard objectId={7} />);
     act(() => seed(true));
