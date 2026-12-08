@@ -538,9 +538,9 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
       // A completed hold-and-scrub produces a synthetic click after pointerup.
       // Consume only that click; ordinary short taps still open the drawer.
       if (consumeHandScrubClick()) return;
-      // On mobile the fanned cards are `pointer-events-none` (the drawer is the
-      // interaction surface), so every tap in the hand area falls through to this
-      // container — or to the inner lift wrapper, which bubbles here. Any such tap
+      // On mobile the fanned cards handle no click (the drawer is the interaction
+      // surface), so every tap in the hand area or on a card reaches this
+      // container, directly or through the inner lift wrapper. Any such tap
       // opens the full-hand drawer. This MUST run before the target===currentTarget
       // guard below: the lift wrapper makes `e.target` the wrapper rather than the
       // container, so the guard alone would swallow taps that land over a card.
@@ -1083,12 +1083,12 @@ const HandCard = memo(function HandCard({
   // pointer slows or stops on it.
   const [skirt, setSkirt] = useState(0);
   const hover = useRestingHover((card) => {
-    if (!slimBar) return;
+    if (isMobile || !slimBar) return;
     const from = isSelected ? -arcOffset - 28 : restingY + arcOffset;
     setSkirt(hoverSkirtPx(card, from - (-arcOffset - 36)));
     onMouseEnter(objectId);
   });
-  const lifted = slimBar && hover.resting;
+  const lifted = !isMobile && slimBar && hover.resting;
 
   // One gesture, owned here: the release decision comes from the pointer, the
   // click that follows a moved drag is swallowed, and a refused or superseded
@@ -1103,8 +1103,8 @@ const HandCard = memo(function HandCard({
   const gesture = useCardGesture<HTMLDivElement>({
     source: "hand",
     carry,
-    draggable: true,
-    disabled,
+    draggable: !isMobile,
+    disabled: disabled || isMobile,
     playable: isPlayable,
     restY: () => (lifted ? -arcOffset - 36 : isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset),
     decide: ({ offset, point }) => onDecideRelease(objectId, offset, point),
@@ -1156,7 +1156,9 @@ const HandCard = memo(function HandCard({
   return (
     <motion.div
       ref={gesture.scope}
-      data-card-hover
+      // On mobile the card takes taps only to pass them to the hand surface (which
+      // opens the drawer or scrubs): no hover, drag, click or press of its own.
+      data-card-hover={isMobile ? undefined : true}
       data-hand-card
       data-hand-rotation={rotation}
       data-object-id={objectId}
@@ -1169,36 +1171,36 @@ const HandCard = memo(function HandCard({
         rotate: carry.enabled ? 0 : rotation,
       }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={slimBar ? undefined : { y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
-      whileDrag={{ scale: carry.enabled ? 1 : 1.05, zIndex: dragZ }}
+      whileHover={isMobile || slimBar ? undefined : { y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
+      whileDrag={isMobile ? undefined : { scale: carry.enabled ? 1 : 1.05, zIndex: dragZ }}
       transition={{
         // The deal-in stagger must not hold back a card the pointer has visited.
         delay: refanDelay,
         duration: CARD_CARRY_REFAN_DURATION_S,
         layout: { duration: 0.15, delay: 0 },
       }}
-      {...gesture.surface}
-      onClick={(e) => {
+      {...(isMobile ? {} : gesture.surface)}
+      onClick={isMobile ? undefined : (e) => {
         e.stopPropagation();
         if (e.detail !== 0 && longPressFired.current) { longPressFired.current = false; return; }
         if (!isPlayable) nudge(nudgeRef.current);
         onClick(objectId, e);
       }}
-      onDoubleClick={(e) => {
+      onDoubleClick={isMobile ? undefined : (e) => {
         e.stopPropagation();
         onDoubleClick(objectId);
       }}
-      onMouseEnter={() => {
+      onMouseEnter={isMobile ? undefined : () => {
         // A mouse or pen over the slim hand waits for `hover` to see it rest.
         if (!slimBar || !hover.pointing.current) onMouseEnter(objectId);
       }}
-      onMouseLeave={onMouseLeave}
+      onMouseLeave={isMobile ? undefined : onMouseLeave}
       data-hand-held-source={isMobileDragged || undefined}
       aria-hidden={isMobileDragged || undefined}
-      className={`relative cursor-pointer leading-[0] select-none ${
+      className={`relative leading-[0] select-none ${
         isMobileDragged ? "w-0 overflow-hidden opacity-0" : ""
       } ${
-        isMobile ? "pointer-events-none" : ""
+        isMobile ? "" : "cursor-pointer"
       }`}
       style={{
         marginLeft: isMobileDragged ? 0 : marginLeft,
@@ -1212,17 +1214,17 @@ const HandCard = memo(function HandCard({
             : restingZ(index),
         visibility: flightHidden ? "hidden" : undefined,
       }}
-      {...longPressHandlers}
-      onPointerEnter={hover.handlers.onPointerEnter}
-      onPointerDown={(event) => {
+      {...(isMobile ? {} : longPressHandlers)}
+      onPointerEnter={isMobile ? undefined : hover.handlers.onPointerEnter}
+      onPointerDown={isMobile ? undefined : (event) => {
         longPressHandlers.onPointerDown(event);
         hover.handlers.onPointerDown();
       }}
-      onPointerMove={(event) => {
+      onPointerMove={isMobile ? undefined : (event) => {
         longPressHandlers.onPointerMove(event);
         hover.handlers.onPointerMove(event);
       }}
-      onPointerLeave={(event) => {
+      onPointerLeave={isMobile ? undefined : (event) => {
         longPressHandlers.onPointerLeave(event);
         hover.handlers.onPointerLeave();
       }}

@@ -55,6 +55,14 @@ function stepEventsOf(stepEffects: readonly StepEffect[]): AnimationEvent[] {
 export function presentEffect(effect: StepEffect, context: ChoreographyContext): void {
   const { event } = effect;
   const landings = stepLandings(context.stepEffects);
+  // Combat owns its contact clock and reports to the same landing registry.
+  // Do not offer it as a spell/ability hit or gate it on a fight's return.
+  if (event.type === "DamageDealt" && event.data.is_combat) {
+    if (!context.presentationLifetime?.aborted && landings.isPending(effect)) {
+      presentDamageDealt(effect, { ...context, landings });
+    }
+    return;
+  }
   const offeredAtMs = performance.now();
   const classic = () => {
     if (context.presentationLifetime?.aborted) return;

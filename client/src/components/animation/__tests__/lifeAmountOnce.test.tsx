@@ -327,10 +327,11 @@ describe("each hit paints its own amount at its own impact", () => {
         const { steps, paints } = record(unequalHits, ["-1", "-2"]);
         expect(paints.map(({ amount }) => amount)).toEqual(["-1", "-2"]);
         const [first, second] = paints;
-        expect(first.at).toBe(0);
+        const contact = vfxQuality === "full" ? CARD_SLAM_FLIGHT_MS : 0;
+        expect(first.at).toBe(contact);
         expect(first.at).toBeLessThan(steps[0].duration);
         expect(first.total).toBe(19);
-        expect(second.at).toBe(steps[0].duration);
+        expect(second.at).toBe(steps[0].duration + contact);
         expect(second.total).toBe(17);
       });
 
@@ -389,9 +390,11 @@ describe("each hit paints its own amount at its own impact", () => {
               motionPreference.reduced = reduced;
               const { paints, landedAt } = record([...events], [amount], readoutOnHud, 0);
               expect(paints.map((paint) => paint.amount)).toEqual([amount]);
-              // No source card is mounted: full motion takes the immediate
-              // path. Reduced motion owns a still cue; a flurry owns its burst.
-              const contact = impact === GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS || reduced ? impact : 0;
+              // Full combat and reduced motion both keep the contact beat
+              // without a source card. Only minimal moving combat is immediate.
+              const contact = impact === GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS || reduced || vfxQuality === "full"
+                ? impact
+                : 0;
               expect(paints[0].at).toBeGreaterThanOrEqual(contact);
               expect(paints[0].at).toBeLessThan(contact + 40);
               expect(paints[0].total).toBe(total);

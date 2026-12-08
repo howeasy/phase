@@ -32,6 +32,14 @@ vi.mock("../../../components/animation/CardSlamAnimation.tsx", async (importOrig
   const actual = await importOriginal<typeof import("../../../components/animation/CardSlamAnimation.tsx")>();
   return {
     ...actual,
+    applyCombatSlam: vi.fn((_element: HTMLElement, _objectId: number, _x: number, _y: number, _pace: number, _band: unknown, hit: () => void) => {
+      slams.impact = hit;
+      return () => {};
+    }),
+    applyCombatKnockback: vi.fn(() => {
+      slams.knockbacks += 1;
+      return () => {};
+    }),
     applyCardSlam: vi.fn((
       _element: HTMLElement,
       _targetX: number,
@@ -300,7 +308,7 @@ const cases: Case[] = [
     name: "DamageDealt (creature-to-creature slam)",
     effect: slamAtCreature,
     seed: () => seed(gameState(damageSource, damageTarget), gameState(damageSource, damageTarget)),
-    cardElement: () => document.createElement("div"),
+    cardElement: boardObjectElement,
     specKinds: ["blow", "knockback"],
     none: ["particles.slamImpact", "landDamageHit:3:false"],
     accept: ["landDamageHit:3:false"],
@@ -310,7 +318,7 @@ const cases: Case[] = [
     name: "DamageDealt (creature-to-player slam)",
     effect: slamAtPlayer,
     seed: () => seed(gameState(damageSource), gameState(damageSource)),
-    cardElement: () => document.createElement("div"),
+    cardElement: boardObjectElement,
     specKinds: ["blow"],
     none: ["particles.playerDamage", "landDamageHit:3:true"],
     accept: ["landDamageHit:3:true"],
@@ -399,6 +407,7 @@ afterEach(() => {
   useAnimationStore.getState().clearQueue();
   useAnimationStore.getState().setAnimationNewState(null);
   useGameStore.getState().reset();
+  document.body.replaceChildren();
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -433,22 +442,23 @@ describe("event choreographies under both presenters", () => {
 function boardObjectElement(): HTMLElement {
   const element = document.createElement("div");
   element.getBoundingClientRect = rect;
+  document.body.append(element);
   return element;
 }
 
-describe("a combat pair's returning hit", () => {
+describe("paired damage", () => {
   const band = COMBAT_STRIKE_BANDS.heavy;
-  const strike = (source: number, target: number): StepEffect => ({
+  const strike = (source: number, target: number, amount: number): StepEffect => ({
     ...effectFor({
       type: "DamageDealt",
-      data: { source_id: source, target: { Object: target }, amount: 3, is_combat: true },
+      data: { source_id: source, target: { Object: target }, amount, is_combat: true },
     }),
     strikeBand: band,
   });
 
   function present(
     cardElement: (objectId: number) => HTMLElement | null,
-    effects: StepEffect[] = [strike(X, Y), strike(Y, X)],
+    effects: StepEffect[] = [strike(X, Y, 3), strike(Y, X, 1)],
   ) {
     const [out, back] = effects;
     const calls: string[] = [];
@@ -469,6 +479,7 @@ describe("a combat pair's returning hit", () => {
       },
       cardVfx: createCardVfxPresenter(() => null),
     };
+    slams.impact = null;
     presentEffect(out, context);
     const afterSlamStart = calls.length;
     presentEffect(back, context);
@@ -477,13 +488,17 @@ describe("a combat pair's returning hit", () => {
     return { calls, scheduled, floats };
   }
 
-  it("shows its number when the slam lands, not when the step starts", () => {
+  it("lands the combat swing on contact and times the return to the same beat", () => {
     const { scheduled, floats } = present(() => boardObjectElement());
 
     expect(floats()).toEqual([]);
-    expect(scheduled).toEqual([]);
+    // The heavy band flies 540 ms; at pace 0.5 the contact beat is 270 ms.
+    // The outgoing hit's fallback must not paint it a second time.
+    expect(scheduled.map((timer) => timer.delay)).toEqual([270, 270]);
     slams.impact!();
-    expect(floats()).toEqual(["landDamageHit:3:false", "landDamageHit:3:false"]);
+    expect(floats()).toEqual(["landDamageHit:3:false"]);
+    for (const timer of scheduled) timer.callback();
+    expect(floats()).toEqual(["landDamageHit:3:false", "landDamageHit:1:false"]);
   });
 
   it("a noncombat pair beside a life change waits for the slam too", () => {
@@ -501,11 +516,15 @@ describe("a combat pair's returning hit", () => {
     expect(floats()).toEqual(["landDamageHit:3:false", "landDamageHit:3:false"]);
   });
 
-  it("shows both numbers at once when no card can slam", () => {
-    const { calls, scheduled } = present(() => null);
+  it.each([false, true])("keeps both numbers on the contact clock without a swing report (measured: %s)", (measured) => {
+    const { calls, scheduled } = present(measured ? boardObjectElement : () => null);
 
-    expect(scheduled).toEqual([]);
-    expect(calls.filter((call) => call.startsWith("float") || call.startsWith("landDamageHit"))).toHaveLength(2);
+    expect(scheduled.map((timer) => timer.delay)).toEqual([270, 270]);
+    expect(calls).toEqual([]);
+    for (const timer of scheduled) timer.callback();
+    // A late report must not repaint the hits or play a fresh blow.
+    slams.impact?.();
+    expect(calls).toEqual(["landDamageHit:3:false", "landDamageHit:1:false"]);
   });
 });
 
@@ -533,7 +552,7 @@ describe("DamageDealt under reduced motion", () => {
   it("keeps the number and drops the swing, knockback and impact particles", () => {
     seed(gameState(damageSource, damageTarget), gameState(damageSource, damageTarget));
 
-    const still = runStill(slamAtCreature, () => document.createElement("div"));
+    const still = runStill(slamAtCreature, boardObjectElement);
 
     expect(still.calls).toEqual(["landDamageHit:3:false"]);
     expect(still.knockbacks).toBe(0);
@@ -860,5 +879,24 @@ describe("engine-published shared-life impacts", () => {
     const { calls } = run(effectFor({ type: "LifeChanged", data: { player_id: 0, amount: 3 } }), "none");
     expect(calls).toContain("float:3:#22c55e");
     expect(useAnimationStore.getState().displayedLife).toBeNull();
+  });
+});
+
+describe("minimal combat presentation", () => {
+  it("keeps the immediate number without a swing, knockback or vignette", () => {
+    const calls: string[] = [];
+    const sfx = vi.spyOn(audioManager, "playSfx").mockImplementation(() => { calls.push("sound"); });
+    try {
+      presentEffect(slamAtPlayer, {
+        stepEffects: [slamAtPlayer], owningStepMs: 900, snapshotSeq: 1,
+        pace: 1, vfxQuality: "minimal", reduceMotion: false,
+        classic: recordingClassic(calls, boardObjectElement),
+        cardVfx: createCardVfxPresenter(() => null),
+      });
+      expect(calls).toEqual(["sound", "float:-3:#ef4444"]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      sfx.mockRestore();
+    }
   });
 });

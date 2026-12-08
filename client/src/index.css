@@ -217,6 +217,20 @@ html {
   color-scheme: dark;
 }
 
+/* A layout box that paints nothing must not take taps from what shows through it
+   (the hand under the action rail). Its children take them as usual; a child's
+   own pointer-events utility still wins. */
+@layer components {
+  [data-tap-through] {
+    pointer-events: none;
+  }
+
+  [data-tap-through] > :where(:not([data-tap-through])) {
+    /* An input gate above (GamePage while reconnecting) sets --tap-through-events: none, so nothing is switched back on. */
+    pointer-events: var(--tap-through-events, auto);
+  }
+}
+
 @utility draft-card-area-drop-active {
   isolation: isolate;
   background-color: rgb(255 255 255 / 0.08);
@@ -1926,4 +1940,21 @@ select.select-dark option {
     min-width: 44px;
     min-height: 44px;
   }
+}
+
+/* Directional emphasis only; the assignment remains visible without motion. */
+@keyframes combat-arrow-flow {
+  to { stroke-dashoffset: -48; }
+}
+.combat-arrow-flow {
+  animation: combat-arrow-flow 900ms linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .combat-arrow-flow { animation: none; }
+}
+
+/* useFitSeatZoom measures where cards sit in the layout, for one synchronous look: no tilt, attack slide or travel. */
+[data-seat-fit-probe] [data-permanent-card],
+[data-seat-fit-probe] [data-group-visual] {
+  transform: none !important;
 }

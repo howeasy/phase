@@ -775,7 +775,7 @@ for (const display of ["art_crop", "full_card"] as const) {
       // the mounted PermanentCard's spring. No DOM transform or store injection.
       // Local Full Control holds priority so the AI cannot advance this scene.
       await page.keyboard.press("k");
-      const tapAngle = tapRotation === "mtga" ? 17 : 90;
+      const tapAngle = tapRotation === "mtga" ? 8 : 90;
       const badgeSweeps: { label: string; badges: number[][] }[] = [];
       for (const { label, target } of [{ label: "Tap", target: tapAngle }, { label: "Untap", target: 0 }]) {
         await land.click();
@@ -903,12 +903,12 @@ for (const display of ["art_crop", "full_card"] as const) {
       // mana ability has left it tapped; local priority holds the snapshot.
       await expect(support).toHaveCount(0);
       await expect(area.locator('[data-permanent-card="131"]')).toHaveCount(0);
-      await expect(land).toHaveAttribute("data-tap-angle", tapRotation === "mtga" ? "17" : "90");
+      await expect(land).toHaveAttribute("data-tap-angle", tapRotation === "mtga" ? "8" : "90");
       await rows.evaluate((element) => { element.scrollTop = 0; });
       await expect.poll(() => land.evaluate((element) => {
         const transform = new DOMMatrixReadOnly(getComputedStyle(element).transform);
         return Math.atan2(transform.b, transform.a) * 180 / Math.PI;
-      })).toBeCloseTo(tapRotation === "mtga" ? 17 : 90, 1);
+      })).toBeCloseTo(tapRotation === "mtga" ? 8 : 90, 1);
       const premise = await land.evaluate((element) => {
         if (!(element instanceof HTMLElement)) throw new Error("Not a permanent");
         return { width: element.offsetWidth, height: element.offsetHeight };
@@ -1021,10 +1021,10 @@ for (const display of ["art_crop", "full_card"] as const) {
       }
 
       // Restore the constrained support/Battle scene through the same shipped
-      // UI and WASM, not injected DOM geometry. Compact tapping uses 12°.
+      // UI and WASM, not injected DOM geometry. Compact tapping uses 12° classic, 8° MTGA.
       await page.setViewportSize({ width: 844, height: 330 });
       await loadBoard(page, { seats: 2, scene: "tapped", display, tapRotation, withBattle: true, auraCount: settledAuraCount });
-      await expect(land).toHaveAttribute("data-tap-angle", "12");
+      await expect(land).toHaveAttribute("data-tap-angle", tapRotation === "mtga" ? "8" : "12");
       await expect.poll(() => rows.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(1);
       await rows.evaluate((element) => { element.scrollTop = 0; });
       await expect.poll(async () => {
@@ -1746,13 +1746,14 @@ test("4-seat split, normal motion: a first-run hint due as the last stack entry 
   await expect(bears).not.toHaveAttribute("data-tap-angle");
   await expect(hint).toHaveCount(0);
 
-  // Park the rail so the hint, when it is due, would start 4 px below the
-  // untapped Bears: clear of them as they stand, inside their tapped picture.
+  // Park the rail so the hint, when it is due, would start 1 px below the
+  // untapped Bears (an 8-degree tilt reaches only a few px further):
+  // clear of them as they stand, inside their tapped picture.
   const untapped = (await bears.boundingBox())!;
   const untappedBottom = untapped.y + untapped.height;
   const railBox = (await rail.boundingBox())!;
   await openCustomizeLayout(page);
-  await dragRail(page, untappedBottom + 4 + footprint.height - railBox.y);
+  await dragRail(page, untappedBottom + 1 + footprint.height - railBox.y);
   await page.getByRole("button", { name: "Done", exact: true }).click();
   const parkedRail = (await rail.boundingBox())!;
   const band = {
@@ -1769,11 +1770,11 @@ test("4-seat split, normal motion: a first-run hint due as the last stack entry 
   // Resolve: the stack empties (the hint is due) as the Bears start to turn.
   await startHintFrames(page, '[data-testid="player-area-3"] [data-permanent-card="104"]');
   await page.getByRole("button", { name: "Resolve", exact: true }).click();
-  await expect(bears).toHaveAttribute("data-tap-angle", "17");
+  await expect(bears).toHaveAttribute("data-tap-angle", "8");
   await expect.poll(() => bears.evaluate((element) => {
     const { a, b } = new DOMMatrixReadOnly(getComputedStyle(element).transform);
     return Math.atan2(b, a) * 180 / Math.PI;
-  })).toBeCloseTo(17, 0);
+  })).toBeCloseTo(8, 0);
   // Settled and a while longer.
   await railHintCountsOverFrames(page, 30);
   const frames = await stopHintFrames(page);
@@ -1782,9 +1783,9 @@ test("4-seat split, normal motion: a first-run hint due as the last stack entry 
   // tapped (reaching into its band) it stays yielded.
   expect(frames.filter((frame) => frame.overlap), "frames with the hint over the Bears").toEqual([]);
   expect(new Set(frames.slice(-30).map((frame) => frame.drawn)), "yielded over the tapped Bears").toEqual(new Set([false]));
-  // Premise: the tapped Bears do reach 4 px or more into the band.
+  // Premise: the tapped Bears do reach 2 px or more into the band.
   const tapped = (await bears.boundingBox())!;
-  expect(tapped.y + tapped.height).toBeGreaterThan(band.top + 4);
+  expect(tapped.y + tapped.height).toBeGreaterThan(band.top + 2);
 
   // On the same board, moved 8 px clear of the tapped Bears, the hint draws.
   await openCustomizeLayout(page);
@@ -2021,6 +2022,23 @@ async function expectArrowAtVisibleTarget(arrow: Locator, target: Locator) {
   }).toBeLessThan(0.75);
 }
 
+/** An attack arrow ends on the visible part of its target, or at most ARROW_ENDPOINT_GAP (6px) short of it. */
+async function expectAttackArrowAtVisibleTarget(arrow: Locator, target: Locator) {
+  await expect(arrow).toBeVisible();
+  await expect.poll(async () => {
+    const g = await targetGeometry(target);
+    const { x, y, left, right } = await arrow.evaluate((element, id) => {
+      if (!(element instanceof SVGPathElement)) throw new Error("Not an SVG arrow");
+      const point = element.getPointAtLength(element.getTotalLength());
+      const box = document.querySelector(`[data-permanent-card="${id}"]`)!.getBoundingClientRect();
+      return { x: point.x, y: point.y, left: box.left, right: box.right };
+    }, await target.getAttribute("data-permanent-card"));
+    const top = Math.min(Math.max(g.top, g.bandTop), g.bandBottom);
+    const bottom = Math.max(Math.min(g.bottom, g.bandBottom), g.bandTop);
+    return Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
+  }).toBeLessThanOrEqual(6.75);
+}
+
 async function partiallyClipTarget(rows: Locator, targetId: number, edge: "top" | "bottom") {
   await rows.evaluate((element, { targetId, edge }) => {
     const target = element.querySelector(`[data-permanent-card="${targetId}"]`);
@@ -2076,23 +2094,23 @@ test("compact opponent: Bears attacking their controller's Siege track the visib
   const rows = area.locator('[data-debug-label="Middle Row"]').locator("../..");
   const target = area.locator('[data-permanent-card="131"]');
   const arrows = page.locator('path[marker-end="url(#attack-arrow-head)"]');
-  await expect(arrows).toHaveCount(2); // Black underlay and red committed-attack path.
+  await expect(arrows).toHaveCount(1); // The committed-attack path; the dark under-stroke has no head.
   await expect(area.locator('[data-permanent-card="102"]')).toBeVisible();
   await rows.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await expect.poll(async () => {
     const g = await targetGeometry(target);
     return g.bandTop - g.bottom;
   }).toBeGreaterThan(1);
-  await expectArrowAtVisibleTarget(arrows.last(), target);
+  await expectAttackArrowAtVisibleTarget(arrows.last(), target);
 
   await partiallyClipTarget(rows, 131, "top");
   const partial = await targetGeometry(target);
   expect(partial.visibleHeight).toBeGreaterThan(0);
   expect(partial.visibleHeight).toBeLessThan(partial.height);
   expect(Math.abs(partial.rawY - partial.y)).toBeGreaterThan(2);
-  await expectArrowAtVisibleTarget(arrows.last(), target);
+  await expectAttackArrowAtVisibleTarget(arrows.last(), target);
   await rows.evaluate((element) => { element.scrollTop = 0; });
-  await expectArrowAtVisibleTarget(arrows.last(), target);
+  await expectAttackArrowAtVisibleTarget(arrows.last(), target);
 });
 
 async function supportIsPainted(target: Locator) {
@@ -2303,7 +2321,6 @@ for (const seats of [2, 4] as const) {
         bands: { top: { pct: 6, pxCap: 40 }, bottom: { pct: 6, pxCap: 40 } },
       });
       const area = page.getByTestId("player-area-1");
-      const middle = area.locator('[data-debug-label="Middle Row"]').locator("../..");
       const land = area.locator('[data-permanent-card="111"]');
       const support = area.locator('[data-permanent-card="121"]');
       let previousLandWidth = 0;
@@ -2314,11 +2331,29 @@ for (const seats of [2, 4] as const) {
         await expect(support).toBeVisible();
         // Strict painted growth, not merely an inherited CSS token. The
         // reviewed subtree override leaves both widths constant and fails.
-        await expect.poll(async () => (await land.boundingBox())?.width ?? 0).toBeGreaterThan(previousLandWidth * 1.2);
-        await expect.poll(async () => (await support.boundingBox())?.width ?? 0).toBeGreaterThan(previousSupportWidth * 1.2);
-        const landBox = (await land.boundingBox())!;
-        const supportBox = (await support.boundingBox())!;
-        const rowBox = (await middle.boundingBox())!;
+        // Which fixtures are short of room is a fact about their bands, not about what the row did: at 4 seats, 1920x1080, Large
+        // the band is 166px while Large lands need 186px and Large support 227px, so both rows are fitted into it (OpponentPaintRow)
+        // and grow by the fitted amount (x1.17 and x1.15); 10% still fails a row that ignores Card Size. Everywhere else the full
+        // 20% step is required.
+        const step = seats === 4 && viewport.width === 1920 && cardSize === "large" ? 1.1 : 1.2;
+        // One reading of both faces and their row, taken in one frame; settled means two readings 600ms apart agree. The row
+        // measures again within a few frames of its cards settling, so a shorter wait could accept the width from before that.
+        const read = () => area.evaluate((element) => {
+          const box = (selector: string) => { const r = element.querySelector(selector)!.getBoundingClientRect(); return { y: r.y, width: r.width, height: r.height }; };
+          const row = element.querySelector('[data-debug-label="Middle Row"]')!.parentElement!.parentElement!.getBoundingClientRect();
+          return { land: box('[data-permanent-card="111"]'), support: box('[data-permanent-card="121"]'), row: { y: row.y, height: row.height } };
+        });
+        let settled = await read();
+        await expect.poll(async () => {
+          await page.waitForTimeout(600);
+          const now = await read();
+          const same = JSON.stringify(now) === JSON.stringify(settled);
+          settled = now;
+          return same;
+        }, { message: "the opponent's rows settle" }).toBe(true);
+        const { land: landBox, support: supportBox, row: rowBox } = settled;
+        expect(landBox.width, `lands at ${cardSize}`).toBeGreaterThanOrEqual(previousLandWidth * step);
+        expect(supportBox.width, `support at ${cardSize}`).toBeGreaterThanOrEqual(previousSupportWidth * step);
         // This fixture must be unconstrained: neither face is clipped/scrolled.
         expect(Math.min(landBox.y, supportBox.y)).toBeGreaterThanOrEqual(rowBox.y - 0.6);
         expect(Math.max(landBox.y + landBox.height, supportBox.y + supportBox.height)).toBeLessThanOrEqual(rowBox.y + rowBox.height + 0.6);
@@ -2376,4 +2411,23 @@ for (const seats of [2, 4] as const) {
       }
     });
   }
+}
+
+for (const motion of ["normal", "reduced"] as const) {
+  test(`2 seats: an attacking face stays clear of the opposite creature name bar with ${motion} motion`, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await loadBoard(page, { seats: 2, scene: "combat", withBattle: true, motion });
+    const attacker = page.getByTestId("player-area-1").locator('[data-permanent-card="102"]');
+    const defender = page.getByTestId("player-area-0").locator('[data-permanent-card="101"]');
+    await expect(attacker.locator("[data-attack-arrow]")).toBeVisible();
+    await expect.poll(async () => {
+      const a = (await attacker.boundingBox())!;
+      const d = (await defender.boundingBox())!;
+      return a.y + a.height - d.y;
+    }).toBeLessThanOrEqual(0.6);
+    for (const card of [attacker, defender]) {
+      const face = card.locator('[class*="h-[var(--card-h)]"]').first();
+      await expect.poll(() => face.evaluate(element => parseFloat(getComputedStyle(element).height))).toBe(150);
+    }
+  });
 }
