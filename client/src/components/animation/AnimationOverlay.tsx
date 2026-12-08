@@ -7,12 +7,13 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 // The Director owns the one step clock that advances animationStore's active
 // step; the overlay only reports when it has presented a step.
 import { director } from "../../animation/director.ts";
-import { cancelPresentationTails, trackFlight } from "../../animation/presentationTail.ts";
+import { cancelPresentationTails, trackFlight, trackLandedVeil } from "../../animation/presentationTail.ts";
 import { clearCardLandings } from "../../animation/cardLanding.ts";
 import { clearReleaseOrigins } from "../../animation/releaseOrigin.ts";
 import { holdFlightVeil } from "../../animation/presenters/flightVeilHold.ts";
@@ -20,6 +21,7 @@ import { presentEffect } from "../../animation/choreography/index.ts";
 import { createClassicPresenter, nextDeathCloneId } from "../../animation/presenters/classic.ts";
 import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
 import { releaseQuietRemovalVeil, veilQuietRemoval } from "../../animation/presenters/quietRemovalVeil.ts";
+import { drawMotionPreference, skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
 import type {
   ActiveCastArc,
   CastArc,
@@ -70,6 +72,12 @@ interface AnimationOverlayProps {
 }
 
 const NO_STEP_EFFECTS: readonly StepEffect[] = [];
+
+function subscribeReducedMotion(notify: () => void): () => void {
+  const query = drawMotionPreference();
+  query?.addEventListener("change", notify);
+  return () => query?.removeEventListener("change", notify);
+}
 
 function PendingDeathImage({
   pending,
@@ -142,15 +150,17 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   // One clock, one pace: the Director's speed × stack pressure while its run
   // plays, else the speed preference. The overlay schedules no step timer.
   const speedMultiplier = usePresentationPace();
+  const liveReducedMotion = useSyncExternalStore(subscribeReducedMotion, skipsDrawMotion, () => false);
   const reduceMotion = useReducedMotion();
-  const instantDraws = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
+  const instant = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
+  const motionEnabled = !reduceMotion && !liveReducedMotion && !instant;
   const cardAnimationStyle = usePreferencesStore((s) => s.cardAnimationStyle);
   // Style Classic, tier minimal, reduced motion and no WebGL 2 mount no layer,
   // so every effect takes the Classic path and no three.js is loaded.
   const cardVfxMounted =
     cardAnimationStyle === "webgl" &&
     vfxQuality !== "minimal" &&
-    !reduceMotion &&
+    motionEnabled &&
     cardVfxSupported();
 
   const scheduleStepTimeout = useCallback((callback: () => void, delay: number) => {
@@ -237,10 +247,11 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   const spawnBoardArc = useCallback((arc: CastArc) => {
     const { board } = arc;
-    if (board.snapshotSeq <= 0 || document.hidden || board.signal?.aborted
-      || usePreferencesStore.getState().animationSpeedMultiplier <= 0) return;
+    if (!motionEnabled || board.snapshotSeq <= 0 || document.hidden || board.signal?.aborted
+      || skipsDrawMotion() || usePreferencesStore.getState().animationSpeedMultiplier <= 0) return;
     const initial = useGameStore.getState();
     const lifetime = new AbortController();
+    let launchedState: typeof initial.gameState;
     let release: (() => void) | undefined;
     let unsubscribe: (() => void) | undefined;
     let settled = false;
@@ -270,8 +281,10 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         || game.pendingUndoId !== initial.pendingUndoId || game.lastCommittedSeq > board.snapshotSeq) {
         complete();
       } else if (game.lastCommittedSeq === board.snapshotSeq) {
-        if (!board.accepts(game.gameState)) complete();
-        else if (!release) {
+        if (!board.accepts(game.gameState, game.presentedEvents)) {
+          if (!release || game.gameState !== launchedState) complete();
+        } else if (!release) {
+          launchedState = game.gameState;
           release = holdFlightVeil(board.objectId);
           const layer = cardVfxRef.current;
           if (!layer || !board.flight) {
@@ -281,7 +294,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           setActiveCastArcs((previous) => [...previous, { ...arc, complete, renderer: "webgl" }]);
           layer.present({
             ...board.flight,
-            board: { from: board.from, aim: board.aim, mode: arc.mode, signal: lifetime.signal, complete },
+            board: { from: board.from, aim: board.aim, mode: arc.mode, timing: board.timing, signal: lifetime.signal, complete },
           }, classic);
         }
       }
@@ -290,10 +303,10 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     board.signal?.addEventListener("abort", complete, { once: true });
     unsubscribe = useGameStore.subscribe(onCommit);
     onCommit(initial);
-  }, []);
+  }, [motionEnabled]);
 
   const spawnQuietRemoval = useCallback((request: QuietRemovalRequest) => {
-    if (request.signal?.aborted || !(request.timeScale > 0)
+    if (request.signal?.aborted || skipsDrawMotion() || !(request.timeScale > 0)
       || usePreferencesStore.getState().animationSpeedMultiplier <= 0) {
       request.onLanded();
       return;
@@ -301,6 +314,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     const id = ++nextQuietRemovalId.current;
     let release: (() => void) | undefined;
     let cancelWait: (() => void) | undefined;
+    let finishLandedVeil: (() => void) | undefined;
     let retired = false;
     let landed = false;
     const retire = () => {
@@ -308,6 +322,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       retired = true;
       request.signal?.removeEventListener("abort", cancel);
       release?.();
+      finishLandedVeil?.();
     };
     const cancel = () => {
       cancelWait?.();
@@ -321,13 +336,19 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       setActiveQuietRemovals((previous) => previous.filter((box) => box.id !== id));
       if (retired || !release) retire();
       else {
+        finishLandedVeil = trackLandedVeil(request.snapshotSeq, cancel);
         cancelWait = releaseQuietRemovalVeil(request.objectId, request.look, request.snapshotSeq, retire, request);
       }
       finishTail();
       request.onLanded();
     };
     const start = () => {
-      if (!retired && !release) release = veilQuietRemoval(request.objectId);
+      if (retired || release) return;
+      if (skipsDrawMotion() || usePreferencesStore.getState().animationSpeedMultiplier <= 0) {
+        cancel();
+        return;
+      }
+      release = veilQuietRemoval(request.objectId);
     };
     request.signal?.addEventListener("abort", cancel, { once: true });
     setActiveQuietRemovals((previous) => [...previous, { ...request, id, start, complete }]);
@@ -381,7 +402,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       snapshotSeq: activeStep?.snapshotSeq ?? 0,
       pace: speedMultiplier,
       vfxQuality,
-      reduceMotion,
+      reduceMotion: reduceMotion || liveReducedMotion,
       classic: classicPresenter,
       cardVfx: cardVfxPresenter,
     }),
@@ -390,6 +411,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       speedMultiplier,
       vfxQuality,
       reduceMotion,
+      liveReducedMotion,
       classicPresenter,
       cardVfxPresenter,
     ],
@@ -401,8 +423,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   }, [context, classicPresenter]);
 
   useLayoutEffect(() => {
-    if (reduceMotion || instantDraws) cancelPresentationTails();
-  }, [reduceMotion, instantDraws]);
+    if (!motionEnabled) cancelPresentationTails();
+  }, [motionEnabled]);
 
   // Explicit invalidation is independent of natural step promotion/drain.
   useLayoutEffect(() => {
@@ -506,7 +528,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   return (
     <>
-      <PendingCastHoldCard flyingIds={flyingCastIds} spawn={classicPresenter.spawnCastArc} />
+      <PendingCastHoldCard motionEnabled={motionEnabled} flyingIds={flyingCastIds} spawn={classicPresenter.spawnCastArc} />
       <CommanderCastBurstLayer />
       {/* Death clones overlay (z-45) */}
       <div

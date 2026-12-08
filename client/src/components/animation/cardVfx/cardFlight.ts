@@ -21,7 +21,7 @@ import {
 
 import type { ObjectId } from "../../../adapter/types.ts";
 import type { VfxQuality } from "../../../animation/types.ts";
-import { boardFlightFrame, boardFlightMs, BOARD_LAND_PRESS_MS } from "../../../animation/boardMotion.ts";
+import { boardFlightFrame, boardFlightMs, boardFlightWashAmount, BOARD_LAND_PRESS_MS, type BoardFlightWash } from "../../../animation/boardMotion.ts";
 import { DRAW_FLIGHT_MS, DRAW_LANDING_MS } from "../../../animation/cardFlightTiming.ts";
 import { CARD_IMAGE_REVEAL_MAX_MS } from "../../card/DecodedCardImage.tsx";
 import type { Aim, CardPose } from "./cardAnchors.ts";
@@ -97,6 +97,7 @@ export const FLIGHT_PROFILES: Record<FlightDestination, FlightProfile> = {
   Hand: { curve: "panel", durationMs: DRAW_FLIGHT_MS },
   Library: { curve: "panel", durationMs: RESOLVE_FLIGHT_MS },
   Exile: { curve: "panel", durationMs: RESOLVE_FLIGHT_MS },
+  Command: { curve: "panel", durationMs: RESOLVE_FLIGHT_MS },
 };
 
 /** A card pose in flight: height above the table, how far the tilt and lean
@@ -372,14 +373,6 @@ export interface BoardSurface {
   radius: number;
 }
 
-/** A wash running through the card where it rests, before it leaves. */
-export interface FlightWash {
-  /** When it starts, on the frame clock (`performance.now()`). */
-  startMs: number;
-  durationMs: number;
-  look: RippleLook;
-}
-
 export interface FlightBackImage {
   seat: number;
   local?: true;
@@ -400,9 +393,9 @@ export interface CardFlightParams {
   /** How long the card waits, resting on its source, before it leaves. */
   delayMs: number;
   /** A countered spell's wash; `null` for any other flight. */
-  wash: FlightWash | null;
+  wash: BoardFlightWash | null;
   drain?: QuietFlightDrain;
-  board?: Pick<CommittedBoardFlight, "mode" | "signal" | "complete">;
+  board?: Pick<CommittedBoardFlight, "mode" | "timing" | "signal" | "complete">;
   cancelled?: () => boolean;
   /** The board surface of the permanent it leaves, owned by the flight: the
    *  card rests as that copy until it leaves. `null` rests as the card. */
@@ -413,7 +406,7 @@ export interface CardFlightParams {
   committed: () => boolean;
   onRelease: (reason: FlightRelease) => void;
   /** Draws wait at the projected fan for commit; disposal settles their tail. */
-  draw?: { cancelled: () => boolean; dispose: (cancelled: boolean) => void };
+  draw?: { cancelled: () => boolean; faceWithdrawn?: () => boolean; dispose: (cancelled: boolean) => void };
 }
 
 export interface CardFlight extends SceneEffect {
@@ -564,7 +557,11 @@ class CardFlightEffect implements CardFlight {
 
   update(nowMs: number): boolean {
     if (this.params.board?.signal.aborted || this.params.draw?.cancelled() || this.params.cancelled?.()) return false;
-    this.flightStartMs ??= nowMs + this.params.delayMs;
+    if (this.params.front && this.params.draw?.faceWithdrawn?.()) {
+      this.params.front.dispose();
+      this.params.front = null;
+    }
+    this.flightStartMs ??= this.params.board?.timing?.leaveAtMs ?? (nowMs + this.params.delayMs);
     const { drain } = this.params;
     if (drain) {
       this.drainStartMs ??= nowMs + drain.delayMs;
@@ -647,7 +644,7 @@ class CardFlightEffect implements CardFlight {
     const { wash } = this.params;
     if (!wash) return;
     const uniforms = this.card.material.uniforms;
-    uniforms.uWash.value = smooth(0, 1, (nowMs - wash.startMs) / wash.durationMs);
+    uniforms.uWash.value = boardFlightWashAmount(nowMs, wash);
     uniforms.uWashTime.value = nowMs / 1000;
   }
 

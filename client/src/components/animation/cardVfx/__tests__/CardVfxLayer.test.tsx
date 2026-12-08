@@ -4,14 +4,18 @@ import { createRef, StrictMode } from "react";
 import type { Mesh, Object3D, Points, Scene, ShaderMaterial, Texture } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { GameObject } from "../../../../adapter/types.ts";
 import { useCardBackImage, useCardImage } from "../../../../hooks/useCardImage.ts";
 import { useGameSleeveImage } from "../../../../services/gameSleeves";
 import { CARD_BACK_URL } from "../../../../services/scryfall.ts";
 import { assetKey, catalogRoot, packId } from "../../../../services/visualPacks/types.ts";
 import { DAMAGE_CAUSE_IMPACT_MS } from "../../../../animation/types.ts";
+import { discardPresentationTail } from "../../../../animation/presentationTail.ts";
 import { useAnimationStore } from "../../../../stores/animationStore.ts";
 import { useGameStore } from "../../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../../stores/preferencesStore.ts";
+import { buildObjectMap, gameObjectFactory } from "../../../../test/factories/gameObjectFactory.ts";
+import { buildGameState } from "../../../../test/factories/gameStateFactory.ts";
 import type { AnimationImageSnapshot } from "../../ResolvedAnimationImage.tsx";
 import {
   ABANDON_FADE_MS,
@@ -43,6 +47,7 @@ import type {
   DamageStrikeTarget,
   ExileDissolveSpec,
 } from "../cardVfxSpecs.ts";
+import { cardVfxSpecFor } from "../cardVfxSpecs.ts";
 import { HIT_S } from "../damageStrike.ts";
 import { DISSOLVE_CROSS_S, DISSOLVE_LIFT_S, DISSOLVE_TRAVEL_S } from "../exileDissolve.ts";
 
@@ -172,7 +177,6 @@ function spec(
     owningStepMs,
     snapshotSeq: queuedSeq(),
     delayMs: 0,
-    wash: null,
     sweep: null,
   };
 }
@@ -1607,6 +1611,56 @@ describe("CardVfxLayer exile dissolve", () => {
     expect(veiled(X)).toBe(true);
     expect(unveilSpy).not.toHaveBeenCalled();
   });
+
+  it.each(["blink", "later return"] as const)(
+    "does not keep a successor permanent veiled after a %s",
+    async (kind) => {
+      const { present } = await readyLayer();
+      canvas().getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
+      const old = anchor({ "data-permanent-card": String(X), "data-object-incarnation": "4" }, 300, 400);
+      addFace(old);
+      const creature = gameObjectFactory.withId(X).named("Llanowar Elves").creature(1, 1);
+      const before = creature.onBattlefield().params({ incarnation: 4, display_visible_to_viewer: true }).build();
+      const after: GameObject = { ...before, incarnation: 6, zone: kind === "blink" ? "Battlefield" : "Exile" };
+      const exile = { type: "ZoneChanged", data: { object_id: X, from: "Battlefield", to: "Exile" } } as const;
+      const removal = cardVfxSpecFor(exile, {
+        pre: buildGameState({ objects: buildObjectMap(before) }),
+        post: buildGameState({ objects: buildObjectMap(after) }),
+        stepEvents: [exile],
+        pace: 1, owningStepMs: 500, snapshotSeq: queuedSeq(),
+      });
+
+      const classic = present(removal!);
+      await loadFace();
+      await advance((DISSOLVE_LIFT_S + DISSOLVE_CROSS_S + DISSOLVE_TRAVEL_S * 1.3) * 1000 + 5 * FRAME_MS);
+      expect(classic).not.toHaveBeenCalled();
+      expect(veiled(X)).toBe(true);
+      const returnCard = () => anchor({ "data-permanent-card": String(X), "data-object-incarnation": "6" }, 400, 400);
+      if (kind === "blink") {
+        returnCard(); // The exiting old node is still mounted.
+        commitEngine();
+      } else {
+        commitEngine();
+        expect(veiled(X)).toBe(true);
+        returnCard();
+        old.remove();
+        await frames(1);
+      }
+      expect(veiled(X)).toBe(false);
+    },
+  );
+
+  it("declines a quiet dissolve when its seat's scrollport clips the card", async () => {
+    const { present } = await readyLayer();
+    canvas().getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
+    const scroller = anchor({ "data-opponent-rows-scroller": "" }, 300, 100);
+    const card = anchor({ "data-permanent-card": String(X) }, 300, 400);
+    addFace(card);
+    scroller.append(card);
+    const classic = present({ ...dissolve(X), removal: { delayMs: 0 } });
+    expect(classic).toHaveBeenCalledTimes(1);
+    expect(veiled(X)).toBe(false);
+  });
 });
 
 describe("CardVfxLayer damage strike", () => {
@@ -1990,7 +2044,6 @@ describe("CardVfxLayer counter ripple", () => {
     targetId: X,
     look: "water",
     pace: 1,
-    leaveMs: 600,
   };
   const rippleRenders = () => calls("render").filter((call) => hasVisible(call, "counter-ripple"));
   const TO_GRAVEYARD: CardFlightRoute = { from: "Stack", to: "Graveyard", ownerId: 0 };
@@ -2008,17 +2061,16 @@ describe("CardVfxLayer counter ripple", () => {
     expect(classic).not.toHaveBeenCalled();
   });
 
-  it("V14-6: a countered spell's wait and wash count from its presentation, however long its face takes", async () => {
+  it("V14-6: a committed flight keeps its pre-commit wash clock through delayed face readiness", async () => {
     const { present } = await readyLayer();
-    anchor({ "data-stack-entry": String(X) }, 700, 200);
-    addFace(anchor({ "data-graveyard-pile": "0", "data-grouped-ids": String(X) }, 40, 700));
-    const leaving = {
-      ...spec(X, TO_GRAVEYARD, { startFace: face(X), endFace: face(X) }),
-      delayMs: 300,
-      wash: { atMs: 100, durationMs: 100, look: "water" as const },
-    };
-    present(leaving);
+    const offeredAt = performance.now();
     await advance(80);
+    const { flight: committed } = committedBoard(spec(X, TO_GRAVEYARD, { startFace: face(X), endFace: face(X) }), "resolve-spell");
+    present({ ...committed, board: {
+      ...committed.board,
+      timing: { leaveAtMs: offeredAt + 300, wash: { startMs: offeredAt + 130, durationMs: 100, look: "water" } },
+    } });
+    await advance(60);
     const loader = faceLoader();
     await act(async () => {
       if (loader) fireEvent.load(loader);
@@ -2026,36 +2078,13 @@ describe("CardVfxLayer counter ripple", () => {
     await frames(2);
     const flight = () => last(flightRenders())?.children?.find((child) => child.name === "card-flight");
     const resting = flight()?.position;
-    // Half way through its wash, 150 ms after it was presented.
-    await advance(150 - 80 - 2 * FRAME_MS);
+    // Half way through its wash, 180 ms after the pre-commit offer.
+    await advance(180 - 140 - 2 * FRAME_MS);
     const uniforms = (flight()?.object as Mesh<never, ShaderMaterial>).material.uniforms;
     expect(uniforms.uWash.value).toBeGreaterThan(0.2);
     expect(uniforms.uWash.value).toBeLessThan(0.8);
     // Still resting just before 300 ms; on its way just after.
-    await advance(300 - 150 - 2 * FRAME_MS);
-    expect(flight()?.position).toEqual(resting);
-    await advance(5 * FRAME_MS);
-    expect(flight()?.position).not.toEqual(resting);
-  });
-
-  it("V14-8: the counter leaves only once its ripple's wash is done, though its move comes a step later", async () => {
-    const { present } = await readyLayer();
-    anchor({ "data-stack-entry": String(X) }, 700, 200);
-    anchor({ "data-stack-entry": String(COUNTER) }, 700, 320);
-    addFace(anchor({ "data-graveyard-pile": "0", "data-grouped-ids": String(COUNTER) }, 40, 700));
-    present(ripple);
-    // The countered spell's step ends; the counter's move is the next step's.
-    await advance(400);
-    present(spec(COUNTER, TO_GRAVEYARD, { startFace: face(COUNTER), endFace: face(COUNTER) }));
-    const loader = faceLoader();
-    await act(async () => {
-      if (loader) fireEvent.load(loader);
-    });
-    await frames(2);
-    const flight = () => last(flightRenders())?.children?.find((child) => child.name === "card-flight");
-    const resting = flight()?.position;
-    // Still resting just before 600 ms from the ripple; on its way just after.
-    await advance(600 - 400 - 4 * FRAME_MS);
+    await advance(300 - 180 - 2 * FRAME_MS);
     expect(flight()?.position).toEqual(resting);
     await advance(5 * FRAME_MS);
     expect(flight()?.position).not.toEqual(resting);
@@ -2273,7 +2302,7 @@ describe("CardVfxLayer abandoned commits", () => {
   });
 });
 
-it("releases a landed graveyard flight when the snapshot is abandoned during its surface wait", async () => {
+it.each(["abandoned", "refused"] as const)("releases a landed graveyard flight when its snapshot is %s", async (reason) => {
   const { present } = await readyLayer();
   const rect = new DOMRect(0, 0, 1024, 768);
   canvas().getBoundingClientRect = () => rect;
@@ -2283,7 +2312,7 @@ it("releases a landed graveyard flight when the snapshot is abandoned during its
   const request: CardFlightSpec = {
     ...spec(X, { from: "Battlefield", to: "Graveyard", ownerId: 0 }),
     delayMs: QUIET_REMOVAL_LEAD_MS,
-    removal: { onLanded },
+    removal: { onLanded, departingZone: "Battlefield" },
     drain: {
       delayMs: 0, durationMs: QUIET_REMOVAL_DRAIN_MS, riseMs: QUIET_REMOVAL_LIFT_MS,
       grow: QUIET_REMOVAL_GROW, risePx: QUIET_REMOVAL_LIFT_PX,
@@ -2294,6 +2323,12 @@ it("releases a landed graveyard flight when the snapshot is abandoned during its
   expect(classic).not.toHaveBeenCalled();
   expect(onLanded).toHaveBeenCalledTimes(1);
   expect(veiled(X)).toBe(true);
+  if (reason === "refused") {
+    act(() => discardPresentationTail(request.snapshotSeq));
+    expect(veiled(X)).toBe(false);
+    expect(onLanded).toHaveBeenCalledTimes(1);
+    return;
+  }
   commitEngine();
   expect(veiled(X)).toBe(true); // React has not retired the old surface yet.
   const previous = useAnimationStore.getState().abandonedSnapshotSeq;
@@ -2305,5 +2340,26 @@ it("releases a landed graveyard flight when the snapshot is abandoned during its
     expect(unveilSpy).toHaveBeenCalledTimes(1);
   } finally {
     useAnimationStore.setState({ abandonedSnapshotSeq: previous });
+  }
+});
+
+it("does not veil a back-only quiet flight if animation speed is now zero", async () => {
+  const { present } = await readyLayer();
+  canvas().getBoundingClientRect = () => new DOMRect(0, 0, 1024, 768);
+  handCard(X);
+  anchor({ "data-exile-pile": "1" }, 250, 600);
+  const request: CardFlightSpec = {
+    ...spec(X, { from: "Hand", to: "Exile", ownerId: 1 }),
+    removal: {},
+  };
+  const previous = usePreferencesStore.getState().animationSpeedMultiplier;
+  try {
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    present(request);
+    expect(veiled(X)).toBe(false);
+    await frames(2);
+    expect(flightRenders()).toHaveLength(0);
+  } finally {
+    usePreferencesStore.setState({ animationSpeedMultiplier: previous });
   }
 });

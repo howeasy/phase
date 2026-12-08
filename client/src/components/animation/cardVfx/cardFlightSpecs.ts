@@ -1,6 +1,6 @@
 import type { GameState, ManaColor, ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
 import type { CardPose } from "./cardAnchors.ts";
-import type { BoardFlightMode } from "../../../animation/boardMotion.ts";
+import type { BoardFlightMode, BoardFlightTiming } from "../../../animation/boardMotion.ts";
 import { isBoardFlightEvent } from "../../../animation/boardMotion.ts";
 import { pendingCastObjectId } from "../../../viewmodel/pendingCast.ts";
 import { libraryBack, objectBack, type BackPresentation } from "../../../services/sleeves.ts";
@@ -9,9 +9,10 @@ import { resolvingEntry } from "../../../animation/damageCause.ts";
 import type { AnimationEvent } from "../../../animation/types.ts";
 import { cardDrawFlight, drawOwner, isCardDrawMove, planCardDrawSlots } from "../../../animation/cardDrawFlights.ts";
 import {
-  classifyQuietRemovals, QUIET_REMOVAL_DRAIN_MS, QUIET_REMOVAL_GROW,
+  quietRemovalFor, type QuietRemovalTiming, QUIET_REMOVAL_DRAIN_MS, QUIET_REMOVAL_GROW,
   QUIET_REMOVAL_LEAD_MS, QUIET_REMOVAL_LIFT_MS, QUIET_REMOVAL_LIFT_PX,
 } from "../../../animation/quietRemoval.ts";
+import { quietRemovalSurfaces, type QuietRemovalVeilOptions } from "../../../animation/presenters/quietRemovalVeil.ts";
 import type { DrawPresentation } from "../../../animation/presenters/types.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
 import {
@@ -21,7 +22,7 @@ import {
 
 /** The zones a card flight can land in. Every per-destination table is keyed
  *  by this, so a new destination is a compile error until each has its entry. */
-export type FlightDestination = Extract<Zone, "Stack" | "Battlefield" | "Graveyard" | "Hand" | "Library" | "Exile">;
+export type FlightDestination = Extract<Zone, "Stack" | "Battlefield" | "Graveyard" | "Hand" | "Library" | "Exile" | "Command">;
 
 /** Where a card flight goes: from the card's surface in one zone to its own
  *  surface in another. `ownerId` locates per-player surfaces (hand, exile; library and
@@ -48,7 +49,7 @@ export function boardFlightMode(route: CardFlightRoute): BoardFlightMode | null 
 const FLIGHT_ZONE_CHANGES: { readonly [From in Zone]?: readonly FlightDestination[] } = {
   // CR 608.2n / CR 608.3: a resolving spell goes to the battlefield or its
   // owner's graveyard; a countered or bounced one to its hand, library or exile.
-  Stack: ["Battlefield", "Graveyard", "Hand", "Library", "Exile"],
+  Stack: ["Battlefield", "Graveyard", "Hand", "Library", "Exile", "Command"],
   // CR 121.1: a drawn card moves from the library to the hand; CR 701.17a: a
   // milled one to the graveyard. Effects also exile or put cards onto the battlefield.
   Library: ["Hand", "Graveyard", "Exile", "Battlefield"],
@@ -78,19 +79,6 @@ export const COUNTER_RIPPLE_MS = 380;
 /** The countered spell washes out over this long once the ripple reaches it,
  *  before pace; then it leaves the stack. */
 export const COUNTER_WASH_MS = 300;
-
-/** How long after its ripple sets out a counter and the spell it counters
- *  may leave the stack: once the countered spell has washed out. */
-export const counterLeaveMs = (pace: number) => (COUNTER_RIPPLE_MS + COUNTER_WASH_MS) * pace;
-
-/** A countered spell washing out where it lies before it leaves. */
-export interface WashSpec {
-  /** When the wash starts, after the flight is presented, already paced. */
-  atMs: number;
-  /** How long it takes to wash out, already paced. */
-  durationMs: number;
-  look: RippleLook;
-}
 
 /** How a front sweeping the board looks: a wave for a blue spell returning
  *  permanents to hand, light or smoke for a white or black one destroying them. */
@@ -149,8 +137,7 @@ export interface QuietFlightDrain {
   grow: number;
 }
 
-export interface RemovalFlightLifetime {
-  signal?: AbortSignal;
+export interface RemovalFlightLifetime extends QuietRemovalVeilOptions {
   onLanded?: () => void;
 }
 
@@ -159,6 +146,7 @@ export interface RemovalFlightLifetime {
 export interface CommittedBoardFlight {
   mode: BoardFlightMode;
   from: CardPose;
+  timing?: BoardFlightTiming;
   aim: () => CardPose | null;
   signal: AbortSignal;
   complete: () => void;
@@ -194,8 +182,6 @@ export interface CardFlightSpec {
   board?: CommittedBoardFlight;
   removal?: RemovalFlightLifetime;
   drain?: QuietFlightDrain;
-  /** A countered spell's wash before it leaves; `null` for any other flight. */
-  wash: WashSpec | null;
   /** The front that sets the card off when it reaches it, after `delayMs`;
    *  `null` when none does. */
   sweep: SweepSpec | null;
@@ -213,6 +199,8 @@ export interface CardFlightSpecContext {
   /** Every event in the owning step, in order. */
   stepEvents: readonly AnimationEvent[];
   draw?: DrawPresentation;
+  quietRemoval?: QuietRemovalTiming | null;
+  reportedBattlefieldExit?: Zone | null;
   quietRemovalPacing?: number;
   removalSignal?: AbortSignal;
   onQuietRemovalLanded?: () => void;
@@ -303,32 +291,12 @@ function delayFor({ index, size }: { index: number; size: number }, pace: number
   return batchDelayMs(FLIGHT_STAGGER_MS, { index, size, stepMs: owningStepMs }, pace);
 }
 
-/** CR 701.6a: a countered spell is removed from the stack and put into its
- *  owner's graveyard. Its counter's ripple reaches it and washes it out before
- *  it leaves. (The countering spell leaves once it has, CR 608.2n; the engine
- *  can report that move a step later, so the ripple carries its time.) `null`
- *  for a move from the stack that no counter in the step made. */
-function counteredLeave(
-  objectId: ObjectId,
-  route: CardFlightRoute,
-  { pre, pace, stepEvents }: CardFlightSpecContext,
-): Pick<CardFlightSpec, "delayMs" | "wash"> | null {
-  if (route.from !== "Stack") return null;
-  for (const event of stepEvents) {
-    if (event.type !== "SpellCountered" || event.data.object_id !== objectId) continue;
-    const look = rippleLookFor(pre?.objects[event.data.countered_by]?.color ?? []);
-    const wash = { atMs: COUNTER_RIPPLE_MS * pace, durationMs: COUNTER_WASH_MS * pace, look };
-    return { delayMs: counterLeaveMs(pace), wash };
-  }
-  return null;
-}
-
 /** The card flight that presents `event`, or `null` when the event has no
  *  flight (it then presents Classic). A zero or negative pace has no flight,
  *  matching the step timers' instant mode. */
 export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpecContext): CardFlightSpec | null {
   const { pre, post, owningStepMs, snapshotSeq, stepEvents } = context;
-  const quiet = event.type === "ZoneChanged" ? classifyQuietRemovals(stepEvents).get(event) : undefined;
+  const quiet = quietRemovalFor(event, stepEvents, context.quietRemoval);
   const pace = context.pace * (quiet ? context.quietRemovalPacing ?? 1 : 1);
   if (!(pace > 0)) return null;
   if (event.type === "ZoneChanged" && quiet?.look === "graveyard") {
@@ -346,8 +314,8 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
       startBack: objectBack(pre, objectId), endBack: objectBack(post, objectId),
       pace, owningStepMs, snapshotSeq,
       delayMs: delayMs + QUIET_REMOVAL_LEAD_MS * pace,
-      wash: null, sweep: null,
-      removal: { signal: context.removalSignal, onLanded: context.onQuietRemovalLanded },
+      sweep: null,
+      removal: { ...quietRemovalSurfaces("Battlefield", before, after), signal: context.removalSignal, onLanded: context.onQuietRemovalLanded },
       drain: {
         delayMs, durationMs: QUIET_REMOVAL_DRAIN_MS * pace,
         riseMs: QUIET_REMOVAL_LIFT_MS * pace, risePx: QUIET_REMOVAL_LIFT_PX, grow: QUIET_REMOVAL_GROW,
@@ -400,13 +368,10 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
     owningStepMs,
     snapshotSeq,
     ...(context.draw && { draw: context.draw }),
-    ...(quiet && { removal: { signal: context.removalSignal } }),
+    ...(quiet && { removal: { ...quietRemovalSurfaces(from, before, endObject), signal: context.removalSignal } }),
     // A swept card leaves when the front reaches it, not in its batch's turn.
-    ...(counteredLeave(objectId, routed.route, context) ?? {
-      delayMs: quiet ? quiet.staggerMs * pace
-        : drawTiming ? drawTiming.delayMs * pace : sweep || !batch ? 0 : delayFor(batch, pace, owningStepMs),
-      wash: null,
-    }),
+    delayMs: quiet ? quiet.staggerMs * pace
+      : drawTiming ? drawTiming.delayMs * pace : sweep || !batch ? 0 : delayFor(batch, pace, owningStepMs),
     sweep,
   };
 }

@@ -6,6 +6,7 @@ import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import { getCardColors } from "../wubrgColors.ts";
 import type { Choreography } from "../presenters/types.ts";
 import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
+import { quietRemovalSurfaces } from "../presenters/quietRemovalVeil.ts";
 
 export const presentZoneChanged: Choreography = (effect, context) => {
   const { event } = effect;
@@ -25,23 +26,6 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         classic.particles.summonBurst(pos.x, pos.y, summonColor);
       }
     }
-  } else if (fromZone === "Library" && toZone === "Hand") {
-    const { draw, snapshotSeq } = context;
-    if (!draw) return;
-    const { ownerId } = draw.timing;
-    classic.spawnHandDraw({
-      ...draw.anchors,
-      objectId: object_id,
-      ownerId,
-      snapshotSeq,
-      snapshot: draw.snapshot,
-      startsFaceUp: draw.startsFaceUp,
-      startBack: draw.startBack,
-      endBack: draw.endBack,
-      signal: draw.signal,
-      pace: pace * draw.timing.pace,
-      delayMs: Math.max(0, draw.timing.delayMs * pace - (elapsedMs ?? 0)),
-    });
   } else if (fromZone === "Library" && toZone === "Graveyard") {
     // CR 701.17a: each milled card goes from its owner's library to
     // their graveyard. Every event presents its own card, in its place in
@@ -102,8 +86,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       timeScale,
       delayMs: Math.max(0, staggerMs * timeScale - (elapsedMs ?? 0)),
       snapshotSeq: context.snapshotSeq,
-      departingZone: post?.zone !== fromZone ? fromZone : undefined,
-      waitForGraveyardSurface: post?.zone === "Graveyard",
+      ...quietRemovalSurfaces(fromZone, pre, post),
       signal: context.presentationLifetime,
       onLanded: context.onQuietRemovalLanded ?? context.landings.registerRemoval(effect),
     });

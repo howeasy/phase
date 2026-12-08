@@ -4,8 +4,8 @@
 // card VFX offer goes through here, so the same body runs above the Classic
 // DOM presentation and above the card VFX layer.
 
-import type { GameState, ObjectId, PlayerId, TargetRef, Zone } from "../../adapter/types.ts";
-import type { BoardFlightMode } from "../boardMotion.ts";
+import type { GameEvent, GameState, ObjectId, PlayerId, TargetRef, Zone } from "../../adapter/types.ts";
+import type { BoardFlightMode, BoardFlightTiming } from "../boardMotion.ts";
 import type { MeldForgePiece } from "../../components/animation/MeldForgeAnimation.tsx";
 import type { MillCard } from "../../components/animation/MillRevealAnimation.tsx";
 import type { BatchTiming } from "../batchTiming.ts";
@@ -16,6 +16,7 @@ import type { BackPresentation } from "../../services/sleeves.ts";
 import type { CardDrawFlight } from "../cardDrawFlights.ts";
 import type { QuietRemovalLook } from "../quietRemoval.ts";
 import type { CardFlightSpec } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
+import type { QuietRemovalVeilOptions } from "./quietRemovalVeil.ts";
 import type {
   CardVfxSpec,
   DamageBlowSpec,
@@ -34,7 +35,7 @@ export interface CardRect extends Point {
   height: number;
 }
 
-export interface QuietRemovalRequest {
+export interface QuietRemovalRequest extends QuietRemovalVeilOptions {
   objectId: ObjectId;
   look: QuietRemovalLook;
   position: CardRect & { angleDeg?: number };
@@ -42,9 +43,6 @@ export interface QuietRemovalRequest {
   timeScale: number;
   delayMs: number;
   snapshotSeq: number;
-  waitForGraveyardSurface: boolean;
-  departingZone?: Zone;
-  signal?: AbortSignal;
   onLanded: () => void;
 }
 
@@ -102,8 +100,9 @@ export interface BoardArcRequest {
   snapshotSeq: number;
   signal?: AbortSignal;
   from: CardPose;
-  /** A matching sequence alone does not prove the object reached this zone. */
-  accepts: (state: GameState | null) => boolean;
+  /** Authorize the destination from the accepted snapshot and, for an event flight, its event. */
+  accepts: (state: GameState | null, presentedEvents: ReadonlySet<GameEvent> | null) => boolean;
+  timing?: BoardFlightTiming;
   /** Read after commit; live slots may move during a layout or tap transition. */
   aim: () => CardPose | null;
   /** The face each endpoint is allowed to show. `null` is a card back. */
@@ -134,6 +133,7 @@ export interface DrawPresentation {
   anchors: DrawAnchors;
   timing: CardDrawFlight;
   snapshot: AnimationImageSnapshot | null;
+  projectionEpoch: number;
   startsFaceUp: boolean;
   startBack?: BackPresentation;
   endBack?: BackPresentation;
@@ -142,9 +142,12 @@ export interface DrawPresentation {
 
 export interface HandDrawRequest extends DrawAnchors {
   objectId: ObjectId;
+  /** Set for an inferred seat slot; objectId then holds only its presentation key. */
+  handIndex?: number;
   ownerId: PlayerId;
   snapshotSeq: number;
   snapshot: AnimationImageSnapshot | null;
+  projectionEpoch: number;
   startsFaceUp: boolean;
   startBack?: BackPresentation;
   endBack?: BackPresentation;
@@ -323,6 +326,7 @@ export interface ChoreographyContext {
   readonly draw?: DrawPresentation;
   readonly quietRemoval?: { look: QuietRemovalLook; staggerMs: number; pace: number };
   readonly onQuietRemovalLanded?: () => void;
+  readonly boardTiming?: BoardFlightTiming;
   readonly boardFlight?: CardFlightSpec;
   readonly pace: number;
   readonly vfxQuality: VfxQuality;

@@ -2,7 +2,10 @@ import { act, cleanup, render } from "@testing-library/react";
 import type { RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameObject, GameState } from "../../../adapter/types.ts";
+import type { GameEvent, GameObject, GameState, InteractionId } from "../../../adapter/types.ts";
+import { normalizeEvents } from "../../../animation/eventNormalizer.ts";
+import { dispatchInteraction } from "../../../game/dispatch.ts";
+import { discardPresentationTail } from "../../../animation/presentationTail.ts";
 import {
   type AnimationEvent,
   type AnimationStep,
@@ -14,14 +17,17 @@ import { currentSnapshot } from "../../../hooks/useGameDispatch.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { buildEngineAdapterMock } from "../../../test/factories/engineAdapterFactory.ts";
 import { buildObjectMap, gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildManaPaymentWaitingFor, buildPendingCast, buildStackEntry } from "../../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildLegalActionsResult, buildManaPaymentWaitingFor, buildPendingCast, buildStackEntry } from "../../../test/factories/gameStateFactory.ts";
 import { AnimationOverlay } from "../AnimationOverlay.tsx";
 import { CARD_KNOCKBACK_MS } from "../CardSlamAnimation.tsx";
 import { CastArcAnimation } from "../CastArcAnimation.tsx";
+import { COUNTER_RIPPLE_MS, COUNTER_WASH_MS } from "../cardVfx/cardFlightSpecs.ts";
 import type { CardVfxSpec } from "../cardVfx/cardVfxSpecs.ts";
 import type { CardVfxLayerHandle } from "../cardVfx/CardVfxLayer.tsx";
 import type { ParticleCanvasHandle } from "../ParticleCanvas.tsx";
+import { QuietRemovalAnimation } from "../QuietRemovalAnimation.tsx";
 
 const layer = vi.hoisted(() => ({
   supported: undefined as boolean | undefined,
@@ -42,6 +48,11 @@ vi.mock("../cardVfx/CardVfxLayer.tsx", async (importOriginal) => {
 });
 
 vi.mock("../CastArcAnimation.tsx", () => ({ CastArcAnimation: vi.fn(() => null) }));
+vi.mock("../CardRevealBurst.tsx", () => ({ CardRevealBurst: vi.fn(() => null) }));
+vi.mock("../QuietRemovalAnimation.tsx", async (importOriginal) => {
+  const actual = await importOriginal<{ QuietRemovalAnimation: typeof QuietRemovalAnimation }>();
+  return { QuietRemovalAnimation: vi.fn(actual.QuietRemovalAnimation) };
+});
 
 const motion = vi.hoisted(() => ({ reduced: false }));
 
@@ -107,9 +118,31 @@ function castArcs() {
   return vi.mocked(CastArcAnimation).mock.calls.map(([props]) => props);
 }
 
-function commitPresentedState() {
-  const gameState = useAnimationStore.getState().animationNewState;
-  act(() => useGameStore.setState({ gameState, lastCommittedSeq: 1 }));
+function commitPresentedState(events: GameEvent[] = [spellCast], seq = 1) {
+  const state = useAnimationStore.getState().animationNewState!;
+  act(() => useGameStore.getState().commitEngineSnapshot(
+    { state, seq, legalResult: buildLegalActionsResult() },
+    { events, presentedEvents: events },
+  ));
+}
+
+function mountAnchor(container: HTMLElement, attr: string, value: number, left: number, top: number) {
+  const surface = document.createElement("div");
+  surface.setAttribute(attr, String(value));
+  Object.defineProperty(surface, "offsetWidth", { value: 40 });
+  surface.getBoundingClientRect = () => new DOMRect(left, top, 40, 56);
+  container.appendChild(surface);
+  return surface;
+}
+
+function pendingCastState(pre: GameObject): GameState {
+  return {
+    ...stateWith(pre),
+    stack: [buildStackEntry({ id: X, source_id: X })],
+    has_pending_cast: true,
+    pending_cast: buildPendingCast({ object_id: X }),
+    waiting_for: buildManaPaymentWaitingFor(),
+  };
 }
 
 const overlayCanvas = () => document.querySelector("canvas[data-card-vfx]");
@@ -136,6 +169,7 @@ afterEach(() => {
   currentSnapshot.clear();
   vi.clearAllMocks();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe("commit-owned cast and arrival", () => {
@@ -184,19 +218,13 @@ describe("commit-owned cast and arrival", () => {
   });
 
   it("does not offer another cast when payment completes an announced Llanowar Elves", () => {
-    layer.supported = true;
     const pre = elves.inHand().build();
-    seed({ type: "StackPushed", data: { object_id: X } }, pre, pre);
-    const pending = {
-      ...stateWith(pre),
-      stack: [buildStackEntry({ id: X, source_id: X })],
-      has_pending_cast: true,
-      pending_cast: buildPendingCast({ object_id: X }),
-      waiting_for: buildManaPaymentWaitingFor(),
-    };
+    const announcement = { type: "StackPushed", data: { object_id: X } } as const;
+    seed(announcement, pre, pre);
+    const pending = pendingCastState(pre);
     useAnimationStore.getState().setAnimationNewState(pending);
     renderOverlay();
-    commitPresentedState();
+    commitPresentedState([announcement]);
     const offer = layer.present.mock.calls[0]?.[0];
     expect(offer).toMatchObject({ snapshotSeq: 1, board: { mode: "cast" } });
     expect(document.querySelector(`[data-pending-cast-hold="${X}"]`)).toHaveStyle({ visibility: "hidden" });
@@ -210,7 +238,7 @@ describe("commit-owned cast and arrival", () => {
       animation.setAnimationNewState(spell);
       animation.enqueueSteps([{ effects: [{ event: spellCast, duration: 0 }], duration: 0 }], 2);
     });
-    act(() => useGameStore.setState({ gameState: spell, lastCommittedSeq: 2 }));
+    commitPresentedState([spellCast], 2);
     expect(layer.present).toHaveBeenCalledTimes(1);
     expect(castArcs()).toEqual([]);
     expect(document.querySelector(`[data-pending-cast-hold="${X}"]`)).toBeNull();
@@ -221,13 +249,14 @@ describe("commit-owned cast and arrival", () => {
     // Forest — “{T}: Add {G}.”; Llanowar Elves — “{T}: Add {G}.”
     const card = from === "Hand" ? gameObjectFactory.withId(X).named("Forest") : elves;
     layer.supported = true;
-    seed({ type: "ZoneChanged", data: { object_id: X, from, to: "Battlefield", record: { entered_incarnation: 4 } } },
-      card.params({ zone: from, incarnation: 3 }).build(), card.onBattlefield().params({ incarnation: 4 }).build());
+    const event = { type: "ZoneChanged", data: { object_id: X, from, to: "Battlefield", record: { entered_incarnation: 4 } } } as const;
+    seed(event, card.params({ zone: from, incarnation: 3 }).build(), card.onBattlefield().params({ incarnation: 4 }).build());
     const { container } = renderOverlay();
+    if (from === "Stack") mountAnchor(container, "data-stack-entry", X, 40, 270);
     const surface = document.createElement("div");
     surface.getBoundingClientRect = () => new DOMRect(250, 200, 40, 56);
     container.appendChild(surface);
-    commitPresentedState();
+    commitPresentedState([event]);
     const generation = useGameStore.getState().gameSessionGeneration;
     act(() => takeCardLanding(X, 3, generation, 1, surface));
     expect(layer.present).not.toHaveBeenCalled();
@@ -260,26 +289,156 @@ describe("commit-owned cast and arrival", () => {
     expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
   });
 
+  it("does not fly on a history-only commit, even when the sequence and destination both match", () => {
+    layer.supported = true;
+    seedCast();
+    renderOverlay();
+    const state = useAnimationStore.getState().animationNewState!;
+    act(() => useGameStore.getState().commitEngineSnapshot(
+      { state, seq: 1, legalResult: buildLegalActionsResult() }, { events: [spellCast] },
+    ));
+    expect(useGameStore.getState().gameState).toBe(state);
+    expect(useGameStore.getState().eventHistory).toContain(spellCast);
+    expect(layer.present).not.toHaveBeenCalled();
+    expect(castArcs()).toEqual([]);
+    expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
+  });
+
+  it("never flies an already-popped spell from a neighboring stack entry", () => {
+    layer.supported = true;
+    const exit = { type: "ZoneChanged", data: { object_id: X, from: "Stack", to: "Graveyard" } } as const;
+    seed(exit, elves.params({ zone: "Stack" }).build(), elves.inGraveyard().build());
+    const { container } = render(<div />);
+    mountAnchor(container, "data-stack-entry", X + 1, 300, 200);
+    mountAnchor(container, "data-graveyard-pile", 0, 100, 200);
+    renderOverlay();
+    commitPresentedState([exit]);
+    expect(layer.present).not.toHaveBeenCalled();
+    expect(castArcs()).toEqual([]);
+    expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
+  });
+
+  it.each(["interaction", "store action"] as const)("commits a prompt-driven stack exit without queuing a flight (%s)", async (path) => {
+    const exit = { type: "ZoneChanged", data: { object_id: X, from: "Stack", to: "Graveyard" } } as const;
+    const pre = {
+      ...stateWith(elves.params({ zone: "Stack" }).build()),
+      waiting_for: { type: "LibraryTopArrangement", data: { chooser: 0, sets: [] } },
+      resolving_stack_entry: buildStackEntry({ id: X, source_id: X }),
+    } satisfies GameState;
+    const post = stateWith(elves.inGraveyard().build());
+    const adapter = buildEngineAdapterMock(pre, {
+      submitInteraction: async () => ({ events: [exit] }),
+      submitAction: async () => ({ events: [exit] }),
+      getSnapshot: async () => ({ state: post, legalResult: buildLegalActionsResult(), seq: 1 }),
+    });
+    useGameStore.setState({ adapter, gameState: pre, gameMode: "ai" });
+    layer.supported = true;
+    renderOverlay();
+    await act(async () => {
+      if (path === "interaction") {
+        await dispatchInteraction({
+          interactionId: "arrange" as InteractionId,
+          response: { type: "libraryTopArrangement", data: { arrangements: [] } },
+        }, 0);
+      } else {
+        await useGameStore.getState().dispatch({ type: "ArrangeLibraryTop", data: { arrangements: [] } });
+      }
+    });
+    expect(useGameStore.getState().gameState).toBe(post);
+    expect(useGameStore.getState().eventHistory).toContain(exit);
+    expect(useAnimationStore.getState().activeStep).toBeNull();
+    expect(layer.present).not.toHaveBeenCalled();
+    expect(castArcs()).toEqual([]);
+  });
+
   it.each([
     ["Graveyard", "data-graveyard-pile"], ["Exile", "data-exile-pile"],
-    ["Hand", "data-opponent-hand-card"], ["Library", "data-library-pile"],
-  ] as const)("flies a resolving Opt to its owner's %s anchor", (zone, attr) => {
+    ["Hand", "data-opponent-hand-card"], ["Library", "data-library-pile"], ["Command", "data-command-card"],
+  ] as const)("flies a stack exit to its owner's %s anchor", (zone, attr) => {
     layer.supported = true;
-    // Opt — “Scry 1. Draw a card.”
-    const spell = gameObjectFactory.withId(X).named("Opt").instant().ownedBy(1).controlledBy(0);
-    const pile = document.createElement("div");
-    pile.setAttribute(attr, zone === "Hand" ? String(X) : "1");
-    Object.defineProperty(pile, "offsetWidth", { value: 40 });
-    pile.getBoundingClientRect = () => new DOMRect(250, 200, 40, 56);
-    seed({ type: "ZoneChanged", data: { object_id: X, from: "Stack", to: zone } },
-      spell.params({ zone: "Stack" }).build(), spell.params({ zone }).build());
-    const overlay = renderOverlay();
-    overlay.container.appendChild(pile);
-    commitPresentedState();
+    const card = gameObjectFactory.withId(X).ownedBy(1).controlledBy(0);
+    const spell = zone === "Command" ? card.commander().named("Isamaru, Hound of Konda") : card.named("Opt").instant();
+    const exit = { type: "ZoneChanged", data: { object_id: X, from: "Stack", to: zone } } as const;
+    const { container } = render(<div />);
+    mountAnchor(container, attr, zone === "Hand" || zone === "Command" ? X : 1, 250, 200);
+    mountAnchor(container, "data-stack-entry", X, 40, 270);
+    seed(exit, spell.params({ zone: "Stack" }).build(), spell.params({ zone }).build());
+    renderOverlay();
+    commitPresentedState([exit]);
     const offer = layer.present.mock.calls[0]?.[0];
     expect(offer).toMatchObject({ route: { from: "Stack", to: zone, ownerId: 1 } });
     expect(offer?.kind === "flight" && offer.board?.aim()).toMatchObject({ x: 270, y: 228 });
     expect(castArcs()).toEqual([]);
+  });
+
+  it("shares the original counter clock between a late WebGL offer and its Classic fallback", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    layer.supported = true;
+    const source = X + 1;
+    const spell = elves.params({ zone: "Stack" }).build();
+    const counter = gameObjectFactory.withId(source).named("Counterspell").instant()
+      .params({ zone: "Stack", color: ["Blue"] }).build();
+    const pre = buildGameState({
+      objects: buildObjectMap(spell, counter),
+      stack: [buildStackEntry({ id: X, source_id: X }), buildStackEntry({ id: source, source_id: source })],
+    });
+    const post = buildGameState({
+      objects: buildObjectMap({ ...spell, zone: "Graveyard" }, { ...counter, zone: "Graveyard" }),
+    });
+    const cancelled = { type: "SpellCountered", data: { object_id: X, countered_by: source } } as const;
+    const exits = [X, source].map((id): GameEvent => ({
+      type: "ZoneChanged", data: { object_id: id, from: "Stack", to: "Graveyard" },
+    }));
+    const { container } = render(<div />);
+    mountAnchor(container, "data-stack-entry", X, 300, 200);
+    mountAnchor(container, "data-stack-entry", source, 400, 200);
+    mountAnchor(container, "data-graveyard-pile", 0, 150, 300);
+    useGameStore.setState({ gameState: pre });
+    const animation = useAnimationStore.getState();
+    animation.setAnimationNewState(post);
+    animation.enqueueSteps([
+      { effects: [{ event: cancelled, duration: 400 }], duration: 400 },
+      { effects: exits.map((event) => ({ event, duration: 500 })), duration: 500 },
+    ], 1);
+    const startedAt = performance.now();
+    renderOverlay();
+    act(() => vi.advanceTimersByTime(450));
+    commitPresentedState([cancelled, ...exits]);
+    const flights = layer.present.mock.calls.filter(([spec]) => spec.kind === "flight");
+    const deadline = startedAt + COUNTER_RIPPLE_MS + COUNTER_WASH_MS;
+    const victim = flights.find(([spec]) => spec.kind === "flight" && spec.objectId === X);
+    expect(victim?.[0]).toMatchObject({ board: { timing: {
+      leaveAtMs: deadline,
+      wash: { startMs: startedAt + COUNTER_RIPPLE_MS, durationMs: COUNTER_WASH_MS, look: "water" },
+    } } });
+    expect(flights.find(([spec]) => spec.kind === "flight" && spec.objectId === source)?.[0])
+      .toMatchObject({ board: { timing: { leaveAtMs: deadline } } });
+    act(() => victim?.[1]());
+    expect(castArcs().at(-1)?.board?.timing).toMatchObject({
+      leaveAtMs: deadline, wash: { startMs: startedAt + COUNTER_RIPPLE_MS },
+    });
+  });
+
+  it("the Classic renderer paints an in-progress wash and leaves at the original deadline", async () => {
+    const { CastArcAnimation: ClassicArc } = await vi.importActual<{ CastArcAnimation: typeof CastArcAnimation }>("../CastArcAnimation.tsx");
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
+    const from = { x: 10, y: 20, w: 80, h: 112, angleDeg: 0 };
+    const to = { ...from, x: 250 };
+    const timing = { leaveAtMs: 200, wash: { startMs: 0, durationMs: 200, look: "water" as const } };
+    act(() => vi.advanceTimersByTime(90));
+    render(<ClassicArc mode="resolve-spell" from={from} to={to} snapshot={null} onComplete={() => {}} board={{
+      objectId: X, snapshotSeq: 1, from, aim: () => to, accepts: () => true, endFace: null, timing,
+    }} />);
+    act(() => vi.advanceTimersByTime(25));
+    const card = document.querySelector<HTMLElement>("[data-board-card-flight]")!;
+    const start = card.style.transform;
+    const gray = Number(/grayscale\(([^)]+)\)/.exec(card.style.filter)?.[1]);
+    expect(gray).toBeGreaterThan(0.2);
+    expect(gray).toBeLessThan(0.6);
+    act(() => vi.advanceTimersByTime(75));
+    expect(card.style.transform).toBe(start);
+    act(() => vi.advanceTimersByTime(60));
+    expect(card.style.transform).not.toBe(start);
   });
 });
 
@@ -324,6 +483,33 @@ describe("pending cast hold", () => {
     act(() => useGameStore.setState((state) => ({
       gameState: null, gameSessionGeneration: state.gameSessionGeneration + 1,
     })));
+    expect(document.querySelector("[data-pending-cast-hold]")).toBeNull();
+    expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
+  });
+
+  it.each(["reduced motion", "speed zero"] as const)("clears a live announcement flight and its held card at %s", (mode) => {
+    const media = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal("matchMedia", () => media);
+    layer.supported = true;
+    const pre = elves.inHand().build();
+    const announcement = { type: "StackPushed", data: { object_id: X } } as const;
+    seed(announcement, pre, pre);
+    useAnimationStore.getState().setAnimationNewState(pendingCastState(pre));
+    renderOverlay();
+    commitPresentedState([announcement]);
+    const flight = layer.present.mock.calls[0]?.[0];
+    expect(flight).toMatchObject({ board: { mode: "cast" } });
+    expect(document.querySelector("[data-pending-cast-hold]")).toHaveStyle({ visibility: "hidden" });
+    expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(true);
+
+    act(() => {
+      if (mode === "speed zero") usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+      else {
+        media.matches = true;
+        media.dispatchEvent(new Event("change"));
+      }
+    });
+    expect(flight?.kind === "flight" && flight.board?.signal.aborted).toBe(true);
     expect(document.querySelector("[data-pending-cast-hold]")).toBeNull();
     expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
   });
@@ -572,5 +758,87 @@ describe("AnimationOverlay life changes", () => {
 
     expect(layer.present).not.toHaveBeenCalled();
     expect(particles.healEffect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AnimationOverlay quiet removals", () => {
+  const exile = { type: "ZoneChanged", data: { object_id: X, from: "Battlefield", to: "Exile" } } as const;
+  const veiled = () => useAnimationStore.getState().flightVeiledObjectIds.has(X);
+
+  function mountSeat() {
+    const { container } = render(<div data-player-hud="0" />);
+    container.firstElementChild!.getBoundingClientRect = () => new DOMRect(200, 200, 100, 50);
+  }
+
+  it("releases a landed Classic veil when dispatch refuses that snapshot", () => {
+    usePreferencesStore.setState({ cardAnimationStyle: "classic" });
+    useGameStore.setState({ lastCommittedSeq: 0 });
+    seed(exile, elves.onBattlefield().build(), elves.params({ zone: "Exile" }).build());
+    mountSeat();
+    renderOverlay();
+
+    const box = vi.mocked(QuietRemovalAnimation).mock.lastCall?.[0].box;
+    expect(veiled()).toBe(true);
+    act(() => box!.complete());
+    expect(veiled()).toBe(true);
+    expect(document.querySelector("[data-quiet-removal]")).toBeNull();
+
+    act(() => discardPresentationTail(1));
+    expect(veiled()).toBe(false);
+  });
+
+  it.each(["classic", "webgl"] as const)(
+    "does not present a second %s removal when a redirect's report follows a visible effect",
+    (style) => {
+      vi.useFakeTimers();
+      usePreferencesStore.setState({ cardAnimationStyle: style });
+      layer.supported = true;
+      const between = { type: "EffectResolved", data: { kind: "DealDamage", source_id: 9 } } as const;
+      const destroyed = { type: "CreatureDestroyed", data: { object_id: X, source_id: 9 } } as const;
+      const steps = normalizeEvents([exile, between, destroyed]);
+      expect(steps.map((step) => step.effects.map(({ event }) => event.type))).toEqual([
+        ["ZoneChanged"], ["EffectResolved"], ["CreatureDestroyed"],
+      ]);
+      currentSnapshot.set(X, new DOMRect(40, 100, 63, 88));
+      useGameStore.setState({ gameState: stateWith(elves.onBattlefield().build()) });
+      useAnimationStore.getState().setAnimationNewState(stateWith(elves.params({ zone: "Exile" }).build()));
+      useAnimationStore.getState().enqueueSteps(steps, 1);
+      mountSeat();
+      renderOverlay();
+
+      expect(document.querySelector("[data-quiet-removal]")).toBeNull();
+      for (const step of steps.slice(0, -1)) {
+        act(() => vi.advanceTimersByTime(step.duration));
+      }
+      if (style === "classic") expect(particles.explosion).toHaveBeenCalledTimes(1);
+      else {
+        expect(layer.present.mock.calls.map(([spec]) => spec)).toEqual([
+          expect.objectContaining({ kind: "dissolve", objectId: X }),
+          { kind: "covered", objectId: X },
+        ]);
+        expect(layer.present.mock.calls[0][0]).not.toHaveProperty("removal");
+      }
+    },
+  );
+
+  it("does not start a Classic box when a pending GL face falls back after reduced motion turns on", () => {
+    layer.supported = true;
+    seed(exile, elves.onBattlefield().build(), elves.params({ zone: "Exile" }).build());
+    mountSeat();
+    const { rerender } = renderOverlay();
+    const fallback = layer.present.mock.calls[0][1];
+
+    motion.reduced = true;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    rerender(<AnimationOverlay containerRef={containerRef} />);
+    expect(overlayCanvas()).toBeNull();
+    act(() => fallback());
+
+    expect(document.querySelector("[data-quiet-removal]")).toBeNull();
+    expect(veiled()).toBe(false);
   });
 });

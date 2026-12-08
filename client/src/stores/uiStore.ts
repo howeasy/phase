@@ -25,7 +25,7 @@ export type BlockerAssignments = Map<ObjectId, Set<ObjectId>>;
 const EMPTY_ATTACK_TARGETS: ReadonlyMap<ObjectId, AttackTarget | null> = new Map();
 export type PreviewPlacement = "cursor" | "side";
 /** Where a preview was opened, for a surface that must close only its own. */
-export type PreviewSource = "playerHand" | "stack";
+export type PreviewSource = "playerHand" | "stack" | "pointerHover";
 export type DebugContextMenuSurface =
   | "game"
   | "zone-viewer"

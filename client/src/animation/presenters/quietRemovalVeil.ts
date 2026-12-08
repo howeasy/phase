@@ -1,10 +1,11 @@
-import type { Zone } from "../../adapter/types.ts";
+import type { GameObject, Zone } from "../../adapter/types.ts";
 import { holdFlightVeil, releaseFlightVeilOnCommit } from "./flightVeilHold.ts";
 import type { QuietRemovalLook } from "../quietRemoval.ts";
 
-function departureSurface(from: Zone | undefined, id: number): string | undefined {
+function departureSurface(from: Zone | undefined, id: number, incarnation?: number): string | undefined {
   switch (from) {
-    case "Battlefield": return `[data-permanent-card="${id}"]`;
+    case "Battlefield": return `[data-permanent-card="${id}"]`
+      + (incarnation === undefined ? "" : `[data-object-incarnation="${incarnation}"]`);
     case "Graveyard": return `[data-zone-fan-card="Graveyard"][data-object-id="${id}"]`;
     case "Hand": return `[data-hand-card][data-object-id="${id}"], [data-opponent-hand-card="${id}"]`;
     case "Stack": return `[data-stack-entry="${id}"]`;
@@ -15,7 +16,18 @@ function departureSurface(from: Zone | undefined, id: number): string | undefine
 export interface QuietRemovalVeilOptions {
   signal?: AbortSignal;
   departingZone?: Zone;
+  departingIncarnation?: number;
   waitForGraveyardSurface?: boolean;
+}
+
+export function quietRemovalSurfaces(from: Zone, before: GameObject | undefined, after: GameObject | undefined) {
+  return {
+    // If the batch returned the object, unveil it on commit rather than
+    // waiting for an old exit (which may coexist with the new permanent).
+    departingZone: after?.zone === from ? undefined : from,
+    departingIncarnation: from === "Battlefield" && before?.zone === from ? before.incarnation ?? 0 : undefined,
+    waitForGraveyardSurface: after?.zone === "Graveyard",
+  };
 }
 
 /** A quiet removal starts veiling when its own presentation starts, not when
@@ -36,7 +48,7 @@ export function releaseQuietRemovalVeil(
     signal: options.signal,
     // The old card must start its exit while still veiled. A graveyard can
     // be empty until commit; its pile's group includes even buried cards.
-    removedSelector: departureSurface(options.departingZone, objectId),
+    removedSelector: departureSurface(options.departingZone, objectId, options.departingIncarnation),
     mountedSelector: look === "graveyard" && options.waitForGraveyardSurface
       ? `[data-graveyard-pile]${grouped}, [data-zone-fan-card="Graveyard"][data-object-id="${objectId}"]`
       : undefined,

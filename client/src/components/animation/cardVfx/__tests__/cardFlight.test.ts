@@ -2,6 +2,7 @@ import { type Mesh, PerspectiveCamera, Scene, type ShaderMaterial, Texture, Vect
 import { describe, expect, it, vi } from "vitest";
 
 import type { Aim, CardPose } from "../cardAnchors.ts";
+import type { BoardFlightWash } from "../../../../animation/boardMotion.ts";
 import {
   QUIET_REMOVAL_DRAIN_MS, QUIET_REMOVAL_FLIGHT_MS, QUIET_REMOVAL_GROW,
   QUIET_REMOVAL_LEAD_MS, QUIET_REMOVAL_LIFT_MS, QUIET_REMOVAL_LIFT_PX,
@@ -18,7 +19,6 @@ import {
   flightPose,
   type FlightCurve,
   type FlightBackImage,
-  type FlightWash,
   type FlightRelease,
   HOLD_RISE_FRACTION,
   LAND_REVEAL_WAIT_MAX_MS,
@@ -79,6 +79,7 @@ function fly(
     rest = null,
     startBack,
     endBack,
+    front = null,
     draw,
     drain,
   }: {
@@ -86,10 +87,11 @@ function fly(
     committed?: () => boolean;
     pace?: number;
     delayMs?: number;
-    wash?: FlightWash | null;
+    wash?: CardFlightParams["wash"];
     rest?: BoardSurface | null;
     startBack?: FlightBackImage;
     endBack?: FlightBackImage;
+    front?: Texture | null;
     draw?: CardFlightParams["draw"];
     drain?: CardFlightParams["drain"];
   },
@@ -100,7 +102,7 @@ function fly(
     objectId: X,
     route,
     from: restingState(FROM, "none"),
-    front: null,
+    front,
     back: effectHost.backTexture,
     startBack,
     endBack,
@@ -227,7 +229,7 @@ describe("a waiting flight", () => {
   });
 
   it("V14-2: a wash runs pale over its span from its start on the frame clock, and stays", () => {
-    const wash: FlightWash = { startMs: 1300, durationMs: 200, look: "water" };
+    const wash: BoardFlightWash = { startMs: 1300, durationMs: 200, look: "water" };
     const { frame, host: effectHost } = fly(GRAVEYARD, { aim: () => own(TO), delayMs: 600, wash });
     const uniforms = card(effectHost).material.uniforms;
     frame(1000);
@@ -383,6 +385,25 @@ describe("card flight effect", () => {
     expect(harness.frame(4348)).toBe(false);
     harness.flight.dispose();
     expect(dispose).toHaveBeenCalledWith(false);
+  });
+
+  it("drops the GPU face and binds the sleeve without ending the draw", () => {
+    const front = new Texture();
+    const disposeFace = vi.spyOn(front, "dispose");
+    let withdrawn = false;
+    const harness = fly({ from: "Library", to: "Hand", ownerId: 0 }, {
+      aim: () => ({ kind: "provisional", el: null, pose: TO }),
+      front,
+      draw: { cancelled: () => false, faceWithdrawn: () => withdrawn, dispose: vi.fn() },
+    });
+    harness.frame(0);
+    expect(card(harness.host).material.uniforms.uFront.value).toBe(front);
+    withdrawn = true;
+    expect(harness.frame(FRAME_MS)).toBe(true);
+    expect(card(harness.host).material.uniforms.uFront.value).toBe(harness.host.backTexture);
+    expect(disposeFace).toHaveBeenCalledOnce();
+    harness.flight.dispose();
+    expect(disposeFace).toHaveBeenCalledOnce();
   });
 
   it("V3-6d (i): a hold that reaches its end keeps hovering rather than landing", () => {

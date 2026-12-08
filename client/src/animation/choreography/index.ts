@@ -4,10 +4,12 @@
 // card VFX layer first and otherwise runs the event's Classic choreography.
 
 import { cardVfxSpecFor } from "../../components/animation/cardVfx/cardVfxSpecs.ts";
-import { cardFlightSpecFor } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
-import { drawAnchors, type CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
-import { cardDrawFlight, drawOwner, isCardDrawMove, planCardDrawSlots } from "../cardDrawFlights.ts";
-import { isBoardFlightEvent } from "../boardMotion.ts";
+import { cardFlightSpecFor, COUNTER_RIPPLE_MS, COUNTER_WASH_MS, rippleLookFor } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
+import { anonymousDrawAnchors, drawAnchors, measureAnonymousDrawHand, type CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
+import { anonymousDrawKey, cardDrawFlight, drawOwner, isCardDrawMove, isDrawPresentation, planCardDrawSlots } from "../cardDrawFlights.ts";
+import { isBoardFlightEvent, type BoardFlightTiming } from "../boardMotion.ts";
+import { resolvingSourceOf } from "../damageCause.ts";
+import type { GameState, ObjectId } from "../../adapter/types.ts";
 import { skipsDrawMotion } from "../cardFlightTiming.ts";
 import type { DrawPresentation } from "../presenters/types.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
@@ -20,7 +22,7 @@ import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
 import { showsDamageNumber } from "../lifePop.ts";
 import { stepLandings } from "../stepLandings.ts";
-import { classifyQuietRemovals } from "../quietRemoval.ts";
+import { quietRemovalFor } from "../quietRemoval.ts";
 import { presentCardsRevealed } from "./cardsRevealed.ts";
 import { presentDamageDealt } from "./damageDealt.ts";
 import { presentDestruction } from "./destruction.ts";
@@ -59,15 +61,73 @@ function stepEventsOf(stepEffects: readonly StepEffect[]): AnimationEvent[] {
   return events;
 }
 
+interface CounterClock {
+  snapshotSeq: number;
+  step: readonly StepEffect[];
+  travel: Map<ObjectId, BoardFlightTiming>;
+}
+const counterClocks = new WeakMap<AbortSignal, CounterClock>();
+
+/** The ripple, its victim, and its source can span steps of the same batch.
+ * The first offer owns their absolute clock, regardless of renderer or commit time. */
+function counterTravel(context: ChoreographyContext, pre: GameState | null) {
+  const { presentationLifetime, snapshotSeq, stepEffects, pace } = context;
+  if (!presentationLifetime || presentationLifetime.aborted || !(pace > 0)) return;
+  let clock = counterClocks.get(presentationLifetime);
+  if (!clock || clock.snapshotSeq !== snapshotSeq) {
+    clock = { snapshotSeq, step: [], travel: new Map() };
+    counterClocks.set(presentationLifetime, clock);
+  }
+  if (clock.step !== stepEffects) {
+    clock.step = stepEffects;
+    const now = performance.now();
+    for (const { event } of stepEffects) {
+      if (event.type !== "SpellCountered") continue;
+      const { object_id: victim, countered_by: sourceId } = event.data;
+      const startMs = now + COUNTER_RIPPLE_MS * pace;
+      const durationMs = COUNTER_WASH_MS * pace;
+      const leaveAtMs = startMs + durationMs;
+      const source = resolvingSourceOf(sourceId, pre);
+      clock.travel.set(victim, { leaveAtMs, wash: {
+        startMs, durationMs, look: rippleLookFor(source?.source.color ?? pre?.objects[sourceId]?.color ?? []),
+      } });
+      if (source?.origin.zone === "Stack") {
+        const id = source.origin.objectId;
+        const prior = clock.travel.get(id);
+        clock.travel.set(id, { ...prior, leaveAtMs: Math.max(leaveAtMs, prior?.leaveAtMs ?? 0) });
+      }
+    }
+  }
+  return clock.travel;
+}
+
 const drawHandsByStep = new WeakMap<readonly StepEffect[], Map<number, ReadonlyMap<number, CardPose>>>();
+const anonymousHandsByStep = new WeakMap<readonly StepEffect[], Map<number, ReadonlyMap<number, CardPose>>>();
 
 function drawPresentation(effect: StepEffect, context: ChoreographyContext): DrawPresentation | undefined {
   const { event } = effect;
-  if (!isCardDrawMove(event) || context.reduceMotion || skipsDrawMotion() || context.pace <= 0
+  if ((event.type !== "AnonymousDraw" && !isCardDrawMove(event))
+      || context.reduceMotion || skipsDrawMotion() || context.pace <= 0
       || usePreferencesStore.getState().animationSpeedMultiplier <= 0) return;
-  const id = event.data.object_id;
-  const pre = useGameStore.getState().gameState;
+  const { gameState: pre, engineCommitEpoch: projectionEpoch } = useGameStore.getState();
   const post = useAnimationStore.getState().animationNewState;
+  if (event.type === "AnonymousDraw") {
+    const { player_id: ownerId, handIndex } = event.data;
+    const timing = effect.drawFlight;
+    if (!timing || timing.pace <= 0) return;
+    let hands = anonymousHandsByStep.get(context.stepEffects);
+    if (!hands) anonymousHandsByStep.set(context.stepEffects, hands = new Map());
+    let poses = hands.get(ownerId);
+    if (!poses) hands.set(ownerId, poses = measureAnonymousDrawHand(ownerId));
+    const libraryPileSeat = resolvePileSeat(pre, "library", ownerId);
+    const anchors = anonymousDrawAnchors(ownerId, libraryPileSeat, poses.get(anonymousDrawKey(ownerId, handIndex)));
+    return anchors && {
+      anchors, timing, snapshot: null, projectionEpoch, startsFaceUp: false,
+      startBack: libraryBack(pre, libraryPileSeat),
+      signal: context.presentationLifetime,
+    };
+  }
+  const id = event.data.object_id;
   const ownerId = effect.drawFlight?.ownerId ?? drawOwner(post, pre, id);
   if (ownerId === undefined) return;
   const timing = effect.drawFlight ?? (() => {
@@ -89,6 +149,7 @@ function drawPresentation(effect: StepEffect, context: ChoreographyContext): Dra
     }, id, to),
     timing,
     snapshot,
+    projectionEpoch,
     startsFaceUp: snapshot !== null && visibleAnimationImageSnapshot(pre?.objects[id]) !== null,
     startBack: libraryBack(pre, libraryPileSeat),
     endBack: objectBack(post, id),
@@ -110,6 +171,9 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
     }
     return;
   }
+  const stackExit = event.type === "ZoneChanged" && event.data.from === "Stack";
+  const counter = stackExit || event.type === "SpellCountered"
+    ? counterTravel(context, useGameStore.getState().gameState) : undefined;
   if (isBoardFlightEvent(event)) {
     const pre = useGameStore.getState().gameState;
     const post = useAnimationStore.getState().animationNewState;
@@ -121,28 +185,44 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
       stepEvents: stepEventsOf(context.stepEffects),
     });
     if (boardFlight) {
-      presentBoardFlight(effect, { ...context, landings, boardFlight });
+      const cue = stackExit ? counter?.get(event.data.object_id) : undefined;
+      const leaveAtMs = Math.max(performance.now() + boardFlight.delayMs, cue?.leaveAtMs ?? 0);
+      presentBoardFlight(effect, { ...context, landings, boardFlight, boardTiming: { ...cue, leaveAtMs } });
     }
     return;
   }
   const offeredAtMs = performance.now();
   const draw = drawPresentation(effect, context);
   const stepEvents = stepEventsOf(context.stepEffects);
-  const removal = event.type === "ZoneChanged" ? classifyQuietRemovals(stepEvents).get(event) : undefined;
+  const removal = quietRemovalFor(event, stepEvents, effect.quietRemoval);
   const removalPace = context.pace * (effect.quietRemovalPacing ?? 1);
   if (removal && (context.reduceMotion || skipsDrawMotion() || removalPace <= 0
     || usePreferencesStore.getState().animationSpeedMultiplier <= 0)) return;
   const quietRemoval = removal && { ...removal, pace: removalPace };
   const onQuietRemovalLanded = removal?.look === "graveyard" ? landings.registerRemoval(effect) : undefined;
-  if (isCardDrawMove(event) && !draw) return;
+  if (isDrawPresentation(event) && !draw) return;
   const classic = () => {
     if (context.presentationLifetime?.aborted) return;
     if (draw && (skipsDrawMotion() || usePreferencesStore.getState().animationSpeedMultiplier <= 0)) return;
     if (event.type === "DamageDealt" && !landings.isPending(effect)) return;
-    presentClassicEffect(effect, {
-      ...context, draw, landings, quietRemoval, onQuietRemovalLanded,
-      elapsedMs: performance.now() - offeredAtMs,
-    });
+    const elapsedMs = performance.now() - offeredAtMs;
+    if (draw && (event.type === "AnonymousDraw" || isCardDrawMove(event))) {
+      const { ownerId, pace, delayMs } = draw.timing;
+      const handIndex = event.type === "AnonymousDraw" ? event.data.handIndex : undefined;
+      const objectId = event.type === "AnonymousDraw" ? anonymousDrawKey(ownerId, event.data.handIndex) : event.data.object_id;
+      context.classic.spawnHandDraw({
+        ...draw.anchors,
+        ...(handIndex !== undefined && { handIndex }),
+        objectId, ownerId, snapshotSeq: context.snapshotSeq,
+        snapshot: draw.snapshot, projectionEpoch: draw.projectionEpoch,
+        startsFaceUp: draw.startsFaceUp, startBack: draw.startBack, endBack: draw.endBack,
+        signal: draw.signal,
+        pace: context.pace * pace,
+        delayMs: Math.max(0, delayMs * context.pace - elapsedMs),
+      });
+      return;
+    }
+    presentClassicEffect(effect, { ...context, draw, landings, quietRemoval, onQuietRemovalLanded, elapsedMs });
   };
   const onImpact = event.type === "DamageDealt"
     ? landings.registerHit(effect, () => context.classic.landDamageHit(
@@ -168,6 +248,8 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
         snapshotSeq: context.snapshotSeq,
         stepEvents,
         draw,
+        quietRemoval: removal ?? null,
+        reportedBattlefieldExit: effect.reportedBattlefieldExit,
         quietRemovalPacing: effect.quietRemovalPacing,
         removalSignal: context.presentationLifetime,
         onQuietRemovalLanded,

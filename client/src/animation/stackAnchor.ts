@@ -18,7 +18,9 @@ function pose(rect: DOMRect, w = rect.width, h = rect.height): CardPose {
 }
 
 /** A clipped or collapsed stack's control is a better anchor than its offscreen entries. */
-export function stackCardPose(id?: ObjectId): CardPose {
+export function stackCardPose(): CardPose;
+export function stackCardPose(id: ObjectId): CardPose | null;
+export function stackCardPose(id?: ObjectId): CardPose | null {
   const tab = document.querySelector('[data-testid="stack-collapsed-tab"]')?.getBoundingClientRect();
   if (tab && tab.width > 0) return pose(tab, 80, 112);
   const clip = document.querySelector("[data-stack-pile-scroller]")?.getBoundingClientRect();
@@ -26,14 +28,18 @@ export function stackCardPose(id?: ObjectId): CardPose {
   let top: DOMRect | undefined;
   let previous: DOMRect | undefined;
   for (const entry of entries) {
-    if (entry.hasAttribute("data-stack-departing")) continue;
+    if (id === undefined && entry.hasAttribute("data-stack-departing")) continue;
     const rect = entry.getBoundingClientRect();
     if (!rect.width || !rect.height || rect.right <= 0 || rect.left >= window.innerWidth || rect.bottom <= 0 || rect.top >= window.innerHeight
       || (clip && (rect.bottom <= clip.top || rect.top >= clip.bottom || rect.right <= clip.left || rect.left >= clip.right))) continue;
-    if (id !== undefined && (entry.dataset.stackEntry === String(id) || entry.dataset.groupedIds?.split(" ").includes(String(id)))) return pose(rect);
+    if (id !== undefined) {
+      if (entry.dataset.stackEntry === String(id) || entry.dataset.groupedIds?.split(" ").includes(String(id))) return pose(rect);
+      continue;
+    }
     previous = top;
     top = rect;
   }
+  if (id !== undefined) return null;
   if (top) {
     const result = pose(top);
     if (id === undefined && previous) {

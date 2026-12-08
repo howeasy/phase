@@ -158,10 +158,9 @@ export function isAuthorityRemote(mode: GameMode | null): boolean {
  * are safe when false â€” there is nobody else's game to disturb and no hidden
  * info to leak across a wire.
  *
- * **First and only production consumer: `GamePage`'s `takebackAudience`.**
- * `GamePage` passes `hasRemoteHumans(storeGameMode) ? "table" : "solo"` to
- * `GameMenu`, which is what makes the desktop solo-vs-AI menu entry read "Undo
- * Last Action" rather than "Request Takeback". That gate is the company
+ * GamePage uses this for the takeback audience, and presentation uses it to
+ * opt into inferring anonymous draws on viewer-filtered multiplayer boards.
+ * The takeback audience is a company
  * question, not the authority one: `native-ai` is `authority: "wire"` (the
  * sidecar owns the state) but has no other human at the table, and asking
  * `isAuthorityRemote` there would label a solo undo as a request to somebody.
@@ -353,6 +352,8 @@ interface GameStoreState {
    * previews can prove they still describe the current engine snapshot.
    */
   engineCommitEpoch: number;
+  /** Presentation events explicitly paired with the last accepted snapshot, not its history. */
+  presentedEvents: ReadonlySet<GameEvent> | null;
   /**
    * Engine-returned mana sources for the spell currently being dragged. This
    * display state is cleared with every accepted engine snapshot.
@@ -381,6 +382,7 @@ type CommitExtraState = Partial<Omit<GameStoreState,
   | "stuckDiagnostic"
   | "lastCommittedSeq"
   | "engineCommitEpoch"
+  | "presentedEvents"
   | "manaPaymentPreviewSourceIds">>;
 
 interface GameStoreActions {
@@ -453,6 +455,8 @@ interface GameStoreActions {
     opts?: {
       /** Replaces `events`; appended to `eventHistory`. Applied even when the pair is dropped. */
       events?: GameEvent[];
+      /** Events queued for presentation of this exact pair; omitted on bare or superseded commits. */
+      presentedEvents?: readonly GameEvent[];
       /** Seq-stamped and appended to `logHistory`. Applied even when the pair is dropped. */
       logEntries?: GameLogEntry[];
       /**
@@ -1291,10 +1295,14 @@ function commitLocalDelivery(
   binding: LocalGameBinding, snapshot: EngineSnapshot, batch: LocalDeliveryBatch,
   turnCheckpoint?: TrustedLocalCapture,
   localRecovery?: LocalInstallAttempt,
+  presentationReceipt?: OwnedLocalReceipt,
 ): boolean {
   if (snapshot.seq < useGameStore.getState().lastCommittedSeq || !retainsLocalGameBinding(binding)) return false;
   return useGameStore.getState().commitEngineSnapshot(snapshot, {
     localDelivery: { binding, batch },
+    presentedEvents: presentationReceipt && batch.receipts.includes(presentationReceipt)
+      && presentationReceipt.after?.position === snapshot.localPosition?.position
+      ? localMutationSidecars(presentationReceipt)?.events : undefined,
     turnCheckpoint, localRecovery,
     extraState: { restoredStackAutomation: null },
   });
@@ -1305,6 +1313,7 @@ export function publishLocalMutation(
   receipt: OwnedLocalReceipt,
   snapshot: EngineSnapshot,
   turnCheckpoint?: TrustedLocalCapture,
+  present = false,
 ): boolean {
   if (binding.delivered.has(receipt)) {
     requestLocalMutationPublication(binding, receipt);
@@ -1314,7 +1323,7 @@ export function publishLocalMutation(
   if (localPublicationAllowed(binding) && position?.installation === binding.installation
     && binding.delivery.some(({ outcome }) => outcome === receipt)) {
     const batch = provenLocalDelivery(binding, useGameStore.getState().localPosition, position);
-    if (batch && commitLocalDelivery(binding, snapshot, batch, turnCheckpoint)) return true;
+    if (batch && commitLocalDelivery(binding, snapshot, batch, turnCheckpoint, undefined, present ? receipt : undefined)) return true;
   }
   requestLocalMutationPublication(binding, receipt);
   return false;
@@ -1841,6 +1850,7 @@ const initialState: GameStoreState = {
   aiSeatIds: [],
   lastCommittedSeq: 0,
   engineCommitEpoch: 0,
+  presentedEvents: null,
   manaPaymentPreviewSourceIds: [],
 };
 
@@ -1963,6 +1973,7 @@ export const useGameStore = create<GameStore>()(
                 ...legalResultState(snapshot.legalResult),
                 lastCommittedSeq: snapshot.seq,
                 engineCommitEpoch: prev.engineCommitEpoch + 1,
+                presentedEvents: opts?.presentedEvents?.length ? new Set(opts.presentedEvents) : null,
                 manaPaymentPreviewSourceIds: [],
               }
             : {}),

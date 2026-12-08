@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
-  boardFlightFrame, boardFlightMs, BOARD_LAND_PRESS_MS,
+  boardFlightFrame, boardFlightMs, boardFlightWashAmount, BOARD_LAND_PRESS_MS,
   type BoardFlightMode,
 } from "../../animation/boardMotion.ts";
 import type { BoardArcRequest } from "../../animation/presenters/types.ts";
@@ -93,14 +93,20 @@ export function CastArcAnimation({
         onComplete();
         return;
       }
-      began ??= now;
-      const elapsed = now - began;
+      began ??= Math.max(now, board?.timing?.leaveAtMs ?? now);
+      const elapsed = Math.max(0, now - began);
       const { t, x, y, w, h, angleDeg, scaleX, scaleY, alpha } = boardFlightFrame(mode, origin, destination, elapsed, duration, pressMs);
       node.style.width = `${w}px`;
       node.style.height = `${h}px`;
       node.style.transform = `translate(${x - w / 2}px, ${y - h / 2}px) rotate(${angleDeg}deg) scale(${scaleX}, ${scaleY})`;
       node.style.visibility = "visible";
       node.style.opacity = String(alpha);
+      const wash = board?.timing?.wash;
+      if (wash) {
+        const amount = boardFlightWashAmount(now, wash);
+        const hue = wash.look === "water" ? amount * 160 : 0;
+        node.style.filter = `grayscale(${amount * 0.8}) brightness(${1 + amount * 0.25}) sepia(${amount * 0.2}) hue-rotate(${hue}deg)`;
+      }
       if (board && arrivalRef.current) arrivalRef.current.style.visibility = t >= 0.5 ? "inherit" : "hidden";
       if (departureRef.current) departureRef.current.style.visibility = t < 0.5 ? "inherit" : "hidden";
       if (elapsed >= duration + pressMs) onComplete();

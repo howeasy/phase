@@ -3,6 +3,23 @@ import type { CardPose } from "../components/animation/cardVfx/cardAnchors.ts";
 
 export type BoardFlightMode = "cast" | "resolve-permanent" | "resolve-spell" | "stack-transfer";
 
+export interface BoardFlightWash {
+  startMs: number;
+  durationMs: number;
+  look: "water" | "pale";
+}
+
+/** Absolute frame-clock times, captured before the snapshot commits. */
+export interface BoardFlightTiming {
+  leaveAtMs: number;
+  wash?: BoardFlightWash;
+}
+
+export function boardFlightWashAmount(now: number, wash: BoardFlightWash): number {
+  const t = Math.min(1, Math.max(0, (now - wash.startMs) / wash.durationMs));
+  return t * t * (3 - 2 * t);
+}
+
 export const BOARD_CAST_MS = 260;
 export const BOARD_STACK_SLIDE_MS = 180;
 export const BOARD_LAND_MS = 280;
@@ -25,7 +42,7 @@ export function isBoardFlightEvent(event: AnimationEvent): boolean {
   if (event.type === "SpellCast" || event.type === "StackPushed") return true;
   if (event.type !== "ZoneChanged") return false;
   const { from, to, record } = event.data;
-  if (from === "Stack") return to === "Battlefield" || to === "Graveyard" || to === "Exile" || to === "Hand" || to === "Library";
+  if (from === "Stack") return to === "Battlefield" || to === "Graveyard" || to === "Exile" || to === "Hand" || to === "Library" || to === "Command";
   return from !== null && to === "Battlefield" && (from === "Hand" || record?.played_from_zone === from);
 }
 

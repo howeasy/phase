@@ -10,7 +10,7 @@ import type { CardVfxSpec } from "../../../components/animation/cardVfx/cardVfxS
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildStackEntry, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildLegalActionsResult, buildStackEntry, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
 import { type AnimationEvent, type StepEffect } from "../../types.ts";
 import type { BatchTiming } from "../../batchTiming.ts";
 import { FLIGHT_BATCH_MAX } from "../../../components/animation/cardVfx/cardFlightSpecs.ts";
@@ -661,6 +661,9 @@ describe("commit-owned spell landing", () => {
     const surface = document.createElement("div");
     surface.getBoundingClientRect = () => new DOMRect(330, 180, 63, 88);
     document.body.appendChild(surface);
+    useGameStore.getState().commitEngineSnapshot({
+      state: useAnimationStore.getState().animationNewState!, seq: 5, legalResult: buildLegalActionsResult(),
+    }, { presentedEvents: [event] });
     takeCardLanding(X, 2, useGameStore.getState().gameSessionGeneration, 5, surface);
     expect(spawnCastArc.mock.calls[0]?.[0]).toMatchObject({ x: 165, y: 286 });
   });
@@ -669,15 +672,20 @@ describe("commit-owned spell landing", () => {
     // Llanowar Elves — “{T}: Add {G}.”
     const before = { ...boardObject(X, "Stack"), name: "Llanowar Elves", incarnation: 3 };
     const after = { ...before, zone: "Battlefield" as const, incarnation: 4 };
-    const effect = effectFor({ type: "ZoneChanged", data: {
+    const event = { type: "ZoneChanged", data: {
       object_id: X, from: "Stack", to: "Battlefield", record: { entered_incarnation: 4 },
-    } });
+    } } as const;
+    const effect = effectFor(event);
     seed(gameState(before), gameState(after));
     const spawnCastArc = vi.fn<ClassicPresenter["spawnCastArc"]>();
     const generation = useGameStore.getState().gameSessionGeneration;
     const surface = document.createElement("div");
     surface.getBoundingClientRect = () => new DOMRect(300, 240, 63, 88);
     document.body.appendChild(surface);
+    const entry = document.createElement("div");
+    entry.dataset.stackEntry = String(X);
+    entry.getBoundingClientRect = rect;
+    document.body.appendChild(entry);
     presentEffect(effect, {
       stepEffects: [effect], owningStepMs: 0, snapshotSeq: 5, pace: 1,
       vfxQuality: "full", reduceMotion: false,
@@ -688,6 +696,9 @@ describe("commit-owned spell landing", () => {
     takeCardLanding(X, 3, generation, 5, surface);
     takeCardLanding(X, 4, generation + 1, 5, surface);
     expect(spawnCastArc).not.toHaveBeenCalled();
+    useGameStore.getState().commitEngineSnapshot({
+      state: useAnimationStore.getState().animationNewState!, seq: 5, legalResult: buildLegalActionsResult(),
+    }, { presentedEvents: [event] });
     takeCardLanding(X, 4, generation, 5, surface);
     expect(spawnCastArc).toHaveBeenCalledWith(
       expect.anything(), expect.objectContaining({ x: 331.5, y: 284 }),

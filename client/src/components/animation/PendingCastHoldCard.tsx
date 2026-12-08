@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { useReducedMotion } from "framer-motion";
 import type { ClassicPresenter } from "../../animation/presenters/types.ts";
 import { holdFlightVeil } from "../../animation/presenters/flightVeilHold.ts";
 import { pendingCastHoldPose, PENDING_CAST_HOLD_STYLE } from "../../animation/stackAnchor.ts";
@@ -19,14 +18,14 @@ function subscribeVisibility(notify: () => void): () => void {
 }
 const readHidden = () => document.hidden;
 /** One visual copy during the engine's outstanding cast, with no input surface. */
-export function PendingCastHoldCard({ flyingIds, spawn }: {
+export function PendingCastHoldCard({ motionEnabled, flyingIds, spawn }: {
+  motionEnabled: boolean;
   flyingIds: ReadonlySet<number>;
   spawn: ClassicPresenter["spawnCastArc"];
 }) {
   const hidden = useSyncExternalStore(subscribeVisibility, readHidden, () => true);
-  const reduced = useReducedMotion();
   const game = useGameStore((s) => s.pendingUndoId == null ? s.gameState : null);
-  const id = hidden ? null : pendingCastObjectId(game);
+  const id = hidden || !motionEnabled ? null : pendingCastObjectId(game);
   const object = id === null ? null : game?.objects[id];
   const visibleId = object?.id;
   const generation = useGameStore((s) => s.gameSessionGeneration);
@@ -35,31 +34,31 @@ export function PendingCastHoldCard({ flyingIds, spawn }: {
     if (visibleId !== undefined) return holdFlightVeil(visibleId);
   }, [visibleId, generation, incarnation]);
 
-  useEffect(() => useGameStore.subscribe((next, previous) => {
-    if (document.hidden || reduced || next.gameSessionGeneration !== previous.gameSessionGeneration
-      || next.rewindCount !== previous.rewindCount || next.pendingUndoId !== null || previous.pendingUndoId !== null
-      || next.lastCommittedSeq <= previous.lastCommittedSeq || pendingCastObjectId(next.gameState) !== null) return;
-    const heldId = pendingCastObjectId(previous.gameState);
-    if (heldId === null) return;
-    const before = previous.gameState?.objects[heldId];
-    const after = next.gameState?.objects[heldId];
-    const prefs = usePreferencesStore.getState();
-    const pace = prefs.animationSpeedMultiplier * prefs.pacingMultipliers.effects;
-    if (!before || !after || (after.zone !== "Hand" && after.zone !== "Command") || after.zone !== before.zone
-      || (after.incarnation ?? 0) !== (before.incarnation ?? 0) || !(pace > 0) || prefs.vfxQuality === "minimal") return;
-    const { zone, owner, incarnation: occurrence } = after;
-    const aim = () => viewportCardPose(zoneSurface(zone, heldId, owner));
-    const from = pendingCastHoldPose();
-    const face = visibleAnimationImageSnapshot(after);
-    const back = objectBack(next.gameState, heldId);
-    spawn(from, from, face, "cast", pace, {
-      objectId: heldId, snapshotSeq: next.lastCommittedSeq, from, aim, startBack: back, endBack: back, endFace: face,
-      accepts: (state) => {
-        const object = state?.objects[heldId];
-        return object?.zone === zone && (object.incarnation ?? 0) === (occurrence ?? 0);
-      },
+  useEffect(() => {
+    if (!motionEnabled) return;
+    return useGameStore.subscribe((next, previous) => {
+      if (document.hidden || next.gameSessionGeneration !== previous.gameSessionGeneration
+        || next.rewindCount !== previous.rewindCount || next.pendingUndoId !== null || previous.pendingUndoId !== null
+        || next.lastCommittedSeq <= previous.lastCommittedSeq || pendingCastObjectId(next.gameState) !== null) return;
+      const heldId = pendingCastObjectId(previous.gameState);
+      if (heldId === null) return;
+      const before = previous.gameState?.objects[heldId];
+      const after = next.gameState?.objects[heldId];
+      const prefs = usePreferencesStore.getState();
+      const pace = prefs.animationSpeedMultiplier * prefs.pacingMultipliers.effects;
+      if (!before || !after || (after.zone !== "Hand" && after.zone !== "Command") || after.zone !== before.zone
+        || (after.incarnation ?? 0) !== (before.incarnation ?? 0) || !(pace > 0) || prefs.vfxQuality === "minimal") return;
+      const { zone, owner } = after;
+      const aim = () => viewportCardPose(zoneSurface(zone, heldId, owner));
+      const from = pendingCastHoldPose();
+      const face = visibleAnimationImageSnapshot(after);
+      const back = objectBack(next.gameState, heldId);
+      spawn(from, from, face, "cast", pace, {
+        objectId: heldId, snapshotSeq: next.lastCommittedSeq, from, aim, startBack: back, endBack: back, endFace: face,
+        accepts: (state) => state === next.gameState,
+      });
     });
-  }), [reduced, spawn]);
+  }, [motionEnabled, spawn]);
 
   if (!object || id === null) return null;
   const face = visibleAnimationImageSnapshot(object);
