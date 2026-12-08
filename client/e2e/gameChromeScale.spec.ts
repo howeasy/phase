@@ -1725,9 +1725,9 @@ test.describe("touch tablet", () => {
   }
 });
 
-// The wider font must not add another line to either secondary, or make the
-// spell window taller than the empty-stack window.
-test("a wider font keeps both secondary spell controls on the same row", async ({ page }) => {
+// A wider font still fits the compact spell row in split view, where lifting
+// the stack would cover more of the right opponent's battlefield.
+test("a wider font keeps split-board spell controls on one row", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   await loadBoard(page, { seats: 4, scene: "stack-creature", layout: "split" });
   const controls = page.locator("[data-action-button-panel] button");
@@ -1737,9 +1737,8 @@ test("a wider font keeps both secondary spell controls on the same row", async (
     const { y, height } = button.getBoundingClientRect();
     return { y, height };
   }));
-  expect(boxes[0].y).toBe(boxes[1].y);
-  expect(boxes[0].y + boxes[0].height).toBeLessThan(boxes[2].y);
-  expect(boxes.map(({ height }) => height)).toEqual([36, 36, 56]);
+  expect(boxes.map(({ y }) => y)).toEqual([boxes[0].y, boxes[0].y, boxes[0].y]);
+  expect(boxes.map(({ height }) => height)).toEqual([36, 36, 36]);
 });
 
 for (const { viewport, logOpen } of [

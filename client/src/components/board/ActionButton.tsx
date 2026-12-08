@@ -59,7 +59,7 @@ const CORNER_TONE = {
 // hint line start at tablet size.
 const CORNER_SIZE = {
   primary:
-    "flex-col [@media(min-height:501px)_and_(min-width:640px)]:!min-h-14 [@media(min-height:501px)_and_(min-width:640px)]:!text-sm [@media(max-height:500px)]:!min-w-[var(--corner-primary-min,5.5rem)] tight-rail:[@media(max-height:500px)]:flex-auto tight-rail:[@media(max-height:500px)]:!py-0",
+    "flex-col [@media(min-height:501px)_and_(min-width:640px)]:!min-h-[var(--corner-primary-height,3.5rem)] [@media(min-height:501px)_and_(min-width:640px)]:!text-sm [@media(max-height:500px)]:!min-w-[var(--corner-primary-min,5.5rem)] tight-rail:[@media(max-height:500px)]:flex-auto tight-rail:[@media(max-height:500px)]:!py-0",
   secondary:
     "flex-1 max-lg:portrait:flex-none max-sm:portrait:flex-1 [@media(pointer:coarse)_and_(min-height:501px)_and_(min-width:640px)]:!min-h-11 [@media(max-height:500px)]:!min-w-[var(--corner-secondary-min,4.5rem)] tight-rail:[@media(max-height:500px)]:flex-none tight-rail:[@media(max-height:500px)]:whitespace-nowrap",
 } as const;
@@ -81,6 +81,15 @@ const CORNER_STACK =
   "flex w-[20.375rem] max-w-full flex-col gap-1.5 max-lg:portrait:w-full max-lg:portrait:gap-1 [@media(max-height:500px)]:w-auto [@media(max-height:500px)]:flex-row-reverse [@media(max-height:500px)]:gap-1 tight-rail:[@media(max-height:500px)]:w-full tight-rail:[@media(max-height:500px)]:[--corner-primary-min:min-content] tight-rail:[@media(max-height:500px)]:[--corner-secondary-min:0px]";
 const CORNER_ROW =
   "flex gap-1.5 max-lg:portrait:flex-col max-lg:portrait:gap-1 max-sm:portrait:flex-row [@media(max-height:500px)]:gap-1 tight-rail:[@media(max-height:500px)]:!flex-[0_1_auto] tight-rail:[@media(max-height:500px)]:min-w-min";
+
+// In split view the stack sits immediately above the rail, over the rightmost
+// opponent's pane. Keep the original one-row height there. Tight rails also
+// prefer one row, but can wrap Resolve below the two secondary controls when
+// their localized labels won't fit side by side.
+const STACK_RESOLVE_GROUP = `${CORNER_STACK} flex-wrap [@media(max-height:500px)]:flex-nowrap tight-rail:flex-row-reverse max-lg:landscape:in-data-log-open:flex-row-reverse lg:in-[body:has([data-split-seats])]:flex-row-reverse lg:in-[body:has([data-split-seats])]:[--corner-primary-height:2.25rem] lg:pointer-coarse:in-[body:has([data-split-seats])]:[--corner-primary-height:2.75rem]`;
+const STACK_RESOLVE_ROW = `${CORNER_ROW} empty:hidden [@media(max-height:500px)]:flex-[2] tight-rail:flex-[2_1_min-content] tight-rail:[&>button]:min-w-min tight-rail:[&>button]:flex-auto tight-rail:[&>button]:px-1 max-lg:landscape:in-data-log-open:flex-[2_1_min-content] lg:in-[body:has([data-split-seats])]:flex-[2_1_max-content] lg:in-[body:has([data-split-seats])]:[&>button]:flex-auto`;
+const STACK_RESOLVE_PRIMARY = "tight-rail:min-w-min tight-rail:flex-[1_1_min-content] tight-rail:!min-h-11 tight-rail:!px-1 tight-rail:!text-xs max-lg:landscape:in-data-log-open:flex-[1_1_min-content] lg:in-[body:has([data-split-seats])]:flex-[1_1_max-content] lg:in-[body:has([data-split-seats])]:!text-xs";
+const STACK_RESOLVE_HIDE_HINT = "tight-rail:!hidden max-lg:landscape:in-data-log-open:!hidden lg:in-[body:has([data-split-seats])]:!hidden";
 
 export function ActionButton() {
   const { t } = useTranslation("game");
@@ -429,7 +438,7 @@ export function ActionButton() {
         actionBlocked,
         showsStackResolve && isResolvingStack
           ? "tight-rail:[@media(max-height:500px)]:!flex-[0_1_auto] tight-rail:[@media(max-height:500px)]:!whitespace-normal tight-rail:[@media(max-height:500px)]:!py-0"
-          : "min-w-[10.5rem] max-lg:portrait:w-full lg:min-w-[12rem] tight-rail:w-full",
+          : "min-w-[10.5rem] max-lg:portrait:w-full max-lg:portrait:!min-w-0 lg:min-w-[12rem] tight-rail:w-full tight-rail:!min-w-0",
       )}
     >
       {isResolvingStack ? t("actionButton.resolvingStack") : t("actionButton.stopPassing")}
@@ -554,10 +563,8 @@ export function ActionButton() {
                 </span>
               </button>
             ))}
-            {/* Keep the spell window on one row where the rail or overlay log
-                leaves the stack little vertical room. */}
-            <div className={`${CORNER_STACK} tight-rail:flex-row-reverse max-lg:landscape:in-data-log-open:flex-row-reverse`}>
-              <div className={`${CORNER_ROW} [@media(max-height:500px)]:flex-[2] tight-rail:flex-[2] max-lg:landscape:in-data-log-open:flex-[2]`}>
+            <div className={STACK_RESOLVE_GROUP}>
+              <div className={STACK_RESOLVE_ROW}>
                 {stackTurnControl}
                 {isResolvingStack ? (showCancelButton && cancelAutoPassButton) : (
                   <button
@@ -582,10 +589,10 @@ export function ActionButton() {
                 disabled={actionBlocked || passWithheld}
                 onClick={() => dispatchAction({ type: "PassPriority" })}
                 aria-describedby={resolveTooltipId}
-                className={cornerButtonClass("resolve", "primary", actionBlocked || passWithheld, `tight-rail:flex-1 tight-rail:!min-h-11 tight-rail:!text-xs max-lg:landscape:in-data-log-open:flex-1 ${attentionClass}`)}
+                className={cornerButtonClass("resolve", "primary", actionBlocked || passWithheld, `${STACK_RESOLVE_PRIMARY} ${attentionClass}`)}
               >
                 {t("actionButton.resolve")}
-                {passHint(t("actionButton.resolve"), "tight-rail:!hidden max-lg:landscape:in-data-log-open:!hidden")}
+                {passHint(t("actionButton.resolve"), STACK_RESOLVE_HIDE_HINT)}
                 <GameplayTooltip id={resolveTooltipId}>
                   {t("actionButton.resolveTooltip")}
                 </GameplayTooltip>
