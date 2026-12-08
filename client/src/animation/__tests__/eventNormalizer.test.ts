@@ -103,6 +103,20 @@ describe("normalizeEvents", () => {
     expect(step.effects.map((effect) => effect.drawFlight?.ownerId)).toEqual([4, 2, 4, 0, 2]);
     expect(step.duration).toBe(1140);
     expect(normalizeEvents(draws, { skipDrawMotion: true })[0]?.duration).toBe(0);
+    expect(step.effects.every((effect) => effect.drawSound)).toBe(true);
+  });
+
+  it("fits 200 draws into an 840 ms launch window without changing their order", () => {
+    const events = Array.from({ length: 200 }, (_, object_id): GameEvent[] => [
+      { type: "ZoneChanged", data: { object_id, from: "Library", to: "Hand" } },
+      { type: "CardDrawn", data: { object_id, player_id: 2, nth_in_turn: object_id + 1, nth_in_step: object_id + 1 } },
+    ]).flat();
+    const [step] = normalizeEvents(events);
+    const delays = step.effects.map((effect) => effect.drawFlight!.delayMs);
+    expect(delays[0]).toBe(0);
+    expect(delays[199]).toBeCloseTo(840);
+    expect(delays.every((delay, index) => index === 0 || delay > delays[index - 1])).toBe(true);
+    expect(step.duration).toBeCloseTo(1290);
   });
 
   it("preserves an unpaired draw marker as an audible zero-duration beat", () => {

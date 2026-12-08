@@ -65,7 +65,7 @@ function drawPresentation(effect: StepEffect, context: ChoreographyContext): Dra
   if (!isCardDrawMove(event) || context.reduceMotion || skipsDrawMotion() || context.pace <= 0
       || usePreferencesStore.getState().animationSpeedMultiplier <= 0) return;
   const id = event.data.object_id;
-  const pre = useGameStore.getState().gameState;
+  const { gameState: pre, engineCommitEpoch: projectionEpoch } = useGameStore.getState();
   const post = useAnimationStore.getState().animationNewState;
   const ownerId = effect.drawFlight?.ownerId ?? drawOwner(post, pre, id);
   if (ownerId === undefined) return;
@@ -88,6 +88,7 @@ function drawPresentation(effect: StepEffect, context: ChoreographyContext): Dra
     }, id, to),
     timing,
     snapshot,
+    projectionEpoch,
     startsFaceUp: snapshot !== null && visibleAnimationImageSnapshot(pre?.objects[id]) !== null,
     startBack: libraryBack(pre, libraryPileSeat),
     endBack: objectBack(post, id),

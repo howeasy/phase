@@ -88,6 +88,7 @@ export interface DrawPresentation {
   anchors: DrawAnchors;
   timing: CardDrawFlight;
   snapshot: AnimationImageSnapshot | null;
+  projectionEpoch: number;
   startsFaceUp: boolean;
   startBack?: BackPresentation;
   endBack?: BackPresentation;
@@ -99,6 +100,7 @@ export interface HandDrawRequest extends DrawAnchors {
   ownerId: PlayerId;
   snapshotSeq: number;
   snapshot: AnimationImageSnapshot | null;
+  projectionEpoch: number;
   startsFaceUp: boolean;
   startBack?: BackPresentation;
   endBack?: BackPresentation;

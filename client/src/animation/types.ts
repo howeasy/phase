@@ -77,6 +77,8 @@ export interface StepEffect {
   duration: number;
   displayOnly?: true;
   drawFlight?: CardDrawFlight;
+  /** This library-to-hand move has an engine draw or deal marker. */
+  drawSound?: true;
   /** Index of the engine LifeChanged in its batch, retained through regrouping.
    *  Presentation metadata only; never part of the event payload. */
   sourceEventOrder?: number;

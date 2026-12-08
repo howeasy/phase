@@ -1,5 +1,4 @@
 import type { StepEffect } from "../animation/types";
-import { isCardDrawMove } from "../animation/cardDrawFlights.ts";
 import { usePreferencesStore } from "../stores/preferencesStore";
 
 import { fetchWithCache } from "./audioCache";
@@ -302,22 +301,22 @@ class AudioManager {
   /**
    * Play SFX for an animation step, consolidating same-type effects
    * into a single slightly louder sound.
-   * Draws are individual cues, not louder chords. A paired bookkeeping
-   * marker and library move carry only one cue.
+   * Draw cues stay individual and can use the Director's flight clock.
    */
-  playSfxForStep(effects: readonly StepEffect[]): void {
+  playSfxForStep(
+    effects: readonly StepEffect[],
+    scheduleDraw?: (delayMs: number, play: () => void) => void,
+  ): void {
     const typeCounts = new Map<string, number>();
-    const drawCounts = new Map<number, { moves: number; markers: number }>();
     for (const effect of effects) {
       if (effect.displayOnly) continue;
       const { event } = effect;
-      const marker = event.type === "CardDrawn";
-      if (marker || isCardDrawMove(event)) {
-        const id = event.data.object_id;
-        let count = drawCounts.get(id);
-        if (!count) drawCounts.set(id, count = { moves: 0, markers: 0 });
-        if (marker) count.markers++;
-        else count.moves++;
+      if (effect.drawSound || event.type === "CardDrawn") {
+        if (this.activeTheme.sfxMap.CardDrawn) {
+          const play = () => this.playSfx("CardDrawn");
+          if (scheduleDraw) scheduleDraw(effect.drawFlight?.delayMs ?? 0, play);
+          else play();
+        }
         continue;
       }
       const sfxKey = this.resolveSfxKey(event);
@@ -329,12 +328,6 @@ class AudioManager {
       const volume =
         count > 1 ? Math.min(1.0 + count * 0.15, 1.5) : 1.0;
       this.playSfx(type, volume);
-    }
-    if (this.activeTheme.sfxMap.CardDrawn) {
-      for (const { moves, markers } of drawCounts.values()) {
-        const count = Math.max(moves, markers);
-        for (let i = 0; i < count; i++) this.playSfx("CardDrawn");
-      }
     }
   }
 

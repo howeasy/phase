@@ -47,6 +47,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       ownerId,
       snapshotSeq,
       snapshot: draw.snapshot,
+      projectionEpoch: draw.projectionEpoch,
       startsFaceUp: draw.startsFaceUp,
       startBack: draw.startBack,
       endBack: draw.endBack,

@@ -1,5 +1,5 @@
 import type { GameState, ObjectId, PlayerId } from "../adapter/types.ts";
-import { CARD_DRAW_FLIGHT_STAGGER_MS } from "./cardFlightTiming.ts";
+import { CARD_DRAW_FLIGHT_STAGGER_MS, CARD_DRAW_MAX_STAGGER_MS } from "./cardFlightTiming.ts";
 import type { AnimationEvent } from "./types.ts";
 
 type DrawMove = Extract<AnimationEvent, { type: "ZoneChanged" }> & {
@@ -46,5 +46,18 @@ export function drawOwner(post: GameState | null | undefined, pre: GameState | n
 }
 
 export function cardDrawFlight(slot: CardDrawSlot, pace: number): CardDrawFlight {
-  return { ...slot, pace, delayMs: slot.slotIndex * CARD_DRAW_FLIGHT_STAGGER_MS * pace };
+  const gap = Math.min(CARD_DRAW_FLIGHT_STAGGER_MS, CARD_DRAW_MAX_STAGGER_MS / Math.max(1, slot.drawCount - 1));
+  return { ...slot, pace, delayMs: slot.slotIndex * gap * pace };
+}
+
+/** Before commit, the hidden library projection is expected. Once another
+ * projection commits, its disclosure supersedes the captured flight face. */
+export function drawFaceWithdrawn(
+  board: { gameState: GameState | null; engineCommitEpoch: number; lastCommittedSeq: number },
+  flight: { objectId: ObjectId; snapshotSeq: number; projectionEpoch: number },
+): boolean {
+  const { gameState, engineCommitEpoch, lastCommittedSeq } = board;
+  const { objectId, snapshotSeq, projectionEpoch } = flight;
+  return (engineCommitEpoch !== projectionEpoch || (snapshotSeq > 0 && lastCommittedSeq >= snapshotSeq))
+    && gameState?.objects[objectId]?.display_visible_to_viewer !== true;
 }

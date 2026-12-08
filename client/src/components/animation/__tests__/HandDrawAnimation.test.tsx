@@ -3,30 +3,48 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ActiveHandDraw } from "../../../animation/presenters/types.ts";
 import { discardPresentationTail, trackFlight, waitForPresentationTail } from "../../../animation/presentationTail.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
+import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import { HandDrawAnimation } from "../HandDrawAnimation.tsx";
 
 vi.mock("../../card/CardBackFallback.tsx", () => ({ CardBackFallback: () => <span>Card back</span> }));
+vi.mock("../ResolvedAnimationImage.tsx", () => ({
+  ResolvedAnimationImage: ({ snapshot }: { snapshot: { cardName: string } }) => <span>{snapshot.cardName}</span>,
+}));
 
 afterEach(() => vi.restoreAllMocks());
+
+function drawFixture(overrides: Partial<ActiveHandDraw> = {}): ActiveHandDraw {
+  const { engineCommitEpoch, lastCommittedSeq } = useGameStore.getState();
+  return {
+    id: 1, objectId: 32, ownerId: 4, snapshotSeq: lastCommittedSeq + 1, projectionEpoch: engineCommitEpoch,
+    from: { x: 600, y: 100, w: 40, h: 56, angleDeg: 0 },
+    layer: "board",
+    to: { x: 400, y: 100, w: 60, h: 84, angleDeg: 180 },
+    snapshot: null, startsFaceUp: false, pace: 1, delayMs: 0,
+    release: vi.fn(), complete: vi.fn(),
+    ...overrides,
+  };
+}
+
+function drawFrames() {
+  let pending: FrameRequestCallback | undefined;
+  const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    pending = callback;
+    return 1;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => { pending = undefined; });
+  vi.spyOn(performance, "now").mockReturnValue(0);
+  return { request, advance: (now: number) => act(() => { pending?.(now); }) };
+}
 
 it("covers the projection until the snapshot commits, then lands on the actual, turned seat slot", async () => {
   const previousSeq = useGameStore.getState().lastCommittedSeq;
   const seq = previousSeq + 1;
   const cancel = vi.fn();
   const finish = trackFlight(seq, cancel);
-  let pendingFrame: FrameRequestCallback | undefined;
-  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { pendingFrame = callback; return 1; });
-  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
-  vi.spyOn(performance, "now").mockReturnValue(0);
-  const draw: ActiveHandDraw = {
-    id: 1, objectId: 32, ownerId: 4, snapshotSeq: seq,
-    from: { x: 600, y: 100, w: 40, h: 56, angleDeg: 0 },
-    layer: "board",
-    to: { x: 400, y: 100, w: 60, h: 84, angleDeg: 180 },
-    snapshot: null, startsFaceUp: false, pace: 1, delayMs: 0,
-    release: vi.fn(), complete: vi.fn(finish),
-  };
-  const advance = (now: number) => act(() => { pendingFrame?.(now); });
+  const { advance } = drawFrames();
+  const draw = drawFixture({ snapshotSeq: seq, complete: vi.fn(finish) });
   const { unmount, container } = render(<>
     <div data-draw-hand="4"><div data-draw-hand-card="32" data-opponent-hand-card="32" /></div>
     <HandDrawAnimation draw={draw} />
@@ -58,6 +76,72 @@ it("covers the projection until the snapshot commits, then lands on the actual, 
     unmount();
     discardPresentationTail(seq);
     useGameStore.setState({ lastCommittedSeq: previousSeq });
+  }
+});
+
+it("replaces a captured face with a back when a newer projection hides it", () => {
+  const { advance } = drawFrames();
+  const { engineCommitEpoch, gameState } = useGameStore.getState();
+  const draw = drawFixture({
+    snapshot: { objectId: 32, cardName: "Disclosed card", isToken: false, faceIndex: 0 },
+  });
+  const { unmount } = render(<HandDrawAnimation draw={draw} />);
+  try {
+    advance(360);
+    const flight = screen.getByText("Disclosed card").closest("[data-hand-draw-flight]");
+    const hidden = gameObjectFactory.inHand().build({ id: 32, owner: 4, display_visible_to_viewer: false });
+    act(() => useGameStore.setState({
+      gameState: buildGameState({ objects: { 32: hidden } }),
+      engineCommitEpoch: engineCommitEpoch + 1,
+    }));
+    expect(screen.queryByText("Disclosed card")).not.toBeInTheDocument();
+    expect(screen.getByText("Card back").closest("[data-hand-draw-flight]")).toBe(flight);
+    expect(flight).toHaveStyle({ visibility: "visible" });
+  } finally {
+    unmount();
+    act(() => useGameStore.setState({ gameState, engineCommitEpoch }));
+  }
+});
+
+it("paints simultaneous Classic flights with one frame callback", () => {
+  const { advance, request } = drawFrames();
+  const { unmount } = render(<>
+    <HandDrawAnimation draw={drawFixture()} />
+    <HandDrawAnimation draw={drawFixture({ id: 2, objectId: 33 })} />
+  </>);
+  try {
+    expect(request).toHaveBeenCalledOnce();
+    advance(150);
+    for (const back of screen.getAllByText("Card back")) {
+      expect(back.closest("[data-hand-draw-flight]")).toHaveStyle({ visibility: "visible" });
+    }
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    unmount();
+  }
+});
+
+it("keeps the same painted flight when switching from a focused to a split seat host", () => {
+  const { advance } = drawFrames();
+  const draw = drawFixture({ layer: "opponent" });
+  const view = (split: boolean) => <>
+    {split
+      ? <div key="split"><div data-opponent-draw-host="4" /><div data-opponent-hand="4" /></div>
+      : <div key="focus" data-flex-zone="opp-row"><div data-opponent-hand="4" /></div>}
+    <HandDrawAnimation draw={draw} />
+  </>;
+  const { rerender, unmount, container } = render(view(false));
+  try {
+    advance(150);
+    const flight = container.querySelector("[data-hand-draw-flight]");
+    expect(flight).toHaveStyle({ visibility: "visible" });
+    rerender(view(true));
+    advance(250);
+    expect(document.body.querySelector("[data-hand-draw-flight]")).toBe(flight);
+    expect(container.querySelector("[data-opponent-draw-host] [data-hand-draw-flight]")).toBeNull();
+    expect(flight).toHaveStyle({ visibility: "visible" });
+  } finally {
+    unmount();
   }
 });
 
