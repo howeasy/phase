@@ -1,8 +1,10 @@
 // The page callbacks below run in the browser; the Node project this spec is
 // type-checked in has no DOM types of its own.
 /// <reference lib="dom" />
+/// <reference lib="es2024.promise" />
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { expectReach44 } from "./hitTargetReach";
 
 // The docked desktop bar against what shares its edge: the game log, the action
 // rail and a carried hand card. Loaded through the shipped Load Game State UI.
@@ -16,20 +18,28 @@ const forest = {
   power: null, toughness: null, loyalty: null, defense: null, oracle_text: "({T}: Add {G}.)",
   abilities: [], triggers: [], static_abilities: [], replacements: [], keywords: [],
 };
+const island = {
+  ...forest, name: "Island",
+  card_type: { ...forest.card_type, subtypes: ["Island"] },
+  oracle_text: "({T}: Add {U}.)",
+};
 
 function stateWithHand(cards: number, seats = 2, libraryCards = 0) {
   const ids = Array.from({ length: cards }, (_, index) => index + 1);
   // Cards to draw, so a game that is played on does not end at the first draw.
   const libraries = Array.from({ length: seats }, (_, seat) => Array.from({ length: libraryCards }, (_, index) => cards + 1 + seat * libraryCards + index));
-  const objects = Object.fromEntries([...ids.map((id) => [id, 0, "Hand"] as const), ...libraries.flatMap((library, seat) => library.map((id) => [id, seat, "Library"] as const))].map(([id, owner, zone]) => [id, {
-    id, card_id: id, owner, controller: owner, zone, tapped: false, face_down: false,
-    flipped: false, transformed: false, damage_marked: 0, dealt_deathtouch_damage: false,
-    attached_to: null, attachments: [], counters: {}, name: forest.name, power: null,
-    toughness: null, loyalty: null, card_types: forest.card_type, mana_cost: forest.mana_cost,
-    keywords: [], abilities: [], trigger_definitions: [], replacement_definitions: [],
-    static_definitions: [], color: [], base_power: null, base_toughness: null,
-    base_keywords: [], base_color: [], timestamp: id, entered_battlefield_turn: null,
-  }]));
+  const objects = Object.fromEntries([...ids.map((id) => [id, 0, "Hand"] as const), ...libraries.flatMap((library, seat) => library.map((id) => [id, seat, "Library"] as const))].map(([id, owner, zone]) => {
+    const card = id % 2 === 0 ? island : forest;
+    return [id, {
+      id, card_id: id, owner, controller: owner, zone, tapped: false, face_down: false,
+      flipped: false, transformed: false, damage_marked: 0, dealt_deathtouch_damage: false,
+      attached_to: null, attachments: [], counters: {}, name: card.name, power: null,
+      toughness: null, loyalty: null, card_types: card.card_type, mana_cost: card.mana_cost,
+      keywords: [], abilities: [], trigger_definitions: [], replacement_definitions: [],
+      static_definitions: [], color: [], base_power: null, base_toughness: null,
+      base_keywords: [], base_color: [], timestamp: id, entered_battlefield_turn: null,
+    }];
+  }));
   return {
     ...native,
     objects, battlefield: [], stack: [], exile: [], command_zone: [], next_object_id: cards + seats * libraryCards + 1,
@@ -42,23 +52,24 @@ function stateWithHand(cards: number, seats = 2, libraryCards = 0) {
 }
 
 
-async function load(page: Page, width: number, height: number, log: "open" | "closed", cards = 7, seats = 2, motion: "reduce" | "no-preference" = "reduce", libraryCards = 0) {
+async function load(page: Page, width: number, height: number, log: "open" | "closed", cards = 7, seats = 2, motion: "reduce" | "no-preference" = "reduce", libraryCards = 0, previewDelayMs = 0) {
   await page.setViewportSize({ width, height });
   await page.emulateMedia({ reducedMotion: motion });
-  await page.route("**/card-data.json", (route) => route.fulfill({ json: { forest } }));
+  await page.route("**/card-data.json", (route) => route.fulfill({ json: { forest, island } }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
-  await page.addInitScript((logPanelLastChoice) => {
+  await page.addInitScript(({ logPanelLastChoice, cardPreviewHoverDelayMs }) => {
     if (localStorage.getItem("phase-preferences") !== null) return;
     localStorage.setItem("phase-preferences", JSON.stringify({
       version: 41,
       state: {
         language: "en", animationSpeedMultiplier: 0, boardBackground: "none", nativeEngineEnabled: false,
         logPanelLastChoice, priorityPassingMode: "FullControl",
+        cardPreviewHoverDelayMs,
         dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true,
       },
     }));
-  }, log);
+  }, { logPanelLastChoice: log, cardPreviewHoverDelayMs: previewDelayMs });
   await page.goto("/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
   await page.getByRole("textbox").fill(JSON.stringify(stateWithHand(cards, seats, libraryCards)));
@@ -142,11 +153,43 @@ test("the hand and the bar keep clear of an action rail that Flex Layout scales 
   expect(await coveredByRail(page)).toEqual([]);
 });
 
+for (const [width, height] of [[1024, 768], [1024, 1366]] as const) {
+  test(`a rail saved at 200% stops where the bar still holds its buttons at ${width}x${height}`, async ({ page }) => {
+    // Flex Layout's saved scale, written into the preferences the page seeds.
+    await page.addInitScript(() => {
+      const set = localStorage.setItem.bind(localStorage);
+      localStorage.setItem = (key: string, value: string) => {
+        if (key !== "phase-preferences") return set(key, value);
+        const stored = JSON.parse(value);
+        stored.state.flexLayout ??= { widgets: {}, opponentHudByTableSize: {} };
+        stored.state.flexLayout.scales = { ...stored.state.flexLayout.scales, actionRail: 2 };
+        set(key, JSON.stringify(stored));
+      };
+    });
+    await load(page, width, height, "open", 7, 4);
+    const rail = page.locator('[data-flex-zone="actionRail"]');
+    // Drawn, not doubled: the saved 200% would take 400px of this 704px board.
+    await expect.poll(async () => (await rail.boundingBox())!.width).toBeLessThan(260);
+    for (const control of [
+      page.getByTestId("bar-manual"),
+      page.locator('[data-player-bar-layout] [aria-label^="Priority control"]'),
+      page.locator('[data-player-bar-layout] button[data-phase-current="true"]').filter({ visible: true }),
+    ]) {
+      await expect.poll(() => control.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return !!hit && node.contains(hit);
+      })).toBe(true);
+    }
+  });
+}
+
 // The buttons beside the bar sit outside it; the action panel must not take
 // their clicks. Sizes where the bar fills its slot, with each log setting.
 for (const [width, height, log, seats] of [
   [1024, 768, "closed", 2],
   [1024, 768, "open", 2],
+  [1024, 1366, "open", 2],
   [1366, 1024, "closed", 2],
   [1366, 1024, "open", 2],
   [1024, 768, "open", 4],
@@ -158,16 +201,159 @@ for (const [width, height, log, seats] of [
       const box = node.getBoundingClientRect();
       return [0.2, 0.5, 0.8].every((at) => node.contains(document.elementFromPoint(box.left + box.width * at, box.top + box.height / 2)));
     }));
-    await expect.poll(clickable).toEqual([true]);
-    // Passing priority once is undoable, which brings up the second button.
+    await expect(buttons).toHaveCount(0);
+    // Passing priority once makes Undo available; Manual now lives on the bar.
     await page.locator('[data-flex-zone="actionRail"]').getByRole("button", { name: "Begin Combat", exact: true }).click();
-    await expect(buttons).toHaveCount(2);
-    await expect.poll(clickable).toEqual([true, true]);
-    // Nor may making room for them squeeze the bar: a tight table gives up the
-    // centring first.
-    expect((await page.locator("[data-player-bar-layout]").boundingBox())!.width).toBeGreaterThan(220);
+    await expect(buttons).toHaveCount(1);
+    await expect.poll(clickable).toEqual([true]);
+    const bar = page.locator("[data-player-bar-layout]");
+    const current = bar.locator('[data-phase-current="true"]:visible');
+    await expect(current).toHaveCount(1);
+    await expect(current).toBeVisible();
+    await current.click({ trial: true });
+    const missed = await current.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
+      return [[cx - 15, cy], [cx + 15, cy], [cx, cy - 15], [cx, cy + 15]]
+        .some(([x, y]) => !button.contains(document.elementFromPoint(x, y)));
+    });
+    expect(missed, "the current phase keeps its 32px mouse target").toBe(false);
+    expect((await bar.boundingBox())!.width).toBeGreaterThan(220);
+    await buttons.first().click();
+    await expect(buttons).toHaveCount(0);
   });
 }
+
+/** Sample painted frames, not only the final layout: a temporary lift is a jump
+ *  too. Include each chip and card as well as their enclosing surfaces. */
+function chromeBoxes(page: Page, frames = 30) {
+  return page.evaluate((frames) => {
+    const { promise, resolve } = Promise.withResolvers<Record<string, number[][]>[]>();
+    const seen: Record<string, number[][]>[] = [];
+    const tick = () => {
+      const selectors = {
+        bar: "[data-player-bar-layout]",
+        hand: "[data-player-hand]",
+        cards: "[data-hand-card]",
+        actions: '[data-testid="action-column"]',
+        status: '[data-testid="action-rail-status-row"]',
+        chips: '[data-testid="action-rail-status-row"] > *',
+        hints: "[data-rail-nudge]",
+      };
+      seen.push(Object.fromEntries(Object.entries(selectors).map(([name, selector]) => [
+        name, Array.from(document.querySelectorAll(selector), (node) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return [x, y, width, height];
+        }),
+      ])));
+      if (seen.length < frames) requestAnimationFrame(tick);
+      else resolve(seen);
+    };
+    requestAnimationFrame(tick);
+    return promise;
+  }, frames);
+}
+
+for (const touch of [false, true]) test.describe(`Undo without jumping (${touch ? "touch" : "mouse"})`, () => {
+  test.use({ hasTouch: touch });
+  for (const [width, height] of [[1024, 768], [1024, 1366], [1180, 820], [1366, 1024], [1920, 1080]] as const) {
+    test(`keeps every existing box fixed at ${width}x${height} with the log open`, async ({ page }) => {
+      await load(page, width, height, "open");
+      const undo = page.locator("[data-undo-button]");
+      const rail = page.locator('[data-flex-zone="actionRail"]');
+      const host = rail.locator("[data-player-hud-side-host]");
+      await expect(undo).toHaveCount(0);
+      await expect(host).toBeHidden();
+      // Wait for the initial fit, then take the unchanged baseline.
+      expect(await barLayouts(page)).toHaveLength(1);
+      const [before] = await chromeBoxes(page, 1);
+      expect(before.bar).toHaveLength(1);
+      expect(before.hand).toHaveLength(1);
+      expect(before.cards).toHaveLength(7);
+      expect(before.actions).toHaveLength(1);
+      // The bar stands clear of the action panel, not against it.
+      const barBox = (await page.locator("[data-player-bar-layout]").boundingBox())!;
+      const panelBox = (await page.locator("[data-mobile-action-right]").boundingBox())!;
+      expect(panelBox.x - (barBox.x + barBox.width)).toBeGreaterThanOrEqual(6);
+      const appearance = chromeBoxes(page, 60);
+      await rail.getByRole("button", { name: "Begin Combat", exact: true }).click();
+      await expect(undo).toBeVisible();
+      // In the rail where the slot is narrow, else beside the bar.
+      const docked = (await host.locator("[data-undo-button]").count()) > 0;
+      if (width === 1024) expect(docked).toBe(true);
+      // The one-time first-run hint may yield its space to Undo; it never moves.
+      for (const boxes of [...await appearance, ...await chromeBoxes(page)]) {
+        expect(boxes).toEqual({ ...before, hints: boxes.hints.length ? before.hints : [] });
+      }
+      const undoBox = (await undo.boundingBox())!;
+      const railBody = (await rail.locator("[data-mobile-action-right]").boundingBox())!;
+      expect(undoBox.y + undoBox.height / 2 - (touch ? 22 : undoBox.height / 2)).toBeGreaterThanOrEqual(0);
+      if (docked) expect(undoBox.y + undoBox.height / 2 + (touch ? 22 : undoBox.height / 2)).toBeLessThanOrEqual(railBody.y);
+      expect(undoBox.x).toBeGreaterThanOrEqual(0);
+      expect(undoBox.x + undoBox.width + (touch ? 8 : 0)).toBeLessThanOrEqual(width);
+      if (touch) await expectReach44(undo);
+      await undo.click({ trial: true });
+      await undo.focus();
+      await page.keyboard.press("Tab");
+      // The next stop is further down the rail: the first-run hint while it
+      // shows, else the hand badge.
+      if (docked) await expect(rail.locator(":focus")).toHaveText(/Dismiss|hand/i);
+      expect(await barLayouts(page)).toHaveLength(1);
+      const disappearance = chromeBoxes(page, 60);
+      await undo.click();
+      await expect(undo).toHaveCount(0);
+      await expect(host).toBeHidden();
+      for (const boxes of [...await disappearance, ...await chromeBoxes(page)]) {
+        expect(boxes).toEqual({ ...before, hints: boxes.hints.length ? before.hints : [] });
+      }
+    });
+  }
+
+  test("keeps Undo reachable while the HUD is dragged and the rail is scaled and dragged", async ({ page }) => {
+    await load(page, 1024, 768, "open");
+    // The first-run hint shares the rail and comes and goes on its own.
+    await page.addStyleTag({ content: "[data-rail-nudge] { display: none !important }" });
+    const rail = page.locator('[data-flex-zone="actionRail"]');
+    const undo = page.locator("[data-undo-button]");
+    await rail.getByRole("button", { name: "Begin Combat", exact: true }).click();
+    await expect(rail.locator("[data-undo-button]")).toBeVisible();
+    const home = (await undo.boundingBox())!;
+    const railHome = (await rail.boundingBox())!;
+    const drag = async (x: number, y: number, dx: number, dy: number) => {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy, { steps: 12 });
+      await page.mouse.up();
+    };
+    await page.keyboard.press("Control+Shift+L");
+    const bar = (await page.locator("[data-player-bar-layout]").boundingBox())!;
+    await drag(bar.x + bar.width / 2, bar.y + 2, -35, -40);
+    expect(await undo.boundingBox()).toEqual(home);
+    // Shrink through the real grip: the dock must not halve the touch target.
+    const grip = (await rail.getByRole("slider", { name: "Resize" }).boundingBox())!;
+    await drag(grip.x + grip.width / 2, grip.y + grip.height / 2, 45, 0);
+    await expect.poll(() => rail.evaluate((node) => node.getBoundingClientRect().width / (node as HTMLElement).offsetWidth)).toBeLessThan(0.9);
+    // Scaling's pointer gesture can also carry the draggable rail. Restore
+    // its right edge and drag it upward, using the body rather than the portal.
+    const railBox = (await rail.boundingBox())!;
+    const moved = (await rail.locator("[data-mobile-action-right]").boundingBox())!;
+    const dx = railHome.x + railHome.width - railBox.x - railBox.width;
+    await drag(moved.x + moved.width / 2, moved.y + 2, dx, -40);
+    await page.keyboard.press("Control+Shift+L");
+    // A smaller or moved rail may hand the bar enough room to take Undo back;
+    // wherever it is, it stays on screen, clickable and a full touch target.
+    await expect(undo).toBeVisible();
+    await expect(undo).toBeInViewport({ ratio: 1 });
+    await undo.click({ trial: true });
+    // The shared 44px measure cannot read a counter-zoomed pseudo-element, so
+    // press 21.5px above and below the centre instead.
+    if (touch) expect(await undo.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      return [-21.5, 21.5].every((dy) => button.contains(document.elementFromPoint(x, y + dy)));
+    })).toBe(true);
+  });
+});
 
 test.describe("on a touch tablet", () => {
   test.use({ hasTouch: true });
@@ -187,12 +373,10 @@ test.describe("on a touch tablet", () => {
         return `${node.textContent?.trim() || node.getAttribute("aria-label")}: ${height >= 44 ? "ok" : `${height}px`}`;
       });
       const targets = {
-        actions: rail.getByRole("button", { name: /^(Begin Combat|Pass)/ }),
-        modes: rail.getByTestId("priority-control").getByRole("group").getByRole("button"),
+        actions: rail.getByRole("button", { name: /^(Begin Combat|Pass turn)$/ }),
         hand: rail.getByRole("button", { name: /hand/i }),
       };
       await expect(targets.actions).toHaveCount(2);
-      await expect(targets.modes).toHaveCount(4);
       await expect(targets.hand).toHaveCount(1);
       for (const [name, locator] of Object.entries(targets)) {
         const short = (await locator.evaluateAll(tapHeights)).filter((read) => !read.endsWith(": ok"));
@@ -203,41 +387,111 @@ test.describe("on a touch tablet", () => {
 });
 
 test("the boxes around the bar take no pointer at its rounded corners", async ({ page }) => {
-  await load(page, 1920, 1080, "closed");
-  const taken = await page.locator("[data-hud-plate]").last().evaluate((plate) => {
-    const box = plate.getBoundingClientRect();
-    return [[box.left + 1, box.top + 1], [box.right - 1, box.top + 1], [box.left + 1, box.bottom - 1], [box.right - 1, box.bottom - 1]]
-      // A button's own tap area may reach a corner; a box around the bar may not.
-      .map(([x, y]) => {
-        const hit = document.elementFromPoint(x, y);
-        return hit?.closest('[data-flex-zone="playerHud"]') != null && hit.closest("button") == null;
-      });
-  });
-  expect(taken).toEqual([false, false, false, false]);
+  await load(page, 1920, 1080, "closed", 1);
+  const card = page.locator("[data-hand-card]");
+  const bar = page.locator("[data-player-bar-layout]");
+  await page.waitForTimeout(600);
+  const resting = (await card.boundingBox())!;
+  // Reposition the real bar so its top-left rounded cutout exposes the middle
+  // of a real card, not empty board. No styles or hit-test layers are altered.
+  const point = { x: resting.x + resting.width / 2, y: resting.y + 40 };
+  await page.keyboard.press("Control+Shift+L");
+  const home = (await bar.boundingBox())!;
+  const grip = { x: home.x + home.width / 2, y: home.y + 2 };
+  await page.mouse.move(grip.x, grip.y);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + point.x - home.x - 1, grip.y + point.y - home.y - 1, { steps: 12 });
+  await page.mouse.up();
+  await page.keyboard.press("Control+Shift+L");
+  await page.mouse.move(10, 10);
+  await page.waitForTimeout(600);
+  const moved = (await bar.boundingBox())!;
+  const corner = { x: moved.x + 1, y: moved.y + 1 };
+  expect(Math.abs(corner.x - point.x)).toBeLessThan(3);
+  expect(Math.abs(corner.y - point.y)).toBeLessThan(3);
+  // Positive evidence: this precise cutout must expose this card. Reverting
+  // GamePage's HUD DraggableWidget pointer-events-none fails here.
+  expect(await page.evaluate(({ x, y }) =>
+    document.elementFromPoint(x, y)?.closest("[data-hand-card]")?.getAttribute("data-object-id"),
+  corner)).toBe("1");
+  await card.evaluate((node) => node.addEventListener("click", () => node.setAttribute("data-took-click", ""), { once: true }));
+  await page.mouse.click(corner.x, corner.y);
+  // The card itself gets the click; a HUD wrapper over the cutout would take it.
+  await expect(card).toHaveAttribute("data-took-click", "");
 });
 
-test("a hand card lifts and previews only once the pointer rests on it", async ({ page }) => {
-  await load(page, 1440, 900, "closed", 7, 2, "no-preference");
-  // The fan eases in; measure from rest.
+test("a hand card ignores a pointer passing across it", async ({ page }) => {
+  // With a preview delay, which the store skips once a preview is open.
+  await load(page, 1440, 900, "closed", 7, 2, "no-preference", 0, 300);
   await page.waitForTimeout(1000);
-  const card = page.locator("[data-hand-card]").nth(3);
-  // Sampled in the page, so a slow host cannot stretch the early reading.
-  await card.evaluate((node) => {
-    const rest = node.getBoundingClientRect().top;
-    node.addEventListener("pointerenter", () => {
-      const read = (key: string) => {
-        const lifted = rest - node.getBoundingClientRect().top;
-        document.body.dataset[key] = `${lifted > 4} ${document.querySelector("[data-card-preview]") != null}`;
-      };
-      setTimeout(() => read("early"), 60);
-      setTimeout(() => read("rested"), 900);
-    }, { once: true });
-  });
+  const card = page.locator("[data-hand-card]").nth(3); // Island
+  const other = page.locator("[data-hand-card]").last(); // Forest
   const box = (await card.boundingBox())!;
+  const preview = () => page.evaluate(() => {
+    const node = document.querySelector("[data-card-preview]");
+    return [node?.textContent ?? "", ...Array.from(node?.querySelectorAll("img") ?? [], (image) => image.alt)].join(" ");
+  });
+  // Dispatched in one task, so no host is slow enough to turn the crossing into
+  // a rest. The mouse events are what an ungated card would answer.
+  const point = (target: typeof card, leave: boolean) => target.evaluate((node, leave) => {
+    const rect = node.getBoundingClientRect();
+    const init = { bubbles: true, pointerType: "mouse", clientX: rect.x + rect.width / 2 };
+    node.dispatchEvent(new PointerEvent("pointerover", { ...init, clientY: rect.top + 4 }));
+    node.dispatchEvent(new MouseEvent("mouseover", { ...init, clientY: rect.top + 4 }));
+    if (!leave) return;
+    for (const step of [1, 2, 3]) {
+      node.dispatchEvent(new PointerEvent("pointermove", { ...init, clientY: rect.top + 4 + 30 * step }));
+    }
+    node.dispatchEvent(new PointerEvent("pointerout", init));
+    node.dispatchEvent(new MouseEvent("mouseout", init));
+  }, leave);
+
+  // Across the card and off it, as a reach for the bar goes.
+  await point(card, true);
+  await page.waitForTimeout(600);
+  expect((await card.boundingBox())!.y).toBeCloseTo(box.y, 0);
+  await expect(page.locator("[data-card-preview]")).toHaveCount(0);
+
+  // The same card, with the real pointer brought to rest on it.
   await page.mouse.move(box.x + box.width / 2, box.y + 20);
-  await expect(page.locator("body")).toHaveAttribute("data-rested", "true true");
-  await expect(page.locator("body")).toHaveAttribute("data-early", "false false");
+  await expect.poll(async () => box.y - (await card.boundingBox())!.y).toBeGreaterThan(4);
+  await expect.poll(preview).toContain("Island");
+
+  // With that preview open, crossing a second card changes nothing, then or later.
+  await point(other, true);
+  await page.waitForTimeout(600);
+  expect(await preview()).toContain("Island");
+  expect(await preview()).not.toContain("Forest");
+
+  // A pointer that stays on the second card does switch it.
+  await point(other, false);
+  await expect.poll(preview).toContain("Forest");
 });
+
+for (const [width, height] of [[1024, 768], [1440, 900]] as const) {
+  test(`a pointer resting low on a hand card keeps it lifted at ${width}x${height}`, async ({ page }) => {
+    await load(page, width, height, "closed", 7, 2, "no-preference");
+    await page.waitForTimeout(1500);
+    const card = page.locator("[data-hand-card]").nth(3);
+    const rest = (await card.boundingBox())!;
+    const bar = (await page.locator("[data-player-bar-layout]").boundingBox())!;
+    const x = rest.x + rest.width / 2;
+    await page.mouse.move(x, bar.y - 4);
+    await page.waitForTimeout(800);
+    // A hand's small tremor, which re-tests what is under the pointer.
+    const tops: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      await page.mouse.move(x + (i % 2), bar.y - 4);
+      await page.waitForTimeout(80);
+      tops.push(Math.round((await card.boundingBox())!.y));
+    }
+    expect(rest.y - Math.max(...tops)).toBeGreaterThan(40);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+    // The kept space stops at the bar, which still takes the pointer.
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest("[data-hand-card]"),
+      [x, bar.y + 6] as const)).toBe(false);
+  });
+}
 
 test("a life change amount rising out of the bar is not clipped", async ({ page }) => {
   // With motion on: a reduced-motion readout draws no amount at all.
@@ -260,62 +514,58 @@ test("a life change amount rising out of the bar is not clipped", async ({ page 
   expect(drawn).toEqual({ aboveBar: true, inView: true, painted: [true, true, true] });
 });
 
-/** The controls whose tap area, which may reach past what they draw, is under
- *  `min` wide or tall through their centre. */
-function smallTargets(nodes: Element[], min: { width: number; height: number }) {
-  return nodes.filter((node) => node.getBoundingClientRect().width > 0).flatMap((node) => {
-    const box = node.getBoundingClientRect();
-    const [cx, cy] = [box.left + box.width / 2, box.top + box.height / 2];
-    const run = (dx: number, dy: number) => {
-      let steps = 0;
-      while (steps < 80 && node.contains(document.elementFromPoint(cx + dx * (steps + 0.5), cy + dy * (steps + 0.5)))) steps += 1;
-      return steps;
-    };
-    const width = run(-1, 0) + run(1, 0);
-    const height = run(0, -1) + run(0, 1);
-    return width >= min.width && height >= min.height
-      ? []
-      : [`${node.getAttribute("aria-label") || node.textContent?.trim()}: ${width}x${height}`];
-  });
-}
 
 test.describe("the bar's controls on a touch tablet", () => {
   test.use({ hasTouch: true });
-  for (const [width, height] of [[1024, 768], [1366, 1024]] as const) {
+  for (const [width, height] of [[1024, 768], [1024, 1366], [1366, 1024]] as const) {
     for (const log of ["open", "closed"] as const) {
       test(`take a finger at ${width}x${height} with the log ${log}`, async ({ page }) => {
         await load(page, width, height, log);
         await page.locator('[data-flex-zone="actionRail"]').getByRole("button", { name: "Begin Combat", exact: true }).click();
         const bar = page.locator("[data-player-bar-layout]");
         const side = page.locator("[data-player-hud-side-controls] button");
-        await expect(side).toHaveCount(2);
-        // 44px both ways for every control, Manual and Undo included.
-        const finger = { width: 44, height: 44 };
-        await expect.poll(() => side.evaluateAll(smallTargets, finger)).toEqual([]);
-        // The step the click moved to has reached the bar, and its row fits once
-        // the slot has settled: the row is read after the change, not during it.
-        await expect(bar.locator("[data-phase-current]:visible")).toHaveAttribute("aria-label", /combat/i);
+        await expect(side).toHaveCount(1);
+        await expectReach44(side);
+        await expectReach44(bar.getByTestId("bar-mode-chip"));
+        await expectReach44(bar.getByTestId("bar-manual"));
+        // Undo must leave the real current-phase tile visible and unobstructed.
+        const current = bar.locator('[data-phase-current="true"]:visible');
+        await expect(current).toHaveCount(1);
+        await expect(current).toBeVisible();
+        await expect(current).toHaveAttribute("aria-label", /ombat/);
+        await expectReach44(current);
+        if (width === 1024 && log === "open") {
+          await expect(page.locator("[data-player-hud-side-controls]")).toHaveAttribute("data-placement", "rail");
+          const railBox = (await page.locator("[data-mobile-action-right]").boundingBox())!;
+          const undoBox = (await side.first().boundingBox())!;
+          expect(undoBox.y + undoBox.height / 2 + 22).toBeLessThanOrEqual(railBox.y);
+          expect(undoBox.x).toBeGreaterThanOrEqual(railBox.x);
+          expect(undoBox.x + undoBox.width + 8).toBeLessThanOrEqual(railBox.x + railBox.width + 1);
+        }
         await page.waitForTimeout(1500);
         expect(await bar.locator("[data-hud-bar-content]").evaluate(
           (node) => node.scrollWidth - node.clientWidth,
         )).toBeLessThanOrEqual(0);
-        const tiles = bar.locator("button[aria-pressed]:visible");
-        expect(await tiles.count()).toBeGreaterThan(0);
-        expect(await tiles.evaluateAll(smallTargets, finger)).toEqual([]);
-        const triggers = bar.locator('button[aria-haspopup]:visible');
-        expect(await triggers.evaluateAll(smallTargets, finger)).toEqual([]);
+        expect(await barLayouts(page)).toHaveLength(1);
+        const tiles = bar.getByRole("button", { name: /^Phase stop:/ }).filter({ visible: true });
+        await expectReach44(tiles);
+        const triggers = bar.getByRole("button", { name: /Open phase stop settings\.$|^Show more bar details$/ }).filter({ visible: true });
         if (await triggers.count()) {
+          await expectReach44(triggers);
           await triggers.first().click();
           const stops = page.getByTestId("bar-phase-stops").getByRole("button");
           await expect(stops).toHaveCount(11);
-          expect(await stops.evaluateAll(smallTargets, finger)).toEqual([]);
+          await expectReach44(stops);
         }
+        await page.keyboard.press("Escape");
+        await side.first().click();
+        await expect(side).toHaveCount(0);
       });
     }
   }
 });
 
-// Portrait tablets keep Manual and Undo beside the stacked plate.
+// Portrait tablets keep Undo beside the plate; Manual sits beside the phase.
 test.describe("beside the plate on a portrait touch tablet", () => {
   test.use({ hasTouch: true });
   for (const [width, height] of [[744, 1133], [820, 1180]] as const) {
@@ -323,8 +573,9 @@ test.describe("beside the plate on a portrait touch tablet", () => {
       await load(page, width, height, "closed");
       await page.locator('[data-flex-zone="actionRail"]').getByRole("button", { name: "Begin Combat", exact: true }).click();
       const side = page.locator("[data-player-hud-side-controls] button");
-      await expect(side).toHaveCount(2);
-      await expect.poll(() => side.evaluateAll(smallTargets, { width: 44, height: 44 })).toEqual([]);
+      await expect(side).toHaveCount(1);
+      await expectReach44(side);
+      await expectReach44(page.getByTestId("bar-manual").filter({ visible: true }));
     });
   }
 });
@@ -361,10 +612,10 @@ test("a card dragged from the lifted hand is drawn over the bar", async ({ page 
 // Under 1024 wide the plate carries no step line, so the action panel's phase
 // chip is what names the step on portrait tablets and phones.
 for (const [width, height, name] of [
-  [744, 1133, "Main Phase 1"],
-  [768, 1024, "Main Phase 1"],
-  [820, 1180, "Main Phase 1"],
-  [390, 844, "Main Phase 1"],
+  [744, 1133, "Main 1"],
+  [768, 1024, "Main 1"],
+  [820, 1180, "Main 1"],
+  [390, 844, "Main 1"],
   [844, 390, "Main 1"],
 ] as const) {
   test(`the phase chip names the step at ${width}x${height}`, async ({ page }) => {
@@ -379,19 +630,18 @@ for (const [width, height, name] of [
   });
 }
 
-// The narrowed desktop panel wraps the mode tiles to two rows, as a portrait
-// tablet does, but is wide enough to keep each mode's name.
-test("the narrowed panel keeps the mode names", async ({ page }) => {
+test("the narrowed desktop keeps mode names and explanations in the menu", async ({ page }) => {
   await load(page, 1024, 768, "open");
-  const tiles = page.getByTestId("priority-control").getByRole("group").getByRole("button");
-  await expect(tiles).toHaveCount(4);
-  expect(await tiles.evaluateAll((buttons) => buttons.map((button) => {
-    const name = button.querySelector("span")!;
-    return {
-      text: name.getBoundingClientRect().width > 0 && button.scrollWidth <= button.clientWidth,
-      glyph: button.querySelector("svg")!.getBoundingClientRect().width > 0,
-    };
-  }))).toEqual(Array(4).fill({ text: true, glyph: false }));
+  await page.getByTestId("bar-mode-chip").click();
+  const menu = page.getByRole("menu", { name: "Priority control" });
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  const modes = menu.getByRole("menuitemradio");
+  await expect(modes).toHaveCount(4);
+  for (const name of ["Full control", "Normal", "Fewer stops", "Auto-pass"]) {
+    const mode = menu.getByRole("menuitemradio", { name, exact: true });
+    await expect(mode).toBeVisible();
+    await expect(mode).toHaveAccessibleDescription(/\S/);
+  }
 });
 
 // The hand reaches up over the bottom of its own board area, where the table
@@ -450,7 +700,7 @@ test("the compact stop popover closes when the bar widens past it", async ({ pag
     await page.waitForTimeout(200);
   }
   await expect(bar).toHaveAttribute("data-player-bar-layout", "compact");
-  await bar.locator("button[aria-haspopup]:visible").click();
+  await bar.getByRole("button", { name: /Open phase stop settings\.$/ }).filter({ visible: true }).click();
   await expect(page.getByRole("menu")).toBeVisible();
   const stop = page.getByRole("menu").getByRole("button").nth(4);
   const name = (await stop.getAttribute("aria-label"))!;
@@ -469,6 +719,11 @@ for (const [width, height, log, touch] of [[1440, 900, "closed", false], [1440, 
   test(`nothing moves as a four-player turn goes on, ${width}x${height} with the log ${log}`, async ({ page }) => {
     test.setTimeout(120_000);
     await load(page, width, height, log, 4, 4, "reduce", 12);
+    // The one-time first-run hint sits under Undo in the rail and comes and goes.
+    await page.addStyleTag({ content: "[data-rail-nudge] { display: none !important }" });
+    // Measure the stable HUD once the first undoable action exposes Undo.
+    await page.getByTestId("action-column").getByRole("button", { name: "Begin Combat", exact: true }).click();
+    await expect(page.locator("[data-undo-button]")).toBeVisible();
     const action = page.getByTestId("action-column").locator("> :last-child");
 
     const read = () => page.evaluate(() => {
@@ -486,7 +741,7 @@ for (const [width, height, log, touch] of [[1440, 900, "closed", false], [1440, 
           sideControls: box(document.querySelector("[data-player-hud-side-controls]")!),
           status: box(status),
           column: box(document.querySelector('[data-testid="action-column"]')!),
-          mode: box(document.querySelector('[data-testid="priority-control"]')!),
+          mode: box(document.querySelector('[data-testid="bar-mode-chip"]')!),
         },
       };
     });

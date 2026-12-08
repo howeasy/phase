@@ -39,6 +39,7 @@ import {
 } from "./handInsertionSlot.ts";
 import { useCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
+import { useRestingHover } from "../../hooks/useRestingHover.ts";
 import { ZONE_THEME, type ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 import { useCardOrganizer } from "../modal/cardChoice/useCardOrganizer.ts";
 import { CardOrganizerToolbar } from "../modal/cardChoice/CardOrganizerToolbar.tsx";
@@ -79,10 +80,17 @@ const DROP_ARROW_PX = 28;
 // stays on the gap center for any fan tilt.
 const ARROW_TIP_FRAC = 20 / 24;
 
-// Over the slim bar the hand lies between the board and the bar, so a pointer on
-// its way there crosses the cards. A card lifts and previews only once the
-// pointer rests on it this long.
-const HOVER_INTENT_MS = 150;
+/** A lifted slim-hand card leaves space behind it down to the bar. The card
+ *  keeps that space as its own, or a pointer resting low on it would be left on
+ *  nothing: the card would drop, be hovered again and bob. Never into the bar. */
+function hoverSkirtPx(card: Element, lift: number) {
+  const box = card.getBoundingClientRect();
+  const bar = document.querySelector("[data-player-bar-layout]")?.getBoundingClientRect();
+  if (!bar) return 0;
+  // Half of the hover's 8% growth reaches below the lifted card.
+  const liftedBottom = box.bottom - lift + box.height * 0.04;
+  return Math.max(0, (bar.top - liftedBottom) / 1.08);
+}
 
 interface PlayerHandProps {
   interactionDisabled?: boolean;
@@ -527,15 +535,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
     [consumeHandScrubClick, isMobile, setMobileHandOpen],
   );
 
-  const hoverTimerRef = useRef<number | null>(null);
-  const cancelHoverIntent = useCallback(() => {
-    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
-    hoverTimerRef.current = null;
-  }, []);
-  useEffect(() => cancelHoverIntent, [cancelHoverIntent]);
   const handleDragStart = useCallback(
     (id: number) => {
-      cancelHoverIntent();
       setDraggingCardId(id);
       previewManaPayment(id);
       // Measure the rendered card geometry once per drag (stable while dragging)
@@ -559,7 +560,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         if (Number.isFinite(cardHeightPx)) cardHeightMV.set(cardHeightPx);
       }
     },
-    [gapPxMV, cardHeightMV, previewManaPayment, cancelHoverIntent],
+    [gapPxMV, cardHeightMV, previewManaPayment],
   );
   const handleDragStop = useCallback(() => {
     manaPaymentPreviewRequestId.current += 1;
@@ -571,17 +572,11 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
     draggingIndexMV.set(-1);
   }, [arrowOpacity, arrowRotateRaw, insertionSlotMV, draggingIndexMV]);
   const handleMouseEnter = useCallback((id: number) => {
-    cancelHoverIntent();
-    const preview = () => inspectObject(id, undefined, "hover", "cursor", "playerHand");
-    // The player's own preview delay counts toward the wait.
-    const wait = slimBar ? HOVER_INTENT_MS - usePreferencesStore.getState().cardPreviewHoverDelayMs : 0;
-    if (wait > 0) hoverTimerRef.current = window.setTimeout(preview, wait);
-    else preview();
-  }, [cancelHoverIntent, inspectObject, slimBar]);
+    inspectObject(id, undefined, "hover", "cursor", "playerHand");
+  }, [inspectObject]);
   const handleMouseLeave = useCallback(() => {
-    cancelHoverIntent();
     inspectObject(null);
-  }, [cancelHoverIntent, inspectObject]);
+  }, [inspectObject]);
 
   if (!player || !objects) return null;
 
@@ -1057,6 +1052,17 @@ const HandCard = memo(function HandCard({
         : Math.min(position, GAME_Z.slimBar - 1))
     : position;
   const dragZ = slimBar ? GAME_Z.handDrag : 9999;
+  // Over the slim bar the hand lies between the board and the bar, so a pointer
+  // on its way there crosses the cards: one lifts and previews only when the
+  // pointer slows or stops on it.
+  const [skirt, setSkirt] = useState(0);
+  const hover = useRestingHover((card) => {
+    if (!slimBar) return;
+    const from = isSelected ? -arcOffset - 28 : restingY + arcOffset;
+    setSkirt(hoverSkirtPx(card, from - (-arcOffset - 36)));
+    onMouseEnter(objectId);
+  });
+  const lifted = slimBar && hover.resting;
 
   return (
     <motion.div
@@ -1068,19 +1074,16 @@ const HandCard = memo(function HandCard({
       initial={flightHidden ? false : { opacity: 0, y: restingY + 10 }}
       animate={{
         opacity: 1,
-        y: isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
+        y: lifted ? -arcOffset - 36 : isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
+        scale: lifted ? 1.08 : 1,
         rotate: rotation,
       }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={{
-        y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
-        scale: 1.08,
-        zIndex: slimBar ? GAME_Z.handActive : 30,
-        ...(slimBar ? { transition: { delay: HOVER_INTENT_MS / 1000, duration: 0.2 } } : {}),
-      }}
+      whileHover={slimBar ? undefined : { y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
       whileDrag={{ scale: 1.05, zIndex: dragZ }}
       transition={{
-        delay: index * 0.03,
+        // The deal-in stagger must not hold back a card the pointer has visited.
+        delay: slimBar && hover.visited.current ? 0 : index * 0.03,
         duration: 0.25,
         layout: { duration: 0.15, delay: 0 },
       }}
@@ -1120,7 +1123,10 @@ const HandCard = memo(function HandCard({
         e.stopPropagation();
         onDoubleClick(objectId);
       }}
-      onMouseEnter={() => onMouseEnter(objectId)}
+      onMouseEnter={() => {
+        // A mouse or pen over the slim hand waits for `hover` to see it rest.
+        if (!slimBar || !hover.pointing.current) onMouseEnter(objectId);
+      }}
       onMouseLeave={onMouseLeave}
       data-hand-held-source={isMobileDragged || undefined}
       aria-hidden={isMobileDragged || undefined}
@@ -1136,13 +1142,29 @@ const HandCard = memo(function HandCard({
         // whose plain indices can exceed 20.
         zIndex: isDragging
           ? dragZ
-          : isSelected
+          : isSelected || lifted
             ? (slimBar ? GAME_Z.handActive : handSize + 20)
             : restingZ(index),
         visibility: flightHidden ? "hidden" : undefined,
       }}
       {...longPressHandlers}
+      onPointerEnter={hover.handlers.onPointerEnter}
+      onPointerDown={(event) => {
+        longPressHandlers.onPointerDown(event);
+        hover.handlers.onPointerDown();
+      }}
+      onPointerMove={(event) => {
+        longPressHandlers.onPointerMove(event);
+        hover.handlers.onPointerMove(event);
+      }}
+      onPointerLeave={(event) => {
+        longPressHandlers.onPointerLeave(event);
+        hover.handlers.onPointerLeave();
+      }}
     >
+      {lifted && skirt > 0 && (
+        <span aria-hidden data-hover-skirt="" className="absolute inset-x-0 top-full" style={{ height: skirt }} />
+      )}
       <motion.div
         className={`relative rounded-lg ${glowClass} ${isSelected && !choosing ? "ring-2 ring-cyan-400" : ""}`}
         style={{ x: displaceX }}
@@ -1278,6 +1300,17 @@ const ZoneFanCard = memo(function ZoneFanCard({
         : Math.min(zIndex, GAME_Z.slimBar - 1))
     : zIndex;
   const dragZ = slimBar ? GAME_Z.handDrag : 9999;
+  // Over the slim bar the hand lies between the board and the bar, so a pointer
+  // on its way there crosses the cards: one lifts and previews only when the
+  // pointer slows or stops on it.
+  const [skirt, setSkirt] = useState(0);
+  const hover = useRestingHover((card) => {
+    if (!slimBar) return;
+    const from = isSelected ? -arcOffset - 28 : restingY + arcOffset;
+    setSkirt(hoverSkirtPx(card, from - (-arcOffset - 36)));
+    onMouseEnter(objectId);
+  });
+  const lifted = slimBar && hover.resting;
 
   return (
     <motion.div
@@ -1295,16 +1328,12 @@ const ZoneFanCard = memo(function ZoneFanCard({
       initial={flightHidden ? false : { opacity: 0, y: restingY + 10 }}
       animate={{
         opacity: 1,
-        y: isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
+        y: lifted ? -arcOffset - 36 : isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
+        scale: lifted ? 1.08 : 1,
         rotate: rotation,
       }}
       exit={{ opacity: 0, scale: 0.8 }}
-      whileHover={{
-        y: slimBar ? -arcOffset - 36 : hoverY + arcOffset,
-        scale: 1.08,
-        zIndex: slimBar ? GAME_Z.handActive : 30,
-        ...(slimBar ? { transition: { delay: HOVER_INTENT_MS / 1000, duration: 0.2 } } : {}),
-      }}
+      whileHover={slimBar ? undefined : { y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
       whileDrag={{ scale: 1.05, zIndex: dragZ }}
       transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
       drag
@@ -1336,12 +1365,31 @@ const ZoneFanCard = memo(function ZoneFanCard({
         e.stopPropagation();
         onDoubleClick(objectId);
       }}
-      onMouseEnter={() => onMouseEnter(objectId)}
+      onMouseEnter={() => {
+        // A mouse or pen over the slim hand waits for `hover` to see it rest.
+        if (!slimBar || !hover.pointing.current) onMouseEnter(objectId);
+      }}
       onMouseLeave={onMouseLeave}
       className="relative cursor-grab active:cursor-grabbing leading-[0] select-none"
-      style={{ marginLeft, zIndex: restingZ, visibility: flightHidden ? "hidden" : undefined }}
+      style={{ marginLeft, zIndex: lifted ? GAME_Z.handActive : restingZ, visibility: flightHidden ? "hidden" : undefined }}
       {...longPressHandlers}
+      onPointerEnter={hover.handlers.onPointerEnter}
+      onPointerDown={(event) => {
+        longPressHandlers.onPointerDown(event);
+        hover.handlers.onPointerDown();
+      }}
+      onPointerMove={(event) => {
+        longPressHandlers.onPointerMove(event);
+        hover.handlers.onPointerMove(event);
+      }}
+      onPointerLeave={(event) => {
+        longPressHandlers.onPointerLeave(event);
+        hover.handlers.onPointerLeave();
+      }}
     >
+      {lifted && skirt > 0 && (
+        <span aria-hidden data-hover-skirt="" className="absolute inset-x-0 top-full" style={{ height: skirt }} />
+      )}
       <div
         className={`relative overflow-hidden rounded-lg ${
           isSelected ? "ring-2 ring-cyan-400" : ""

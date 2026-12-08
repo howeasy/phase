@@ -61,7 +61,7 @@ const CORNER_SIZE = {
   primary:
     "flex-col [@media(min-height:501px)_and_(min-width:640px)]:!min-h-14 [@media(min-height:501px)_and_(min-width:640px)]:!text-sm [@media(max-height:500px)]:!min-w-[var(--corner-primary-min,5.5rem)] tight-rail:[@media(max-height:500px)]:flex-auto tight-rail:[@media(max-height:500px)]:!py-0",
   secondary:
-    "flex-1 max-lg:portrait:flex-none max-sm:portrait:flex-1 touch-tablet:!min-h-11 [@media(max-height:500px)]:!min-w-[var(--corner-secondary-min,4.5rem)] tight-rail:[@media(max-height:500px)]:flex-none tight-rail:[@media(max-height:500px)]:whitespace-nowrap",
+    "flex-1 max-lg:portrait:flex-none max-sm:portrait:flex-1 [@media(pointer:coarse)_and_(min-height:501px)_and_(min-width:640px)]:!min-h-11 [@media(max-height:500px)]:!min-w-[var(--corner-secondary-min,4.5rem)] tight-rail:[@media(max-height:500px)]:flex-none tight-rail:[@media(max-height:500px)]:whitespace-nowrap",
 } as const;
 
 function cornerButtonClass(
@@ -78,7 +78,7 @@ function cornerButtonClass(
 // primary use the remaining width. Override the width variables, not competing
 // important min-width rules; no other viewport or panel dimension changes.
 const CORNER_STACK =
-  "flex w-full flex-col gap-1.5 max-lg:portrait:gap-1 [@media(max-height:500px)]:w-auto [@media(max-height:500px)]:flex-row-reverse [@media(max-height:500px)]:gap-1 tight-rail:[@media(max-height:500px)]:w-full tight-rail:[@media(max-height:500px)]:[--corner-primary-min:min-content] tight-rail:[@media(max-height:500px)]:[--corner-secondary-min:0px]";
+  "flex w-[20.375rem] max-w-full flex-col gap-1.5 max-lg:portrait:w-full max-lg:portrait:gap-1 [@media(max-height:500px)]:w-auto [@media(max-height:500px)]:flex-row-reverse [@media(max-height:500px)]:gap-1 tight-rail:[@media(max-height:500px)]:w-full tight-rail:[@media(max-height:500px)]:[--corner-primary-min:min-content] tight-rail:[@media(max-height:500px)]:[--corner-secondary-min:0px]";
 const CORNER_ROW =
   "flex gap-1.5 max-lg:portrait:flex-col max-lg:portrait:gap-1 max-sm:portrait:flex-row [@media(max-height:500px)]:gap-1 tight-rail:[@media(max-height:500px)]:!flex-[0_1_auto] tight-rail:[@media(max-height:500px)]:min-w-min";
 
@@ -368,16 +368,18 @@ export function ActionButton() {
   const idle = mode === "hidden" && !isEndingTurn;
   const blocked = idle || actionBlocked;
   const panelClassName =
-    "flex max-w-[min(32rem,calc(100vw-1.25rem))] flex-row flex-wrap items-center justify-end gap-1.5 rounded-[10px] border border-white/10 bg-slate-950/92 p-2 shadow-[0_12px_32px_rgba(15,23,42,0.45)] max-lg:portrait:w-full max-lg:portrait:max-w-none max-lg:portrait:flex-col max-lg:portrait:flex-nowrap max-lg:portrait:gap-1 max-lg:portrait:p-1.5 lg:max-w-none [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:p-1 [@media(max-height:500px)]:rounded-[8px] lg:w-full tight-rail:w-full tight-rail:gap-2 tight-rail:p-1.5";
-  const primaryButtonClass = "min-w-[10.5rem] max-lg:portrait:w-full max-lg:portrait:!min-w-0 lg:min-w-[12rem] [@media(max-height:500px)]:!min-w-[5.5rem] [@media(max-height:500px)]:!min-h-7 [@media(max-height:500px)]:!px-2 [@media(max-height:500px)]:!py-0.5 [@media(max-height:500px)]:!text-[10px] touch-tablet:!min-h-11 tight-rail:!min-h-11 tight-rail:!min-w-[6rem] tight-rail:flex-1 tight-rail:!px-2 tight-rail:!text-xs tight-rail:leading-tight";
-  const secondaryButtonClass = "min-w-[8rem] max-lg:portrait:w-full max-lg:portrait:!min-w-0 [@media(max-height:500px)]:!min-w-[4.5rem] [@media(max-height:500px)]:!min-h-7 [@media(max-height:500px)]:!px-2 [@media(max-height:500px)]:!py-0.5 [@media(max-height:500px)]:!text-[10px] touch-tablet:!min-h-11 tight-rail:!min-h-11 tight-rail:!min-w-[4.5rem] tight-rail:flex-1 tight-rail:!px-2 tight-rail:!text-xs tight-rail:leading-tight";
+    "flex max-w-[min(32rem,calc(100vw-1.25rem))] flex-row flex-wrap items-center justify-end gap-1.5 rounded-[10px] border border-white/10 bg-slate-950/92 p-2 shadow-[0_12px_32px_rgba(15,23,42,0.45)] max-lg:portrait:w-full max-lg:portrait:max-w-none max-lg:portrait:flex-col max-lg:portrait:flex-nowrap max-lg:portrait:gap-1 max-lg:portrait:p-1.5 lg:max-w-none [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:p-1 [@media(max-height:500px)]:rounded-[8px] tight-rail:w-full tight-rail:gap-2 tight-rail:p-1.5";
+  const primaryBaseClass = "min-w-[10.5rem] max-lg:portrait:w-full max-lg:portrait:!min-w-0 lg:min-w-[12rem] [@media(max-height:500px)]:!min-w-[5.5rem] [@media(max-height:500px)]:!min-h-7 [@media(max-height:500px)]:!px-2 [@media(max-height:500px)]:!py-0.5 [@media(max-height:500px)]:!text-[10px] [@media(pointer:coarse)_and_(min-height:501px)_and_(min-width:640px)]:!min-h-11";
+  const secondaryBaseClass = "min-w-[8rem] max-lg:portrait:w-full max-lg:portrait:!min-w-0 [@media(max-height:500px)]:!min-w-[4.5rem] [@media(max-height:500px)]:!min-h-7 [@media(max-height:500px)]:!px-2 [@media(max-height:500px)]:!py-0.5 [@media(max-height:500px)]:!text-[10px] [@media(pointer:coarse)_and_(min-height:501px)_and_(min-width:640px)]:!min-h-11";
+  const primaryButtonClass = `${primaryBaseClass} tight-rail:!min-h-11 tight-rail:!min-w-[6rem] tight-rail:flex-1 tight-rail:!px-2 tight-rail:!text-xs tight-rail:leading-tight`;
+  const secondaryButtonClass = `${secondaryBaseClass} tight-rail:!min-h-11 tight-rail:!min-w-[4.5rem] tight-rail:flex-1 tight-rail:!px-2 tight-rail:!text-xs tight-rail:leading-tight`;
 
   const passTurnButton = (
     <button
       disabled={blocked || autoPassRefused}
       onClick={() => void dispatchPassTurn()}
       aria-describedby={passToEndTooltipId}
-      className={cornerButtonClass("secondary", "secondary", blocked || autoPassRefused)}
+      className={cornerButtonClass("secondary", "secondary", blocked || autoPassRefused, idle ? secondaryButtonClass : "")}
     >
       <span className="flex items-center gap-1">
         {t("actionButton.pass")}
@@ -407,8 +409,8 @@ export function ActionButton() {
   // The second line of the pass button names what a press does and its key. The
   // key is hidden where there is no keyboard to press it on, and a button that
   // already reads "Pass Priority" does not say it twice.
-  const passHint = (label: string) => (
-    <span aria-hidden className="hidden text-[10px] font-medium opacity-80 [@media(min-height:501px)_and_(min-width:640px)]:block">
+  const passHint = (label: string, className = "") => (
+    <span aria-hidden className={`hidden text-[10px] font-medium opacity-80 [@media(min-height:501px)_and_(min-width:640px)]:block ${className}`}>
       {label !== t("advance.passPriority") && <span>{t("actionButton.passHint")}</span>}
       <span className="[@media(pointer:coarse)]:hidden">
         {label !== t("advance.passPriority") && " · "}
@@ -427,7 +429,7 @@ export function ActionButton() {
         actionBlocked,
         showsStackResolve && isResolvingStack
           ? "tight-rail:[@media(max-height:500px)]:!flex-[0_1_auto] tight-rail:[@media(max-height:500px)]:!whitespace-normal tight-rail:[@media(max-height:500px)]:!py-0"
-          : "w-full [@media(max-height:500px)]:w-auto",
+          : "min-w-[10.5rem] max-lg:portrait:w-full lg:min-w-[12rem] tight-rail:w-full",
       )}
     >
       {isResolvingStack ? t("actionButton.resolvingStack") : t("actionButton.stopPassing")}
@@ -552,12 +554,12 @@ export function ActionButton() {
                 </span>
               </button>
             ))}
-            {/* The landscape overlay log halves the board. Keep the stack
-                controls in one row there so the pile still has room to scroll. */}
-            <div className={`${CORNER_STACK} max-lg:landscape:in-data-log-open:flex-row-reverse`}>
-              <div className={`${CORNER_ROW} [@media(max-height:500px)]:flex-[2]`}>
+            {/* Keep the spell window on one row where the rail or overlay log
+                leaves the stack little vertical room. */}
+            <div className={`${CORNER_STACK} tight-rail:flex-row-reverse max-lg:landscape:in-data-log-open:flex-row-reverse`}>
+              <div className={`${CORNER_ROW} [@media(max-height:500px)]:flex-[2] tight-rail:flex-[2] max-lg:landscape:in-data-log-open:flex-[2]`}>
                 {stackTurnControl}
-                {isResolvingStack ? cancelAutoPassButton : (
+                {isResolvingStack ? (showCancelButton && cancelAutoPassButton) : (
                   <button
                     disabled={actionBlocked}
                     onClick={() => {
@@ -580,10 +582,10 @@ export function ActionButton() {
                 disabled={actionBlocked || passWithheld}
                 onClick={() => dispatchAction({ type: "PassPriority" })}
                 aria-describedby={resolveTooltipId}
-                className={cornerButtonClass("resolve", "primary", actionBlocked || passWithheld, attentionClass)}
+                className={cornerButtonClass("resolve", "primary", actionBlocked || passWithheld, `tight-rail:flex-1 tight-rail:!min-h-11 tight-rail:!text-xs max-lg:landscape:in-data-log-open:flex-1 ${attentionClass}`)}
               >
                 {t("actionButton.resolve")}
-                {passHint(t("actionButton.resolve"))}
+                {passHint(t("actionButton.resolve"), "tight-rail:!hidden max-lg:landscape:in-data-log-open:!hidden")}
                 <GameplayTooltip id={resolveTooltipId}>
                   {t("actionButton.resolveTooltip")}
                 </GameplayTooltip>
@@ -632,9 +634,9 @@ export function ActionButton() {
                 would duplicate it (and an empty/relabeled disabled control is
                 worse for screen readers). So show the actionable button only
                 when the local player actually has the priority window. */}
-            <div className={CORNER_STACK}>
-              <div className={CORNER_ROW}>{passTurnButton}</div>
-              {!idle && (
+            {idle ? passTurnButton : (
+              <div className={CORNER_STACK}>
+                <div className={CORNER_ROW}>{passTurnButton}</div>
                 <button
                   disabled={blocked || passWithheld}
                   onClick={() => dispatchAction({ type: "PassPriority" })}
@@ -652,8 +654,8 @@ export function ActionButton() {
                     {t("actionButton.priorityTooltip")}
                   </GameplayTooltip>
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </>
         )}
 

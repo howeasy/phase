@@ -17,6 +17,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import { PhaseBarTiles, PhaseCurrentTile, PHASE_TILE_ORDER } from "../controls/PhaseStopBar.tsx";
+import { PriorityModeChip } from "../controls/PriorityModeChip.tsx";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
 import { UnderAttackOverlay } from "./UnderAttackOverlay.tsx";
 import {
@@ -206,7 +207,7 @@ export function PlayerBar({
   const refocusMoreRef = useRef(false);
   // The control matching `focused` on the bar, else the current step's.
   const shownPhaseControl = (focused?: Element) => {
-    const shown = Array.from(contentRef.current?.querySelectorAll<HTMLElement>("button[aria-pressed]") ?? [])
+    const shown = Array.from(contentRef.current?.querySelectorAll<HTMLElement>('button[aria-pressed]:not([data-testid="bar-manual"])') ?? [])
       .filter((tile) => tile.getClientRects().length > 0);
     const name = focused?.getAttribute("aria-label");
     return shown.find((tile) => tile.getAttribute("aria-label") === name)
@@ -289,8 +290,14 @@ export function PlayerBar({
   // steps it down again before paint where it still does not fit. Not while the
   // popover is open: that would close it under the player.
   useLayoutEffect(() => {
-    if (prevLayoutRef.current === "collapsed" && !moreOpenRef.current) restoreWidestLayout();
-  }, [gameState, restoreWidestLayout]);
+    if (prevLayoutRef.current !== "collapsed" || moreOpenRef.current) return;
+    // That try rebuilds the details trigger: keep the keyboard's place on it.
+    const focused = document.activeElement;
+    if (contentRef.current?.contains(focused) && focused?.getAttribute("aria-label") === t("playerBar.moreAria")) {
+      refocusMoreRef.current = true;
+    }
+    restoreWidestLayout();
+  }, [gameState, restoreWidestLayout, t]);
 
   // Giving room back only happens on a slot resize: that is the one input the
   // bar cannot see in its own box. `ResizeObserver` reports the slot's
@@ -368,7 +375,7 @@ export function PlayerBar({
         // The tone colours the border and text; the fill stays near-solid dark
         // on every turn, because hand cards run behind the bar and bright card
         // art shows through the mock-up's 90% glass, let alone a tinted 72%.
-        className={`relative flex h-[54px] min-w-0 max-w-full items-center rounded-[10px] border py-0 pl-[6px] pr-[8px] transition-[border-color,background-color,box-shadow] duration-150 ${HUD_TONE_CLASSES[tone]}${activeChrome} !bg-slate-950/97`}
+        className={`relative flex h-[54px] min-w-0 max-w-full items-center rounded-[10px] border py-0 pl-[6px] ${tight ? "pr-[2px] touch-tablet:pr-[8px]" : "pr-[8px]"} transition-[border-color,background-color,box-shadow] duration-150 ${HUD_TONE_CLASSES[tone]}${activeChrome} !bg-slate-950/97`}
       >
         <span className="pointer-events-none absolute -top-2 right-2 z-20 flex">{nextUp}</span>
         {underAttack && (
@@ -393,7 +400,7 @@ export function PlayerBar({
         <div
           ref={contentRef}
           data-hud-bar-content=""
-          className={`flex h-full min-w-0 flex-1 items-center overflow-x-clip whitespace-nowrap ${tight ? "gap-[6px] touch-tablet:-mr-[11px] touch-tablet:pr-[11px]" : "gap-[10px]"}`}
+          className={`flex h-full min-w-0 flex-1 items-center overflow-x-clip whitespace-nowrap ${tight ? "gap-1 -mr-[4px] pr-[4px] touch-tablet:gap-[6px] touch-tablet:-mr-[11px] touch-tablet:pr-[11px]" : "gap-[10px] -mr-[2px] pr-[2px]"}`}
         >
         {/* Avatar + turn owner over the life total. While the seat is a legal
             target this whole cluster is the target button the plate used to
@@ -438,12 +445,10 @@ export function PlayerBar({
               />
             ) : null}
           </span>
-          {/* One fixed width for the life block at every name length, so the
-              bar inside it is always the same length. The turn owner sits above
-              it, truncating within that width; its full line stays the
-              accessible name and the tooltip. `collapsed` keeps the same width
-              (it is entered only when this row's content cannot fit). */}
-          <div className="flex w-[104px] min-w-[104px] flex-col items-start">
+          {/* One life-block width at every name length. Only the final,
+              collapsed layout shortens it to reserve the persistent mode and
+              Manual chips; the turn owner's full name remains its tooltip. */}
+          <div className={`flex flex-col items-start ${tight ? "w-[76px] min-w-[76px]" : "w-[104px] min-w-[104px]"}`}>
             <span className="flex max-w-full items-center gap-1">
               <span
                 data-testid="bar-turn-owner"
@@ -472,13 +477,12 @@ export function PlayerBar({
           {stepChip}
           <PhaseBarTiles />
         </div>
-        {/* Narrow: the current step alone, named. Collapsed lets this group
-            give room back first, and its step name truncates, so the life
-            block and the details trigger are never clipped away. */}
+        {/* Narrow: the current step alone, named while there is room. Its
+            group never shrinks below the 28px tile face. */}
         <div
           className={`${layout === "full" ? "hidden" : "flex"} ${
-            tight ? "min-w-0 shrink" : "shrink-0"
-          } items-center gap-[6px]`}
+            tight ? `${hasTile ? "min-w-7" : "min-w-0"} shrink` : "shrink-0"
+          } items-center gap-[6px] touch-tablet:mr-[10px]`}
         >
           {stepChip}
           {step.phase != null && hasTile ? <PhaseCurrentTile phase={step.phase} /> : null}
@@ -493,7 +497,7 @@ export function PlayerBar({
             menuWidthPx={248}
             ownsActivationKeys
             focusWhenTriggerHidden={shownPhaseControl}
-            triggerClassName="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-sm font-bold text-slate-300 hover:border-white/20 hover:text-white touch-tablet:before:absolute touch-tablet:before:-inset-[9px] touch-tablet:before:content-['']"
+            triggerClassName="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-sm font-bold text-slate-300 hover:border-white/20 hover:text-white before:absolute before:-inset-[3px] before:content-[''] touch-tablet:before:-inset-[9px]"
           >
             {(close) => (
               <div
@@ -503,7 +507,7 @@ export function PlayerBar({
                 <span className="text-[11px] font-semibold text-slate-300">
                   {t("phaseStop.sheetTitle")}
                 </span>
-                <div data-testid="bar-phase-stops" className="flex flex-wrap gap-[3px]">
+                <div data-testid="bar-phase-stops" className="flex flex-wrap gap-1">
                   <PhaseBarTiles className="flex-wrap" />
                 </div>
               </div>
@@ -529,7 +533,7 @@ export function PlayerBar({
                 restoreWidestLayout();
               }
             }}
-            triggerClassName="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-sm font-bold text-slate-300 hover:border-white/20 hover:text-white touch-tablet:before:absolute touch-tablet:before:-inset-[9px] touch-tablet:before:content-['']"
+            triggerClassName="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-sm font-bold text-slate-300 hover:border-white/20 hover:text-white before:absolute before:-inset-[3px] before:content-[''] touch-tablet:before:-inset-[9px]"
           >
             {() => (
               <div className="flex flex-col gap-2 p-2">
@@ -546,7 +550,7 @@ export function PlayerBar({
                   {mana}
                   {trailing}
                 </div>
-                <div data-testid="bar-phase-stops" className="flex flex-wrap gap-[3px]">
+                <div data-testid="bar-phase-stops" className="flex flex-wrap gap-1">
                   <PhaseBarTiles className="flex-wrap" />
                 </div>
               </div>
@@ -563,6 +567,9 @@ export function PlayerBar({
             {trailing}
           </div>
         )}
+        <div className={`ml-auto flex shrink-0 items-center ${tight ? "touch-tablet:pl-0.5" : ""}`}>
+          <PriorityModeChip />
+        </div>
         </div>
       </div>
     </div>

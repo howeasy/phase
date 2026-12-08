@@ -15160,6 +15160,7 @@ mod tests {
                             ),
                         },
                     )),
+                    damage_source: Default::default(),
                 });
             }
             state.stack.push_back(entry);
@@ -23432,6 +23433,7 @@ mod tests {
             player_id: PlayerId(0),
             amount: 1,
             applied: Default::default(),
+            damage_source: Default::default(),
         }];
         assert!(
             crate::game::replacement::proposed_event_prompt_cause(

@@ -3189,7 +3189,6 @@
     "more": "+{{n}} więcej"
   },
   "priorityControl": {
-    "info": "Co robią tryby priorytetu",
     "label": "Przekazywanie priorytetu",
     "FullControl": "Pełna kontrola",
     "Standard": "Normalnie",

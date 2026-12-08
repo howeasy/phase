@@ -1,4 +1,5 @@
-import { useCallback, type Ref } from "react";
+import { useCallback, useLayoutEffect, useState, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -9,11 +10,11 @@ import { useLifeBarFits } from "../../hooks/useLifeBarFits.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
 import { ScoreBadge } from "../draft/ScoreBadge.tsx";
-import { ManualManaToggle } from "../board/ManualManaToggle.tsx";
 import { SandboxLifeCorrection } from "../board/SandboxLifeCorrection.tsx";
 import { UndoButton } from "../board/UndoButton.tsx";
 import { LifeBarTrack } from "../controls/LifeBar.tsx";
@@ -33,30 +34,63 @@ import { useTurnStepText } from "./turnStepText.ts";
 interface PlayerHudProps {
   /** The HUD's root node. The action rail measures it, together with the
    *  `data-player-hud-side-controls` column, to keep its status row clear of
-   *  the plate, Manual and Undo on short landscape screens. */
+   *  the plate and Undo on short landscape screens. */
   ref?: Ref<HTMLDivElement>;
+  /** Narrow slim-bar slots borrow the top of the bottom-anchored action rail. */
+  sideControlsHost?: HTMLDivElement | null;
+  /** The cap on the rail's drawn scale, which the docked buttons counter. */
+  railMaxScale?: number;
 }
 
-/** The buttons beside the slim bar hang outside its box. The dock reserves
- *  their overhang on both sides, so the bar stays centred under the hand and
- *  the buttons stay clear of the action panel. */
-function reserveSideControls(column: HTMLDivElement | null) {
-  const slot = column?.closest<HTMLElement>("[data-player-bar-slot]");
-  const hud = column?.closest<HTMLElement>("[data-player-hud]");
-  if (!column || !slot || !hud || typeof ResizeObserver === "undefined") return;
-  const publish = () => {
-    const overhang = column.getBoundingClientRect().right - hud.getBoundingClientRect().right;
-    slot.style.setProperty("--hud-side-reserve", `${Math.max(0, Math.ceil(overhang))}px`);
-  };
-  const observer = new ResizeObserver(publish);
-  observer.observe(column);
-  return () => {
-    observer.disconnect();
-    slot.style.removeProperty("--hud-side-reserve");
-  };
+/** The narrowest slot, in HUD px, whose widest bar leaves the side buttons their
+ *  room beside it. Anything narrower puts them at the top of the action rail.
+ *  The rule reads the slot alone, so neither the bar's content nor Undo coming
+ *  and going can move anything. */
+const SIDE_CONTROLS_BESIDE_BAR_PX = 1100;
+
+function useSideControlsDock(
+  anchor: HTMLDivElement | null,
+  host: HTMLDivElement | null | undefined,
+) {
+  const [docked, setDocked] = useState(false);
+  useLayoutEffect(() => {
+    const slot = anchor?.closest<HTMLElement>("[data-player-bar-slot]");
+    const hud = anchor?.closest<HTMLElement>("[data-player-hud]");
+    if (!slot || !hud || !host || typeof ResizeObserver === "undefined") return;
+    const publish = () => {
+      const style = getComputedStyle(slot);
+      const available = slot.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const scale = hud.offsetHeight ? hud.getBoundingClientRect().height / hud.offsetHeight : 1;
+      setDocked(available < SIDE_CONTROLS_BESIDE_BAR_PX * scale);
+    };
+    const observer = new ResizeObserver(publish);
+    observer.observe(slot);
+    observer.observe(hud);
+    publish();
+    return () => observer.disconnect();
+  }, [anchor, host]);
+  return !!host && docked;
 }
 
-export function PlayerHud({ ref }: PlayerHudProps) {
+/** One DOM node for the side buttons, moved between the HUD and the rail. React
+ *  renders into it throughout, so an open life editor and its draft survive the
+ *  move, and so does focus. */
+function useMovableNode(target: HTMLElement | null | undefined) {
+  const [node] = useState(() => {
+    const element = document.createElement("div");
+    element.style.display = "contents";
+    return element;
+  });
+  useLayoutEffect(() => {
+    if (!target || node.parentElement === target) return;
+    const focused = node.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+    target.append(node);
+    focused?.focus();
+  }, [node, target]);
+  return node;
+}
+
+export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: PlayerHudProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
   // CR 805.4a: the engine's turn owner, resolved by the one display model, so a
@@ -117,6 +151,13 @@ export function PlayerHud({ ref }: PlayerHudProps) {
   // Below `lg`, and on a compact-height desktop, the stacked HUD is unchanged.
   // Only the normal-height desktop gets the docked slim bar.
   const slimBar = !compact;
+  const [sideControlsAnchor, setSideControlsAnchor] = useState<HTMLDivElement | null>(null);
+  const sideControlsDocked = useSideControlsDock(sideControlsAnchor, sideControlsHost);
+  const sideControlsNode = useMovableNode(
+    sideControlsDocked ? sideControlsHost : sideControlsAnchor,
+  );
+  const savedRailScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
+  const railScale = Math.min(savedRailScale, railMaxScale);
   const label = getPlayerDisplayName(playerId, playerId);
   const targetClick = isValidTarget ? handleTargetClick : undefined;
   // The turn-owner line is the only part of the bar that can be empty before a
@@ -182,20 +223,18 @@ export function PlayerHud({ ref }: PlayerHudProps) {
     </>
   );
   const nextUp = <NextUpBadge playerId={playerId} compact={compact} />;
-  // On a touch tablet the buttons stay 4px apart and their tap areas meet half
-  // way: the upper ones reach 44px upward, and Undo down to the screen edge.
+  // The rail copy stays in normal DOM/tab order, before its status/hand chips.
+  // Counter the rail's box scale so shrinking it cannot shrink the 44px touch
+  // extensions. Padding contains both extensions, including above a hint.
   const sideControls = (
     <div
-      ref={slimBar ? reserveSideControls : undefined}
       data-player-hud-side-controls=""
-      // On a touch tablet each button takes a tap 44px tall and 44px wide: the
-      // two are spaced so those areas meet without overlapping, and the docked
-      // column sits clear of the screen edge.
-      className={`pointer-events-none absolute left-full z-20 ml-1 flex flex-col items-start gap-1 [&>*]:pointer-events-auto touch-tablet:gap-[22px] touch-tablet:[&>button]:relative touch-tablet:[&>button]:before:absolute touch-tablet:[&>button]:before:left-0 touch-tablet:[&>button]:before:-right-2 touch-tablet:[&>button]:before:top-1/2 touch-tablet:[&>button]:before:h-11 touch-tablet:[&>button]:before:-translate-y-1/2 touch-tablet:[&>button]:before:content-[''] ${
-        slimBar ? "bottom-0 touch-tablet:pb-[11px]" : "top-1/2 -translate-y-1/2"
+      data-placement={sideControlsDocked ? "rail" : "side"}
+      style={sideControlsDocked ? { zoom: `calc(var(--screen-scale) / ${railScale})` } : undefined}
+      className={`pointer-events-none z-20 flex w-max flex-col items-start gap-1 [&>*]:pointer-events-auto touch-tablet:gap-[22px] touch-tablet:pr-2 touch-tablet:[&>button]:relative touch-tablet:[&>button]:after:absolute touch-tablet:[&>button]:after:left-0 touch-tablet:[&>button]:after:-right-2 touch-tablet:[&>button]:after:top-[calc(50%_-_22px)] touch-tablet:[&>button]:after:bottom-[calc(50%_-_22px)] touch-tablet:[&>button]:after:content-[''] ${
+        sideControlsDocked ? "relative touch-tablet:py-[11px]" : `absolute left-full ml-1 ${slimBar ? "bottom-0 touch-tablet:pb-[11px]" : "top-1/2 -translate-y-1/2"}`
       }`}
     >
-      <ManualManaToggle />
       <SandboxLifeCorrection />
       <UndoButton />
     </div>
@@ -230,7 +269,8 @@ export function PlayerHud({ ref }: PlayerHudProps) {
             nextUp={nextUp}
             turnActive={isMyTurn}
           />
-          {sideControls}
+          <div ref={setSideControlsAnchor} className="contents" />
+          {createPortal(sideControls, sideControlsNode)}
         </>
       ) : (
         <>

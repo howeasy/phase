@@ -3189,7 +3189,6 @@
     "more": "+{{n}} weitere"
   },
   "priorityControl": {
-    "info": "Was die Prioritätsmodi tun",
     "label": "Prioritätssteuerung",
     "FullControl": "Volle Kontrolle",
     "Standard": "Normal",

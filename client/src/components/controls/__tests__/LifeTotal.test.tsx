@@ -6,6 +6,7 @@ import {
   GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
   type AnimationStep,
 } from "../../../animation/types.ts";
+import { stepLandings } from "../../../animation/stepLandings.ts";
 import { type QueuedStep, useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -27,7 +28,7 @@ function combatDamageStep(playerId: number, amount: number): QueuedStep {
     snapshotSeq: 1,
     effects: [
       {
-        event: { type: "LifeChanged", data: { player_id: playerId, amount } },
+        event: { type: "LifeChanged", data: { player_id: playerId, amount, damage_source: 1 } },
         duration: 300,
       } as AnimationStep["effects"][number],
       {
@@ -171,6 +172,8 @@ describe("LifeTotal", () => {
           effects: [{ event: { type: "LifeChanged", data: { player_id: 1, amount: 3 } }, duration: 300 }],
         },
       });
+      const step = useAnimationStore.getState().activeStep!;
+      stepLandings(step.effects).presentLife(step.effects[0], () => {});
     });
     expect(screen.getByText("∞")).toHaveClass("bg-green-500/30");
   });

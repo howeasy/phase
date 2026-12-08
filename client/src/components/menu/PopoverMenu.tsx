@@ -35,6 +35,7 @@ interface PopoverMenuStyle {
   left: number;
   width: number;
   maxHeight: number;
+  contentScale: number;
 }
 
 interface PopoverMenuTriggerArgs {
@@ -42,7 +43,7 @@ interface PopoverMenuTriggerArgs {
   ref: RefObject<HTMLButtonElement | null>;
   open: boolean;
   /** Toggle the menu; stops propagation so a card/list-row click doesn't fire. */
-  toggle: (event: MouseEvent) => void;
+  toggle: (event: Pick<MouseEvent, "stopPropagation">) => void;
 }
 
 interface PopoverMenuProps {
@@ -55,6 +56,8 @@ interface PopoverMenuProps {
   ownsActivationKeys?: boolean;
   /** Menu panel width in px — the menu is wider than the kebab trigger. */
   menuWidthPx?: number;
+  /** Match HUD zoom / widget scale when portaling out of the trigger's tree. */
+  matchTriggerScale?: boolean;
   /** Extra classes on the default kebab trigger button (ignored when
    *  `renderTrigger` is supplied). */
   triggerClassName?: string;
@@ -92,6 +95,7 @@ export function PopoverMenu({
   ownsActivationKeys = false,
   focusWhenTriggerHidden,
   menuWidthPx = 224,
+  matchTriggerScale = false,
   triggerClassName,
   renderTrigger,
   onOpenChange,
@@ -113,6 +117,7 @@ export function PopoverMenu({
     left: 0,
     width: menuWidthPx,
     maxHeight: 320,
+    contentScale: 1,
   });
 
   // Single authority for open transitions so `onOpenChange` fires on every
@@ -148,7 +153,7 @@ export function PopoverMenu({
     returnFocusRef.current?.();
   }, []);
   const toggle = useCallback(
-    (event: MouseEvent) => {
+    (event: Pick<MouseEvent, "stopPropagation">) => {
       event.stopPropagation();
       if (open) close();
       else if (!dismissed) changeOpen(true);
@@ -180,8 +185,11 @@ export function PopoverMenu({
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
+    const contentScale = matchTriggerScale && trigger.offsetWidth > 0
+      ? rect.width / trigger.offsetWidth
+      : 1;
     const width = Math.min(
-      menuWidthPx,
+      menuWidthPx * contentScale,
       Math.max(0, window.innerWidth - MENU_VIEWPORT_PADDING_PX * 2),
     );
     const left = Math.max(
@@ -199,9 +207,10 @@ export function PopoverMenu({
       bottom: openUp ? window.innerHeight - rect.top + MENU_GAP_PX : "auto",
       left,
       width,
-      maxHeight: Math.max(120, openUp ? spaceAbove : spaceBelow),
+      maxHeight: Math.max(0, openUp ? spaceAbove : spaceBelow),
+      contentScale,
     });
-  }, [menuWidthPx]);
+  }, [matchTriggerScale, menuWidthPx]);
 
   useLayoutEffect(() => {
     if (open) position();
@@ -233,13 +242,20 @@ export function PopoverMenu({
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       close();
     };
+    const closeOnEscape = () => {
+      close();
+      if (variant === "menu") focusTrigger();
+    };
+    // Captured for a game menu, so Escape closes it before the table can read it
+    // as cancelling an auto-pass or a cast. Tab is left to bubble.
+    const onEscapeFirst = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      closeOnEscape();
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        // Captured for a game menu, so Escape closes it before the table can
-        // read it as cancelling an auto-pass or a cast.
-        if (ownsActivationKeys) event.stopPropagation();
-        close();
-        if (variant === "menu") focusTrigger();
+        closeOnEscape();
         return;
       }
       if (event.key !== "Tab" || event.defaultPrevented || variant !== "menu" || advancingRef.current) return;
@@ -272,12 +288,14 @@ export function PopoverMenu({
       if (!onward.defaultPrevented) tabbableAfter(trigger)?.focus();
     };
     window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, ownsActivationKeys);
+    window.addEventListener("keydown", onKeyDown);
+    if (ownsActivationKeys) window.addEventListener("keydown", onEscapeFirst, true);
     window.addEventListener("resize", position);
     window.addEventListener("scroll", position, true);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, ownsActivationKeys);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onEscapeFirst, true);
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
@@ -356,7 +374,11 @@ export function PopoverMenu({
             }}
             className="fixed z-[120] flex flex-col overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-[#0a0f1b]/98 py-1 shadow-xl backdrop-blur-md thin-scrollbar"
           >
-            {children(closeFromMenu, focusTrigger)}
+            {matchTriggerScale ? (
+              <div className="shrink-0" style={{ zoom: style.contentScale }}>
+                {children(closeFromMenu, focusTrigger)}
+              </div>
+            ) : children(closeFromMenu, focusTrigger)}
           </div>,
           document.body,
         )}

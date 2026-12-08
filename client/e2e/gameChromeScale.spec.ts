@@ -1725,18 +1725,21 @@ test.describe("touch tablet", () => {
   }
 });
 
-// A system font wider than the one this runs with (DejaVu Sans) wrapped "Pass
-// turn" and made the spell window's corner taller than the empty-stack one, so
-// the corner moved when the stack emptied. The extra letter spacing stands in
-// for that font.
-test("a wider font keeps the spell window's three pass controls on one line", async ({ page }) => {
+// The wider font must not add another line to either secondary, or make the
+// spell window taller than the empty-stack window.
+test("a wider font keeps both secondary spell controls on the same row", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   await loadBoard(page, { seats: 4, scene: "stack-creature", layout: "split" });
   const controls = page.locator("[data-action-button-panel] button");
   await expect(controls).toHaveCount(3);
   await page.addStyleTag({ content: "[data-action-button-panel] button { letter-spacing: 0.12em; }" });
-  const heights = await controls.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
-  expect(heights).toEqual([36, 36, 56]);
+  const boxes = await controls.evaluateAll((buttons) => buttons.map((button) => {
+    const { y, height } = button.getBoundingClientRect();
+    return { y, height };
+  }));
+  expect(boxes[0].y).toBe(boxes[1].y);
+  expect(boxes[0].y + boxes[0].height).toBeLessThan(boxes[2].y);
+  expect(boxes.map(({ height }) => height)).toEqual([36, 36, 56]);
 });
 
 for (const { viewport, logOpen } of [
@@ -1925,18 +1928,17 @@ test("a first-run hint yields when a band resize carries an opponent's rows unde
 });
 
 // A narrow-rail board against a wide-rail one that is wider (700 x 740, then
-// 900 x 740) or, at the same width, shorter (900 x 900, then 900 x 850): the
+// 900 x 740) or, at the same width, shorter (900 x 900, then 900 x 875): the
 // hint's footprint follows the viewport's height as well as its width. At each
 // pair the wide hint's column is clear of the opponent's creatures, so one park
 // position meets all three conditions below. The room depends on how the wide
-// hint wraps, so on the font: measured 80 px and 63.9 px with Noto Sans, 60 px
-// and 45.9 px with DejaVu Sans (the hosted runner's), where the wide hint is
-// 20 px taller. At 900 x 800 DejaVu Sans leaves 3.8 px. At 760 x 740 the wide
-// column takes in a creature the narrow one does not, and no park position
-// exists.
+// hint wraps, so on the font: with Noto Sans it measures 50 px and 35 px, and
+// DejaVu Sans (the hosted runner's), whose wide hint is taller, leaves less. At
+// 760 x 740 the wide column takes in a creature the narrow one does not, and no
+// park position exists.
 const orientationCases = [
   { change: "a wider", portrait: { width: 700, height: 740 }, landscape: { width: 900, height: 740 } },
-  { change: "a shorter, same-width", portrait: { width: 900, height: 900 }, landscape: { width: 900, height: 850 } },
+  { change: "a shorter, same-width", portrait: { width: 900, height: 900 }, landscape: { width: 900, height: 875 } },
 ] as const;
 for (const { change, portrait, landscape } of orientationCases) test(`a first-run hint measures afresh at a new viewport size: yielded where the rail is narrow, shown once ${change} wide-rail board fits it, yielded again where it is narrow`, async ({ page }) => {
   // The rail keeps one Customize Layout offset across viewport sizes. Where
@@ -2362,7 +2364,9 @@ test.describe("compact opponent scroll-region input", () => {
       const x = Math.round(band.x + 6);
       const start = Math.round(band.y + band.height - 4);
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: start }] });
-      for (let step = 1; step <= 15; step++) {
+      // 85px: the browser keeps the first 15px as touch slop, and the pan alone
+      // must reveal the card, since the fling after it depends on frame timing.
+      for (let step = 1; step <= 17; step++) {
         await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: start - step * 5 }] });
         await page.waitForTimeout(16);
       }

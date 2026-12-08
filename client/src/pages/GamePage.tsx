@@ -86,7 +86,7 @@ import { CardReportDialog } from "../components/card/CardReportDialog.tsx";
 import { isFocusTargetAvailable } from "../components/ui/focusTarget.ts";
 import { ActionButton } from "../components/board/ActionButton.tsx";
 import { ActionRailStatusRow } from "../components/board/ActionRailStatusRow.tsx";
-import { PriorityControl } from "../components/controls/PriorityControl.tsx";
+import { PriorityModeChip } from "../components/controls/PriorityModeChip.tsx";
 import { CombatPhaseIndicator, PhaseTick } from "../components/controls/PhaseStopBar.tsx";
 import { MobilePhaseChip } from "../components/controls/MobilePhaseChip.tsx";
 import { MayTriggerAutoChoiceList } from "../components/board/MayTriggerAutoChoiceList.tsx";
@@ -1005,6 +1005,9 @@ interface GamePageContentProps {
   onDismissBracketViolation: () => void;
 }
 
+/** The slim bar's narrowest arrangement that still shows every control, in HUD px. */
+const MIN_BAR_BESIDE_RAIL_PX = 265;
+
 function GamePageContent({
   gameId,
   mode,
@@ -1266,7 +1269,14 @@ function GamePageContent({
   // screens, so it needs the HUD's node. A callback ref into state (the setter
   // is stable, so the memo holds) hands over each node the HUD mounts with.
   const [playerHudElement, setPlayerHudElement] = useState<HTMLDivElement | null>(null);
-  const playerHud = useMemo(() => <PlayerHud ref={setPlayerHudElement} />, []);
+  const [sideControlsHost, setSideControlsHost] = useState<HTMLDivElement | null>(null);
+  // With the slim bar the action rail stops growing where the bar beside it
+  // would no longer hold its controls; the saved scale is left alone.
+  const [railMaxScale, setRailMaxScale] = useState(Infinity);
+  const playerHud = useMemo(
+    () => <PlayerHud ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
+    [sideControlsHost, railMaxScale],
+  );
 
   useAudioContext("battlefield");
 
@@ -1535,7 +1545,19 @@ function GamePageContent({
     if (!page || !reservesRail) return;
     const rail = document.querySelector<HTMLElement>('[data-flex-zone="actionRail"]');
     if (!rail) return;
+    const slot = document.querySelector<HTMLElement>("[data-player-bar-slot]");
     const publish = () => {
+      const hud = slot?.querySelector<HTMLElement>("[data-player-hud]");
+      if (slot && hud?.offsetHeight && rail.offsetWidth) {
+        const screenScale = hud.getBoundingClientRect().height / hud.offsetHeight;
+        // The slot's width, less its pile reserve, the 16px and 8px kept
+        // beside the rail, and the narrowest bar.
+        const room = slot.clientWidth - parseFloat(getComputedStyle(slot).paddingLeft)
+          - 24 - MIN_BAR_BESIDE_RAIL_PX * screenScale;
+        setRailMaxScale(Math.max(1, room / rail.offsetWidth));
+      } else {
+        setRailMaxScale(Infinity);
+      }
       const width = rail.getBoundingClientRect().width;
       page.style.setProperty("--corner-column-width", `${width}px`);
       page.style.setProperty("--corner-hand-reserve", `${width + 16}px`);
@@ -1543,6 +1565,7 @@ function GamePageContent({
     publish();
     const observer = new ResizeObserver(publish);
     observer.observe(rail);
+    if (slot) observer.observe(slot);
     // Flex Layout scales and moves the rail with a transform, which resizes
     // nothing; it arrives as a style write.
     const styleObserver = new MutationObserver(publish);
@@ -1553,7 +1576,7 @@ function GamePageContent({
       page.style.removeProperty("--corner-column-width");
       page.style.removeProperty("--corner-hand-reserve");
     };
-  }, [reservesRail]);
+  }, [reservesRail, slimBar]);
 
   const isReconnecting = reconnectState.status !== "idle";
   const topOverlayOffsetPx = reconnectState.status === "idle" ? 0 : 56;
@@ -1954,10 +1977,12 @@ function GamePageContent({
               className="@container pointer-events-none absolute inset-x-0 flex justify-center"
               style={{
                 bottom: "var(--player-bar-bottom, 0px)",
-                // The left side mirrors the buttons' room only while the bar can
-                // spare it: tight tables give up the centring before the bar.
-                paddingLeft: "calc(var(--hand-piles-reserve, 0px) + max(0px, min(var(--hud-side-reserve, 0px), 100% - var(--hand-piles-reserve, 0px) - var(--corner-hand-reserve, 0px) - var(--hud-side-reserve, 0px) * 2 - 17rem)))",
-                paddingRight: "calc(var(--corner-hand-reserve, 0px) + var(--hud-side-reserve, 0px))",
+                // This container's content width excludes only the piles and
+                // action rail; the side buttons reserve nothing in it.
+                paddingLeft: "var(--hand-piles-reserve, 0px)",
+                // 8px of clear board between a full-width bar and the action
+                // panel, whose left edge the reserve ends on.
+                paddingRight: "calc(var(--corner-hand-reserve, 0px) + 8px)",
                 zIndex: GAME_Z.slimBar,
               }}
             >
@@ -1976,11 +2001,12 @@ function GamePageContent({
         </div>
       </div>
 
-      {/* Bottom UI: mobile splits hand/full-control (left) from phases + pass (right). */}
+      {/* Bottom UI: portrait separates phase/mode chips (left) from pass (right). */}
       <DraggableWidget
         target={{ kind: "widget", key: "actionRail" }}
         flexZone="actionRail"
         scaleKey="actionRail"
+        maxScale={railMaxScale}
         resizeCorner="bl"
         className="fixed z-30 flex flex-col items-end gap-1.5 max-lg:portrait:w-full max-lg:portrait:flex-row max-lg:portrait:items-end max-lg:portrait:justify-between max-lg:portrait:gap-2"
         style={{
@@ -1990,13 +2016,29 @@ function GamePageContent({
           transformOrigin: "bottom right",
         }}
       >
+        {slimBar && !isSpectatorMode && (
+          // First, and outside data-mobile-action-right: growing upward from
+          // the fixed bottom moves no existing chip, action or first-run hint,
+          // nor does it change the hint's independently measured footprint.
+          // Empty means display:none, so there is no unused row or flex gap.
+          // Zero width keeps control labels out of the rail/hand width reserve.
+          // Portaled controls follow the rail's drag/scale, not the HUD's drag.
+          <div
+            ref={setSideControlsHost}
+            data-player-hud-side-host=""
+            className="pointer-events-none flex w-0 flex-col items-end empty:hidden"
+          />
+        )}
         {!isSpectatorMode && (
           <div
             data-mobile-action-left
             className="hidden flex-col gap-1 max-lg:portrait:flex max-lg:portrait:min-w-0"
           >
             <div className="flex flex-col gap-1 max-lg:gap-1">
-              <MobilePhaseChip className="w-full" />
+              <div className="flex items-center gap-1.5">
+                <MobilePhaseChip compact />
+                {isMobile && <PriorityModeChip />}
+              </div>
               <HandBadge className="w-full" />
               <DayNightBadge />
             </div>
@@ -2031,16 +2073,17 @@ function GamePageContent({
                 <TurnStatusLine />
               </div>
               <ActionRailStatusRow playerHud={playerHudElement} />
-              {/* The control is as wide as the action panel under it, never wider:
-                  `w-0 min-w-full` keeps it out of the column's content width, so the
-                  panel sets that width and the control stretches to it. */}
               <div
                 data-testid="action-column"
                 // Beside the slim bar the column is one width whatever the button
                 // says: the bar is placed from it.
                 className={`flex min-w-[15rem] ${slimBar ? "w-[21.5rem]" : "w-fit"} flex-col gap-1.5 max-lg:portrait:w-full max-lg:portrait:min-w-0 tight-rail:w-full tight-rail:min-w-0 tight-rail:[&>:last-child_button]:!min-h-12`}
               >
-                <PriorityControl className="w-0 min-w-full" />
+                {!slimBar && !isMobile && (
+                  <div className="flex justify-end">
+                    <PriorityModeChip />
+                  </div>
+                )}
                 <ActionButton />
               </div>
             </>
@@ -2763,6 +2806,7 @@ interface MulliganPanelProps {
   subtitle: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  dealing?: boolean;
 }
 
 function MulliganPanel({
@@ -2771,6 +2815,7 @@ function MulliganPanel({
   subtitle,
   children,
   footer,
+  dealing = false,
 }: MulliganPanelProps) {
   // Reuse the DialogHost peek affordance so the player can slide the (large)
   // mulligan modal out of the way to see the table — identical collapse
@@ -2817,10 +2862,10 @@ function MulliganPanel({
               <OpeningTurnPosition />
             </div>
 
-            <div className="flex flex-1 flex-col px-2 py-2 lg:px-5 lg:py-5">{children}</div>
+            <div inert={dealing} className="flex flex-1 flex-col px-2 py-2 lg:px-5 lg:py-5">{children}</div>
 
             {footer && (
-              <div className="border-t border-white/10 bg-black/15 px-3 py-2 lg:px-6 lg:py-4">
+              <div inert={dealing} className="border-t border-white/10 bg-black/15 px-3 py-2 lg:px-6 lg:py-4">
                 {footer}
               </div>
             )}
@@ -2855,14 +2900,12 @@ function MulliganDecisionPrompt({
   const objects = useGameStore((s) => s.gameState?.objects);
   const legalActions = useGameStore((s) => s.legalActions);
   const hoverProps = useInspectHoverProps();
-  // `animationDone` is the raw signal from Framer's `onAnimationComplete`
-  // on the last card. `buttonsVisible` is the derived predicate — buttons
-  // show once card-deal animations finish *or* immediately when the hand
-  // is empty and there's nothing to animate (mulligan-to-zero path), so the
-  // last-card callback never fires.
-  const [animationDone, setAnimationDone] = useState(false);
-  const handCount = player?.hand.length ?? 0;
-  const buttonsVisible = animationDone || handCount === 0;
+  // Key the completion to the dealt hand, so redraws lock immediately even
+  // when this prompt stays mounted (free reveals and Serum Powder included).
+  // Buttons show once the last card lands, or at once for an empty hand.
+  const [dealtHand, setDealtHand] = useState<string | null>(null);
+  const handKey = player?.hand.join(",") ?? "";
+  const buttonsVisible = dealtHand === handKey || (player?.hand.length ?? 0) === 0;
 
   // Engine rule (CR 103.5 + 103.5c): bottom_count_on_keep = mulligan_count - (free_first ? 1 : 0).
   // The *next* mulligan is "free" iff applying that formula at mulligan_count + 1 yields 0.
@@ -2942,6 +2985,7 @@ function MulliganDecisionPrompt({
   const handObjects = player.hand.map((id) => objects[id]).filter(Boolean);
   return (
     <MulliganPanel
+      dealing={!buttonsVisible}
       eyebrow={
         mulliganCount > 0
           ? t("gamePage.mulligan.eyebrowMulligan", { count: mulliganCount })
@@ -2958,7 +3002,7 @@ function MulliganDecisionPrompt({
             : t("gamePage.mulligan.subtitleOpeningOne")
       }
       footer={
-        <AnimatePresence>
+        <AnimatePresence key={handKey}>
           {buttonsVisible && (
             <motion.div
               className="flex w-full flex-row items-center justify-end gap-2 lg:gap-3"
@@ -3021,7 +3065,9 @@ function MulliganDecisionPrompt({
           <div className="mx-auto flex w-max min-w-full items-center justify-center px-2 sm:px-4">
             {handObjects.map((obj, index) => (
               <motion.div
-                key={obj.id}
+                // Keyed to the deal too: a redraw that keeps a card (even the
+                // last one) re-deals it, so its completion unlocks this hand.
+                key={`${handKey}:${obj.id}`}
                 className="cursor-pointer flex-shrink-0 rounded-[18px] transition-shadow duration-200 hover:z-50 hover:shadow-[0_0_24px_rgba(56,189,248,0.22)]"
                 style={{
                   marginLeft: index === 0 ? 0 : "clamp(-26px, -3vw, -16px)",
@@ -3033,11 +3079,11 @@ function MulliganDecisionPrompt({
                   duration: 0.4,
                   ease: "easeOut",
                 }}
-                whileHover={{ scale: 1.06, y: -12 }}
+                whileHover={buttonsVisible ? { scale: 1.06, y: -12 } : undefined}
                 onAnimationComplete={() => {
-                  if (index === handObjects.length - 1) setAnimationDone(true);
+                  if (index === handObjects.length - 1) setDealtHand(handKey);
                 }}
-                {...hoverProps(obj.id)}
+                {...(buttonsVisible ? hoverProps(obj.id) : {})}
               >
                 <CardImage
                   cardName={obj.name}
@@ -3162,6 +3208,12 @@ function MulliganBottomCardsPrompt({
   const cycleSelectedCard = useUiStore((s) => s.cycleSelectedCard);
   const clearSelectedCards = useUiStore((s) => s.clearSelectedCards);
   const hoverProps = useInspectHoverProps();
+  // Cards whose deal animation has finished, by id, for the hand they were
+  // dealt in. Tracking ids rather than the last display index keeps the lock
+  // order-independent: a card dragged to the end mid-deal cannot strand it.
+  const [landed, setLanded] = useState<{ handKey: string; ids: ReadonlySet<number> }>(
+    () => ({ handKey: "", ids: new Set() }),
+  );
 
   // Issue #1546: `selectedCardIds` is a single store array shared with targeting,
   // convoke, and tap-for-mana overlays. If a prior overlay left a stale selection
@@ -3183,7 +3235,20 @@ function MulliganBottomCardsPrompt({
     .filter((id) => id !== excludedCardId)
     .map((id) => objects[id])
     .filter(Boolean);
-  const isReady = selectedCardIds.length === count;
+  // This prompt never redeals, so the key ignores order: reordering the hand
+  // while the panel is peeked must not lock the cards again.
+  const handKey = handObjects.map((obj) => obj.id).sort((a, b) => a - b).join(",");
+  const landedIds = landed.handKey === handKey ? landed.ids : null;
+  const buttonsVisible = handObjects.every((obj) => landedIds?.has(obj.id) === true);
+  const markLanded = (id: number) => {
+    setLanded((prev) => {
+      if (prev.handKey === handKey && prev.ids.has(id)) return prev;
+      const ids = new Set(prev.handKey === handKey ? prev.ids : []);
+      ids.add(id);
+      return { handKey, ids };
+    });
+  };
+  const isReady = buttonsVisible && selectedCardIds.length === count;
 
   const handleConfirm = () => {
     onChoose(selectedCardIds.join(","));
@@ -3191,6 +3256,7 @@ function MulliganBottomCardsPrompt({
 
   return (
     <MulliganPanel
+      dealing={!buttonsVisible}
       eyebrow={
         openingHandBottom
           ? t("gamePage.bottomCards.eyebrowTinyLeaders")
@@ -3246,6 +3312,7 @@ function MulliganBottomCardsPrompt({
                 <motion.button
                   key={obj.id}
                   onClick={() => cycleSelectedCard(obj.id, count)}
+                  disabled={!buttonsVisible}
                   className={`flex-shrink-0 rounded-[18px] p-1 transition hover:z-50 ${
                     isSelected
                       ? "z-40 ring-2 ring-cyan-300 shadow-[0_0_0_1px_rgba(103,232,249,0.55)] opacity-75"
@@ -3261,8 +3328,9 @@ function MulliganBottomCardsPrompt({
                     duration: 0.4,
                     ease: "easeOut",
                   }}
-                  whileHover={{ scale: 1.06, y: -12 }}
-                  {...hoverProps(obj.id)}
+                  whileHover={buttonsVisible ? { scale: 1.06, y: -12 } : undefined}
+                  onAnimationComplete={() => markLanded(obj.id)}
+                  {...(buttonsVisible ? hoverProps(obj.id) : {})}
                 >
                   <CardImage
                     cardName={obj.name}
