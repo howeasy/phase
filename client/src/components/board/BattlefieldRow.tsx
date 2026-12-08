@@ -765,7 +765,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   const bottom = Math.max(0, ...units.map(m => m.extra.bottom));
   const dy = Math.max(0, ...units.map(m => m.dy));
   const topFactor = Math.max(0, ...units.map(m => m.topFactor));
-  const rowGapFactor = 2 * Math.max(0, ...units.map(m => m.spill));
+  const tiltReach = Math.max(0, ...units.map(m => m.spill));
   for (const unit of units) {
     unit.extra = { ...unit.extra, top, bottom };
     unit.dy = dy;
@@ -792,9 +792,16 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   const limit = Math.min(demand, lane?.height ?? 0);
   const singleFront = entries.length === 1 && visibleCardSlotCount(entries[0].renderMode, entries[0].group) === 1;
   const floor = Math.min(limit, singleFront ? 0 : MIN_FITTED_FACE_PX);
-  const fit = lane && limit > 0
-    ? fitBattlefieldLines(fitUnits, lane.width, lane.height, limit, floor, 8, 12, rowGapFactor)
+  const tilted = clusters.map(cluster => cluster.entries.some(entry => unitById.get(entry.group.ids[0])!.spill > 0));
+  const solveLines = (gapFactor: number, apart?: boolean[]) => lane && limit > 0
+    ? fitBattlefieldLines(fitUnits, lane.width, lane.height, limit, floor, 8, 12, gapFactor, apart)
     : null;
+  // The gap between two lines holds one tilt's reach when no tapped cards face each other across it, both otherwise.
+  const oneSided = solveLines(tiltReach, tilted);
+  const twoSided = solveLines(2 * tiltReach);
+  const useOneSided = (oneSided?.height ?? 0) > (twoSided?.height ?? 0);
+  const rowGapFactor = useOneSided ? tiltReach : 2 * tiltReach;
+  const fit = useOneSided ? oneSided : twoSided;
   const display = (entry: RowEntry, representativeId?: number) => <GroupedPermanentDisplay group={entry.group} rowType="creatures"
     renderMode={entry.renderMode} representativeId={representativeId}
     pileAttack={entry.forcedExpanded ? "stationary" : "advancing"}
@@ -819,7 +826,8 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     || (Number.isFinite(wholeLines) && wholeLines <= linesAt(units, solved.height, solved.columnGap ?? 8)))
     ? solved : null;
   // A tie goes to the ordinary row, so a tap that evens the two sizes never swaps layouts and remounts the cards.
-  if (lane && plain && plain.exact && !plain.scrolls && plain.height >= (fit?.height ?? MIN_FITTED_FACE_PX) - .5) {
+  // Which layout is used is decided with room for both tilts: a tighter line break found after a tap must not swap it.
+  if (lane && plain && plain.exact && !plain.scrolls && plain.height >= (twoSided?.height ?? MIN_FITTED_FACE_PX) - .5) {
     const size = {
       // A pixel under the bottom line holds a tapping card's spring overshoot inside the row.
       paddingBottom: 1,
