@@ -2904,8 +2904,8 @@
     "close": "AI判断オーバーレイを閉じる"
   },
   "status": {
-    "chooseAttackers": "攻撃クリーチャーを選択",
-    "passingUntilNextTurn": "次のターンまでパス中",
+    "chooseAttackers": "攻撃クリーチャー選択",
+    "passingTurn": "ターンをパス中",
     "yourPriority": "あなたの優先権",
     "yourPriorityReason": "あなたの優先権 — {{reason}}",
     "waitingFor": "<player>{{player}}</player>を待機中",

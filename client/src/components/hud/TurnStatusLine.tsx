@@ -32,12 +32,11 @@ export function TurnStatusLine({ compact = false, className = "" }: { compact?: 
   const waitingSeatColor = useSeatColor(waitingSeatId);
   const attentionClass = usePriorityAttentionClass(canIActNow);
   const pulseBorder = usePreferencesStore((s) => s.priorityAlertVisual);
-  // Passing only describes priority windows, never a decision the viewer must
-  // answer while the turn-boundary request remains armed.
+  // The shared display model treats a held response as ordinary priority.
+  // A required decision for the viewer also takes precedence over passing.
   const { autoPass } = useStateDisplay();
   const waitingFor = useGameStore((s) => s.waitingFor);
-  const heldForResponse = useGameStore((s) => s.viewerInteraction?.passTurnResponseTo != null);
-  const passingTurn = (autoPass === "turnBoundary" || heldForResponse)
+  const passingTurn = autoPass === "turnBoundary"
     && (!canIActNow || waitingFor?.type === "Priority");
 
   // Nothing pending to narrate (between turns, mid-animation, game over).
@@ -75,7 +74,7 @@ export function TurnStatusLine({ compact = false, className = "" }: { compact?: 
     : "border-white/20 bg-slate-900/95";
 
   const statusSentence = passingTurn ? (
-    t("status.passingUntilNextTurn")
+    t("status.passingTurn")
   ) : canIActNow ? (
     // Declaring attackers is a decision of its own, not a priority window.
     t(reason?.id === "declareAttackers" ? "status.chooseAttackers" : "status.yourPriority")

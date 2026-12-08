@@ -16,8 +16,9 @@ import {
   buildGameState,
   buildStackEntry,
   targetSelectionWaitingForFactory,
+  waitingForFactory,
 } from "../../../test/factories/gameStateFactory.ts";
-import { passTurnEnvelopes } from "../../../test/factories/passTurnEnvelopes.ts";
+import { envelopeAutoPass, passTurnEnvelopes } from "../../../test/factories/passTurnEnvelopes.ts";
 import { TurnStatusLine } from "../TurnStatusLine.tsx";
 
 function createGameState(o: { active_player?: number; phase?: Phase; stack?: StackEntry[] } = {}) {
@@ -78,7 +79,7 @@ describe("TurnStatusLine", () => {
     });
     render(<TurnStatusLine />);
 
-    expect(screen.getByRole("status")).toHaveTextContent("Passing until next turn");
+    expect(screen.getByRole("status")).toHaveTextContent("Passing turn");
   });
 
   it.each([
@@ -96,16 +97,24 @@ describe("TurnStatusLine", () => {
       render(<TurnStatusLine />);
 
       expect(screen.getByRole("status")).toHaveTextContent(expected);
-      expect(screen.getByRole("status")).not.toHaveTextContent("Passing until next turn");
+      expect(screen.getByRole("status")).not.toHaveTextContent("Passing turn");
     },
   );
 
-  it("keeps the passing narration while priority is held for a response", () => {
-    setup({ seat: 0, waitingFor: { type: "Priority", data: { player: 0 } }, state: { stack: ONE_STACK_ENTRY } });
-    useGameStore.setState({ viewerInteraction: passTurnEnvelopes.heldOwnSeat.viewerInteraction });
+  it.each([
+    { request: "not armed", envelope: null },
+    { request: "held for a response", envelope: passTurnEnvelopes.heldOwnSeat },
+  ])("shows ordinary priority when Pass turn is $request", ({ envelope }) => {
+    setup({ seat: 0, waitingFor: waitingForFactory.priority(0).build(), state: { stack: ONE_STACK_ENTRY } });
+    if (envelope) {
+      useGameStore.setState({
+        gameState: { ...createGameState({ stack: ONE_STACK_ENTRY }), auto_pass: envelopeAutoPass(envelope) },
+        viewerInteraction: envelope.viewerInteraction,
+      });
+    }
     render(<TurnStatusLine />);
 
-    expect(screen.getByRole("status")).toHaveTextContent("Passing until next turn");
+    expect(within(screen.getByRole("status")).getByText("Your priority", { exact: true })).toBeVisible();
   });
 
   it("does not say so for another seat's request", () => {
@@ -116,7 +125,7 @@ describe("TurnStatusLine", () => {
     });
     render(<TurnStatusLine />);
 
-    expect(screen.getByRole("status")).not.toHaveTextContent("Passing until next turn");
+    expect(screen.getByRole("status")).not.toHaveTextContent("Passing turn");
   });
 
   // The consent dialog is the prompt; calling it priority, or naming the

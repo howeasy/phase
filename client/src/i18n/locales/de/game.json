@@ -2925,7 +2925,7 @@
   },
   "status": {
     "chooseAttackers": "Angreifer wählen",
-    "passingUntilNextTurn": "Abgeben bis zum nächsten Zug",
+    "passingTurn": "Zugabgabe läuft",
     "yourPriority": "Du hast Priorität",
     "yourPriorityReason": "Du hast Priorität — {{reason}}",
     "waitingFor": "Waiting for <player>{{player}}</player>",
