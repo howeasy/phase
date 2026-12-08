@@ -77,6 +77,8 @@ export interface StepEffect {
   duration: number;
   displayOnly?: true;
   drawFlight?: CardDrawFlight;
+  /** Category pacing for an uncovered departure; zero means commit without motion. */
+  quietRemovalPacing?: number;
   /** Index of the engine LifeChanged in its batch, retained through regrouping.
    *  Presentation metadata only; never part of the event payload. */
   sourceEventOrder?: number;

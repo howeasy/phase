@@ -26,6 +26,7 @@ function presenter(reduceMotion: boolean | null = false, board?: DOMRect) {
     setCastArcs: () => {},
     setMillReveals: () => {},
     spawnHandDraw: () => {},
+    spawnQuietRemoval: () => {},
     setRippleReveals: () => {},
     setMeldForges: () => {},
     setVignette: () => {},
@@ -188,4 +189,17 @@ describe("combat damage anchors", () => {
     nodeAt("data-grouped-ids", "3 9 12", 500, 170);
     expect(presenter().damageTargetPosition({ Object: 9 }, true)).toEqual({ x: 520, y: 200 });
   });
+});
+
+it("places a quiet removal on its own offscreen seat's visible tab, not another player's pile", () => {
+  const board = new DOMRect(0, 0, 1024, 768);
+  const classic = presenter(false, board);
+  nodeAt("data-permanent-card", "7", -250, 24);
+  nodeAt("data-graveyard-pile", "1", 300, 24);
+  nodeAt("data-player-hud", "4", -250, 100);
+  nodeAt("data-player-hud", "4", 800, 300);
+  expect(classic.quietRemovalPosition(7, "Battlefield", "graveyard", 4)).toEqual({
+    x: 780, y: 274, width: 80, height: 112,
+  });
+  expect(classic.quietRemovalPosition(7, "Battlefield", "graveyard", 5)).toBeNull();
 });

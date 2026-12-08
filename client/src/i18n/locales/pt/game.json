@@ -1,4 +1,7 @@
 {
+  "animation": {
+    "hiddenCard": "Card oculto"
+  },
   "priorZoneChoices": {
     "heading": "Escolhas anteriores",
     "declined": "Não escolheu nenhum",

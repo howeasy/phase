@@ -6,6 +6,7 @@ import {
   resolvingSourceOf,
 } from "../../../animation/damageCause.ts";
 import type { AnimationEvent } from "../../../animation/types.ts";
+import { classifyQuietRemovals } from "../../../animation/quietRemoval.ts";
 import { type AnimationImageSnapshot, visibleAnimationImageSnapshot } from "../ResolvedAnimationImage.tsx";
 import {
   type CardFlightSpec,
@@ -49,6 +50,7 @@ export interface ExileDissolveSpec {
   owningStepMs: number;
   /** As `CardFlightSpec.snapshotSeq`. */
   snapshotSeq: number;
+  removal?: { signal?: AbortSignal; delayMs: number };
 }
 
 /** A card VFX that happens to a permanent where it lies on the board. */
@@ -245,13 +247,16 @@ function cardShatterSpecFor(
 // holds it (the engine's linked-exile view) is where its flakes go.
 function exileDissolveSpecFor(
   event: AnimationEvent,
-  { pre, post, pace, owningStepMs, snapshotSeq }: CardFlightSpecContext,
+  { pre, post, pace, owningStepMs, snapshotSeq, stepEvents, quietRemovalPacing, removalSignal }: CardFlightSpecContext,
 ): ExileDissolveSpec | null {
   if (pace <= 0 || event.type !== "ZoneChanged") return null;
   const { object_id: objectId, from, to } = event.data;
   if (from !== "Battlefield" || to !== "Exile") return null;
+  const quiet = classifyQuietRemovals(stepEvents).get(event);
+  const timeScale = pace * (quiet ? quietRemovalPacing ?? 1 : 1);
+  if (!(timeScale > 0)) return null;
   const object = pre?.objects[objectId];
-  if (!object) return null;
+  if (!object || (quiet && object.zone !== from)) return null;
   const links = Object.entries(post?.derived?.linked_exile_ids ?? {});
   const holder = links.find(([, exiled]) => exiled.includes(objectId))?.[0];
   return {
@@ -260,9 +265,10 @@ function exileDissolveSpecFor(
     objectId,
     face: visibleAnimationImageSnapshot(object),
     holderId: holder === undefined ? null : Number(holder),
-    pace,
+    pace: timeScale,
     owningStepMs,
     snapshotSeq,
+    ...(quiet && { removal: { signal: removalSignal, delayMs: quiet.staggerMs * timeScale } }),
   };
 }
 

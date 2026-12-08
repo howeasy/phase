@@ -7,12 +7,13 @@
 
 import { audioManager } from "../../audio/AudioManager.ts";
 import { applyScreenShake } from "../../components/animation/ScreenShake.tsx";
-import { measureDrawHand, zoneSurface } from "../../components/animation/cardVfx/cardAnchors.ts";
+import { measureCardPose, measureDrawHand, zoneSurface } from "../../components/animation/cardVfx/cardAnchors.ts";
 import { travellingCard } from "../../components/animation/CardSlamAnimation.tsx";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { ParticleCanvasHandle } from "../../components/animation/ParticleCanvas.tsx";
 import { currentSnapshot } from "../../hooks/useGameDispatch.ts";
 import type { VfxQuality } from "../types.ts";
+import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import type {
   ActiveCastArc,
   ActiveFloat,
@@ -27,6 +28,7 @@ import type {
   PendingDeath,
   PendingDeathRequest,
   Point,
+  QuietRemovalRequest,
   ScreenShakeIntensity,
 } from "./types.ts";
 
@@ -77,6 +79,7 @@ export interface ClassicPresenterDeps {
   setReveals: (update: (previous: ActiveReveal[]) => ActiveReveal[]) => void;
   setCastArcs: (update: (previous: ActiveCastArc[]) => ActiveCastArc[]) => void;
   spawnHandDraw: (draw: HandDrawRequest) => void;
+  spawnQuietRemoval: (request: QuietRemovalRequest) => void;
   setMillReveals: (update: (previous: ActiveMillReveal[]) => ActiveMillReveal[]) => void;
   setRippleReveals: (update: (previous: ActiveRippleReveal[]) => ActiveRippleReveal[]) => void;
   setMeldForges: (update: (previous: ActiveMeldForge[]) => ActiveMeldForge[]) => void;
@@ -185,6 +188,34 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     return { x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 };
   };
 
+  const quietRemovalPosition: ClassicPresenter["quietRemovalPosition"] = (
+    id, from, look, owner, libraryPileSeat,
+  ) => {
+    const bounds = presentingBounds();
+    const state = useGameStore.getState().gameState;
+    const source = from === "Library" ? null : zoneSurface(from, id, owner);
+    if (source && visibleCentre(source.getBoundingClientRect(), bounds)) {
+      const { x, y, w, h, angleDeg } = measureCardPose(source, { left: 0, top: 0 } as DOMRectReadOnly);
+      if (w > 0 && h > 0) return { x: x - w / 2, y: y - h / 2, width: w, height: h, angleDeg };
+    }
+    const visibleAnchor = (selector: string) => {
+      for (const el of document.querySelectorAll(selector)) {
+        const point = visibleCentre(el.getBoundingClientRect(), bounds);
+        if (point) return point;
+      }
+      return null;
+    };
+    const graveyardPile = `[data-graveyard-pile="${resolvePileSeat(state, "graveyard", owner)}"]`;
+    const origin = from === "Graveyard" ? visibleAnchor(graveyardPile)
+      : from === "Library" ? visibleAnchor(`[data-library-pile="${libraryPileSeat ?? resolvePileSeat(state, "library", owner)}"]`)
+      : from === "Stack" ? visibleAnchor('[data-testid="stack-panel"]')
+      : null;
+    const point = origin
+      ?? visibleAnchor(look === "graveyard" ? graveyardPile : `[data-exile-pile="${owner}"]`)
+      ?? visibleAnchor(`[data-player-hud="${owner}"]`);
+    return point ? { x: point.x - 40, y: point.y - 56, width: 80, height: 112 } : null;
+  };
+
   const particles: ClassicPresenter["particles"] = {
     explosion: (x, y, color) => deps.particleRef.current?.explosion(x, y, color),
     spellImpact: (x, y, color) => deps.particleRef.current?.spellImpact(x, y, color),
@@ -229,6 +260,8 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     },
 
     spawnHandDraw: deps.spawnHandDraw,
+    spawnQuietRemoval: deps.spawnQuietRemoval,
+    quietRemovalPosition,
     measureDrawHand,
 
     spawnMillReveal: (cards, timing, from, to, timeScale) => {

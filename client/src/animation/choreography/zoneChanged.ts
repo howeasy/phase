@@ -95,5 +95,29 @@ export const presentZoneChanged: Choreography = (effect, context) => {
         Math.min(1, pace),
       );
     }
+  } else if (context.quietRemoval && fromZone !== null) {
+    const { look, staggerMs, pace: timeScale } = context.quietRemoval;
+    const pre = useGameStore.getState().gameState?.objects[object_id];
+    const post = useAnimationStore.getState().animationNewState?.objects[object_id];
+    const ownerId = post?.owner ?? pre?.owner;
+    const position = ownerId === undefined ? null
+      : classic.quietRemovalPosition(object_id, fromZone, look, ownerId, event.data.record?.library_pile_seat);
+    if (!position) {
+      context.onQuietRemovalLanded?.();
+      return;
+    }
+    classic.spawnQuietRemoval({
+      objectId: object_id,
+      look,
+      position,
+      cardName: pre?.zone === fromZone ? visiblePreEventSnapshot(object_id)?.cardName ?? null : null,
+      timeScale,
+      delayMs: Math.max(0, staggerMs * timeScale - (elapsedMs ?? 0)),
+      snapshotSeq: context.snapshotSeq,
+      departingZone: post?.zone !== fromZone ? fromZone : undefined,
+      waitForGraveyardSurface: post?.zone === "Graveyard",
+      signal: context.presentationLifetime,
+      onLanded: context.onQuietRemovalLanded ?? context.landings.registerRemoval(effect),
+    });
   }
 };

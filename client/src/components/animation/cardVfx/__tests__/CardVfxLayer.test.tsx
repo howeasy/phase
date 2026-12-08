@@ -23,6 +23,8 @@ import {
   SETTLE_MS,
 } from "../cardFlight.ts";
 import type { CardFlightRoute, CardFlightSpec, SweepSpec } from "../cardFlightSpecs.ts";
+import { QUIET_REMOVAL_DRAIN_MS, QUIET_REMOVAL_FLIGHT_MS, QUIET_REMOVAL_GROW, QUIET_REMOVAL_LEAD_MS,
+  QUIET_REMOVAL_LIFT_MS, QUIET_REMOVAL_LIFT_PX } from "../../../../animation/quietRemoval.ts";
 import {
   CARD_FLIGHT_FACE_READY_MAX_MS,
   CardVfxLayer,
@@ -2213,4 +2215,39 @@ describe("CardVfxLayer abandoned commits", () => {
     expect(veiled(X)).toBe(false);
     expect(unveilSpy).toHaveBeenCalledTimes(1);
   });
+});
+
+it("releases a landed graveyard flight when the snapshot is abandoned during its surface wait", async () => {
+  const { present } = await readyLayer();
+  const rect = new DOMRect(0, 0, 1024, 768);
+  canvas().getBoundingClientRect = () => rect;
+  const source = anchor({ "data-permanent-card": String(X) }, 400, 400);
+  anchor({ "data-player-hud": "0" }, 700, 100);
+  const onLanded = vi.fn();
+  const request: CardFlightSpec = {
+    ...spec(X, { from: "Battlefield", to: "Graveyard", ownerId: 0 }),
+    delayMs: QUIET_REMOVAL_LEAD_MS,
+    removal: { onLanded },
+    drain: {
+      delayMs: 0, durationMs: QUIET_REMOVAL_DRAIN_MS, riseMs: QUIET_REMOVAL_LIFT_MS,
+      grow: QUIET_REMOVAL_GROW, risePx: QUIET_REMOVAL_LIFT_PX,
+    },
+  };
+  const classic = present(request);
+  await advance(QUIET_REMOVAL_FLIGHT_MS + 4 * FRAME_MS);
+  expect(classic).not.toHaveBeenCalled();
+  expect(onLanded).toHaveBeenCalledTimes(1);
+  expect(veiled(X)).toBe(true);
+  commitEngine();
+  expect(veiled(X)).toBe(true); // React has not retired the old surface yet.
+  const previous = useAnimationStore.getState().abandonedSnapshotSeq;
+  try {
+    act(() => useAnimationStore.setState({ abandonedSnapshotSeq: request.snapshotSeq }));
+    expect(veiled(X)).toBe(false);
+    source.remove();
+    await frames(2);
+    expect(unveilSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    useAnimationStore.setState({ abandonedSnapshotSeq: previous });
+  }
 });

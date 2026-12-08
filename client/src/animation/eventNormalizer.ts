@@ -2,6 +2,8 @@ import type { GameEvent, GameState, ReportedLife } from "../adapter/types";
 import type { AnimationEvent, AnimationStep, PacingCategory, StepEffect } from "./types";
 import { cardDrawFlight, drawOwner, isCardDrawMove, planCardDrawSlots } from "./cardDrawFlights.ts";
 import { CLASSIC_DRAW_FLIGHT_MS } from "./cardFlightTiming.ts";
+import type { CardAnimationStyle } from "./types.ts";
+import { classifyQuietRemovals, QUIET_REMOVAL_BOX_MS, QUIET_REMOVAL_FLIGHT_MS } from "./quietRemoval.ts";
 import {
   type CombatStrikeBand,
   combatStrikeBandForEvent,
@@ -126,6 +128,7 @@ interface NormalizeEventsOptions {
   preEventState?: GameState | null;
   postEventState?: GameState | null;
   skipDrawMotion?: boolean;
+  quietRemovalPresentation?: CardAnimationStyle | "instant";
 }
 
 type AnnouncementState = Pick<GameState, "stack" | "has_pending_cast">;
@@ -1074,16 +1077,28 @@ export function normalizeEvents(
 
   const drawPace = options?.skipDrawMotion ? 0 : pacingMultipliers.effects;
   for (const step of steps) {
-    if (!step.effects.some(({ event }) => isCardDrawMove(event))) continue;
-    const slots = planCardDrawSlots(
-      step.effects.map(({ event }) => event),
-      (id) => drawOwner(options?.postEventState, options?.preEventState, id) ?? drawPlayers.get(id),
-    );
+    if (!step.effects.some(({ event }) => event.type === "ZoneChanged")) continue;
+    const stepEvents = step.effects.map(({ event }) => event);
+    const slots = stepEvents.some(isCardDrawMove)
+      ? planCardDrawSlots(stepEvents, (id) =>
+          drawOwner(options?.postEventState, options?.preEventState, id) ?? drawPlayers.get(id))
+      : undefined;
+    const quiet = classifyQuietRemovals(stepEvents);
     for (const effect of step.effects) {
-      if (!isCardDrawMove(effect.event)) continue;
-      const slot = slots.get(effect.event);
-      if (slot) effect.drawFlight = cardDrawFlight(slot, drawPace);
-      effect.duration = Math.round(CLASSIC_DRAW_FLIGHT_MS * drawPace) + (effect.drawFlight?.delayMs ?? 0);
+      if (isCardDrawMove(effect.event)) {
+        const slot = slots?.get(effect.event);
+        if (slot) effect.drawFlight = cardDrawFlight(slot, drawPace);
+        effect.duration = Math.round(CLASSIC_DRAW_FLIGHT_MS * drawPace) + (effect.drawFlight?.delayMs ?? 0);
+      }
+      const removal = quiet.get(effect.event);
+      if (!removal) continue;
+      const presentation = options?.quietRemovalPresentation;
+      const pacing = presentation === "instant" ? 0 : pacingMultipliers.effects;
+      const length = removal.look === "graveyard" && presentation === "webgl"
+        ? QUIET_REMOVAL_FLIGHT_MS
+        : QUIET_REMOVAL_BOX_MS;
+      effect.quietRemovalPacing = pacing;
+      effect.duration = Math.round((length + removal.staggerMs) * pacing);
     }
     step.duration = stepDuration(step.effects);
   }
