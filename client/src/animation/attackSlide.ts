@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** How far an attacking creature steps toward the middle of the table. Compact
  * height uses a shorter step so it stays inside its small creature row. */
@@ -59,9 +59,17 @@ export function useAttackStep(
     observer.observe(el);
     return () => observer.disconnect();
   }, [card, active]);
+  // Whole pixels, and never back up to a step already tried for the same layout: a measurement that moves with the
+  // step it caused would otherwise re-render without end.
+  const tried = useRef({ layout: "", steps: new Set<number>() });
   useLayoutEffect(() => {
-    if (active) setStep(Math.min(full, freeAttackRoom(card.current, direction, turnedDeg)));
+    if (!active) return;
+    const layout = `${direction}:${full}:${turnedDeg}:${resized}`;
+    if (tried.current.layout !== layout) tried.current = { layout, steps: new Set() };
+    const next = Math.min(full, Math.floor(freeAttackRoom(card.current, direction, turnedDeg) + 0.01));
+    if (next === step || (next > step && tried.current.steps.has(next))) return;
+    tried.current.steps.add(step);
+    setStep(next);
   });
-  void resized;
   return Math.min(step, full);
 }
