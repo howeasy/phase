@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { anonymousDrawKey } from "../../../animation/cardDrawFlights.ts";
 import type { ActiveHandDraw } from "../../../animation/presenters/types.ts";
 import { discardPresentationTail, trackFlight, waitForPresentationTail } from "../../../animation/presentationTail.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -38,15 +39,20 @@ function drawFrames() {
   return { request, advance: (now: number) => act(() => { pending?.(now); }) };
 }
 
-it("covers the projection until the snapshot commits, then lands on the actual, turned seat slot", async () => {
+it.each([false, true])("lands on the committed seat slot and releases its tail (anonymous=%s)", async (anonymous) => {
   const previousSeq = useGameStore.getState().lastCommittedSeq;
   const seq = previousSeq + 1;
   const cancel = vi.fn();
   const finish = trackFlight(seq, cancel);
   const { advance } = drawFrames();
-  const draw = drawFixture({ snapshotSeq: seq, complete: vi.fn(finish) });
+  const draw = drawFixture({
+    snapshotSeq: seq, complete: vi.fn(finish),
+    ...(anonymous && { objectId: anonymousDrawKey(4, 1), handIndex: 1 }),
+  });
   const { unmount, container } = render(<>
-    <div data-draw-hand="4"><div data-draw-hand-card="32" data-opponent-hand-card="32" /></div>
+    <div data-draw-hand="4" data-opponent-hand="4">
+      <div data-draw-hand-card="32" data-opponent-hand-card="32" data-draw-hand-slot="1" />
+    </div>
     <HandDrawAnimation draw={draw} />
   </>);
   try {

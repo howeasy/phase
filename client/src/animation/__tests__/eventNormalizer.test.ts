@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { GameEvent, StackEntry } from "../../adapter/types";
-import { buildStackEntry } from "../../test/factories/gameStateFactory";
+import type { GameEvent, GameState, StackEntry } from "../../adapter/types";
+import { buildGameState, buildPlayers, buildStackEntry } from "../../test/factories/gameStateFactory";
 import type { AnimationStep } from "../types";
 import { normalizeEvents } from "../eventNormalizer";
 import {
@@ -69,6 +69,22 @@ function expectLifeChanged(event: AnimationStep["effects"][number]["event"]) {
   return event;
 }
 
+function drawAction(player_id: number): GameEvent {
+  return { type: "PlayerPerformedAction", data: { player_id, action: "Draw" } };
+}
+
+function disclosedDraw(player_id: number, object_id: number): GameEvent[] {
+  return [
+    { type: "ZoneChanged", data: { object_id, from: "Library", to: "Hand", record: { owner: player_id } } },
+    { type: "CardDrawn", data: { object_id, player_id, nth_in_turn: 1, nth_in_step: 1 } },
+  ];
+}
+
+function hiddenDrawSteps(events: GameEvent[], pre: GameState, post: GameState) {
+  return normalizeEvents(events, { preEventState: pre, postEventState: post, drawObserver: 0 })
+    .flatMap(({ effects }) => effects.filter(({ event }) => event.type === "AnonymousDraw"));
+}
+
 describe("normalizeEvents", () => {
   it("returns empty array for empty events", () => {
     expect(normalizeEvents([])).toEqual([]);
@@ -122,6 +138,64 @@ describe("normalizeEvents", () => {
   it("preserves an unpaired draw marker as an audible zero-duration beat", () => {
     const event: GameEvent = { type: "CardDrawn", data: { player_id: 2, object_id: 12, nth_in_turn: 1, nth_in_step: 1 } };
     expect(normalizeEvents([event])).toEqual([{ effects: [{ event, duration: 0 }], duration: 0 }]);
+  });
+
+  it("keeps one flight and cue for a local draw with full events and matching counts", () => {
+    const players = buildPlayers([0, 1]);
+    players[1].library = [88, 89];
+    const pre = buildGameState({ players });
+    const post = { ...pre, players: [players[0], { ...players[1], hand: [88], library: [89] }] };
+    const effects = normalizeEvents([...disclosedDraw(1, 88), drawAction(1)], { preEventState: pre, postEventState: post })
+      .flatMap(({ effects }) => effects);
+    expect(effects.filter(({ drawFlight }) => drawFlight).map(({ event }) => event.type)).toEqual(["ZoneChanged"]);
+    expect(effects.filter(({ drawSound, event }) => drawSound || event.type === "CardDrawn")).toHaveLength(1);
+  });
+
+  it("matches one shared library against every hand gain, including a visible draw", () => {
+    const players = buildPlayers([0, 1, 2, 3]);
+    players[0].library = [101, 102, 103, 104, 105];
+    players[3].hand = [303];
+    const pre = buildGameState({ players, derived: { shared_piles: { library: 0 } } });
+    const post = {
+      ...pre,
+      players: [
+        { ...players[0], library: [105], hand: [101] },
+        { ...players[1], hand: [102] },
+        players[2],
+        { ...players[3], hand: [303, 103, 104] },
+      ],
+    };
+    const effects = hiddenDrawSteps([...disclosedDraw(0, 101), drawAction(0), drawAction(1), drawAction(3)], pre, post);
+    expect(effects.map(({ event }) => event.data)).toEqual([
+      { player_id: 1, handIndex: 0 },
+      { player_id: 3, handIndex: 1 },
+      { player_id: 3, handIndex: 2 },
+    ]);
+    expect(effects.map(({ drawFlight, drawSound }) => [drawFlight?.delayMs, drawSound])).toEqual([[0, true], [0, true], [120, true]]);
+  });
+
+  it("suppresses public non-draw transfers, but not an unclassified private transfer", () => {
+    const players = buildPlayers([0, 1]);
+    players[1].library = [33, 34];
+    const pre = buildGameState({ players });
+    const post = { ...pre, players: [players[0], { ...players[1], library: [34], hand: [33] }] };
+    const resolution: GameEvent = { type: "StackResolved", data: { object_id: 9 } };
+    expect(hiddenDrawSteps([resolution], pre, post)).toHaveLength(1);
+    const contrary: GameEvent[][] = [
+      [{ type: "PlayerPerformedAction", data: { player_id: 1, action: "ShuffledLibrary" } }],
+      [{ type: "EffectResolved", data: { kind: "Dig", source_id: 9 } }],
+      [{ type: "CardsRevealed", data: { player: 1, card_names: ["Public Card"] } }],
+      [
+        { type: "Milled", data: { player_id: 1, object_id: 33, to: "Graveyard" } },
+        { type: "ZoneChanged", data: { object_id: 35, from: "Battlefield", to: "Hand", record: { owner: 1 } } },
+      ],
+      [{ type: "MulliganStarted" }, { type: "CardsDrawn", data: { player_id: 1, count: 1 } }],
+    ];
+    for (const events of contrary) expect(hiddenDrawSteps([...events, resolution], pre, post)).toHaveLength(0);
+    expect(hiddenDrawSteps([resolution], {
+      ...pre,
+      waiting_for: { type: "SearchChoice", data: { player: 1, cards: [], count: 1 } },
+    }, post)).toHaveLength(0);
   });
 
   it("AttackersDeclared is non-visual and produces no steps", () => {

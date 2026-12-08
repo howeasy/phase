@@ -1,4 +1,5 @@
 import type { ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
+import { anonymousDrawKey } from "../../../animation/cardDrawFlights.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
@@ -17,6 +18,7 @@ import { organizeCards } from "../../modal/cardChoice/gridSelection.ts";
 import { cardImageDecoded } from "../../card/DecodedCardImage.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
+import { CARD_ASPECT } from "./cardFlight.ts";
 import type { CardFlightRoute, FlightDestination } from "./cardFlightSpecs.ts";
 
 /** A card's on-screen pose in canvas-local CSS px: centre, laid-out size with
@@ -326,6 +328,11 @@ export function drawHandSurface(id: ObjectId, ownerId: PlayerId): HTMLElement | 
   return surface && onScreen(surface) && !surface.closest("[data-hand-held-source]") ? surface : null;
 }
 
+export function anonymousDrawHandSurface(ownerId: PlayerId, handIndex: number): HTMLElement | null {
+  const surface = firstRendered(`[data-opponent-hand="${ownerId}"] [data-draw-hand-slot="${handIndex}"]`);
+  return surface && onScreen(surface) ? surface : null;
+}
+
 export function measureDrawHandCard(el: HTMLElement, origin = viewportOrigin) {
   const measured = measureSurface(el, origin);
   if (el.hasAttribute("data-opponent-hand-card")) measured.pose.angleDeg += 180;
@@ -370,16 +377,24 @@ function measureReviewHand(ownerId: PlayerId, ids: readonly ObjectId[], poses: M
 /** The predicted committed fan, measured without touching the live cards or
  * their pointer capture. The inert row stays in the seat's own CSS context. */
 export function measureDrawHand(ownerId: PlayerId): ReadonlyMap<ObjectId, CardPose> {
+  return measureDrawHandPoses(ownerId, false);
+}
+
+export function measureAnonymousDrawHand(ownerId: PlayerId): ReadonlyMap<number, CardPose> {
+  return measureDrawHandPoses(ownerId, true);
+}
+
+function measureDrawHandPoses(ownerId: PlayerId, anonymous: boolean): ReadonlyMap<number, CardPose> {
   const poses = new Map<ObjectId, CardPose>();
   const { animationNewState: post, animationLegalActionsByObject: actions } = useAnimationStore.getState();
   const player = post?.players[ownerId];
-  if (!post || !player || measureReviewHand(ownerId, player.hand, poses)) return poses;
-  const container = firstRendered(`[data-draw-hand="${ownerId}"]`);
+  if (!post || !player || (!anonymous && measureReviewHand(ownerId, player.hand, poses))) return poses;
+  const container = firstRendered(anonymous ? `[data-opponent-hand="${ownerId}"]` : `[data-draw-hand="${ownerId}"]`);
   if (!container || !onScreen(container)) return poses;
   const local = container.hasAttribute("data-player-hand");
   const waiting = post.waiting_for;
   const casting = waiting?.type === "TargetSelection" ? waiting.data.pending_cast.object_id : null;
-  const ids = local
+  const ids = anonymous ? null : local
     ? organizeCards(player.hand.filter((id) => post.objects[id] && id !== casting), post.objects, {
         sort: usePreferencesStore.getState().handSort,
         filter: useUiStore.getState().handFilter,
@@ -388,10 +403,11 @@ export function measureDrawHand(ownerId: PlayerId): ReadonlyMap<ObjectId, CardPo
         playableIds: new Set(Object.keys(actions ?? {}).map(Number)),
       }).ordered
     : player.hand;
-  if (ids.length === 0) return poses;
+  const handCount = ids?.length ?? player.hand.length;
+  if (handCount === 0) return poses;
   const wings = [
     local ? selectCastableZoneObjects(post, actions, "exile", ownerId).length : 0,
-    ids.length,
+    handCount,
     local ? selectCastableZoneObjects(post, actions, "graveyard", ownerId).length : 0,
     local && player.companion && !player.companion.used ? 1 : 0,
   ];
@@ -444,16 +460,16 @@ export function measureDrawHand(ownerId: PlayerId): ReadonlyMap<ObjectId, CardPo
       if (section === 1) slots.push(slot);
     }
   }
-  if (!local && ids.length > OPPONENT_HAND_BADGE_THRESHOLD) {
+  if (!local && handCount > OPPONENT_HAND_BADGE_THRESHOLD) {
     const badge = document.createElement("span");
     badge.className = OPPONENT_HAND_BADGE_CLASS;
-    badge.textContent = String(ids.length);
+    badge.textContent = String(handCount);
     row.append(badge);
   }
   container.append(row);
   try {
     for (const [i, slot] of slots.entries()) {
-      const id = ids[i];
+      const id = anonymous ? anonymousDrawKey(ownerId, i) : ids?.[i];
       if (id === undefined) continue;
       const pose = measureCardPose(slot, viewportOrigin);
       if (!local) pose.angleDeg += 180;
@@ -482,6 +498,20 @@ export function drawAnchors(route: CardFlightRoute, id: ObjectId, to: CardPose):
     to,
     layer: review && onScreen(review) ? "review" : root?.hasAttribute("data-opponent-hand") ? "opponent" : "board",
   };
+}
+
+/** A seat without a mounted fan still has a public hand counter in its HUD.
+ * Never borrow another seat's visible hand or library. */
+export function anonymousDrawAnchors(
+  ownerId: PlayerId, libraryPileSeat: PlayerId, to: CardPose | undefined,
+): DrawAnchors | undefined {
+  const source = firstRendered(`[data-library-pile="${libraryPileSeat}"]`);
+  const from = source && onScreen(source) ? measureCardPose(source, viewportOrigin) : null;
+  if (to) return { from, to, layer: "opponent" };
+  const hud = playerHudSurface(ownerId);
+  if (!hud || !onScreen(hud)) return;
+  const { x, y, h } = measureCardPose(hud, viewportOrigin);
+  return { from, to: { x, y, w: h * CARD_ASPECT, h, angleDeg: 180 }, layer: "opponent" };
 }
 
 export function resolveDrawAim(
