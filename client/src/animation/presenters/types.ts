@@ -107,6 +107,7 @@ export interface DrawPresentation {
   anchors: DrawAnchors;
   timing: CardDrawFlight;
   snapshot: AnimationImageSnapshot | null;
+  projectionEpoch: number;
   startsFaceUp: boolean;
   startBack?: BackPresentation;
   endBack?: BackPresentation;
@@ -115,9 +116,12 @@ export interface DrawPresentation {
 
 export interface HandDrawRequest extends DrawAnchors {
   objectId: ObjectId;
+  /** Set for an inferred seat slot; objectId then holds only its presentation key. */
+  handIndex?: number;
   ownerId: PlayerId;
   snapshotSeq: number;
   snapshot: AnimationImageSnapshot | null;
+  projectionEpoch: number;
   startsFaceUp: boolean;
   startBack?: BackPresentation;
   endBack?: BackPresentation;

@@ -139,6 +139,22 @@ interface HandPreviewOrigin {
   width: number;
 }
 
+function findHandSource(objectId: number) {
+  return document.querySelector<HTMLElement>(`[data-hand-card][data-object-id="${objectId}"]`);
+}
+
+function measureHandOrigin(objectId: number, source: HTMLElement): HandPreviewOrigin {
+  const rect = carryFaceRect(source);
+  const rotation = Number(source.dataset.handRotation);
+  return {
+    objectId,
+    bottom: rect.bottom,
+    centerX: rect.left + rect.width / 2,
+    rotation: Number.isFinite(rotation) ? rotation : 0,
+    width: source.offsetWidth || rect.width,
+  };
+}
+
 export function CardPreview({
   cardName,
   objectId,
@@ -188,9 +204,7 @@ export function CardPreview({
       return;
     }
 
-    const source = document.querySelector<HTMLElement>(
-      `[data-hand-card][data-object-id="${handSourceObjectId}"]`,
-    );
+    const source = findHandSource(handSourceObjectId);
     // The same hand object can also render inside an overlay (most notably the
     // mulligan screen) while the board's resting PlayerHand remains mounted
     // underneath. Require either desktop hover or the explicit mobile scrub
@@ -204,15 +218,7 @@ export function CardPreview({
     }
 
     const measure = () => {
-      const rect = carryFaceRect(source);
-      const rotation = Number(source.dataset.handRotation);
-      const next: HandPreviewOrigin = {
-        objectId: handSourceObjectId,
-        bottom: rect.bottom,
-        centerX: rect.left + rect.width / 2,
-        rotation: Number.isFinite(rotation) ? rotation : 0,
-        width: source.offsetWidth || rect.width,
-      };
+      const next = measureHandOrigin(handSourceObjectId, source);
       setMeasuredHandOrigin((previous) => {
         const origin = previous?.origin;
         return origin?.objectId === next.objectId && origin.bottom === next.bottom
@@ -909,21 +915,35 @@ function CardPreviewInner({
           : false
       }
       animate={previewControls}
-      exit={{
-        opacity: animatePreview && (!handPreview || !movePreview) ? 0 : 1,
-        rotate: handPreview && movePreview ? handOrigin.rotation : 0,
-        scale: handPreview && movePreview
-          ? handPreviewScale
-          : movePreview
-            ? 0.985
-            : 1,
-        x: handPreview && movePreview ? handPreviewX : 0,
-        y: handPreview && movePreview ? handPreviewY : movePreview ? 3 : 0,
-        transition: {
-          duration: (
-            shouldReduceMotion ? 0.08 : handPreview ? 0.18 : 0.15
-          ) * animationSpeedMultiplier,
-          ease: [0.4, 0, 1, 1],
+      exit="dismissed"
+      variants={{
+        dismissed: () => {
+          // Motion can translate or rotate the source without resizing it.
+          // Resolve the destination when exit starts, not when hover began.
+          let destination = handPreview && movePreview ? handOrigin : null;
+          if (destination) {
+            const source = findHandSource(destination.objectId);
+            if (source && !source.hasAttribute("data-hand-held-source")) {
+              const liveOrigin = measureHandOrigin(destination.objectId, source);
+              if (liveOrigin.width > 0) destination = liveOrigin;
+            }
+          }
+          return {
+            left: destination ? handPreviewLeft : undefined,
+            opacity: animatePreview && !destination ? 0 : 1,
+            rotate: destination?.rotation ?? 0,
+            scale: destination
+              ? Math.min(1, Math.max(0.1, destination.width / previewWidth))
+              : movePreview ? 0.985 : 1,
+            x: destination ? destination.centerX - (handPreviewLeft + previewWidth / 2) : 0,
+            y: destination ? destination.bottom - viewportHeight : movePreview ? 3 : 0,
+            transition: {
+              duration: (
+                shouldReduceMotion ? 0.08 : handPreview ? 0.18 : 0.15
+              ) * animationSpeedMultiplier,
+              ease: [0.4, 0, 1, 1],
+            },
+          };
         },
       }}
       data-card-preview

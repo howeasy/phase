@@ -1,5 +1,6 @@
 import { CardFoilImage } from "../animation/cardVfx/CardFoilOverlay.tsx";
 import { useMemo } from "react";
+import { anonymousDrawKey } from "../../animation/cardDrawFlights.ts";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { CardBackFallback } from "../card/CardBackFallback.tsx";
 import { useObjectBack } from "../../hooks/useObjectBack.ts";
@@ -89,6 +90,7 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
             <OpponentHandCard
               key={id}
               id={id}
+              ownerId={opponentId}
               index={i}
               rotation={-fan.rotation(i)}
               arcOffset={arcOffset}
@@ -110,6 +112,7 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
 
 interface OpponentHandCardProps {
   id: ObjectId;
+  ownerId: PlayerId;
   index: number;
   rotation: number;
   arcOffset: number;
@@ -118,8 +121,8 @@ interface OpponentHandCardProps {
   card: GameObject | null;
 }
 
-function OpponentHandCard({ id, index, rotation, arcOffset, y, marginLeft, card }: OpponentHandCardProps) {
-  const flightHidden = useFlightVeil(id, "hand");
+function OpponentHandCard({ id, ownerId, index, rotation, arcOffset, y, marginLeft, card }: OpponentHandCardProps) {
+  const flightHidden = useFlightVeil(id, "hand", anonymousDrawKey(ownerId, index));
   const reduceMotion = useReducedMotion();
   const instantDraws = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
 
@@ -133,6 +136,7 @@ function OpponentHandCard({ id, index, rotation, arcOffset, y, marginLeft, card 
       className="relative"
       data-opponent-hand-card={id}
       data-draw-hand-card={id}
+      data-draw-hand-slot={index}
       data-hand-rotation={rotation}
       data-hand-arc={arcOffset}
     >

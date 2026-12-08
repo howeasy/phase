@@ -1,6 +1,6 @@
 import type { GameEvent, GameState, ReportedLife } from "../adapter/types";
 import type { AnimationEvent, AnimationStep, PacingCategory, StepEffect } from "./types";
-import { cardDrawFlight, drawOwner, isCardDrawMove, planCardDrawSlots } from "./cardDrawFlights.ts";
+import { cardDrawFlight, drawOwner, inferAnonymousDraws, isCardDrawMove, isDrawPresentation, planCardDrawSlots } from "./cardDrawFlights.ts";
 import { CLASSIC_DRAW_FLIGHT_MS } from "./cardFlightTiming.ts";
 import type { CardAnimationStyle } from "./types.ts";
 import { classifyQuietRemovals, pairBattlefieldDepartures, QUIET_REMOVAL_BOX_MS, QUIET_REMOVAL_FLIGHT_MS } from "./quietRemoval.ts";
@@ -129,6 +129,8 @@ interface NormalizeEventsOptions {
   postEventState?: GameState | null;
   skipDrawMotion?: boolean;
   quietRemovalPresentation?: CardAnimationStyle | "instant";
+  /** Set only for live multiplayer projections, never for local or restore paths. */
+  drawObserver?: number;
 }
 
 type AnnouncementState = Pick<GameState, "stack" | "has_pending_cast">;
@@ -924,16 +926,52 @@ export function normalizeEvents(
   );
   const skipIndices = meldPresentedZoneChanges(events);
   const announcements = pausedSpellAnnouncements(events, options?.announcementState);
-  // The move carries the draw cue when both events are delivered. A standalone
-  // CardDrawn (e.g. delayed delivery bookkeeping) still plays its own cue.
-  const unmatchedDrawMoves = new Map<number, number>();
+  // Pair a marker to the move it reports, not to an earlier tutor of the same
+  // object. Gallery/replayed batches can also report the marker first.
+  const pendingMoves = new Map<number, GameEvent>();
+  const earlyMarkers = new Map<number, GameEvent>();
+  const pairedMarkers = new Set<GameEvent>();
+  const drawCueMoves = new Set<AnimationEvent>();
+  const dealMoves = new Map<number, GameEvent[]>();
   const drawPlayers = new Map<number, number>();
   for (const event of events) {
     if (isCardDrawMove(event)) {
       const id = event.data.object_id;
-      unmatchedDrawMoves.set(id, (unmatchedDrawMoves.get(id) ?? 0) + 1);
+      const marker = earlyMarkers.get(id);
+      if (marker) {
+        earlyMarkers.delete(id);
+        pairedMarkers.add(marker);
+        drawCueMoves.add(event);
+      } else {
+        pendingMoves.set(id, event);
+        const owner = drawOwner(options?.postEventState, options?.preEventState, id);
+        if (owner !== undefined) {
+          let moves = dealMoves.get(owner);
+          if (!moves) dealMoves.set(owner, moves = []);
+          moves.push(event);
+        }
+      }
+    } else if (event.type === "ZoneChanged") {
+      pendingMoves.delete(event.data.object_id);
     } else if (event.type === "CardDrawn") {
-      drawPlayers.set(event.data.object_id, event.data.player_id);
+      const { object_id, player_id } = event.data;
+      drawPlayers.set(object_id, player_id);
+      const move = pendingMoves.get(object_id);
+      if (move) {
+        pendingMoves.delete(object_id);
+        pairedMarkers.add(event);
+        drawCueMoves.add(move);
+      } else earlyMarkers.set(object_id, event);
+    } else if (event.type === "CardsDrawn") {
+      // Pregame emits one marker after each recipient's last card, not one per card.
+      const moves = dealMoves.get(event.data.player_id);
+      let remaining = event.data.count;
+      while (moves?.length && remaining > 0) {
+        const move = moves.pop()!;
+        if (drawCueMoves.has(move)) continue;
+        drawCueMoves.add(move);
+        remaining--;
+      }
     }
   }
   for (const replacement of aggregateReplacements) {
@@ -966,11 +1004,7 @@ export function normalizeEvents(
 
     const event = events[index];
     if (event.type === "CardDrawn") {
-      const { object_id } = event.data;
-      const moves = unmatchedDrawMoves.get(object_id) ?? 0;
-      if (moves > 0) {
-        unmatchedDrawMoves.set(object_id, moves - 1);
-      } else {
+      if (!pairedMarkers.has(event)) {
         const audible: StepEffect = { event, duration: 0 };
         const step = openStep();
         if (step) step.effects.push(audible);
@@ -1036,7 +1070,7 @@ export function normalizeEvents(
         ))) {
       const lastStep = openLast;
       lastStep.effects.push(effect);
-      lastStep.duration = stepDuration(lastStep.effects);
+      lastStep.duration = Math.max(lastStep.duration, effect.duration);
       continue;
     }
 
@@ -1073,19 +1107,28 @@ export function normalizeEvents(
     steps.push({ effects: [effect], duration: effect.duration });
   }
 
+  const { drawObserver, preEventState, postEventState } = options ?? {};
+  if (drawObserver !== undefined && preEventState && postEventState) {
+    const inferred = inferAnonymousDraws(events, preEventState, postEventState, drawObserver);
+    if (inferred.length) {
+      steps.push({ effects: inferred.map((event) => ({ event, duration: 0, drawSound: true })), duration: 0 });
+    }
+  }
+
   const drawPace = options?.skipDrawMotion ? 0 : pacingMultipliers.effects;
   for (const step of steps) {
-    if (!step.effects.some(({ event }) => event.type === "ZoneChanged")) continue;
+    if (!step.effects.some(({ event }) => event.type === "ZoneChanged" || isDrawPresentation(event))) continue;
     const stepEvents = step.effects.map(({ event }) => event);
-    const slots = stepEvents.some(isCardDrawMove)
+    const slots = stepEvents.some(isDrawPresentation)
       ? planCardDrawSlots(stepEvents, (id) =>
           drawOwner(options?.postEventState, options?.preEventState, id) ?? drawPlayers.get(id))
       : undefined;
     const quiet = classifyQuietRemovals(stepEvents, departurePairs);
     for (const effect of step.effects) {
-      if (isCardDrawMove(effect.event)) {
+      if (isDrawPresentation(effect.event)) {
         const slot = slots?.get(effect.event);
         if (slot) effect.drawFlight = cardDrawFlight(slot, drawPace);
+        if (drawCueMoves.has(effect.event)) effect.drawSound = true;
         effect.duration = Math.round(CLASSIC_DRAW_FLIGHT_MS * drawPace) + (effect.drawFlight?.delayMs ?? 0);
       }
       if (effect.event.type !== "ZoneChanged") continue;

@@ -71,7 +71,12 @@ export type GroupedDamageFlurryEvent = {
   };
 };
 
-export type AnimationEvent = GameEvent | GroupedDamageFlurryEvent;
+export type AnonymousDrawEvent = {
+  type: "AnonymousDraw";
+  data: { player_id: number; handIndex: number };
+};
+
+export type AnimationEvent = GameEvent | GroupedDamageFlurryEvent | AnonymousDrawEvent;
 
 export interface StepEffect {
   event: AnimationEvent;
@@ -84,6 +89,8 @@ export interface StepEffect {
   reportedBattlefieldExit?: Zone | null;
   /** Category pacing for an uncovered departure; zero means commit without motion. */
   quietRemovalPacing?: number;
+  /** Cue a reported draw/deal or a count-inferred draw. */
+  drawSound?: true;
   /** Index of the engine LifeChanged in its batch, retained through regrouping.
    *  Presentation metadata only; never part of the event payload. */
   sourceEventOrder?: number;
