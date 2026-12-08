@@ -714,22 +714,21 @@ for (const [seats, width, height] of sampled([...shrinkCases], (entry) => entry.
   });
 }
 
-// A crowded creature panel scrolls, but its first line is whole: it is never cut to fit a band shorter than one card.
+// A crowded creature row fits its band: every card is whole and nothing has to be scrolled into view.
 for (const [seats, layout, tapped] of sampled([[3, "focused", "none"], [4, "split", "none"], [4, "split", "alternate"], [8, "split", "none"]] as const, (entry) => entry.join(" "), ["3 focused none", "4 split none"])) {
-  test(`1366x768 ${seats} seats ${layout}, 13 creatures, ${tapped} tapped: every crowded panel shows its first line whole`, async ({ page }) => {
+  test(`1366x768 ${seats} seats ${layout}, 13 creatures, ${tapped} tapped: every crowded creature row shows its cards whole`, async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await loadBoard(page, { seats, layout, display: "art_crop", tapRotation: "mtga", creatures: 13, tapped });
-    const panels = await page.evaluate(() => Array.from(document.querySelectorAll("[data-card-swing-clip]"), (panel) => {
-      const view = panel.getBoundingClientRect();
-      const cards = Array.from(panel.querySelectorAll<HTMLElement>("[data-permanent-card]:not([data-tap-angle])"), (card) => card.getBoundingClientRect());
-      const first = Math.min(...cards.map((rect) => rect.top));
-      return { cards: cards.length, cut: Math.max(...cards.filter((rect) => rect.top < first + rect.height / 2).map((rect) => rect.bottom - view.bottom)) };
-    }));
-    expect(panels.length).toBeGreaterThan(1);
-    for (const panel of panels) {
-      expect(panel.cards).toBeGreaterThan(0);
-      expect(panel.cut, "first line below the panel").toBeLessThanOrEqual(0.5);
-    }
+    await expect.poll(() => page.evaluate(() => Array.from(document.querySelectorAll('[data-debug-label$="Creatures"]'), (band) => {
+      const view = band.getBoundingClientRect();
+      const cards = Array.from(band.querySelectorAll<HTMLElement>("[data-permanent-card]:not([data-tap-angle])"), (card) => card.getBoundingClientRect());
+      return {
+        cards: cards.length > 0,
+        cut: cards.filter((rect) => rect.top < view.top - 0.5 || rect.bottom > view.bottom + 0.5).length,
+        scrolling: Array.from(band.querySelectorAll("*")).filter((node) => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1).length,
+      };
+    }).filter((band) => !band.cards || band.cut > 0 || band.scrolling > 0))).toEqual([]);
+    expect(await page.locator('[data-debug-label$="Creatures"]').count()).toBeGreaterThan(1);
   });
 }
 
@@ -760,9 +759,9 @@ for (const [seats, width, height] of sampled([[6, 1024, 768], [8, 1024, 768], [8
 }
 
 // A split seat zoomed to fit its cards keeps its buttons at full size.
-test("8 seats split 1024x768: a zoomed seat's pile badge keeps its size", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 6, tapped: "alternate", extras: { group: "staggered", moreLands: 3 } });
+test("8 seats split 768x1024: a zoomed seat's pile badge keeps its size", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 4, tapped: "none", extras: { group: "staggered", commander: true } });
   await page.waitForTimeout(3000);
   const badges = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('[data-debug-label="Opp Creatures"] button[aria-label^="Expand "]'), (button) => {
     let zoom = 1;
