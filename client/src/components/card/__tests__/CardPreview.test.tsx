@@ -126,6 +126,30 @@ describe("CardPreview chosen attributes", () => {
     source.remove();
   });
 
+  it("exits toward the hand face's new translation without a resize notification", async () => {
+    const source = document.createElement("div");
+    source.dataset.handCard = "";
+    source.dataset.objectId = "101";
+    source.matches = vi.fn((selector) => selector === ":hover");
+    const face = document.createElement("div");
+    face.dataset.cardCarry = "";
+    const bounds = vi.spyOn(face, "getBoundingClientRect").mockReturnValue(new DOMRect(220, 580, 120, 168));
+    source.append(face);
+    document.body.appendChild(source);
+    const { container, rerender } = render(<CardPreview cardName="Pithing Needle" handSourceObjectId={101} />);
+    const preview = container.querySelector<HTMLElement>("[data-card-preview]")!;
+    expect(preview).toHaveStyle({ bottom: "0px" });
+    expect(bounds).toHaveBeenCalled();
+
+    bounds.mockReturnValue(new DOMRect(340, 550, 120, 168));
+    source.matches = vi.fn(() => false);
+    rerender(<CardPreview cardName={null} />);
+
+    // The old face was centered beneath the preview. Only the live destination
+    // sends it rightward as it shrinks.
+    await waitFor(() => expect(preview.style.transform).toMatch(/translateX\([1-9]/), { interval: 10 });
+  });
+
   it("uses the bottom-anchored hand animation for an active mobile scrub", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 500 });
     Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 440 });
