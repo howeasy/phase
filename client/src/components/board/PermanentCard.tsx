@@ -69,7 +69,8 @@ import {
   tapRestOverhangCss,
   TILTED_CARD_Z_INDEX,
 } from "./tapGeometry.ts";
-import { TapRoomContext, useTiltHold } from "./useTiltHold.ts";
+import { InstantMovesContext, TapRoomContext, useTiltHold } from "./useTiltHold.ts";
+import { KEEP_TAP_SIZE } from "./useFitSeatZoom.ts";
 
 interface PermanentCardProps {
   objectId: number;
@@ -861,9 +862,11 @@ export const PermanentCard = memo(function PermanentCard({
   useLayoutEffect(() => {
     tapTurnTransitionRef.current = tapTurnTransition;
   }, [tapTurnTransition]);
+  const instantMoves = useContext(InstantMovesContext);
   const cardTransition = useMemo<Transition>(() => {
     const spring = PERMANENT_SPRING;
-    if (!lunge) return { rotate: spring, opacity: spring, y: spring, scale: spring };
+    const moves = instantMoves ? { layout: { duration: 0 } } : {};
+    if (!lunge) return { rotate: spring, opacity: spring, y: spring, scale: spring, ...moves };
     // Declarative rotation/opacity keep the spring; only y and scale run
     // lunge keyframes. Tap edges own rotation through the imperative tween.
     const keyframes = {
@@ -873,8 +876,8 @@ export const PermanentCard = memo(function PermanentCard({
       // A negative delay starts the run partway through.
       delay: -lunge.elapsedMs / 1000,
     };
-    return { rotate: spring, opacity: spring, y: keyframes, scale: keyframes };
-  }, [lunge]);
+    return { rotate: spring, opacity: spring, y: keyframes, scale: keyframes, ...moves };
+  }, [lunge, instantMoves]);
   const tapTurnTarget = useMemo(() =>
     [tapEdge?.from === null ? null : tapEdge?.from ? tapAngle : 0, tapped ? tapAngle + permanentTapOvershoot(tapAngle) : -permanentTapOvershoot(tapAngle), tapped ? tapAngle : 0],
   [tapEdge?.from, tapAngle, tapped]);
@@ -1343,6 +1346,7 @@ export const PermanentCard = memo(function PermanentCard({
           className="game-scaled-chrome absolute -right-3 top-6 z-30 flex h-6 min-w-6 items-center justify-center rounded-full bg-amber-300 px-1.5 text-[11px] font-black leading-none text-amber-950 ring-2 ring-amber-950/80 shadow transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           title={t("permanent.hiddenAttachmentsAria", { count: hiddenAttachmentCount })}
           aria-label={t("permanent.hiddenAttachmentsAria", { count: hiddenAttachmentCount })}
+          style={KEEP_TAP_SIZE}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={openAttachmentFan}
         >
@@ -1662,6 +1666,7 @@ export const PermanentCard = memo(function PermanentCard({
             width: attachmentBadgeSize,
             height: attachmentBadgeSize,
             fontSize: attachmentBadgeFontSize,
+            ...KEEP_TAP_SIZE,
           }}
           title={t("permanent.viewAttachmentsFor", { count: attachmentFanCardCount, name: obj.name })}
           aria-label={t("permanent.viewAttachmentsFor", { count: attachmentFanCardCount, name: obj.name })}
