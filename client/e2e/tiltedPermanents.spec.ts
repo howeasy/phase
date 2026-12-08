@@ -732,6 +732,19 @@ for (const [seats, layout, tapped] of sampled([[3, "focused", "none"], [4, "spli
   });
 }
 
+// A narrow seat's pile is a tiny card: its total shrinks with the card instead of covering it.
+test("8 seats split 768x1024, 13 creatures: a pile's total is smaller than its card", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 13, tapped: "none" });
+  const totals = page.locator("[data-pile-total]");
+  await expect(totals.first()).toBeVisible();
+  const covers = () => totals.evaluateAll((badges) => badges.map((badge) => {
+    const card = badge.parentElement!.querySelector("[data-permanent-card]")!.getBoundingClientRect();
+    return badge.getBoundingClientRect().height / card.height;
+  }));
+  await expect.poll(async () => Math.max(...await covers())).toBeLessThanOrEqual(0.75);
+});
+
 // A split pane too short for its creature lines draws them smaller. It never scrolls a pile, and its badge, out of sight.
 for (const [seats, width, height] of sampled([[6, 1024, 768], [8, 1024, 768], [8, 1366, 768], [8, 1440, 900]] as const, (entry) => entry.join(" "), ["8 1024 768"])) {
   test(`${seats} seats split ${width}x${height}: no opponent pile is scrolled out of reach`, async ({ page }) => {
