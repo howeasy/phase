@@ -6,6 +6,7 @@ import {
 import {
   CARD_SLAM_FLIGHT_MS,
 } from "../types.ts";
+import { FIXED_SLAM } from "../combatStrike.ts";
 import type { Choreography } from "../presenters/types.ts";
 import { showsDamageNumber } from "../lifePop.ts";
 import { visiblePreEventSnapshot } from "./snapshots.ts";
@@ -111,6 +112,12 @@ export const presentDamageDealt: Choreography = (effect, context) => {
 
   // Creature-to-player: card slam at the player HUD
   {
+    // A fallback hit shares its contact clock only with a life cue for its target.
+    const sharesLifeCue = "Player" in target && stepEffects.some(({ event: other }) =>
+      other.type === "LifeChanged" && other.data.player_id === target.Player);
+    const band = effect.strikeBand ?? FIXED_SLAM;
+    const swingEndMs = (band.flightMs + band.returnMs) * pace;
+    const settleMissedContact = sharesLifeCue && swingEndMs > 0 && swingEndMs < owningStepMs;
     // Resolve via the group representative for a collapsed swarm member.
     const sourceEl = vfxQuality !== "minimal" ? classic.cardElement(source_id) : null;
     let landBlow = () => classic.particles.playerDamage(pos.x, pos.y, amount);
@@ -128,10 +135,12 @@ export const presentDamageDealt: Choreography = (effect, context) => {
           land,
           slamStartMs,
           effect.strikeBand,
-          land,
+          settleMissedContact ? undefined : land,
         )
       : false;
     if (slammed) {
+      // The same report handles real contact and a swing that ends without it.
+      if (settleMissedContact) classic.scheduleStepTimeout(land, swingEndMs);
       landBlow = cardVfx.presentBlow(
         {
           kind: "blow",
@@ -151,7 +160,7 @@ export const presentDamageDealt: Choreography = (effect, context) => {
         audioManager.playSfx("DamageDealt");
         if (showNumber()) classic.spawnFloat(pos, -amount, "#ef4444");
       });
-      if ("Player" in target) scheduleHit(showHit);
+      if (sharesLifeCue) scheduleHit(showHit);
       else showHit();
     }
   }
