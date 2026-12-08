@@ -792,7 +792,8 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   // A multi-state family wraps inside its own container, not across the row's free slots.
   const plain = lane && lane.height > 0 && clusters.every(cluster => cluster.entries.length === 1)
     ? solvePlain(lane.width, lane.height) : null;
-  if (lane && plain && plain.exact && !plain.scrolls && plain.height > (fit?.height ?? MIN_FITTED_FACE_PX) + .5) {
+  // A tie goes to the ordinary row, so a tap that evens the two sizes never swaps layouts and remounts the cards.
+  if (lane && plain && plain.exact && !plain.scrolls && plain.height >= (fit?.height ?? MIN_FITTED_FACE_PX) - .5) {
     const size = {
       ...(plain.columnGap === undefined ? {} : { columnGap: `${plain.columnGap}px` }),
       "--art-crop-w": `${plain.height * ART_CROP_AR}px`, "--art-crop-h": `${plain.height}px`,
