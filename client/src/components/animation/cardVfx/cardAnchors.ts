@@ -1,4 +1,20 @@
 import type { ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
+import { useAnimationStore } from "../../../stores/animationStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { useUiStore } from "../../../stores/uiStore.ts";
+import { selectCastableZoneObjects } from "../../../hooks/useCastableZoneObjects.ts";
+import { isCompactHeightViewport } from "../../../hooks/useIsCompactHeight.ts";
+import {
+  handFanGeometry,
+  handFanVerticalMetrics,
+  MULLIGAN_REVIEW_OVERLAP,
+  OPPONENT_HAND_BADGE_CLASS,
+  OPPONENT_HAND_BADGE_THRESHOLD,
+  OPPONENT_HAND_VERTICAL_SCALE,
+  playerHandFanSizingStyle,
+} from "../../hand/handFanPresentation.ts";
+import { organizeCards } from "../../modal/cardChoice/gridSelection.ts";
+import { cardImageDecoded } from "../../card/DecodedCardImage.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
 import type { CardFlightRoute, FlightDestination } from "./cardFlightSpecs.ts";
@@ -144,6 +160,7 @@ export const CARD_SURFACE_IDENTITY_ATTRIBUTES = [
   "data-zone-fan-card",
   "data-hand-card",
   "data-opponent-hand-card",
+  "data-draw-hand-card",
   "data-library-pile",
   "data-graveyard-pile",
   "data-exile-pile",
@@ -291,6 +308,195 @@ export function ownNode(route: CardFlightRoute, id: ObjectId): HTMLElement | nul
 /** A node that stands in for the destination before the own node exists. */
 export function provisionalNode(route: CardFlightRoute): HTMLElement | null {
   return PROVISIONAL_SURFACES[route.to](route.ownerId);
+}
+
+const viewportOrigin = { left: 0, top: 0 } as DOMRectReadOnly;
+
+function onScreen(el: HTMLElement): boolean {
+  const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+  return width > 0 && height > 0 && right > 0 && bottom > 0 && left < window.innerWidth && top < window.innerHeight;
+}
+
+const reviewHandSelector = (ownerId: PlayerId) =>
+  `[data-mulligan-panel="open"] [data-draw-review-hand="${ownerId}"]`;
+
+export function drawHandSurface(id: ObjectId, ownerId: PlayerId): HTMLElement | null {
+  const surface = firstRendered(`${reviewHandSelector(ownerId)} [data-draw-hand-card="${id}"]`)
+    ?? firstRendered(`[data-draw-hand="${ownerId}"] [data-draw-hand-card="${id}"]`);
+  return surface && onScreen(surface) && !surface.closest("[data-hand-held-source]") ? surface : null;
+}
+
+export function measureDrawHandCard(el: HTMLElement, origin = viewportOrigin) {
+  const measured = measureSurface(el, origin);
+  if (el.hasAttribute("data-opponent-hand-card")) measured.pose.angleDeg += 180;
+  return measured;
+}
+
+/** A real card back or art fallback is enough; loading or failed faces cannot
+ * replace the projection until their actual selected image has decoded. */
+export function drawFaceReady(el: HTMLElement): boolean {
+  if (el.querySelector(".animate-pulse, [data-card-image-pending]")) return false;
+  return faceImages(el).every(cardImageDecoded);
+}
+
+function measureReviewHand(ownerId: PlayerId, ids: readonly ObjectId[], poses: Map<ObjectId, CardPose>): boolean {
+  const live = firstRendered(reviewHandSelector(ownerId));
+  const sample = live?.querySelector<HTMLElement>("[data-draw-hand-card]");
+  if (!live || !onScreen(live) || !sample?.offsetWidth || !live.parentElement) return false;
+  const row = live.cloneNode(false) as HTMLElement;
+  row.removeAttribute("data-draw-review-hand");
+  row.inert = true;
+  Object.assign(row.style, { position: "absolute", top: "0", left: "0", visibility: "hidden" });
+  const slots = ids.map((_, index) => {
+    const slot = document.createElement("div");
+    slot.style.width = `${sample.offsetWidth}px`;
+    slot.style.height = `${sample.offsetHeight}px`;
+    slot.style.flexShrink = "0";
+    slot.style.marginLeft = index ? MULLIGAN_REVIEW_OVERLAP : "0";
+    return slot;
+  });
+  row.append(...slots);
+  live.parentElement.append(row);
+  try {
+    for (const [index, slot] of slots.entries()) {
+      if (onScreen(slot)) poses.set(ids[index], measureCardPose(slot, viewportOrigin));
+    }
+  } finally {
+    row.remove();
+  }
+  return true;
+}
+
+/** The predicted committed fan, measured without touching the live cards or
+ * their pointer capture. The inert row stays in the seat's own CSS context. */
+export function measureDrawHand(ownerId: PlayerId): ReadonlyMap<ObjectId, CardPose> {
+  const poses = new Map<ObjectId, CardPose>();
+  const { animationNewState: post, animationLegalActionsByObject: actions } = useAnimationStore.getState();
+  const player = post?.players[ownerId];
+  if (!post || !player || measureReviewHand(ownerId, player.hand, poses)) return poses;
+  const container = firstRendered(`[data-draw-hand="${ownerId}"]`);
+  if (!container || !onScreen(container)) return poses;
+  const local = container.hasAttribute("data-player-hand");
+  const waiting = post.waiting_for;
+  const casting = waiting?.type === "TargetSelection" ? waiting.data.pending_cast.object_id : null;
+  const ids = local
+    ? organizeCards(player.hand.filter((id) => post.objects[id] && id !== casting), post.objects, {
+        sort: usePreferencesStore.getState().handSort,
+        filter: useUiStore.getState().handFilter,
+        group: "none",
+        query: "",
+        playableIds: new Set(Object.keys(actions ?? {}).map(Number)),
+      }).ordered
+    : player.hand;
+  if (ids.length === 0) return poses;
+  const wings = [
+    local ? selectCastableZoneObjects(post, actions, "exile", ownerId).length : 0,
+    ids.length,
+    local ? selectCastableZoneObjects(post, actions, "graveyard", ownerId).length : 0,
+    local && player.companion && !player.companion.used ? 1 : 0,
+  ];
+  const total = wings.reduce((sum, count) => sum + count, 0);
+  const sections = wings.filter((count) => count > 0).length;
+  const widthVar = local ? "--hand-card-w" : "--opponent-hand-card-w";
+  const heightVar = local ? "--hand-card-h" : "--opponent-hand-card-h";
+  const metrics = handFanVerticalMetrics(isCompactHeightViewport(), local ? 1 : OPPONENT_HAND_VERTICAL_SCALE);
+  const fan = handFanGeometry(total, widthVar, metrics.arcScale, sections);
+  const row = document.createElement("div");
+  row.inert = true;
+  row.setAttribute("aria-hidden", "true");
+  const containerStyle = getComputedStyle(container);
+  const lift = local ? container.querySelector<HTMLElement>("[data-hand-lift]") : null;
+  const liftStyle = lift && getComputedStyle(lift);
+  const topShift = parseFloat(liftStyle?.top ?? "") || 0;
+  Object.assign(row.style, {
+    display: "flex",
+    alignItems: local ? "end" : "start",
+    justifyContent: "center",
+    position: "absolute",
+    left: "0",
+    right: "0",
+    ...(local
+      ? { bottom: `${(parseFloat(containerStyle.paddingBottom) || 0) - topShift}px` }
+      : { top: containerStyle.paddingTop || "0" }),
+    transform: liftStyle?.transform || "none",
+    visibility: "hidden",
+    pointerEvents: "none",
+  });
+  if (local) {
+    for (const [key, value] of Object.entries(playerHandFanSizingStyle(total, sections))) {
+      row.style.setProperty(key, String(value));
+    }
+  }
+  const slots: HTMLElement[] = [];
+  let position = 0;
+  for (const [section, count] of wings.entries()) {
+    for (let i = 0; i < count; i++, position++) {
+      const slot = document.createElement("div");
+      const y = metrics.restingY + fan.arc(position);
+      Object.assign(slot.style, {
+        flexShrink: "0",
+        width: `var(${widthVar})`,
+        height: `var(${heightVar})`,
+        marginLeft: i === 0 ? "0" : fan.overlap,
+        transform: `translateY(${local ? y : -y}px) rotate(${local ? fan.rotation(position) : -fan.rotation(position)}deg)`,
+      });
+      row.append(slot);
+      if (section === 1) slots.push(slot);
+    }
+  }
+  if (!local && ids.length > OPPONENT_HAND_BADGE_THRESHOLD) {
+    const badge = document.createElement("span");
+    badge.className = OPPONENT_HAND_BADGE_CLASS;
+    badge.textContent = String(ids.length);
+    row.append(badge);
+  }
+  container.append(row);
+  try {
+    for (const [i, slot] of slots.entries()) {
+      const id = ids[i];
+      if (id === undefined) continue;
+      const pose = measureCardPose(slot, viewportOrigin);
+      if (!local) pose.angleDeg += 180;
+      if (pose.w > 0 && pose.h > 0) poses.set(id, pose);
+    }
+  } finally {
+    row.remove();
+  }
+  return poses;
+}
+
+export interface DrawAnchors {
+  from: CardPose | null;
+  to: CardPose;
+  layer: "board" | "opponent" | "review";
+}
+
+/** Use the actual library pile (including the engine's shared pile seat).
+ * A missing pile can still show a local cue; a missing hand has no flight. */
+export function drawAnchors(route: CardFlightRoute, id: ObjectId, to: CardPose): DrawAnchors {
+  const source = sourceElement(route, id);
+  const root = firstRendered(`[data-draw-hand="${route.ownerId}"]`);
+  const review = firstRendered(reviewHandSelector(route.ownerId));
+  return {
+    from: source && onScreen(source) ? measureCardPose(source, viewportOrigin) : null,
+    to,
+    layer: review && onScreen(review) ? "review" : root?.hasAttribute("data-opponent-hand") ? "opponent" : "board",
+  };
+}
+
+export function resolveDrawAim(
+  route: CardFlightRoute,
+  id: ObjectId,
+  origin: DOMRectReadOnly,
+  committed: boolean,
+  to: CardPose,
+): Aim {
+  const own = committed ? drawHandSurface(id, route.ownerId) : null;
+  if (own) {
+    const measured = measureDrawHandCard(own, origin);
+    return { kind: "own", el: own, ...measured, faceImagesSettled: drawFaceReady(own) };
+  }
+  return { kind: "provisional", el: null, pose: { ...to, x: to.x - origin.left, y: to.y - origin.top } };
 }
 
 /** This frame's aim for object `id` on `route`: its own node, else a

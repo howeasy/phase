@@ -646,6 +646,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
       <div
       ref={handContainerRef}
       data-player-hand
+      data-draw-hand={playerId}
       className={`relative flex items-end justify-center overflow-visible px-4 py-1 ${
         isCompactHeight ? "min-h-[40px]" : "min-h-[calc(var(--card-h)*0.7)]"
       } ${isMobile ? "touch-none" : ""} ${interactionDisabled ? "pointer-events-none" : slimBar ? "[pointer-events:var(--tap-through-events,auto)]" : ""}`}
@@ -1041,7 +1042,7 @@ const HandCard = memo(function HandCard({
       (s.mobileHandGesture?.phase === "drag" || s.mobileHandGesture?.phase === "return")
       && s.mobileHandGesture.objectId === objectId,
   );
-  const flightHidden = useFlightVeil(objectId);
+  const flightHidden = useFlightVeil(objectId, "hand");
 
   // Slide-apart displacement: derive this card's signed x offset from the shared
   // insertion signal. useTransform updates imperatively when the MotionValues
@@ -1269,6 +1270,7 @@ const HandCard = memo(function HandCard({
       <CardCarrySurface carry={carry}>
       <motion.div
         ref={nudgeRef}
+        data-draw-hand-card={objectId}
         className={`relative rounded-lg ${roseEdge ? `${UNPLAYABLE_ROSE_EDGE} ${gesture.refusing ? gesture.roseFade : refusalRose ? roseFade : ""}` : glowClass} ${isSelected && !choosing && !gesture.refusing ? "ring-2 ring-cyan-400" : ""}`}
         style={{ x: displaceX }}
       >

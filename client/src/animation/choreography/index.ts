@@ -5,8 +5,16 @@
 
 import { audioManager } from "../../audio/AudioManager.ts";
 import { cardVfxSpecFor } from "../../components/animation/cardVfx/cardVfxSpecs.ts";
+import { drawAnchors, type CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
+import { cardDrawFlight, drawOwner, isCardDrawMove, planCardDrawSlots } from "../cardDrawFlights.ts";
+import { skipsDrawMotion } from "../cardFlightTiming.ts";
+import type { DrawPresentation } from "../presenters/types.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { libraryBack, objectBack } from "../../services/sleeves.ts";
+import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
+import { visibleAnimationImageSnapshot } from "../../components/animation/ResolvedAnimationImage.tsx";
 import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
 import { showsDamageNumber } from "../lifePop.ts";
@@ -50,6 +58,43 @@ function stepEventsOf(stepEffects: readonly StepEffect[]): AnimationEvent[] {
   return events;
 }
 
+const drawHandsByStep = new WeakMap<readonly StepEffect[], Map<number, ReadonlyMap<number, CardPose>>>();
+
+function drawPresentation(effect: StepEffect, context: ChoreographyContext): DrawPresentation | undefined {
+  const { event } = effect;
+  if (!isCardDrawMove(event) || context.reduceMotion || skipsDrawMotion() || context.pace <= 0
+      || usePreferencesStore.getState().animationSpeedMultiplier <= 0) return;
+  const id = event.data.object_id;
+  const pre = useGameStore.getState().gameState;
+  const post = useAnimationStore.getState().animationNewState;
+  const ownerId = effect.drawFlight?.ownerId ?? drawOwner(post, pre, id);
+  if (ownerId === undefined) return;
+  const timing = effect.drawFlight ?? (() => {
+    const slot = planCardDrawSlots(stepEventsOf(context.stepEffects), (object) => drawOwner(post, pre, object)).get(event);
+    return slot && cardDrawFlight(slot, 1);
+  })();
+  if (!timing || timing.pace <= 0) return;
+  let hands = drawHandsByStep.get(context.stepEffects);
+  if (!hands) drawHandsByStep.set(context.stepEffects, hands = new Map());
+  let poses = hands.get(ownerId);
+  if (!poses) hands.set(ownerId, poses = context.classic.measureDrawHand(ownerId));
+  const to = poses.get(id);
+  if (!to) return;
+  const libraryPileSeat = event.data.record?.library_pile_seat ?? resolvePileSeat(pre, "library", ownerId);
+  const snapshot = visibleAnimationImageSnapshot(post?.objects[id]);
+  return {
+    anchors: drawAnchors({
+      from: "Library", to: "Hand", ownerId, libraryPileSeat,
+    }, id, to),
+    timing,
+    snapshot,
+    startsFaceUp: snapshot !== null && visibleAnimationImageSnapshot(pre?.objects[id]) !== null,
+    startBack: libraryBack(pre, libraryPileSeat),
+    endBack: objectBack(post, id),
+    signal: context.presentationLifetime,
+  };
+}
+
 /** Present one step effect: the card VFX layer's spec, or its Classic
  *  choreography. The layer runs the Classic effect itself when it declines, so
  *  each effect is shown exactly once. */
@@ -57,10 +102,13 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   const { event } = effect;
   const landings = stepLandings(context.stepEffects);
   const offeredAtMs = performance.now();
+  const draw = drawPresentation(effect, context);
+  if (isCardDrawMove(event) && !draw) return;
   const classic = () => {
     if (context.presentationLifetime?.aborted) return;
+    if (draw && (skipsDrawMotion() || usePreferencesStore.getState().animationSpeedMultiplier <= 0)) return;
     if (event.type === "DamageDealt" && !landings.isPending(effect)) return;
-    presentClassicEffect(effect, { ...context, landings, elapsedMs: performance.now() - offeredAtMs });
+    presentClassicEffect(effect, { ...context, draw, landings, elapsedMs: performance.now() - offeredAtMs });
   };
   const specFor = ({ event }: StepEffect) => context.cardVfx.available
     ? cardVfxSpecFor(event, {
@@ -70,6 +118,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
         owningStepMs: context.owningStepMs,
         snapshotSeq: context.snapshotSeq,
         stepEvents: stepEventsOf(context.stepEffects),
+        draw,
       })
     : null;
   // A pair is one exchange, regardless of which presenter takes its lead hit.

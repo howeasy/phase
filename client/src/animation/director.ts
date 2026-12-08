@@ -1,4 +1,4 @@
-import type { GameState } from "../adapter/types";
+import type { GameState, LegalActionsResult } from "../adapter/types";
 import { audioManager } from "../audio/AudioManager";
 import { useAnimationStore, type AnimationStore } from "../stores/animationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -7,6 +7,7 @@ import { effectiveStackPressure } from "../utils/stackThroughput";
 import { compileBeat } from "./compileStepsToBeats";
 import type { AnimationStep } from "./types";
 import { HIT_LANDING_TIMEOUT_MS, stepLandings } from "./stepLandings";
+import { cancelPresentationTails } from "./presentationTail.ts";
 
 /** One action's presentation, as the dispatcher hands it to the Director. */
 export interface DirectorInput {
@@ -16,6 +17,7 @@ export interface DirectorInput {
   snapshotSeq: number;
   /** Post-action state: supplies `stack.length` for pressure and the overlay's `animationNewState`. */
   state: GameState;
+  legalActionsByObject?: LegalActionsResult["legalActionsByObject"];
 }
 
 export interface Director {
@@ -161,6 +163,7 @@ function presented(step: AnimationStep): void {
 /** A hidden tab renders no frames and nobody hears it: settle the presentation at once. */
 function handleVisibilityChange(): void {
   if (!isDocumentHidden()) return;
+  cancelPresentationTails();
   // Keep an idle store's flight veils and landed life totals: those have
   // independent owners. Presentation tails can outlive the last queued step.
   const state = useAnimationStore.getState();
@@ -223,7 +226,7 @@ async function play(input: DirectorInput): Promise<void> {
 
   // Publish the pace before the first beat is promoted, so its timer arms at it.
   setPace(pace);
-  useAnimationStore.getState().setAnimationNewState(state);
+  useAnimationStore.getState().setAnimationNewState(state, input.legalActionsByObject);
   const runId = ++runSeq;
   useAnimationStore.getState().enqueueSteps(steps, snapshotSeq, runId);
   await waitForRun(runId);
@@ -232,6 +235,7 @@ async function play(input: DirectorInput): Promise<void> {
 // Skip and abandon drop the steps while the overlay and the VFX layer may still
 // be drawing flights; un-veiling here would show a card beside its own flight.
 function skip(scope: "block" | "all"): void {
+  cancelPresentationTails();
   if (scope === "all") useAnimationStore.getState().clearQueue({ keepFlightVeils: true });
   else {
     useAnimationStore.getState().cancelPresentation();
@@ -241,6 +245,7 @@ function skip(scope: "block" | "all"): void {
 
 // An abandoned action never commits, so its flights must not wait for it.
 function abandon(): void {
+  cancelPresentationTails();
   const store = useAnimationStore.getState();
   store.abandonPendingSnapshotCommits();
   store.clearQueue({ keepFlightVeils: true });

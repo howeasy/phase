@@ -10,6 +10,7 @@ import {
   CARD_FLIGHT_MAX_AWAIT_MS,
   CAST_FLIGHT_MS,
   createCardFlight,
+  type CardFlightParams,
   flightPose,
   type FlightCurve,
   type FlightBackImage,
@@ -74,6 +75,7 @@ function fly(
     rest = null,
     startBack,
     endBack,
+    draw,
   }: {
     aim: () => Aim;
     committed?: () => boolean;
@@ -83,6 +85,7 @@ function fly(
     rest?: BoardSurface | null;
     startBack?: FlightBackImage;
     endBack?: FlightBackImage;
+    draw?: CardFlightParams["draw"];
   },
 ): Harness {
   const releases: FlightRelease[] = [];
@@ -103,6 +106,7 @@ function fly(
     tier: "full",
     aim,
     committed,
+    draw,
     onRelease: (reason) => releases.push(reason),
   });
   return {
@@ -313,6 +317,37 @@ describe("card flight effect", () => {
     expect(harness.releases).toEqual([]);
     harness.frame(ms + FRAME_MS);
     expect(harness.releases).toEqual(["land"]);
+  });
+
+  it("keeps a draw at its projected pose through a long step and hands off only to a decoded real slot", () => {
+    const element = document.createElement("div");
+    const real = { ...TO, w: 48, h: 73, x: TO.x - 20, angleDeg: -8 };
+    let committed = false;
+    let ready = false;
+    const dispose = vi.fn();
+    const harness = fly({ from: "Library", to: "Hand", ownerId: 0 }, {
+      committed: () => committed,
+      aim: () => committed
+        ? { kind: "own", el: element, pose: real, opacity: 1, faceImagesSettled: ready }
+        : { kind: "provisional", el: null, pose: TO },
+      draw: { cancelled: () => false, dispose },
+    });
+    harness.frame(0);
+    expect(harness.frame(4100)).toBe(true);
+    expect(harness.releases).toEqual([]);
+    expectPose(harness.flight.currentState(), TO);
+
+    committed = true;
+    harness.frame(4116);
+    expect(harness.frame(4316)).toBe(true);
+    expectPose(harness.flight.currentState(), real);
+    expect(harness.releases).toEqual([]);
+    ready = true;
+    expect(harness.frame(4332)).toBe(true);
+    expect(harness.releases).toEqual(["land"]);
+    expect(harness.frame(4348)).toBe(false);
+    harness.flight.dispose();
+    expect(dispose).toHaveBeenCalledWith(false);
   });
 
   it("V3-6d (i): a hold that reaches its end keeps hovering rather than landing", () => {

@@ -10,6 +10,8 @@ import { reportStructuredActionRejection } from "./actionRejectionReporter";
 import { attemptOwnedStateRehydrate, attemptStateRehydrate, handleOwnedLocalEngineFailure, isEnginePanic, notifyEngineLost, routePanic } from "./engineRecovery";
 import { normalizeEvents } from "../animation/eventNormalizer";
 import { director } from "../animation/director";
+import { skipsDrawMotion } from "../animation/cardFlightTiming";
+import { discardPresentationTail, waitForPresentationTail } from "../animation/presentationTail";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { getPlayerId } from "../hooks/usePlayerId";
 import { audioManager } from "../audio/AudioManager";
@@ -1040,6 +1042,8 @@ async function runAction(
         // `gameState` was read before the action was submitted and the new
         // snapshot (`newState`) is still uncommitted: this is the pre-event state.
         preEventState: gameState,
+        postEventState: newState,
+        skipDrawMotion: skipsDrawMotion(),
       });
 
   // 7. Play animations through the Director, which owns the one clock. It
@@ -1047,7 +1051,10 @@ async function runAction(
   //    before the last beat of this action), plays each beat's SFX when that
   //    beat starts, and handles speed 0 and a hidden tab by queueing nothing.
   if (steps.length > 0) {
-    await director.play({ steps, snapshotSeq: snapshotResult.seq, state: newState });
+    await director.play({
+      steps, snapshotSeq: snapshotResult.seq, state: newState,
+      legalActionsByObject: snapshotResult.legalResult.legalActionsByObject,
+    });
   }
 
   // 8. Commit the snapshot captured in step 3b — the pair, together.
@@ -1065,11 +1072,21 @@ async function runAction(
     if (canPresentTyped()) {
       publishLocalMutation(binding, receipt, snapshotResult, turnCheckpoint?.kind === "captured" ? turnCheckpoint : undefined);
     }
-    return finishTyped(receipt, events);
+    const outcome = await finishTyped(receipt, events);
+    if (outcome.status === "applied" && useGameStore.getState().lastCommittedSeq === snapshotResult.seq) {
+      await waitForPresentationTail(snapshotResult.seq);
+    } else discardPresentationTail(snapshotResult.seq);
+    return outcome;
   } else {
-    if (!isDispatchContextCurrent(generation, session)) return lost();
+    if (!isDispatchContextCurrent(generation, session)) {
+      discardPresentationTail(snapshotResult.seq);
+      return lost();
+    }
     const checkpoint = checkpointPromise ? await checkpointPromise : null;
-    if (!isDispatchContextCurrent(generation, session)) return lost();
+    if (!isDispatchContextCurrent(generation, session)) {
+      discardPresentationTail(snapshotResult.seq);
+      return lost();
+    }
     // The engine applied this command, but this client was handed no board for
     // it: the snapshot read is the adapter's earlier one, so the command's effect
     // is not shown. The void caller still sees the legacy resolution below.
@@ -1103,6 +1120,8 @@ async function runAction(
       : decide({ status: "superseded", cause: "stale-commit" });
     // The legacy terminal audio follows the commit attempt, not its disposition.
     playGameOverStinger(events);
+    if (committed) await waitForPresentationTail(snapshotResult.seq);
+    else discardPresentationTail(snapshotResult.seq);
     return outcome;
   }
 }
@@ -1672,12 +1691,16 @@ async function processRemoteUpdateInner(
         pacingMultipliers,
         announcementState: announcementStateFor(state),
         preEventState,
+        postEventState: state,
+        skipDrawMotion: skipsDrawMotion(),
       });
 
   // 4. Play animations through the Director (the one clock, paced by speed ×
   //    stack pressure on this remote path too).
   if (steps.length > 0) {
-    await director.play({ steps, snapshotSeq: snapshot.seq, state });
+    await director.play({
+      steps, snapshotSeq: snapshot.seq, state, legalActionsByObject: snapshot.legalResult.legalActionsByObject,
+    });
   }
 
   // 5. Commit the pair after animations complete — revision-gated, so a remote
@@ -1685,7 +1708,10 @@ async function processRemoteUpdateInner(
   //    than clobbering the newer state.
   // A recovery restoring a save owns the board: this update was queued or
   // animated for the one it is replacing.
-  if (!isCurrentDispatchGeneration(generation) || isEngineRecovering(useGameStore.getState())) return;
+  if (!isCurrentDispatchGeneration(generation) || isEngineRecovering(useGameStore.getState())) {
+    discardPresentationTail(snapshot.seq);
+    return;
+  }
   const committed = useGameStore.getState().commitEngineSnapshot(snapshot, {
     events,
     presentEvents: !skipAnimation,
@@ -1700,7 +1726,12 @@ async function processRemoteUpdateInner(
   if (committed && rewindTargets) {
     useGameStore.getState().setRewindTargets(rewindTargets);
   }
-  if (!committed) return;
+  if (!committed) {
+    discardPresentationTail(snapshot.seq);
+    return;
+  }
+  await waitForPresentationTail(snapshot.seq);
+  if (!isCurrentDispatchGeneration(generation)) return;
 
   // 6. Play victory/defeat stinger on GameOver
   const gameOverEvent = events.find((e) => e.type === "GameOver");
