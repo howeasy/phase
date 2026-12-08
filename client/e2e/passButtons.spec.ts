@@ -5,6 +5,8 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
+import { loadFixture } from "./loadFixture";
+
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const envelope = read("../../fixtures/adapter-contract/state_update.json");
 const native = envelope.data.state;
@@ -208,14 +210,7 @@ test.describe("step names", () => {
     ] as const).entries()) {
       await test.step(`${phase}, ${seats} seats${populated ? ", populated hand and board" : ""}: names the step the engine publishes`, async () => {
         if (index === 0) await load(page, state(seats, phase, { populated }));
-        else {
-          await page.getByRole("button", { name: "Game menu", exact: true }).click();
-          await page.getByRole("button", { name: "Main Menu", exact: true }).click();
-          await page.getByRole("button", { name: "Load Game State", exact: true }).click();
-          await page.getByRole("textbox").fill(JSON.stringify(state(seats, phase, { populated })));
-          await page.getByRole("button", { name: "Load", exact: true }).click();
-          await expect(page.getByTestId("player-area-0")).toBeVisible();
-        }
+        else await loadFixture(page, state(seats, phase, { populated }), { leaveGame: true });
         await expect(page.getByRole("button", { name: label, exact: true })).toBeEnabled();
         await expect(page.getByRole("button", { name: "Pass turn", exact: true })).toBeEnabled();
         expect(await noOverflow(page)).toBe(true);

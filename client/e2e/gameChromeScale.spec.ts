@@ -5,6 +5,8 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { loadFixture } from "./loadFixture";
+
 // The saved-preference shapes this spec writes. Importing them from the store
 // would pull the whole app graph into the Node project's type check.
 type CardSizePreference = "small" | "medium" | "large";
@@ -353,12 +355,7 @@ for (const layout of ["focused", "split"] as const) {
         // The preceding case left the game for Main Menu. Reload before
         // restoring the board, without choosing the saved size again.
         if (mode === "saved medium reload" || mode === "saved large reload") await page.reload();
-        if (mode !== "small") {
-          await page.getByRole("button", { name: "Load Game State", exact: true }).click();
-          await page.getByRole("textbox").fill(JSON.stringify(boardState()));
-          await page.getByRole("button", { name: "Load", exact: true }).click();
-          await expect(page.getByTestId("player-area-0")).toBeVisible();
-        }
+        if (mode !== "small") await loadFixture(page, boardState());
         if (mode === "small" || mode === "saved medium reload" || mode === "saved large reload") await expectSavedCardSize(page, cardSize);
         else await changeCardSize(page, cardSize);
         const area = page.getByTestId("player-area-0");
@@ -1082,7 +1079,9 @@ for (const display of ["art_crop", "full_card"] as const) {
         await page.setViewportSize({ width: 844, height: 330 });
         await loadBoard(page, { seats: 2, scene: "tapped", display, tapRotation, withBattle: true, auraCount: settledAuraCount });
         if (settledAuraCount > 1) {
-          await expect(area.getByRole("button", { name: /^Show \d+ hidden attached cards?$/ })).toBeVisible();
+          // The collapsed stack, as a player first sees it: one Aura mounted, the rest behind the button.
+          await expect(land.locator("[data-permanent-card]")).toHaveCount(1);
+          await expect(area.getByRole("button", { name: `Show ${settledAuraCount - 1} hidden attached card${settledAuraCount - 1 === 1 ? "" : "s"}`, exact: true })).toBeVisible();
         }
         await expect(land).toHaveAttribute("data-tap-angle", "12");
         await expect.poll(() => rows.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(1);

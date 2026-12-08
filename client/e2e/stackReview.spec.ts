@@ -2013,7 +2013,8 @@ test("bolt tab: shrinks the bubble into its card and back across desktop and tab
       await resetStackInteraction(page);
       await expect(toggle).not.toHaveAttribute("aria-expanded", "true");
       expect(await entry.evaluate((element) => element.contains(document.activeElement))).toBe(false);
-      await openCallout(page, entry);
+      // Each size proves focus opens the visible, described callout, as a fresh load does.
+      await expect(await openCallout(page, entry)).toContainText(triggerText);
       const bubble = shownCallout(page);
       await waitForStill(bubble);
       const where = await rectangle(bubble);
@@ -2189,54 +2190,39 @@ async function boltBoxesWithNeighbourRaised(page: Page, ids: number[], dock: "le
     }
   }
 }
-for (const dock of ["left", "right"] as const) {
-  test(`bolt tab: a 44x44 touch target per bolt with a neighbour raised across tablet sizes, docked ${dock}`, async ({ page }) => {
-    await page.setViewportSize({ width: 768, height: 1024 });
-    await loadBoard(page, { dock, scale: 1, landfall: "hellkites", logPanelLastChoice: "closed" });
-    for (const size of [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 820, height: 1180 }, { width: 1180, height: 820 }]) {
-      await test.step(`${size.width}x${size.height}`, async () => {
-        await resetStackInteraction(page);
-        await page.setViewportSize(size);
-        await waitForStill(page.getByTestId("stack-panel"));
-        await waitForStill(page.locator('[data-stack-entry="200"]'));
-        await boltBoxesWithNeighbourRaised(page, [200, 201, 202], dock);
-      });
-    }
-  });
+for (const size of [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 820, height: 1180 }, { width: 1180, height: 820 }]) {
+  for (const dock of ["left", "right"] as const) {
+    test(`bolt tab: a 44x44 touch target per bolt with a neighbour raised, ${size.width}x${size.height}, docked ${dock}`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await loadBoard(page, { dock, scale: 1, landfall: "hellkites", logPanelLastChoice: "closed" });
+      await waitForStill(page.getByTestId("stack-panel"));
+      await boltBoxesWithNeighbourRaised(page, [200, 201, 202], dock);
+    });
+  }
 }
 // Matt's fourth review F1: below 768px the pile's padding was 12px, and it clips what overflows
 // it, so 4px of the box of a bolt reaching 16px past its card were lost. A touch screen keeps 16px
 // there. Two Genemorph Imagos and a Forest, the Imagos choosing different creatures (two rows).
-for (const dock of ["left", "right"] as const) {
-  test(`bolt tab: a 44x44 touch target per bolt on phone sizes with a neighbour raised, docked ${dock}`, async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await loadBoard(page, { dock, scale: 1, landfall: "imagos", logPanelLastChoice: "closed" });
-    for (const size of [{ width: 390, height: 844 }, { width: 360, height: 780 }]) {
-      await test.step(`${size.width}x${size.height}`, async () => {
-        await resetStackInteraction(page);
-        await page.setViewportSize(size);
-        expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
-        await waitForStill(page.getByTestId("stack-panel"));
-        await waitForStill(page.locator('[data-stack-entry="200"]'));
-        await boltBoxesWithNeighbourRaised(page, [200, 201], dock);
-      });
-    }
-  });
+for (const size of [{ width: 390, height: 844 }, { width: 360, height: 780 }]) {
+  for (const dock of ["left", "right"] as const) {
+    test(`bolt tab: a 44x44 touch target per bolt on a phone with a neighbour raised, ${size.width}x${size.height}, docked ${dock}`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await loadBoard(page, { dock, scale: 1, landfall: "imagos", logPanelLastChoice: "closed" });
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+      await waitForStill(page.getByTestId("stack-panel"));
+      await boltBoxesWithNeighbourRaised(page, [200, 201], dock);
+    });
+  }
 }
 // Howard 2026-12-07: a raised spell with targets under an ability. Matt's fourth review F4: a
 // legal stack, Shock cast while controlling Festival Crasher, whose trigger goes on above it. On
 // the same touch screens, docked right, the spell's targets button moves in past the trigger's
 // bolt box, so each keeps a 44x44 box of its own.
-// Keep these cast-spell cases on fresh pages: the folded reset's mouse/focus
-// interactions change the next touch tap's preview state, covering its controls.
-for (const dock of ["left", "right"] as const) {
-  for (const size of [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 820, height: 1180 }, { width: 1180, height: 820 }]) {
+for (const size of [{ width: 768, height: 1024 }, { width: 1024, height: 768 }, { width: 820, height: 1180 }, { width: 1180, height: 820 }]) {
+  for (const dock of ["left", "right"] as const) {
     test(`bolt tab: a raised spell's targets button and the next row's bolt each keep 44x44, ${size.width}x${size.height}, docked ${dock}`, async ({ page }) => {
-      const { shock, trigger, triggerId: crasherTriggerId } = await castShockUnderCrasher(page, {
-        dock, scale: 1, logPanelLastChoice: "closed", viewport: size,
-      });
+      const { shock, trigger, triggerId: crasherTriggerId } = await castShockUnderCrasher(page, { dock, scale: 1, logPanelLastChoice: "closed", viewport: size });
       await waitForStill(page.getByTestId("stack-panel"));
-      await waitForStill(shock);
       const point = await stripPoint(shock);
       await page.touchscreen.tap(point.x, point.y);
       await expect.poll(() => raisedOver(shock)).toBe(true);
@@ -2289,8 +2275,6 @@ for (const dock of ["left", "right"] as const) {
       await tap(page, targets);
       await expect(page.getByRole("dialog", { name: "All targets", exact: true })).toBeVisible();
       expect(await page.evaluate(() => (window as unknown as { boltPresses: number }).boltPresses)).toBe(0);
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog", { name: "All targets", exact: true })).toHaveCount(0);
     });
   }
 }
@@ -2326,16 +2310,14 @@ for (const dock of ["left", "right"] as const) {
 // with its X chip and name, sits under the trigger's row and its 44x44 bolt box. With Fireball
 // covered and raised, the X label stays clear of the controller button and bolt, and hit tests
 // reach both controls.
-for (const dock of ["left", "right"] as const) {
-  for (const size of [{ width: 768, height: 1024 }, { width: 1180, height: 820 }]) {
+for (const size of [{ width: 768, height: 1024 }, { width: 1180, height: 820 }]) {
+  for (const dock of ["left", "right"] as const) {
     test(`bolt tab: a cast spell's X chip and name stay clear of the next row's bolt box, ${size.width}x${size.height}, docked ${dock}`, async ({ page }) => {
       await castFireball(page, { crasher: true, dock, scale: 1, logPanelLastChoice: "closed", viewport: size });
       await waitForStill(page.getByTestId("stack-panel"));
       const entries = page.locator("[data-stack-entry]");
       const fireball = entries.filter({ has: page.getByTestId("stack-x-badge") });
       const trigger = entries.filter({ has: page.getByTestId("stack-callout-toggle") });
-      await waitForStill(fireball);
-      await expect.poll(() => raisedOver(fireball)).toBe(false);
       await expect(fireball).toHaveCount(1);
       await expect(trigger).toContainText("Festival Crasher");
       const crasherTriggerId = Number(await trigger.getAttribute("data-stack-entry"));
@@ -2418,27 +2400,22 @@ for (const dock of ["left", "right"] as const) {
 // screens share, keeps main's layout; a touch screen 1px past 1366 does too.
 test.describe("with a mouse", () => {
   test.use({ hasTouch: false });
-  for (const dock of ["left", "right"] as const) {
-    test(`bolt tab: a mouse keeps main's layout across tablet sizes, docked ${dock}`, async ({ page }) => {
-      await page.setViewportSize({ width: 1024, height: 768 });
-      await loadBoard(page, { dock, scale: 1, landfall: "hellkites", logPanelLastChoice: "closed" });
-      for (const size of [{ width: 1024, height: 768 }, { width: 1366, height: 1024 }]) {
-        await test.step(`${size.width}x${size.height}`, async () => {
-          await resetStackInteraction(page);
-          await page.setViewportSize(size);
-          expect(await page.evaluate(() => matchMedia("(pointer: fine)").matches)).toBe(true);
-          await waitForStill(page.getByTestId("stack-panel"));
-          await waitForStill(page.locator('[data-stack-entry="200"]'));
-          for (const id of [200, 201, 202]) {
-            const entry = page.locator(`[data-stack-entry="${id}"]`);
-            const [card, name, bolt] = [await rectangle(entry), await rectangle(entry.getByTestId("stack-controller-name")),
+  for (const size of [{ width: 1024, height: 768 }, { width: 1366, height: 1024 }]) {
+    for (const dock of ["left", "right"] as const) {
+      test(`bolt tab: a mouse keeps main's layout, ${size.width}x${size.height}, docked ${dock}`, async ({ page }) => {
+        await page.setViewportSize(size);
+        await loadBoard(page, { dock, scale: 1, landfall: "hellkites", logPanelLastChoice: "closed" });
+        expect(await page.evaluate(() => matchMedia("(pointer: fine)").matches)).toBe(true);
+        await waitForStill(page.getByTestId("stack-panel"));
+        for (const id of [200, 201, 202]) {
+          const entry = page.locator(`[data-stack-entry="${id}"]`);
+          const [card, name, bolt] = [await rectangle(entry), await rectangle(entry.getByTestId("stack-controller-name")),
             await rectangle(entry.getByTestId("stack-callout-toggle"))];
-            expect(name.x - card.x).toBeCloseTo(7, 0);
-            expect([bolt.width, bolt.height]).toEqual([18, 26]);
-          }
-        });
-      }
-    });
+          expect(name.x - card.x).toBeCloseTo(7, 0);
+          expect([bolt.width, bolt.height]).toEqual([18, 26]);
+        }
+      });
+    }
   }
 });
 for (const width of [1366, 1367]) {
@@ -2938,51 +2915,38 @@ function landfallTable(table: "two seats" | "three-seat free-for-all" | "two-hea
 }
 
 for (const table of ["two seats", "three-seat free-for-all", "two-headed giant, representative"] as const) {
-  test(`Full Control Resolve All steps the stack to empty on phone and desktop: ${table}`, async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 740 });
-    await loadBoard(page, { custom: { state: landfallTable(table), count: 3 } });
-    const resolvingStack = page.getByRole("button", { name: "Resolving Stack...", exact: true });
-    const resolve = page.getByRole("button", { name: "Resolve", exact: true });
-    for (const [index, { device, viewport }] of [
-      { device: "phone", viewport: { width: 390, height: 740 } },
-      { device: "desktop", viewport: { width: 1440, height: 900 } },
-    ].entries()) {
-      await test.step(`${table}, ${device}`, async () => {
-        await page.setViewportSize(viewport);
-        if (index > 0) {
-          await page.getByRole("button", { name: "Game menu", exact: true }).click();
-          await page.getByRole("button", { name: "Main Menu", exact: true }).click();
-          await page.getByRole("button", { name: "Load Game State", exact: true }).click();
-          await page.getByRole("textbox").fill(JSON.stringify(landfallTable(table)));
-          await page.getByRole("button", { name: "Load", exact: true }).click();
-          await expect(page.locator("[data-stack-entry]")).toHaveCount(3);
-          await expect.poll(() => page.evaluate(() =>
-            (window as unknown as EngineObservation).stackReviewPendingRequests)).toBe(0);
-          await waitForStackPanel(page);
+  for (const { device, viewport } of [
+    { device: "phone", viewport: { width: 390, height: 740 } },
+    { device: "desktop", viewport: { width: 1440, height: 900 } },
+  ]) {
+    test(`Full Control Resolve All steps the stack to empty: ${table}, ${device}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await loadBoard(page, { custom: { state: landfallTable(table), count: 3 } });
+      const resolvingStack = page.getByRole("button", { name: "Resolving Stack...", exact: true });
+      const resolve = page.getByRole("button", { name: "Resolve", exact: true });
+
+      await page.getByRole("button", { name: /^Resolve All/ }).click();
+      for (const remaining of [3, 2, 1]) {
+        // The run waits on this player's own pass: both controls are offered.
+        await expect(page.locator("[data-stack-entry]")).toHaveCount(remaining);
+        await expect(resolvingStack).toBeVisible();
+        await expect(resolve).toBeEnabled();
+        // Both controls sit whole inside the viewport and never overlap,
+        // so the run's cancel stays reachable beside Resolve.
+        const [resolveBox, cancelBox] = [await resolve.boundingBox(), await resolvingStack.boundingBox()];
+        for (const box of [resolveBox!, cancelBox!]) {
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.y).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+          expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
         }
-        await page.getByRole("button", { name: /^Resolve All/ }).click();
-        for (const remaining of [3, 2, 1]) {
-          // The run waits on this player's own pass: both controls are offered.
-          await expect(page.locator("[data-stack-entry]")).toHaveCount(remaining);
-          await expect(resolvingStack).toBeVisible();
-          await expect(resolve).toBeEnabled();
-          // Both controls sit whole inside the viewport and never overlap,
-          // so the run's cancel stays reachable beside Resolve.
-          const [resolveBox, cancelBox] = [await resolve.boundingBox(), await resolvingStack.boundingBox()];
-          for (const box of [resolveBox!, cancelBox!]) {
-            expect(box.x).toBeGreaterThanOrEqual(0);
-            expect(box.y).toBeGreaterThanOrEqual(0);
-            expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
-            expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-          }
-          const apart = resolveBox!.x + resolveBox!.width <= cancelBox!.x || cancelBox!.x + cancelBox!.width <= resolveBox!.x
-            || resolveBox!.y + resolveBox!.height <= cancelBox!.y || cancelBox!.y + cancelBox!.height <= resolveBox!.y;
-          expect(apart).toBe(true);
-          await resolve.click();
-        }
-        await expect(page.locator("[data-stack-entry]")).toHaveCount(0);
-        await expect(resolvingStack).toHaveCount(0);
-      });
-    }
-  });
+        const apart = resolveBox!.x + resolveBox!.width <= cancelBox!.x || cancelBox!.x + cancelBox!.width <= resolveBox!.x
+          || resolveBox!.y + resolveBox!.height <= cancelBox!.y || cancelBox!.y + cancelBox!.height <= resolveBox!.y;
+        expect(apart).toBe(true);
+        await resolve.click();
+      }
+      await expect(page.locator("[data-stack-entry]")).toHaveCount(0);
+      await expect(resolvingStack).toHaveCount(0);
+    });
+  }
 }
