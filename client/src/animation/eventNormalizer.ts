@@ -933,7 +933,7 @@ export function normalizeEvents(
   const pendingMoves = new Map<number, GameEvent>();
   const earlyMarkers = new Map<number, GameEvent>();
   const pairedMarkers = new Set<GameEvent>();
-  const drawCueMoves = new Set<GameEvent>();
+  const drawCueMoves = new Set<AnimationEvent>();
   const dealMoves = new Map<number, GameEvent[]>();
   const drawPlayers = new Map<number, number>();
   for (const event of events) {
