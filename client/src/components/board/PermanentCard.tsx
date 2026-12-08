@@ -78,6 +78,8 @@ interface PermanentCardProps {
   coveredIds?: number[];
   /** The collapsed visual owns movement and tap, not the representative twice. */
   movesWithPile?: boolean;
+  /** Stationary mixed fronts keep their marks but never carry the pile in a lunge. */
+  pileAttack?: "advancing" | "stationary";
 }
 
 // Attachments stagger to the RIGHT of the host instead of above so the host
@@ -326,6 +328,7 @@ export const PermanentCard = memo(function PermanentCard({
   onPrimaryClickOverride,
   coveredIds,
   movesWithPile = false,
+  pileAttack = "advancing",
 }: PermanentCardProps) {
   const { t } = useTranslation("game");
   const isMobile = useIsMobile();
@@ -606,7 +609,7 @@ export const PermanentCard = memo(function PermanentCard({
     seenAttack.current = { generation: sessionGeneration, attacking: attackingNow };
 
     const advance = () => {
-      if (!attackingNow || (seen && seen.generation !== sessionGeneration)) {
+      if ((movesWithPile && pileAttack === "stationary") || !attackingNow || (seen && seen.generation !== sessionGeneration)) {
         setLunge(null);
         return;
       }
@@ -685,7 +688,7 @@ export const PermanentCard = memo(function PermanentCard({
       if (id === objectId || !isAttacker(id) || lungeRecord(id, sessionGeneration)) continue;
       recordLunge(id, own ?? { generation: sessionGeneration, startedAt: 0, lunge: null });
     }
-  }, [attackingNow, attackingMember, combatMode, committedAttackerIds, coveredIds, objectId, obj, isCompactHeight, perspectivePlayerId, reduceMotion, selectedAttackers, sessionGeneration, movesWithPile, attackPace]);
+  }, [attackingNow, attackingMember, combatMode, committedAttackerIds, coveredIds, objectId, obj, isCompactHeight, perspectivePlayerId, reduceMotion, selectedAttackers, sessionGeneration, movesWithPile, pileAttack, attackPace]);
 
   // The lunge is a finite keyframe run; after it, y is the resting slide again.
   useEffect(() => {
@@ -697,7 +700,7 @@ export const PermanentCard = memo(function PermanentCard({
   // Paint the representative's schedule on the complete pile, outside tap.
   const pileTapped = obj?.tapped === true;
   useLayoutEffect(() => {
-    if (!movesWithPile || !lunge || reduceMotion) return;
+    if (!movesWithPile || pileAttack === "stationary" || !lunge || reduceMotion) return;
     const visual = cardRef.current?.closest<HTMLElement>("[data-group-visual]");
     if (!visual?.animate) return;
     const frames = lunge.yKeyframes.map((y, index) => {
@@ -710,7 +713,7 @@ export const PermanentCard = memo(function PermanentCard({
     });
     const animation = visual.animate(frames, { duration: lunge.durationMs, delay: -lunge.elapsedMs, fill: "none" });
     return ownCombatMotion(() => animation.cancel());
-  }, [movesWithPile, lunge, reduceMotion, pileTapped, tapAngle]);
+  }, [movesWithPile, pileAttack, lunge, reduceMotion, pileTapped, tapAngle]);
 
   const lungeY = lunge?.yKeyframes ?? null;
   const lungeScale = lunge?.scaleKeyframes ?? null;

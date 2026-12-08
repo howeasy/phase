@@ -24,6 +24,14 @@ function canGroup(obj: GameObject, ringBearerIds: ReadonlySet<ObjectId>): boolea
   );
 }
 
+function tokenFamilyIdentity(obj: GameObject): string | undefined {
+  if (!obj.is_token || obj.face_down) return undefined;
+  return JSON.stringify([
+    obj.controller, obj.name, obj.printed_ref?.oracle_id,
+    obj.token_image_ref?.preset_id, obj.token_rules_text, obj.token_art,
+  ]);
+}
+
 function groupKey(
   obj: GameObject,
   counterDisplay: Record<string, ObjectCounterDisplay> | undefined,
@@ -51,7 +59,7 @@ function groupKey(
   const tokenPreset = obj.token_image_ref?.preset_id ?? "";
   const isToken = obj.is_token ?? false;
   const isCommander = obj.is_commander ?? false;
-  const legacyKey = `${publicName(obj)}|${obj.tapped}|${obj.face_down}|${obj.flipped}|${obj.transformed}|${obj.power}|${obj.toughness}|${obj.loyalty}|${obj.damage_marked}|${obj.has_summoning_sickness}|${obj.class_level ?? ""}|${colors}|${kw}|${counters}|${tokenRules}|${tokenPreset}|${isToken}|${isCommander}`;
+  const legacyKey = `${publicName(obj)}|${obj.tapped}|${obj.face_down}|${obj.flipped}|${obj.transformed}|${obj.power}|${obj.toughness}|${obj.loyalty}|${obj.damage_marked}|${obj.has_summoning_sickness}|${obj.class_level ?? ""}|${colors}|${kw}|${counters}|${tokenRules}|${tokenPreset}|${isToken}|${isCommander}|${tokenFamilyIdentity(obj) ?? ""}`;
   if (!showOwnerPrintings) return legacyKey;
   const lookup = cardImageLookup(obj);
   const p = lookup.ownerPrinting;
@@ -73,6 +81,8 @@ export interface GroupedPermanent {
   ids: ObjectId[];
   count: number;
   representative: CardViewProps;
+  /** Engine-provided identity shared by this token's separate state piles. */
+  tokenFamily?: string;
   /**
    * CR 732.2a: every member of this group is part of an accepted object-growth
    * loop's engine-authored "∞ pile", so the group renders `∞` instead of `×N`.
@@ -161,6 +171,7 @@ export function groupByName(
       ids: members.map((m) => m.id),
       count: members.length,
       representative: toCardProps(members[0]),
+      tokenFamily: tokenFamilyIdentity(members[0]),
       // `.every()` is the fail-safe direction: groupKey (above) already splits on
       // tapped/power/toughness/counters/damage/summoning-sickness, so those never make
       // a group heterogeneous in pile membership. Fields object_content_eq compares but

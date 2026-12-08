@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AttackTarget,
   ObjectAction,
   ObjectId,
   PlayerId,
@@ -19,6 +20,8 @@ import type { FilterKey } from "../components/modal/cardChoice/gridSelection";
  * attacker, so the value is a set rather than a single attacker id.
  */
 export type BlockerAssignments = Map<ObjectId, Set<ObjectId>>;
+
+const EMPTY_ATTACK_TARGETS: ReadonlyMap<ObjectId, AttackTarget | null> = new Map();
 export type PreviewPlacement = "cursor" | "side";
 export type PreviewSource = "playerHand";
 export type DebugContextMenuSurface =
@@ -262,6 +265,8 @@ interface UiStoreState {
   autoPass: boolean;
   combatMode: "attackers" | "blockers" | null;
   selectedAttackers: ObjectId[];
+  /** Unsubmitted picker choices, shared only so the board can expose mixed piles. */
+  attackTargetAssignments: ReadonlyMap<ObjectId, AttackTarget | null>;
   /** The blocker awaiting its next assignment (two-click assignment flow).
    *  Lifted out of `ActionButton`'s local state so the collapsed-pile picker
    *  can also read it (`GroupedPermanent.tsx::pickerContext`), which local
@@ -412,6 +417,7 @@ interface UiStoreActions {
   toggleAttacker: (id: ObjectId) => void;
   setGroupSelectedAttackers: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   selectAllAttackers: (ids: ObjectId[]) => void;
+  setAttackTargetAssignments: (assignments: ReadonlyMap<ObjectId, AttackTarget | null> | null) => void;
   setAttackerBands: (bands: ObjectId[][]) => void;
   setPendingBlocker: (id: ObjectId | null) => void;
   assignBlocker: (blockerId: ObjectId, attackerId: ObjectId) => void;
@@ -505,6 +511,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   autoPass: false,
   combatMode: null,
   selectedAttackers: [],
+  attackTargetAssignments: EMPTY_ATTACK_TARGETS,
   pendingBlocker: null,
   attackerBands: [],
   blockerAssignments: new Map(),
@@ -761,6 +768,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     }),
 
   selectAllAttackers: (ids) => set({ selectedAttackers: ids }),
+  setAttackTargetAssignments: (assignments) => set({ attackTargetAssignments: assignments ?? EMPTY_ATTACK_TARGETS }),
 
   setAttackerBands: (bands) => set({ attackerBands: bands }),
 
@@ -814,6 +822,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set({
       combatMode: null,
       selectedAttackers: [],
+      attackTargetAssignments: EMPTY_ATTACK_TARGETS,
       pendingBlocker: null,
       attackerBands: [],
       blockerAssignments: new Map(),

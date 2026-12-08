@@ -46,6 +46,8 @@ interface GroupedPermanentProps {
   renderMode: GroupRenderMode;
   /** A fitted lane can show a participating copy without losing the group's coverage. */
   representativeId?: ObjectId;
+  /** A mixed fallback front represents the group without advancing its members. */
+  pileAttack?: "advancing" | "stationary";
   onExpand: () => void;
 }
 
@@ -106,6 +108,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   rowType,
   renderMode,
   representativeId = group.ids[0],
+  pileAttack = "advancing",
   onExpand,
 }: GroupedPermanentProps) {
   const { t } = useTranslation("game");
@@ -141,7 +144,9 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const compact = isCompactHeight;
   const reduced = useReducedMotion() === true;
   const pileObject = gameObjects?.[representativeId];
-  const pileAttacking = group.ids.some(id => committedAttackerIds.has(id)
+  // Only a counted pile moves as one object. Expanded/staggered members use
+  // PermanentCard's own clearance-limited attack step.
+  const pileAttacking = pileAttack === "advancing" && renderMode === "collapsed" && group.ids.every(id => committedAttackerIds.has(id)
     || (combatMode === "attackers" && selectedAttackers.includes(id)));
   const pileVisualRef = useRef<HTMLDivElement>(null);
   const pileDirection = pileObject?.controller === perspectivePlayerId ? -1 : 1;
@@ -314,7 +319,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
         <button
           type="button"
           onClick={onExpand}
-          className="absolute left-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black"
+          className="absolute left-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[44px] [@media(pointer:coarse)]:before:w-full [@media(pointer:coarse)]:before:min-w-[44px] [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2 [@media(pointer:coarse)]:before:content-['']"
           aria-label={t("permanent.collapseGroup", { name: group.name })}
           title={t("permanent.collapseGroup", { name: group.name })}
         >
@@ -333,6 +338,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             objectId={representativeId}
             coveredIds={group.ids}
             movesWithPile
+            pileAttack={pileAttacking ? "advancing" : "stationary"}
             onPrimaryClickOverride={canOpenPicker ? () => setPickerOpen(true) : undefined}
           />
           {aggregateRingClass && (
@@ -348,7 +354,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             event.stopPropagation();
             onExpand();
           }}
-          className="absolute -left-3 -top-3 z-40 flex h-8 min-w-8 items-center justify-center rounded-full bg-black px-1.5 text-sm font-extrabold text-white ring-2 ring-white/80 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-transform hover:scale-105"
+          className="absolute -left-3 -top-3 z-40 flex h-8 min-w-8 items-center justify-center rounded-full bg-black px-1.5 text-sm font-extrabold text-white ring-2 ring-white/80 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-transform hover:scale-105 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[44px] [@media(pointer:coarse)]:before:w-full [@media(pointer:coarse)]:before:min-w-[44px] [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2 [@media(pointer:coarse)]:before:content-['']"
           aria-label={t("permanent.expandGroup", { name: group.name })}
         >
           {group.isUnboundedPile ? "∞" : `×${group.count}`}
@@ -360,7 +366,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               event.stopPropagation();
               setPickerOpen((open) => !open);
             }}
-            className="absolute -bottom-2 left-1/2 z-40 -translate-x-1/2 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase leading-none text-black ring-1 ring-black/40 shadow-[0_2px_8px_rgba(0,0,0,0.55)] transition-transform hover:scale-105 hover:bg-amber-300"
+            className="absolute -bottom-2 left-1/2 z-40 -translate-x-1/2 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase leading-none text-black ring-1 ring-black/40 shadow-[0_2px_8px_rgba(0,0,0,0.55)] transition-transform hover:scale-105 hover:bg-amber-300 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[44px] [@media(pointer:coarse)]:before:w-full [@media(pointer:coarse)]:before:min-w-[44px] [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2 [@media(pointer:coarse)]:before:content-['']"
             aria-label={t("permanent.chooseToken", { name: group.name })}
             aria-expanded={pickerOpen}
           >

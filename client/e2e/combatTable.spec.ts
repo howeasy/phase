@@ -91,7 +91,15 @@ function board(seats: 2 | 4, scene: Scene, duplicate: boolean, crowd: number) {
     priority_passing_modes: Object.fromEntries(Array.from({ length: seats }, (_, id) => [id, "FullControl"])),
   };
 }
-async function load(page: Page, seats: 2 | 4, scene: Scene = "priority", duplicate = false, display: "art_crop" | "full_card" = "art_crop", motion = false, crowd = 8) {
+interface CombatTableFixture {
+  objects: Record<string, Record<string, unknown>>;
+  turn_number: number;
+  combat: {
+    attackers: { object_id: number; defending_player: number; attack_target: { type: string; data: number } }[];
+  } | null;
+}
+
+async function load(page: Page, seats: 2 | 4, scene: Scene = "priority", duplicate = false, display: "art_crop" | "full_card" = "art_crop", motion = false, crowd = 8, prepare?: (state: CombatTableFixture) => void) {
   await page.emulateMedia({ reducedMotion: motion ? "no-preference" : "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
@@ -108,7 +116,9 @@ async function load(page: Page, seats: 2 | 4, scene: Scene = "priority", duplica
   }, { display, motion });
   await page.goto("/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
-  await page.getByRole("textbox").fill(JSON.stringify(board(seats, scene, duplicate, crowd)));
+  const state = board(seats, scene, duplicate, crowd);
+  prepare?.(state);
+  await page.getByRole("textbox").fill(JSON.stringify(state));
   await page.getByRole("button", { name: "Load", exact: true }).click();
   await expect(page.getByTestId("player-area-0")).toBeVisible();
   await settle(page);
@@ -288,6 +298,7 @@ for (const touch of [false, true]) {
       await load(page, 4, "block", false, "art_crop", false, CROWD);
       for (const seat of [1, 2, 3]) {
         await expect(pile(page, seat)).toHaveText(`Creatures · ${CROWD}`);
+        await expect(page.getByTestId(`player-area-${seat}`).locator("[data-pile-total]")).toHaveText(`×${CROWD}`);
         await expect(page.getByTestId(`player-area-${seat}`).locator("[data-permanent-card]")).toHaveCount(2); // Front creature and Forest.
       }
       await outlined(card(page, 100), "sky-400");
@@ -442,3 +453,67 @@ for (const [width, height] of [[1024, 768], [768, 1024]] as const) {
     }
   });
 }
+
+for (const mode of ["partial", "different targets", "uniform"] as const) {
+  test(`art crop: ${mode} attackers keep truthful piles and clear opposing name bars`, async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await load(page, 4, "block", false, "art_crop", false, 5, state => {
+      for (const id of ids(1, false, 5)) state.objects[id].counters = {};
+      if (mode === "partial") state.combat!.attackers = state.combat!.attackers.slice(0, 1);
+      if (mode === "different targets") {
+        state.combat!.attackers[0].defending_player = 2;
+        state.combat!.attackers[0].attack_target = { type: "Player", data: 2 };
+      }
+    });
+    const seat = page.getByTestId("player-area-1");
+    const members = seat.locator("[data-permanent-card]").filter({ hasText: "Grizzly Bears" });
+    await expect(members).toHaveCount(mode === "uniform" ? 1 : 5);
+    await expect(seat.locator("[data-group-visual]")).toHaveCount(mode === "uniform" ? 1 : 0);
+    const measured = await members.evaluateAll(cards => cards.map(card => {
+      const visual = card.closest("[data-group-visual]") ?? card;
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(visual).transform);
+      const box = card.getBoundingClientRect();
+      const overlaps = Array.from(document.querySelectorAll('[data-testid="player-area-0"] [data-permanent-card]')).some(defender => {
+        const name = Array.from(defender.querySelectorAll("span")).find(span => span.textContent === "Grizzly Bears");
+        if (!name) return false;
+        const n = name.parentElement!.getBoundingClientRect();
+        return Math.min(box.right, n.right) - Math.max(box.left, n.left) > .5
+          && Math.min(box.bottom, n.bottom) - Math.max(box.top, n.top) > .5;
+      });
+      return { id: Number(card.getAttribute("data-permanent-card")), dy: matrix.f, overlaps };
+    }));
+    expect(measured.every(member => !member.overlaps)).toBe(true);
+    expect(measured.find(member => member.id === 200)!.dy).toBeGreaterThan(1);
+    if (mode === "partial") expect(measured.filter(member => member.id !== 200).every(member => Math.abs(member.dy) < .5)).toBe(true);
+    if (mode === "different targets") expect(measured.every(member => member.dy > 1)).toBe(true);
+  });
+}
+
+test("art crop: token states share one counted plinth and coarse-pointer expansion remains tappable", async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, serviceWorkers: "block", viewport: { width: 1920, height: 1080 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await load(page, 2, "priority", false, "art_crop", false, 5, state => {
+      for (const [index, id] of ids(1, false, 5).entries()) {
+        Object.assign(state.objects[id], {
+          counters: index === 4 ? { P1P1: 1 } : {}, is_token: true, token_rules_text: "", tapped: index >= 2 && index < 4,
+          entered_battlefield_turn: 0,
+          token_art: { power: 2, toughness: 2, colors: ["Green"], subtypes: ["Bear"], keywords: [], has_abilities: false },
+        });
+      }
+    });
+    const base = page.getByTestId("player-area-1").locator("[data-token-family]");
+    await expect(base).toHaveCount(1);
+    await expect(base.locator("[data-permanent-card]")).toHaveCount(3);
+    const expand = base.getByRole("button", { name: "Expand Grizzly Bears group", exact: true }).first();
+    await expect(expand).toHaveText("×2");
+    // The badge keeps its look; only its tap area grows to 44px.
+    expect(await expand.evaluate((element) => {
+      const r = element.getBoundingClientRect();
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      return [[x - 21, y], [x + 21, y], [x, y - 21], [x, y + 21]].every(([px, py]) => element.contains(document.elementFromPoint(px, py)));
+    })).toBe(true);
+    await point(page, expand, true);
+    await expect(base.locator("[data-permanent-card]")).toHaveCount(4);
+  } finally { await context.close(); }
+});

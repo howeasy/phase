@@ -114,6 +114,7 @@ export function BattlefieldRow({
   useEffect(() => observeViewportSize(() => setViewportScale(screenScale())), []);
   const { blockableAttackerIds, committedAttackerIds, committedBlockerIds, incomingAttackerCounts } = useBoardInteractionState();
   const selectedAttackers = useUiStore(s => s.selectedAttackers);
+  const attackTargetAssignments = useUiStore(s => s.attackTargetAssignments);
   const blockerAssignments = useUiStore(s => s.blockerAssignments);
   const combatParticipants = useMemo(() => new Set([
     ...selectedAttackers, ...committedAttackerIds, ...committedBlockerIds, ...blockerAssignments.keys(), ...incomingAttackerCounts.keys(),
@@ -124,6 +125,7 @@ export function BattlefieldRow({
       Number(b.ids.some(id => combatParticipants.has(id))) - Number(a.ids.some(id => combatParticipants.has(id))));
   }, [groups, rowType, fixedSize, combatParticipants]);
   const gameObjects = useGameStore((s) => s.gameState?.objects);
+  const attackers = useGameStore((s) => s.gameState?.combat?.attackers);
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState<{ width: number; height: number } | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<number>>(() => new Set());
@@ -218,12 +220,23 @@ export function BattlefieldRow({
       rowType === "creatures"
       && combatMode === "blockers"
       && group.ids.some((id) => blockableAttackerIds.has(id));
-    const renderMode = getGroupRenderMode(group, {
+    const attackingIds = group.ids.filter(id => committedAttackerIds.has(id)
+      || (combatMode === "attackers" && selectedAttackers.includes(id)));
+    const targets = new Set(attackingIds.map(id => {
+      const target = attackers?.find(attacker => attacker.object_id === id)?.attack_target
+        ?? (combatMode === "attackers" ? attackTargetAssignments.get(id) : undefined);
+      return target ? `${target.type}:${target.data}` : null;
+    }));
+    // A representative must never carry a nonattacker forward or conceal
+    // attackers aimed at different committed or unsubmitted destinations.
+    const forcedExpanded = rowType === "creatures" && attackingIds.length > 0
+      && (attackingIds.length !== group.ids.length || targets.size > 1);
+    const renderMode: GroupRenderMode = forcedExpanded ? "expanded" : getGroupRenderMode(group, {
       manualExpanded,
       containsBlockableAttackerDuringBlockers,
     });
-    return { group, manualExpanded, renderMode };
-  }), [orderedGroups, expandedGroupIds, rowType, combatMode, blockableAttackerIds]);
+    return { group, manualExpanded, renderMode, forcedExpanded };
+  }), [orderedGroups, expandedGroupIds, rowType, combatMode, blockableAttackerIds, committedAttackerIds, selectedAttackers, attackers, attackTargetAssignments]);
 
   if (!hasGroups) return null;
   const totalVisibleCardSlots = renderedGroups.reduce(
@@ -277,7 +290,7 @@ export function BattlefieldRow({
     const singleRowCardH = Math.max(MIN_CARD_H, naturalCardH);
 
     // Single row — cards fit at readable size
-    if (naturalCardH >= MIN_CARD_H) return { height: singleRowCardH, wraps: false, scrolls: false };
+    if (naturalCardH >= MIN_CARD_H) return { height: singleRowCardH, wraps: false, scrolls: false, exact: true };
 
     // Multi-row wrapping — pick the row count that gives the largest
     // card height. Floors are the same MIN_CARD_H readability threshold
@@ -290,6 +303,8 @@ export function BattlefieldRow({
     const wrapFloor = Math.min(MIN_CARD_H, MINI_CARD_H);
     let bestH = wrapFloor;
     let bestRows = 4;
+    // False while the floor holds the cards above what the band's width or height allows.
+    let exact = false;
     // One line is a candidate too: below the readability floor it can still be the largest size that fits.
     for (let rows = 1; rows <= 4; rows++) {
       // Lines of tapped cards also keep the tilt's reach between them (see the row's `rowGap`).
@@ -305,6 +320,7 @@ export function BattlefieldRow({
       const cardHFromWidth = (cw - (groupsPerRow - 1) * gap - staggerPerRow - fanPx - 2 * tappedInRow * overhangFixedPx) / (slotWidthPerRow * activeAr + 2 * tappedInRow * overhang.inline);
       const cardH = Math.max(wrapFloor, Math.min(cardHFromHeight, cardHFromWidth, MAX_CARD_H));
       if (cardH > bestH) {
+        exact = Math.min(cardHFromHeight, cardHFromWidth) >= wrapFloor;
         bestH = cardH;
         bestRows = rows;
       }
@@ -313,7 +329,7 @@ export function BattlefieldRow({
     // the row at the band and scroll it (the opponent's rows scroll the same way). Only a row that really overflows gets a
     // scrollport, so hover lifts, lunges and badges of an ordinary row are never clipped.
     const facesHeight = bestRows * tallestCardScale * bestH + (bestRows - 1) * Math.max(rowGap, 2 * spillPerHeight * tallestCardScale * bestH) + (anyTapped ? 2 * bestRows * blockPerHeight * tallestCardScale * bestH : 0);
-    return { height: bestH, wraps: true, scrolls: facesHeight > ch + 0.5 };
+    return { height: bestH, wraps: true, scrolls: facesHeight > ch + 0.5, exact };
   };
 
   if (rowType === "creatures" && fixedSize) {
@@ -422,17 +438,18 @@ export function BattlefieldRow({
       }}
     >
       {regroup}
-      {renderedGroups.map(({ group, renderMode }, index) => (
-        <Fragment key={group.ids[0]}>
-          {index === dividerBeforeIndex && (
-            <div aria-hidden className="mx-1 w-px self-stretch rounded bg-white/15" />
-          )}
-          <GroupedPermanentDisplay
-            group={group}
-            rowType={rowType}
-            renderMode={renderMode}
-            onExpand={() => toggleGroup(group.ids[0])}
-          />
+      {clusterRowEntries(renderedGroups, dividerBeforeIndex).map(({ key, entries, divider }) => (
+        <Fragment key={key}>
+          {divider && <div aria-hidden className="mx-1 w-px self-stretch rounded bg-white/15" />}
+          <TokenFamily entries={entries}>
+            {entries.map(({ group, renderMode }) => <GroupedPermanentDisplay
+              key={group.ids[0]}
+              group={group}
+              rowType={rowType}
+              renderMode={renderMode}
+              onExpand={() => toggleGroup(group.ids[0])}
+            />)}
+          </TokenFamily>
         </Fragment>
       ))}
     </div>
@@ -442,6 +459,39 @@ export function BattlefieldRow({
 interface RowEntry {
   group: GroupedPermanent;
   renderMode: GroupRenderMode;
+  forcedExpanded?: boolean;
+}
+
+/** State piles retain their own ids, pickers and combat poses on one base.
+ * A support-row divider is a boundary even when the same family occurs twice. */
+function clusterRowEntries(entries: RowEntry[], dividerBeforeIndex?: number) {
+  const clusters: { key: string | number; entries: RowEntry[]; divider: boolean }[] = [];
+  const families = new Map<string, RowEntry[]>();
+  for (const [index, entry] of entries.entries()) {
+    const divider = index === dividerBeforeIndex;
+    if (divider) families.clear();
+    const family = entry.group.tokenFamily;
+    const existing = family === undefined ? undefined : families.get(family);
+    if (existing) existing.push(entry);
+    else {
+      const members = [entry];
+      const section = dividerBeforeIndex !== undefined && index >= dividerBeforeIndex ? "after" : "before";
+      clusters.push({
+        key: family === undefined ? entry.group.ids[0] : `${section}:${family}`,
+        entries: members,
+        divider,
+      });
+      if (family !== undefined) families.set(family, members);
+    }
+  }
+  return clusters;
+}
+
+function TokenFamily({ entries, children }: { entries: RowEntry[]; children: ReactNode }) {
+  if (entries[0].group.tokenFamily === undefined) return <>{children}</>;
+  return <div data-token-family="" className="relative flex max-w-full flex-wrap items-end justify-center gap-2 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-[38%] before:rounded-b-xl before:border-b before:border-white/15 before:bg-gradient-to-t before:from-black/55 before:to-transparent">
+    {children}
+  </div>;
 }
 
 /** Below this face height a card's name bar can no longer be read, so a
@@ -576,7 +626,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   onExpand(id: number): void;
   heldTapIds: readonly number[];
   combatParticipants: ReadonlySet<number>;
-  solvePlain(width: number, height: number): { height: number; scrolls: boolean };
+  solvePlain(width: number, height: number): { height: number; scrolls: boolean; exact: boolean };
 }) {
   const displayMode = usePreferencesStore(s => s.battlefieldCardDisplay);
   const cardSize = usePreferencesStore(s => s.cardSize);
@@ -654,6 +704,19 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     unit.extraHeight = top + bottom + (unit.extra.flowBottom ?? 0);
     unit.heightFactor = unit.scale + topFactor + dy;
   }
+  // A family is an indivisible layout unit; retain the existing face demand,
+  // floor and solver. Its plinth is paint-only, with no face-size padding.
+  const clusters = clusterRowEntries(entries);
+  const unitById = new Map(entries.map((entry, index) => [entry.group.ids[0], units[index]]));
+  const fitUnits = clusters.map(cluster => {
+    const members = cluster.entries.map(entry => unitById.get(entry.group.ids[0])!);
+    return {
+      widthFactor: members.reduce((sum, m) => sum + m.widthFactor, 0),
+      extraWidth: members.reduce((sum, m) => sum + m.extraWidth, 0) + (members.length - 1) * 8,
+      heightFactor: Math.max(...members.map(m => m.heightFactor)),
+      extraHeight: Math.max(...members.map(m => m.extraHeight)),
+    };
+  });
   const ruler = <span aria-hidden className="pointer-events-none absolute h-0 w-0 overflow-hidden invisible">
     <span ref={probe} />
   </span>;
@@ -661,15 +724,17 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   const singleFront = entries.length === 1 && visibleCardSlotCount(entries[0].renderMode, entries[0].group) === 1;
   const floor = Math.min(limit, singleFront ? 0 : MIN_FITTED_FACE_PX);
   const fit = lane && limit > 0
-    ? fitBattlefieldLines(units, lane.width, lane.height, limit, floor, 8, 12, rowGapFactor)
+    ? fitBattlefieldLines(fitUnits, lane.width, lane.height, limit, floor, 8, 12, rowGapFactor)
     : null;
   const display = (entry: RowEntry, representativeId?: number) => <GroupedPermanentDisplay group={entry.group} rowType="creatures"
-    renderMode={entry.renderMode} representativeId={representativeId} onExpand={() => onExpand(entry.group.ids[0])} />;
+    renderMode={entry.renderMode} representativeId={representativeId}
+    pileAttack={entry.forcedExpanded ? "stationary" : "advancing"}
+    onExpand={() => onExpand(entry.group.ids[0])} />;
 
   // Keep the ordinary row's size wherever its rows fit the lane: there the badges
   // hang into the line gap instead of taking room from the faces.
   const plain = lane && lane.height > 0 ? solvePlain(lane.width, lane.height) : null;
-  if (lane && plain && !plain.scrolls && plain.height > (fit?.height ?? 0) + .5) {
+  if (lane && plain && plain.exact && !plain.scrolls && plain.height > (fit?.height ?? MIN_FITTED_FACE_PX) + .5) {
     const size = {
       "--art-crop-w": `${plain.height * ART_CROP_AR}px`, "--art-crop-h": `${plain.height}px`,
       "--card-w": `${plain.height * FULL_CARD_AR}px`, "--card-h": `${plain.height}px`,
@@ -677,7 +742,9 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     return <>{ruler}<div ref={rowRef} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined}
       className={`relative flex w-full min-w-0 flex-wrap content-end items-end justify-center gap-x-2 gap-y-3 ${className ?? ""}`} style={size}>
       {regroup}
-      {entries.map(entry => <div key={entry.group.ids[0]} data-row-unit={entry.group.ids[0]} className="flex shrink-0 items-end">{display(entry)}</div>)}
+      {clusters.map(cluster => <TokenFamily key={cluster.key} entries={cluster.entries}>
+        {cluster.entries.map(entry => <div key={entry.group.ids[0]} data-row-unit={entry.group.ids[0]} className="flex shrink-0 items-end">{display(entry)}</div>)}
+      </TokenFamily>)}
     </div></>;
   }
 
@@ -685,6 +752,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     const entry: RowEntry = { ...frontEntry, renderMode: frontEntry.group.count > 1 ? "collapsed" : "single" };
     const representativeId = entry.group.ids.find(id => combatParticipants.has(id)) ?? entry.group.ids[0];
     const m = geometry(entry, representativeId);
+    const total = entries.reduce((sum, e) => sum + e.group.count, 0);
     // A tilted front card's corners reach past its upright box. Reserve them above and below, or a pile that fills
     // its lane paints out of the seat and the whole seat is zoomed to bring it back.
     const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor + 2 * m.spill}))`;
@@ -698,7 +766,15 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
           display: "flex",
           paddingTop: `calc(${frontH} * ${m.topFactor + m.spill} + ${m.extra.top}px)`,
           paddingBottom: `calc(${frontH} * ${m.dy + m.spill} + ${m.extra.bottom}px)`,
-        } as React.CSSProperties}>{display(entry, representativeId)}</div>
+        } as React.CSSProperties}>
+          <TokenFamily entries={[entry]}>
+            <div className="relative flex">
+              {display(entry, representativeId)}
+              {/* The whole pile's size, on the card as in the token-group mock-up; the launcher carries the accessible count. */}
+              {total > entry.group.count && <span aria-hidden data-pile-total="" className="pointer-events-none absolute -bottom-1 -left-1 z-30 rounded-md bg-gradient-to-b from-[#26304f] to-[#0a0f20] px-1.5 text-[clamp(12px,12cqh,24px)] font-bold tabular-nums leading-snug text-[#f6c453] shadow-[0_0_0_1px_#f6c453,0_3px_6px_rgba(0,0,0,0.55)]">×{total}</span>}
+            </div>
+          </TokenFamily>
+        </div>
       </div>
       <div className="relative min-w-0 max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2">{overflow}{regroup}</div>
     </div></>;
@@ -716,21 +792,22 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
       "--card-w": `${h * FULL_CARD_AR}px`, "--card-h": `${h}px`,
     }),
   } as React.CSSProperties;
-  const ends = fit?.ends ?? [entries.length];
+  const ends = fit?.ends ?? [clusters.length];
   return <>{ruler}<div ref={rowRef} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined} className={`relative flex w-full min-w-0 flex-col gap-3 ${className ?? ""}`} style={style}>
     {regroup}
     {ends.map((end, line) => {
       const start = ends[line - 1] ?? 0;
       return <div key={line} className={`flex ${fit ? "flex-nowrap" : "flex-wrap"} items-end justify-center gap-2`}>
-        {entries.slice(start, end).map((entry, index) => {
-          const m = units[start + index];
+        {clusters.slice(start, end).map(cluster => <TokenFamily key={cluster.key} entries={cluster.entries}>
+          {cluster.entries.map(entry => {
+          const m = unitById.get(entry.group.ids[0])!;
           const faceHeight = displayMode === "art_crop" ? "var(--art-crop-h)" : "var(--card-h)";
           const pad = (factor: number, extra: number) => factor ? `calc(${faceHeight} * ${factor} + ${extra}px)` : extra;
           return <div key={entry.group.ids[0]} data-row-unit={entry.group.ids[0]} className={`flex items-end ${fit ? "shrink-0" : "max-w-full"}`} style={{
             paddingLeft: m.extra.left, paddingRight: m.extra.right,
             paddingTop: pad(m.topFactor, m.extra.top), paddingBottom: pad(m.dy, m.extra.bottom),
           }}>{display(entry)}</div>;
-        })}
+        })}</TokenFamily>)}
       </div>;
     })}
   </div></>;

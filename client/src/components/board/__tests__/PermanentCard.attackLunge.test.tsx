@@ -642,4 +642,26 @@ describe("PermanentCard committed-attacker lunge", () => {
     second.unmount();
     clock.mockRestore();
   });
+
+  it.each([OBJECT, 2])("keeps a mixed pile stationary when member %i is selected, including the representative", selected => {
+    const bear = gameObjectFactory.creature(2, 2).onBattlefield().withId(OBJECT).named("Grizzly Bears").build({
+      mana_cost: { type: "Cost", generic: 1, shards: ["Green"] },
+      card_types: { supertypes: [], core_types: ["Creature"], subtypes: ["Bear"] },
+    });
+    const state = gameStateFactory.withObjects(bear).build();
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    const animate = vi.fn(() => ({ cancel: vi.fn() }) as unknown as Animation);
+    const { container } = render(
+      <BoardInteractionContext.Provider value={boardValue([])}>
+        <div data-group-visual="">
+          <PermanentCard objectId={OBJECT} coveredIds={[OBJECT, 2]} movesWithPile pileAttack="stationary" />
+        </div>
+      </BoardInteractionContext.Provider>,
+    );
+    container.querySelector<HTMLElement>("[data-group-visual]")!.animate = animate;
+    choose([selected]);
+    expect(lastCard().animate?.y).toBe(0);
+    expect(lastCard().animate?.scale).toBe(1);
+    expect(animate).not.toHaveBeenCalled();
+  });
 });

@@ -72,6 +72,13 @@ describe("getGroupRenderMode", () => {
     }
   });
 
+  it.each([2, 3, 4])("counts %i identical tokens instead of staggering them", (count) => {
+    expect(getGroupRenderMode({ ...group(count), tokenFamily: "saproling" }, {
+      manualExpanded: false,
+      containsBlockableAttackerDuringBlockers: false,
+    })).toBe("collapsed");
+  });
+
   it("reports sizing slots and stagger counts from the render mode", () => {
     const five = group(5);
 
