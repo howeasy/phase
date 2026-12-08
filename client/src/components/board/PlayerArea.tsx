@@ -14,6 +14,7 @@ import {
   type MiddleCell,
 } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { useDockedRailClearance } from "../../hooks/useDockedRailClearance.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
@@ -73,6 +74,8 @@ const JUSTIFY_CLASS: Record<CellAlign, string> = {
   center: "justify-center",
   end: "justify-end",
 };
+
+const LOCAL_RAIL_CLEARANCE = "ml-[var(--local-rail-left,0px)] mr-[var(--local-rail-right,0px)]";
 
 /** One reorderable middle-row cell, described once and rendered either plain or
  *  wrapped in a draggable {@link MiddleRowCell}. */
@@ -410,6 +413,9 @@ export function PlayerArea({
   // Many seats on a small screen: a split pane (or the viewer's area beside them) that does not fit is zoomed until it does.
   const seatContentRef = useRef<HTMLDivElement>(null);
   useFitSeatZoom(seatContentRef, splitOverview || fitSeat);
+  const isOwnArea = mode === "full";
+  const layoutRef = useRef<HTMLDivElement>(null);
+  useDockedRailClearance(layoutRef, isOwnArea && gameState !== null);
 
   if (!gameState) return null;
 
@@ -484,10 +490,6 @@ export function PlayerArea({
     } as CSSProperties;
   };
   const otherPaintStyle = constrainOpponentRows ? tapPadding(battlefieldView?.other ?? []) : undefined;
-  // The viewer's own area (mode "full"). Only this area exposes the lands↔support
-  // boundary markers so the editor grabs a single, predictable divider — the
-  // ratio it sets is global, so every area reflows in step.
-  const isOwnArea = mode === "full";
   const partitioned = battlefieldView;
 
   const creatures = creatureOverride ?? partitioned?.creatures ?? [];
@@ -531,7 +533,7 @@ export function PlayerArea({
       // `flexGrow` overrides `flex-1`'s grow so the lands/support boundary sits
       // at the stored ratio; shrink/basis from `flex-1` are unchanged.
       className: `z-10 flex gap-2 pl-2 ${middleCellWidth} flex-1 ${landAlignClass}`,
-      style: { ...landStyle, flexGrow: landSupportRatio },
+      style: isOwnArea ? { ...landStyle, flexGrow: landSupportRatio, flexShrink: 1 - landSupportRatio, flexBasis: "var(--local-rail-cell-basis, 0px)" } : { ...landStyle, flexGrow: landSupportRatio },
       debugLabel: "Lands",
       flexZone: isOwnArea ? "lands-col" : undefined,
       labelKey: "battlefieldOverflow.lands.label",
@@ -558,7 +560,7 @@ export function PlayerArea({
     // the two sub-clusters without stacking them onto a second row.
     support: {
       className: `z-10 flex gap-2 ${middleCellWidth} flex-1 ${supportAlignClass}`,
-      style: { ...supportStyle, flexGrow: 1 - landSupportRatio },
+      style: isOwnArea ? { ...supportStyle, flexGrow: 1 - landSupportRatio, flexShrink: landSupportRatio, flexBasis: "var(--local-rail-cell-basis, 0px)" } : { ...supportStyle, flexGrow: 1 - landSupportRatio },
       debugLabel: "Support",
       flexZone: isOwnArea ? "support-col" : undefined,
       labelKey: "battlefieldOverflow.support.label",
@@ -615,7 +617,7 @@ export function PlayerArea({
   const middleRowGap = "gap-2";
   // Focused opponents keep preference-sized cards in one bounded viewport for
   // every row above creatures. The HUD remains outside the scroller.
-  const middleRowClass = `flex min-h-0 min-w-0 items-stretch justify-between ${stacksMiddleRow ? "flex-wrap " : ""}${middleRowGap}`;
+  const middleRowClass = `flex min-h-0 min-w-0 items-stretch justify-between ${stacksMiddleRow ? "flex-wrap " : ""}${middleRowGap}${isOwnArea ? ` ${LOCAL_RAIL_CLEARANCE}` : ""}`;
   // Drag-to-reorder is enabled only in the viewer's own area while editing; the
   // resulting order persists globally and applies to every area (incl. plain
   // render below). Framer's Reorder distinguishes a drag from a tap, so cards
@@ -751,7 +753,7 @@ export function PlayerArea({
         : undefined}
     >
       <div
-        ref={seatContentRef}
+        ref={(node) => { seatContentRef.current = node; layoutRef.current = node; }}
         data-tap-through={mode === "full" ? "" : undefined}
         className={`flex min-w-0 flex-1 flex-col px-1 ${constrainOpponentRows ? "min-h-0 " : ""}${areaGap} ${verticalPlacement}`}
       >
@@ -801,7 +803,7 @@ export function PlayerArea({
               {middleRow}
               {hudBand}
             </div>
-            <BattlefieldRow groups={partitioned?.other ?? []} rowType="other" />
+            <BattlefieldRow groups={partitioned?.other ?? []} rowType="other" className={LOCAL_RAIL_CLEARANCE} />
           </>
         )}
       </div>
