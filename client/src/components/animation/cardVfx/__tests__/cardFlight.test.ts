@@ -75,6 +75,7 @@ function fly(
     rest = null,
     startBack,
     endBack,
+    front = null,
     draw,
   }: {
     aim: () => Aim;
@@ -85,6 +86,7 @@ function fly(
     rest?: BoardSurface | null;
     startBack?: FlightBackImage;
     endBack?: FlightBackImage;
+    front?: Texture | null;
     draw?: CardFlightParams["draw"];
   },
 ): Harness {
@@ -94,7 +96,7 @@ function fly(
     objectId: X,
     route,
     from: restingState(FROM, "none"),
-    front: null,
+    front,
     back: effectHost.backTexture,
     startBack,
     endBack,
@@ -348,6 +350,25 @@ describe("card flight effect", () => {
     expect(harness.frame(4348)).toBe(false);
     harness.flight.dispose();
     expect(dispose).toHaveBeenCalledWith(false);
+  });
+
+  it("drops the GPU face and binds the sleeve without ending the draw", () => {
+    const front = new Texture();
+    const disposeFace = vi.spyOn(front, "dispose");
+    let withdrawn = false;
+    const harness = fly({ from: "Library", to: "Hand", ownerId: 0 }, {
+      aim: () => ({ kind: "provisional", el: null, pose: TO }),
+      front,
+      draw: { cancelled: () => false, faceWithdrawn: () => withdrawn, dispose: vi.fn() },
+    });
+    harness.frame(0);
+    expect(card(harness.host).material.uniforms.uFront.value).toBe(front);
+    withdrawn = true;
+    expect(harness.frame(FRAME_MS)).toBe(true);
+    expect(card(harness.host).material.uniforms.uFront.value).toBe(harness.host.backTexture);
+    expect(disposeFace).toHaveBeenCalledOnce();
+    harness.flight.dispose();
+    expect(disposeFace).toHaveBeenCalledOnce();
   });
 
   it("V3-6d (i): a hold that reaches its end keeps hovering rather than landing", () => {

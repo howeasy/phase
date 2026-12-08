@@ -406,7 +406,7 @@ export interface CardFlightParams {
   committed: () => boolean;
   onRelease: (reason: FlightRelease) => void;
   /** Draws wait at the projected fan for commit; disposal settles their tail. */
-  draw?: { cancelled: () => boolean; dispose: (cancelled: boolean) => void };
+  draw?: { cancelled: () => boolean; faceWithdrawn?: () => boolean; dispose: (cancelled: boolean) => void };
 }
 
 export interface CardFlight extends SceneEffect {
@@ -551,6 +551,10 @@ class CardFlightEffect implements CardFlight {
 
   update(nowMs: number): boolean {
     if (this.params.draw?.cancelled()) return false;
+    if (this.params.front && this.params.draw?.faceWithdrawn?.()) {
+      this.params.front.dispose();
+      this.params.front = null;
+    }
     this.flightStartMs ??= nowMs + this.params.delayMs;
     this.applyWash(nowMs);
     this.updateBack();

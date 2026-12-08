@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { drawFaceWithdrawn } from "../../animation/cardDrawFlights.ts";
 import { CLASSIC_DRAW_FLIGHT_MS, DRAW_LANDING_MS } from "../../animation/cardFlightTiming.ts";
 import type { ActiveHandDraw } from "../../animation/presenters/types.ts";
 import { GAME_Z } from "../../constants/ui.ts";
@@ -24,11 +25,56 @@ function between(from: CardPose, to: CardPose, t: number): CardPose {
   };
 }
 
+type DrawFrame = (now: number) => boolean;
+const drawFrames = new Set<DrawFrame>();
+const opponentHosts = new Map<number, HTMLElement>();
+let frame: number | undefined;
+
+function requestDrawFrame() {
+  if (frame === undefined && drawFrames.size > 0) frame = requestAnimationFrame(paintDrawFrame);
+}
+
+function paintDrawFrame(now: number) {
+  // All opponent draws in one seat share this frame's host lookup.
+  for (const draw of drawFrames) {
+    if (!draw(now)) drawFrames.delete(draw);
+  }
+  opponentHosts.clear();
+  frame = undefined;
+  requestDrawFrame();
+}
+
+function addDrawFrame(draw: DrawFrame): () => void {
+  drawFrames.add(draw);
+  requestDrawFrame();
+  return () => {
+    drawFrames.delete(draw);
+    if (drawFrames.size === 0 && frame !== undefined) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+  };
+}
+
+function opponentDrawHost(ownerId: number): HTMLElement {
+  const hand = document.querySelector(`[data-opponent-hand="${ownerId}"]`);
+  return (hand && (
+    document.querySelector<HTMLElement>(`[data-opponent-draw-host="${ownerId}"]`)
+    ?? hand.closest<HTMLElement>('[data-flex-zone="opp-row"]')
+  )) ?? document.body;
+}
+
 /** The projection covers the slot through commit and the first unveiled paint. */
 export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
   const shell = useRef<HTMLDivElement>(null);
   const faces = useRef<HTMLDivElement>(null);
   const departureBack = useRef<HTMLDivElement>(null);
+  // React always portals into this element, even if its seat host is removed.
+  const [portal] = useState(() => document.createElement("div"));
+  const withdrawn = useGameStore((state) => draw.snapshot !== null && drawFaceWithdrawn(state, draw));
+  const [redacted, setRedacted] = useState(false);
+  if (withdrawn && !redacted) setRedacted(true);
+  const snapshot = withdrawn || redacted ? null : draw.snapshot;
   useLayoutEffect(() => {
     const node = shell.current;
     if (!node) return;
@@ -36,7 +82,8 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
     const launchAt = performance.now() + delayMs;
     const duration = CLASSIC_DRAW_FLIGHT_MS * pace;
     const flip = from !== null && snapshot !== null && !startsFaceUp;
-    let frame = 0;
+    let host = draw.layer === "opponent" ? opponentDrawHost(ownerId) : document.body;
+    host.append(portal);
     let committedAt: number | undefined;
     let landingAt: number | undefined;
     let missingFrames = 0;
@@ -50,7 +97,17 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
     const tick = (now: number) => {
       if (released || draw.signal?.aborted) {
         draw.complete();
-        return;
+        return false;
+      }
+      if (host !== document.body) {
+        let current = opponentHosts.get(ownerId);
+        if (!current) opponentHosts.set(ownerId, current = opponentDrawHost(ownerId));
+        if (host !== current) {
+          // The old flight path need not fit the new seat's clip. Keep it in
+          // viewport space until it can aim at the real post-commit card.
+          host = document.body;
+          host.append(portal);
+        }
       }
       if (now >= launchAt) {
         node.style.visibility = "visible";
@@ -59,10 +116,7 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
         if (faces.current && flip) faces.current.style.transform = `rotateY(${180 * (1 - ease(t))}deg)`;
         if (!from) node.style.opacity = String(ease(t));
         if (t < 1 || useGameStore.getState().lastCommittedSeq < snapshotSeq) {
-          if (parked) {
-            frame = requestAnimationFrame(tick);
-            return;
-          }
+          if (parked) return true;
           parked = t >= 1;
           const pose = from ? between(from, to, ease(t)) : to;
           if (from) {
@@ -87,11 +141,14 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
           if (released) draw.release();
         }
       }
-      frame = requestAnimationFrame(tick);
+      return true;
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [draw]);
+    const stop = addDrawFrame(tick);
+    return () => {
+      stop();
+      portal.remove();
+    };
+  }, [draw, portal]);
 
   const back = <CardBackFallback sleeve={draw.endBack ?? draw.startBack} style={fill} />;
   const flight = (
@@ -105,15 +162,15 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
         zIndex: draw.layer === "review" ? GAME_Z.modal + 1 : GAME_Z.handDrag,
       }}
     >
-      {draw.snapshot ? (
+      {snapshot ? (
         <div ref={faces} style={{ ...fill, transformStyle: "preserve-3d" }}>
           <div className="overflow-hidden rounded-lg" style={side}>
             <ResolvedAnimationImage
-              snapshot={draw.snapshot}
+              snapshot={snapshot}
               alt=""
               size="normal"
               decodingFallback={back}
-              fallback={<div className="flex h-full items-center justify-center bg-slate-800 p-1 text-center text-xs text-white">{draw.snapshot.cardName}</div>}
+              fallback={<div className="flex h-full items-center justify-center bg-slate-800 p-1 text-center text-xs text-white">{snapshot.cardName}</div>}
               style={fill}
             />
           </div>
@@ -133,11 +190,5 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
       )}
     </div>
   );
-  const hand = draw.layer === "opponent"
-    ? document.querySelector(`[data-opponent-hand="${draw.ownerId}"]`)
-    : null;
-  const host = hand
-    ? document.querySelector(`[data-opponent-draw-host="${draw.ownerId}"]`) ?? hand.closest('[data-flex-zone="opp-row"]')
-    : null;
-  return createPortal(flight, host ?? document.body);
+  return createPortal(flight, portal);
 }

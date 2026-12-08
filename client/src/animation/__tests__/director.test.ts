@@ -8,6 +8,8 @@ import { resetStackThroughput } from "../../utils/stackThroughput";
 import { abandonPendingDispatches } from "../../game/dispatch";
 import { director, PRESENT_GRACE_MS } from "../director";
 import { stepLandings } from "../stepLandings";
+import { normalizeEvents } from "../eventNormalizer";
+import { trackFlight } from "../presentationTail";
 import type { AnimationStep } from "../types";
 
 /** One presentation step as `normalizeEvents` produces it: a life change, 1 SFX. */
@@ -24,6 +26,15 @@ function stateWithStack(size = 0) {
   return buildGameState({
     stack: Array.from({ length: size }, (_, index) => buildStackEntry({ id: index + 1 })),
   });
+}
+
+function drawStep(): AnimationStep {
+  return normalizeEvents([
+    { type: "ZoneChanged", data: { object_id: 7, from: "Library", to: "Hand" } },
+    { type: "CardDrawn", data: { object_id: 7, player_id: 1, nth_in_turn: 1, nth_in_step: 1 } },
+    { type: "ZoneChanged", data: { object_id: 8, from: "Library", to: "Hand" } },
+    { type: "CardDrawn", data: { object_id: 8, player_id: 1, nth_in_turn: 2, nth_in_step: 2 } },
+  ])[0];
 }
 
 function setDocumentHidden(hidden: boolean): void {
@@ -126,6 +137,56 @@ describe("director", () => {
     expect(useAnimationStore.getState().activeStep).toBeNull();
     expect(useAnimationStore.getState().queue).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("starts draw cues with the presenter and follows the paced launch times", async () => {
+    const detach = director.attachPresenter();
+    try {
+      const sfx = vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
+      usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
+      const run = director.play({ steps: [drawStep()], snapshotSeq: 1, state: stateWithStack() });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(sfx).not.toHaveBeenCalledWith("CardDrawn");
+      director.presented(useAnimationStore.getState().activeStep!);
+      expect(sfx).toHaveBeenCalledExactlyOnceWith("CardDrawn");
+      await vi.advanceTimersByTimeAsync(59);
+      expect(sfx).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sfx.mock.calls).toEqual([["CardDrawn"], ["CardDrawn"]]);
+      await vi.advanceTimersByTimeAsync(225);
+      await run;
+    } finally {
+      detach();
+    }
+  });
+
+  it.each(["instant speed", "reduced motion"])("settles an active draw without its old timer at %s", async (setting) => {
+    const motion = new EventTarget();
+    let reduced = false;
+    Object.defineProperty(motion, "matches", { get: () => reduced });
+    vi.stubGlobal("matchMedia", () => motion);
+    const detach = director.attachPresenter();
+    try {
+      const cancel = vi.fn();
+      trackFlight(1, cancel);
+      const run = director.play({ steps: [drawStep()], snapshotSeq: 1, state: stateWithStack() });
+      const settlement = track(run);
+      director.presented(useAnimationStore.getState().activeStep!);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(settlement.done()).toBe(false);
+
+      if (setting === "instant speed") usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+      else {
+        reduced = true;
+        motion.dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settlement.done()).toBe(true);
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      detach();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("queues nothing when the tab is hidden at entry", async () => {

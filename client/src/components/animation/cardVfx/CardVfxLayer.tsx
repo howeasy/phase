@@ -29,6 +29,7 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { trackFlight } from "../../../animation/presentationTail.ts";
 import { skipsDrawMotion } from "../../../animation/cardFlightTiming.ts";
+import { drawFaceWithdrawn } from "../../../animation/cardDrawFlights.ts";
 import { type AnimationImageSnapshot, ResolvedAnimationImage } from "../ResolvedAnimationImage.tsx";
 import {
   type Aim,
@@ -835,6 +836,7 @@ class CardVfxController {
     classics: readonly (() => void)[],
   ) {
     const { objectId, route, snapshotSeq, wash, draw } = spec;
+    const projection = draw && { objectId, snapshotSeq, projectionEpoch: draw.projectionEpoch };
     const holder = this.nextToken++;
     const spectator = useMultiplayerStore.getState().isSpectator || useGameStore.getState().gameMode === "spectate";
     const viewer = spectator ? null : getPlayerId();
@@ -883,8 +885,9 @@ class CardVfxController {
           releaseDraw();
         }
       },
-      ...(draw && { draw: {
+      ...(projection && { draw: {
         cancelled: () => stopped,
+        faceWithdrawn: () => drawFaceWithdrawn(useGameStore.getState(), projection),
         dispose: (cancelled: boolean) => {
           if (!cancelled || landed || stopped) {
             finishDraw();

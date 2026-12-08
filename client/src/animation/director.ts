@@ -4,6 +4,8 @@ import { useAnimationStore, type AnimationStore } from "../stores/animationStore
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { pressureMultiplier } from "../utils/stackPressure";
 import { effectiveStackPressure } from "../utils/stackThroughput";
+import { isCardDrawMove } from "./cardDrawFlights.ts";
+import { drawMotionPreference } from "./cardFlightTiming.ts";
 import { compileBeat } from "./compileStepsToBeats";
 import type { AnimationStep } from "./types";
 import { HIT_LANDING_TIMEOUT_MS, stepLandings } from "./stepLandings";
@@ -75,6 +77,25 @@ let runSeq = 0;
 let scheduledGeneration = -1;
 let stepTimer: ReturnType<typeof setTimeout> | null = null;
 let stopWaitingForLanding: (() => void) | null = null;
+let stopWatchingDrawMotion: (() => void) | undefined;
+let activeTiming: { startMs: number; pace: number; durationMs: number; presented: boolean; skipDraw: boolean } | undefined;
+const drawCues: { delayMs: number; play: () => void }[] = [];
+const drawCueTimers: ReturnType<typeof setTimeout>[] = [];
+
+function cancelDrawCues() {
+  drawCues.length = 0;
+  for (const timer of drawCueTimers) clearTimeout(timer);
+  drawCueTimers.length = 0;
+}
+
+function startDrawCues(pace: number) {
+  for (const { delayMs, play } of drawCues) {
+    const delay = delayMs * pace;
+    if (delay > 0) drawCueTimers.push(setTimeout(play, delay));
+    else play();
+  }
+  drawCues.length = 0;
+}
 
 function isDocumentHidden(): boolean {
   return typeof document !== "undefined" && document.hidden;
@@ -108,17 +129,49 @@ function handleStepChange(): void {
   clearStepTimer();
   stopWaitingForLanding?.();
   stopWaitingForLanding = null;
+  stopWatchingDrawMotion?.();
+  stopWatchingDrawMotion = undefined;
+  activeTiming = undefined;
+  cancelDrawCues();
 
   const step = state.activeStep;
   if (!step) return;
 
-  // Armed first, so a cue that throws cannot leave the step stuck.
+  const draw = step.effects.some(({ event }) => isCardDrawMove(event));
+  const query = draw ? drawMotionPreference() : undefined;
+  const withoutDraw = draw
+    ? step.effects.reduce((duration, effect) => isCardDrawMove(effect.event) ? duration : Math.max(duration, effect.duration), 0)
+    : step.duration;
+  const skipDraw = query?.matches ?? false;
+  const timing = activeTiming = {
+    startMs: performance.now(),
+    pace: effectivePace(state),
+    durationMs: skipDraw ? withoutDraw : step.duration,
+    presented: false,
+    skipDraw,
+  };
   const grace = presenters > 0 ? PRESENT_GRACE_MS : 0;
-  armStepTimer(step.duration * effectivePace(state) + grace);
+  if (query && !skipDraw) {
+    const onChange = ({ matches }: MediaQueryListEvent) => {
+      if (!matches || timing.skipDraw || activeTiming !== timing) return;
+      timing.skipDraw = true;
+      timing.durationMs = withoutDraw;
+      cancelDrawCues();
+      cancelPresentationTails();
+      const remaining = withoutDraw * timing.pace - (performance.now() - timing.startMs);
+      if (timing.presented) armPresentedStep(step, remaining);
+      else armStepTimer(remaining > 0 ? remaining + grace : 0);
+    };
+    query.addEventListener?.("change", onChange);
+    stopWatchingDrawMotion = () => query.removeEventListener?.("change", onChange);
+  }
+  // Armed first, so a cue that throws cannot leave the step stuck.
+  armStepTimer(timing.durationMs * timing.pace + (skipDraw && withoutDraw === 0 ? 0 : grace));
   const beat = compileBeat(step);
   // Only a play() run is audible; a direct enqueue is a test or a preview.
   if (step.runId !== undefined && beat.sfx.length > 0) {
-    audioManager.playSfxForStep(beat.sfx);
+    audioManager.playSfxForStep(beat.sfx, (delayMs, play) => drawCues.push({ delayMs, play }));
+    if (presenters === 0) startDrawCues(skipDraw ? 0 : timing.pace);
   }
 }
 
@@ -144,8 +197,19 @@ function attachPresenter(): () => void {
  */
 function presented(step: AnimationStep): void {
   const state = useAnimationStore.getState();
-  if (state.activeStep !== step) return;
+  const timing = activeTiming;
+  if (state.activeStep !== step || !timing) return;
+  timing.startMs = performance.now();
+  timing.pace = effectivePace(state);
+  timing.presented = true;
+  startDrawCues(timing.skipDraw ? 0 : timing.pace);
+  armPresentedStep(step, timing.durationMs * timing.pace);
+}
+
+function armPresentedStep(step: AnimationStep, delayMs: number): void {
   clearStepTimer();
+  stopWaitingForLanding?.();
+  stopWaitingForLanding = null;
   const landings = stepLandings(step.effects);
   stepTimer = setTimeout(() => {
     stepTimer = null;
@@ -157,7 +221,7 @@ function presented(step: AnimationStep): void {
     // the same reports if a renderer never calls back; late reports are inert.
     stepTimer = setTimeout(() => landings.finish(), HIT_LANDING_TIMEOUT_MS);
     stopWaitingForLanding = landings.whenSettled(() => armStepTimer(0));
-  }, Math.max(0, step.duration * effectivePace(state)));
+  }, Math.max(0, delayMs));
 }
 
 /** A hidden tab renders no frames and nobody hears it: settle the presentation at once. */
@@ -175,6 +239,11 @@ function handleVisibilityChange(): void {
 }
 
 const unsubscribeClock = useAnimationStore.subscribe(handleStepChange);
+const unsubscribeSpeed = usePreferencesStore.subscribe((next, previous) => {
+  if (next.animationSpeedMultiplier > 0 || previous.animationSpeedMultiplier <= 0) return;
+  if (useAnimationStore.getState().activeStep) skip("all");
+  else cancelPresentationTails();
+});
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", handleVisibilityChange);
 }
@@ -182,6 +251,9 @@ if (typeof document !== "undefined") {
 // would keep running as a second clock and advance every step twice.
 import.meta.hot?.dispose(() => {
   unsubscribeClock();
+  unsubscribeSpeed();
+  stopWatchingDrawMotion?.();
+  cancelDrawCues();
   clearStepTimer();
   if (typeof document !== "undefined") {
     document.removeEventListener("visibilitychange", handleVisibilityChange);
