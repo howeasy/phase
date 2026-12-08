@@ -552,7 +552,9 @@ export function ActionButton() {
                 </span>
               </button>
             ))}
-            <div className={CORNER_STACK}>
+            {/* The landscape overlay log halves the board. Keep the stack
+                controls in one row there so the pile still has room to scroll. */}
+            <div className={`${CORNER_STACK} max-lg:landscape:in-data-log-open:flex-row-reverse`}>
               <div className={`${CORNER_ROW} [@media(max-height:500px)]:flex-[2]`}>
                 {stackTurnControl}
                 {isResolvingStack ? cancelAutoPassButton : (
