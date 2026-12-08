@@ -1,4 +1,5 @@
 import type { GameState, ManaColor, ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
+import type { CardPose } from "./cardAnchors.ts";
 import type { BoardFlightMode } from "../../../animation/boardMotion.ts";
 import { isBoardFlightEvent } from "../../../animation/boardMotion.ts";
 import { pendingCastObjectId } from "../../../viewmodel/pendingCast.ts";
@@ -153,6 +154,16 @@ export interface RemovalFlightLifetime {
   onLanded?: () => void;
 }
 
+/** Board travel offered to WebGL only after the snapshot and, on the
+ * battlefield, the stamped landing surface commit. Poses are viewport-local. */
+export interface CommittedBoardFlight {
+  mode: BoardFlightMode;
+  from: CardPose;
+  aim: () => CardPose | null;
+  signal: AbortSignal;
+  complete: () => void;
+}
+
 export interface CardFlightSpec {
   kind: "flight";
   objectId: ObjectId;
@@ -180,6 +191,7 @@ export interface CardFlightSpec {
   delayMs: number;
   /** Measured before commit; the layer re-aims at the actual slot afterwards. */
   draw?: DrawPresentation;
+  board?: CommittedBoardFlight;
   removal?: RemovalFlightLifetime;
   drain?: QuietFlightDrain;
   /** A countered spell's wash before it leaves; `null` for any other flight. */
@@ -249,15 +261,14 @@ function tokenOf(objectId: ObjectId, sourceId: ObjectId, pre: GameState | null, 
 
 /** CR 601.2a: whether a spell was announced in an earlier batch whose cast
  *  paused for a choice; it went to the stack at its announcement. */
-export function castAnnounced(objectId: ObjectId, pre: GameState | null): boolean {
-  return pre?.stack.some((entry) => entry.id === objectId) ?? false;
+function castAnnounced(objectId: ObjectId, pre: GameState | null): boolean {
+  return pre?.stack.some((entry) => entry.id === objectId && entry.kind.type === "Spell") ?? false;
 }
 
 function routedObjectFor(event: AnimationEvent, pre: GameState | null, post: GameState | null): RoutedObject | null {
   switch (event.type) {
     case "SpellCast":
-      return castAnnounced(event.data.object_id, pre) && pendingCastObjectId(pre) !== event.data.object_id
-        ? null : castOf(event.data.object_id, pre, post);
+      return castAnnounced(event.data.object_id, pre) ? null : castOf(event.data.object_id, pre, post);
     case "StackPushed":
       return castOf(event.data.object_id, pre, post);
     case "TokenCreated":

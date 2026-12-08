@@ -180,6 +180,15 @@ function spec(
 const CAST: CardFlightRoute = { from: "Hand", to: "Stack", ownerId: 0 };
 const RESOLVE: CardFlightRoute = { from: "Stack", to: "Battlefield", ownerId: 0 };
 
+function committedBoard(specification: CardFlightSpec, mode: NonNullable<CardFlightSpec["board"]>["mode"]) {
+  const controller = new AbortController();
+  const complete = vi.fn();
+  const from = { x: 70, y: 140, w: 80, h: 112, angleDeg: 0 };
+  const to = { x: 270, y: 360, w: 98, h: 63, angleDeg: 90 };
+  const board = { mode, from, aim: () => to, signal: controller.signal, complete };
+  return { flight: { ...specification, board }, to, controller, complete };
+}
+
 /** Adds a laid-out anchor node: happy-dom reports zero size for every node. */
 function anchor(attributes: Record<string, string>, left = 40, top = 600) {
   const el = document.createElement("div");
@@ -471,6 +480,53 @@ describe("CardVfxLayer present contract", () => {
     );
     expect(firstYRender).toBeGreaterThan(faceUpload);
     expect(classic).not.toHaveBeenCalled();
+  });
+
+  it("renders a committed landing from its captured source without an outgoing DOM node", async () => {
+    const { present } = await readyLayer();
+    // Llanowar Elves — “{T}: Add {G}.”
+    const image = face(X);
+    const { flight, to, complete } = committedBoard(
+      spec(X, RESOLVE, { startFace: image, endFace: image }, 0), "resolve-permanent",
+    );
+    commitEngine();
+    canvas().getBoundingClientRect = () => new DOMRect(10, 20, 800, 600);
+    const fallback = present(flight);
+    await frames(2); // Decode is allowed even though the pre-commit step was zero.
+    const loader = faceLoader();
+    if (!loader) throw new Error("no face loader for committed flight");
+    await act(async () => fireEvent.load(loader));
+    await frames(1);
+    expect(last(flightRenders())?.children?.find((child) => child.name === "card-flight")?.position)
+      .toEqual([60, -120, 0]);
+    to.x = 290;
+    await frames(20);
+    const landed = last(flightRenders())?.children?.find((child) => child.name === "card-flight");
+    expect(landed?.position).toEqual([280, -340, 0]);
+    expect(landed?.object.quaternion.z).toBeCloseTo(-Math.SQRT1_2);
+    expect(landed?.object.scale.x).toBeGreaterThan(to.w);
+    expect(landed?.object.scale.y).toBeLessThan(to.h);
+    expect(complete).not.toHaveBeenCalled();
+    await frames(8);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it.each(["timeout", "abort"] as const)("settles a committed cast that cannot decode (%s)", async (reason) => {
+    const { present } = await readyLayer();
+    const image = face(X);
+    const { flight, controller, complete } = committedBoard(
+      spec(X, CAST, { startFace: image, endFace: image }, 0), "cast",
+    );
+    commitEngine();
+    const fallback = present(flight);
+    expect(faceLoader()).not.toBeNull();
+    if (reason === "abort") act(() => controller.abort());
+    await advance(160);
+    expect(fallback).toHaveBeenCalledTimes(reason === "timeout" ? 1 : 0);
+    expect(faceLoader()).toBeNull();
+    expect(flightRenders()).toEqual([]);
+    expect(complete).not.toHaveBeenCalled(); // The commit owner handles abort or Classic.
   });
 
   it("V3-1g (i): a second present for a flying object hands off from its pose with no unveil between", async () => {

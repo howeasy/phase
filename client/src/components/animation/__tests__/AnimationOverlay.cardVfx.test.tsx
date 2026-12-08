@@ -9,6 +9,7 @@ import {
   CARD_SLAM_FLIGHT_MS,
   GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
 } from "../../../animation/types.ts";
+import { takeCardLanding } from "../../../animation/cardLanding.ts";
 import { currentSnapshot } from "../../../hooks/useGameDispatch.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -146,13 +147,95 @@ describe("commit-owned cast and arrival", () => {
     renderOverlay();
 
     expect(castArcs()).toEqual([]);
+    expect(layer.present).not.toHaveBeenCalled();
     expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
     commitPresentedState();
-    const arc = castArcs().at(-1);
-    expect(arc).toMatchObject({ mode: "cast", timeScale: 1.5, board: { objectId: X, snapshotSeq: 1 } });
+    if (style === "webgl") {
+      expect(castArcs()).toEqual([]);
+      const offered = layer.present.mock.calls[0]?.[0];
+      expect(offered).toMatchObject({ kind: "flight", objectId: X, snapshotSeq: 1, pace: 1.5, board: { mode: "cast" } });
+      expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(true);
+      if (offered?.kind === "flight") act(() => offered.board?.complete());
+    } else {
+      expect(layer.present).not.toHaveBeenCalled();
+      const arc = castArcs().at(-1);
+      expect(arc).toMatchObject({ mode: "cast", timeScale: 1.5, board: { objectId: X, snapshotSeq: 1 } });
+      expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(true);
+      act(() => arc?.onComplete());
+    }
+    expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
+  });
+
+  it("hands the same committed cast pose to Classic exactly once if WebGL declines", () => {
+    layer.supported = true;
+    seedCast();
+    renderOverlay();
+    commitPresentedState();
+    expect(castArcs()).toEqual([]);
+    const call = layer.present.mock.calls[0];
+    expect(call?.[0].kind).toBe("flight");
+    act(() => { call?.[1](); call?.[1](); });
+    expect(castArcs()).toEqual([expect.objectContaining({
+      mode: "cast", from: expect.objectContaining({ x: 71.5, y: 644 }),
+    })]);
     expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(true);
+    act(() => castArcs()[0]?.onComplete());
+    expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
+  });
+
+  it("does not offer another cast when payment completes an announced Llanowar Elves", () => {
+    layer.supported = true;
+    const pre = elves.inHand().build();
+    seed({ type: "StackPushed", data: { object_id: X } }, pre, pre);
+    const pending = {
+      ...stateWith(pre),
+      stack: [buildStackEntry({ id: X, source_id: X })],
+      has_pending_cast: true,
+      pending_cast: buildPendingCast({ object_id: X }),
+      waiting_for: buildManaPaymentWaitingFor(),
+    };
+    useAnimationStore.getState().setAnimationNewState(pending);
+    renderOverlay();
+    commitPresentedState();
+    const offer = layer.present.mock.calls[0]?.[0];
+    expect(offer).toMatchObject({ snapshotSeq: 1, board: { mode: "cast" } });
+    expect(document.querySelector(`[data-pending-cast-hold="${X}"]`)).toHaveStyle({ visibility: "hidden" });
+    if (offer?.kind === "flight") act(() => offer.board?.complete());
+    expect(document.querySelector(`[data-pending-cast-hold="${X}"]`)).not.toHaveStyle({ visibility: "hidden" });
+
+    const spell = { ...stateWith(elves.params({ zone: "Stack" }).build()), stack: pending.stack };
+    act(() => {
+      const animation = useAnimationStore.getState();
+      animation.advanceStep();
+      animation.setAnimationNewState(spell);
+      animation.enqueueSteps([{ effects: [{ event: spellCast, duration: 0 }], duration: 0 }], 2);
+    });
+    act(() => useGameStore.setState({ gameState: spell, lastCommittedSeq: 2 }));
+    expect(layer.present).toHaveBeenCalledTimes(1);
+    expect(castArcs()).toEqual([]);
+    expect(document.querySelector(`[data-pending-cast-hold="${X}"]`)).toBeNull();
+    expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
+  });
+
+  it.each(["Hand", "Stack"] as const)("offers WebGL for a %s landing only after the stamped mount", (from) => {
+    // Forest — “{T}: Add {G}.”; Llanowar Elves — “{T}: Add {G}.”
+    const card = from === "Hand" ? gameObjectFactory.withId(X).named("Forest") : elves;
+    layer.supported = true;
+    seed({ type: "ZoneChanged", data: { object_id: X, from, to: "Battlefield", record: { entered_incarnation: 4 } } },
+      card.params({ zone: from, incarnation: 3 }).build(), card.onBattlefield().params({ incarnation: 4 }).build());
+    const { container } = renderOverlay();
+    const surface = document.createElement("div");
+    surface.getBoundingClientRect = () => new DOMRect(250, 200, 40, 56);
+    container.appendChild(surface);
+    commitPresentedState();
+    const generation = useGameStore.getState().gameSessionGeneration;
+    act(() => takeCardLanding(X, 3, generation, 1, surface));
     expect(layer.present).not.toHaveBeenCalled();
-    act(() => arc?.onComplete());
+    act(() => takeCardLanding(X, 4, generation, 1, surface));
+    const offer = layer.present.mock.calls[0]?.[0];
+    expect(offer).toMatchObject({ route: { from, to: "Battlefield" }, board: { mode: "resolve-permanent" } });
+    expect(castArcs()).toEqual([]);
+    if (offer?.kind === "flight") act(() => offer.board?.complete());
     expect(useAnimationStore.getState().flightVeiledObjectIds.has(X)).toBe(false);
   });
 
@@ -181,6 +264,7 @@ describe("commit-owned cast and arrival", () => {
     ["Graveyard", "data-graveyard-pile"], ["Exile", "data-exile-pile"],
     ["Hand", "data-opponent-hand-card"], ["Library", "data-library-pile"],
   ] as const)("flies a resolving Opt to its owner's %s anchor", (zone, attr) => {
+    layer.supported = true;
     // Opt — “Scry 1. Draw a card.”
     const spell = gameObjectFactory.withId(X).named("Opt").instant().ownedBy(1).controlledBy(0);
     const pile = document.createElement("div");
@@ -192,7 +276,10 @@ describe("commit-owned cast and arrival", () => {
     const overlay = renderOverlay();
     overlay.container.appendChild(pile);
     commitPresentedState();
-    expect(castArcs().at(-1)?.board?.aim()).toMatchObject({ x: 270, y: 228 });
+    const offer = layer.present.mock.calls[0]?.[0];
+    expect(offer).toMatchObject({ route: { from: "Stack", to: zone, ownerId: 1 } });
+    expect(offer?.kind === "flight" && offer.board?.aim()).toMatchObject({ x: 270, y: 228 });
+    expect(castArcs()).toEqual([]);
   });
 });
 

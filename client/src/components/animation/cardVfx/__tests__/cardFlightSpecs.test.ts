@@ -4,7 +4,7 @@ import type { GameEvent, GameObject, GameState, ManaColor, TargetRef, Zone } fro
 import { normalizeEvents } from "../../../../animation/eventNormalizer.ts";
 import type { AnimationEvent } from "../../../../animation/types.ts";
 import { buildObjectMap, gameObjectFactory } from "../../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildPlayers, buildStackEntry } from "../../../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildManaPaymentWaitingFor, buildPendingCast, buildPlayers, buildStackEntry } from "../../../../test/factories/gameStateFactory.ts";
 import {
   cardFlightSpecFor,
   type CardFlightSpecContext,
@@ -250,7 +250,13 @@ describe("cardFlightSpecFor", () => {
   });
 
   it("V7-4: a cast completing after a paused announcement has no second flight", () => {
-    const announced = { ...stateWith(visible(card.inHand().build())), stack: [buildStackEntry({ id: X, source_id: X })] };
+    const announced = {
+      ...stateWith(visible(card.inHand().build())),
+      stack: [buildStackEntry({ id: X, source_id: X })],
+      waiting_for: buildManaPaymentWaitingFor(),
+      pending_cast: buildPendingCast({ object_id: X }),
+      has_pending_cast: true,
+    };
     const post = stateWith(visible(card.params({ zone: "Stack" }).build()));
 
     expect(cardFlightSpecFor(spellCast, context(announced, post))).toBeNull();

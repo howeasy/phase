@@ -1,4 +1,5 @@
 import type { AnimationEvent, StepEffect } from "./types.ts";
+import type { CardPose } from "../components/animation/cardVfx/cardAnchors.ts";
 
 export type BoardFlightMode = "cast" | "resolve-permanent" | "resolve-spell" | "stack-transfer";
 
@@ -42,18 +43,28 @@ export function stackSlideCue(effects: readonly StepEffect[]) {
   return null;
 }
 
-export function boardArcFrame(
-  from: { x: number; y: number }, to: { x: number; y: number }, t: number, mode: BoardFlightMode,
+/** Viewport-space pose and independent set-down scale for both renderers. */
+export function boardFlightFrame(
+  mode: BoardFlightMode, from: CardPose, to: CardPose, elapsed: number, duration: number, pressMs: number,
 ) {
+  const t = Math.min(1, elapsed / duration);
   const progress = t * t * (3 - 2 * t);
   const swell = Math.sin(Math.PI * t);
   const lift = mode === "cast" ? 22 : mode === "resolve-permanent" ? 16 : 0;
   const tilt = mode === "cast" ? 2 : mode === "resolve-permanent" ? -2 : 0;
+  const turn = ((to.angleDeg - from.angleDeg + 540) % 360) - 180;
+  const fade = mode === "resolve-spell";
+  const scale = fade ? 1 - (1 - BOARD_SPELL_FADE_SCALE) * progress : 1 + 0.04 * swell;
+  const press = pressMs > 0 ? Math.max(0, 1 - Math.abs(2 * (elapsed - duration) / pressMs - 1)) : 0;
   return {
-    progress,
+    t,
     x: from.x + (to.x - from.x) * progress,
     y: from.y + (to.y - from.y) * progress - lift * swell,
-    angle: tilt * swell,
-    scale: mode === "resolve-spell" ? 1 - (1 - BOARD_SPELL_FADE_SCALE) * progress : 1 + 0.04 * swell,
+    w: from.w + (to.w - from.w) * progress,
+    h: from.h + (to.h - from.h) * progress,
+    angleDeg: from.angleDeg + turn * progress + tilt * swell,
+    scaleX: scale + press * (BOARD_LAND_PRESS_SCALE_X - 1),
+    scaleY: scale + press * (BOARD_LAND_PRESS_SCALE_Y - 1),
+    alpha: fade ? 1 - progress : 1,
   };
 }

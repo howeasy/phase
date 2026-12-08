@@ -9,7 +9,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
 import type { Choreography } from "../presenters/types.ts";
 
-/** Both visual styles use the same commit-owned DOM travel for these routes. */
+/** Capture a source once; the commit owner passes the same poses to either renderer. */
 export const presentBoardFlight: Choreography = (effect, context) => {
   const spec = context.boardFlight;
   if (!spec) return;
@@ -33,6 +33,7 @@ export const presentBoardFlight: Choreography = (effect, context) => {
     if (!from || context.presentationLifetime?.aborted) return;
     context.classic.spawnCastArc(from, initial, startFace, mode, spec.pace, {
       objectId, snapshotSeq, signal: context.presentationLifetime, from, aim, startBack, endBack, endFace,
+      flight: spec,
       accepts: (game) => {
         if (pending) return pendingCastObjectId(game) === objectId;
         const object = game?.objects[objectId];

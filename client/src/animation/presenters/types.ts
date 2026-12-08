@@ -110,6 +110,8 @@ export interface BoardArcRequest {
   endFace: AnimationImageSnapshot | null;
   startBack?: BackPresentation;
   endBack?: BackPresentation;
+  /** Rules-event travel can use WebGL; a cancelled payment's return is DOM. */
+  flight?: CardFlightSpec;
 }
 
 export interface CastArc {
@@ -125,6 +127,7 @@ export interface CastArc {
 
 export interface ActiveCastArc extends CastArc {
   complete: () => void;
+  renderer: "webgl" | "classic";
 }
 
 export interface DrawPresentation {

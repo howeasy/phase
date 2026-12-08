@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
-  boardArcFrame, boardFlightMs, BOARD_LAND_PRESS_MS, BOARD_LAND_PRESS_SCALE_X, BOARD_LAND_PRESS_SCALE_Y,
+  boardFlightFrame, boardFlightMs, BOARD_LAND_PRESS_MS,
   type BoardFlightMode,
 } from "../../animation/boardMotion.ts";
 import type { BoardArcRequest } from "../../animation/presenters/types.ts";
@@ -95,17 +95,12 @@ export function CastArcAnimation({
       }
       began ??= now;
       const elapsed = now - began;
-      const t = Math.min(1, elapsed / duration);
-      const { x, y, progress, scale, angle } = boardArcFrame(origin, destination, t, mode);
-      const width = origin.w + (destination.w - origin.w) * progress;
-      const height = origin.h + (destination.h - origin.h) * progress;
-      const turn = ((destination.angleDeg - origin.angleDeg + 540) % 360) - 180;
-      const press = pressMs > 0 ? Math.max(0, 1 - Math.abs(2 * (elapsed - duration) / pressMs - 1)) : 0;
-      node.style.width = `${width}px`;
-      node.style.height = `${height}px`;
-      node.style.transform = `translate(${x - width / 2}px, ${y - height / 2}px) rotate(${origin.angleDeg + turn * progress + angle}deg) scale(${scale + press * (BOARD_LAND_PRESS_SCALE_X - 1)}, ${scale + press * (BOARD_LAND_PRESS_SCALE_Y - 1)})`;
+      const { t, x, y, w, h, angleDeg, scaleX, scaleY, alpha } = boardFlightFrame(mode, origin, destination, elapsed, duration, pressMs);
+      node.style.width = `${w}px`;
+      node.style.height = `${h}px`;
+      node.style.transform = `translate(${x - w / 2}px, ${y - h / 2}px) rotate(${angleDeg}deg) scale(${scaleX}, ${scaleY})`;
       node.style.visibility = "visible";
-      if (mode === "resolve-spell") node.style.opacity = String(1 - progress);
+      node.style.opacity = String(alpha);
       if (board && arrivalRef.current) arrivalRef.current.style.visibility = t >= 0.5 ? "inherit" : "hidden";
       if (departureRef.current) departureRef.current.style.visibility = t < 0.5 ? "inherit" : "hidden";
       if (elapsed >= duration + pressMs) onComplete();

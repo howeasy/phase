@@ -240,12 +240,14 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     if (board.snapshotSeq <= 0 || document.hidden || board.signal?.aborted
       || usePreferencesStore.getState().animationSpeedMultiplier <= 0) return;
     const initial = useGameStore.getState();
+    const lifetime = new AbortController();
     let release: (() => void) | undefined;
     let unsubscribe: (() => void) | undefined;
     let settled = false;
     const complete = () => {
       if (settled) return;
       settled = true;
+      lifetime.abort();
       boardCancels.current.delete(complete);
       unsubscribe?.();
       board.signal?.removeEventListener("abort", complete);
@@ -254,6 +256,15 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       if (release) setActiveCastArcs((previous) => previous.filter((item) => item.id !== arc.id));
     };
     const finish = trackFlight(board.snapshotSeq, complete);
+    let fellBack = false;
+    const classic = () => {
+      if (settled || fellBack) return;
+      fellBack = true;
+      setActiveCastArcs((previous) => [
+        ...previous.filter((item) => item.id !== arc.id),
+        { ...arc, complete, renderer: "classic" },
+      ]);
+    };
     const onCommit = (game: typeof initial) => {
       if (game.gameSessionGeneration !== initial.gameSessionGeneration || game.rewindCount !== initial.rewindCount
         || game.pendingUndoId !== initial.pendingUndoId || game.lastCommittedSeq > board.snapshotSeq) {
@@ -262,7 +273,16 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         if (!board.accepts(game.gameState)) complete();
         else if (!release) {
           release = holdFlightVeil(board.objectId);
-          setActiveCastArcs((previous) => [...previous, { ...arc, complete }]);
+          const layer = cardVfxRef.current;
+          if (!layer || !board.flight) {
+            classic();
+            return;
+          }
+          setActiveCastArcs((previous) => [...previous, { ...arc, complete, renderer: "webgl" }]);
+          layer.present({
+            ...board.flight,
+            board: { from: board.from, aim: board.aim, mode: arc.mode, signal: lifetime.signal, complete },
+          }, classic);
         }
       }
     };
@@ -555,7 +575,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       ))}
 
       {/* Cast arc animations (z-45) */}
-      {activeCastArcs.map((arc) => (
+      {activeCastArcs.filter((arc) => arc.renderer === "classic").map((arc) => (
         <CastArcAnimation
           key={`arc-${arc.id}`}
           from={arc.from}
