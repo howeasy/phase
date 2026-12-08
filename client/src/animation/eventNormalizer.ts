@@ -3,7 +3,7 @@ import type { AnimationEvent, AnimationStep, PacingCategory, StepEffect } from "
 import { cardDrawFlight, drawOwner, isCardDrawMove, planCardDrawSlots } from "./cardDrawFlights.ts";
 import { CLASSIC_DRAW_FLIGHT_MS } from "./cardFlightTiming.ts";
 import type { CardAnimationStyle } from "./types.ts";
-import { classifyQuietRemovals, QUIET_REMOVAL_BOX_MS, QUIET_REMOVAL_FLIGHT_MS } from "./quietRemoval.ts";
+import { classifyQuietRemovals, pairBattlefieldDepartures, QUIET_REMOVAL_BOX_MS, QUIET_REMOVAL_FLIGHT_MS } from "./quietRemoval.ts";
 import {
   type CombatStrikeBand,
   combatStrikeBandForEvent,
@@ -154,29 +154,23 @@ function sameEventTypeGrouping(effect: StepEffect, lastStep: AnimationStep): boo
   return lastStep.effects.every(({ event }) => event.type === effect.event.type);
 }
 
-type DestructionType = "CreatureDestroyed" | "PermanentSacrificed";
-
 /** CR 701.24a: a library redirect may report its shuffle before the destruction completes. */
 function libraryShuffle(event: AnimationEvent): boolean {
   return event.type === "PlayerPerformedAction" && event.data.action === "ShuffledLibrary";
 }
 
-/** The destruction or sacrifice whose move off the battlefield `events[index]`
- *  is (CR 701.8a / CR 701.21a): the engine reports the move just before it,
- *  with non-visual events and a library redirect's shuffle tail between.
- *  The move and its tail belong in the destruction's step, which
- *  shows where it went: a replacement (CR 614.1a) may have sent it elsewhere. */
-function destructionOfMove(events: GameEvent[], index: number): { type: DestructionType; index: number } | null {
+/** Adjacent reports keep their move and a library redirect's shuffle in one
+ * step. A separately presented event keeps its own beat; the pair still
+ * determines which presentation owns the departure. */
+function canGroupDeparture(events: GameEvent[], index: number, reportIndex: number): boolean {
   const move = events[index];
-  if (!leavesBattlefield(move)) return null;
-  for (let nextIndex = index + 1; nextIndex < events.length; nextIndex++) {
+  const toLibrary = leavesBattlefield(move) && move.data.to === "Library";
+  for (let nextIndex = index + 1; nextIndex < reportIndex; nextIndex++) {
     const next = events[nextIndex];
-    if (isNonVisualEvent(next) || (move.data.to === "Library" && libraryShuffle(next))) continue;
-    if ((next.type === "CreatureDestroyed" || next.type === "PermanentSacrificed")
-      && next.data.object_id === move.data.object_id) return { type: next.type, index: nextIndex };
-    return null;
+    if (isNonVisualEvent(next) || (toLibrary && libraryShuffle(next))) continue;
+    return false;
   }
-  return null;
+  return true;
 }
 
 /**
@@ -907,6 +901,7 @@ export function normalizeEvents(
   options?: NormalizeEventsOptions,
 ): AnimationStep[] {
   const pacingMultipliers = options?.pacingMultipliers ?? defaultPacingMultipliers();
+  const departurePairs = pairBattlefieldDepartures(events);
   // One band decision per combat hit, from the state before this batch.
   const strikeBands = new Map<GameEvent, CombatStrikeBand>();
   for (const event of events) {
@@ -990,6 +985,10 @@ export function normalizeEvents(
     }
 
     const effect = toEffect(event, index, pacingMultipliers, strikeBands.get(event));
+    const departure = departurePairs.get(event);
+    if (event.type === "CreatureDestroyed" || event.type === "PermanentSacrificed") {
+      effect.reportedBattlefieldExit = departure?.move.data.to ?? null;
+    }
 
     if (destructionTail && index <= destructionTail.until) {
       destructionTail.step.effects.push(effect);
@@ -1015,19 +1014,18 @@ export function normalizeEvents(
       }
     }
 
-    const destruction = destructionOfMove(events, index);
-    if (destruction) {
+    if (departure?.move === event && canGroupDeparture(events, index, departure.reportIndex)) {
       // It joins a run of the same destructions, or starts its own.
       const lastStep = openStep();
-      const run = lastStep?.effects.some(({ event: other }) => other.type === destruction.type)
-        && lastStep.effects.every(({ event: other }) => other.type === destruction.type || leavesBattlefield(other) || libraryShuffle(other));
+      const run = lastStep?.effects.some(({ event: other }) => other.type === departure.report.type)
+        && lastStep.effects.every(({ event: other }) => other.type === departure.report.type || leavesBattlefield(other) || libraryShuffle(other));
       if (lastStep && run) {
         lastStep.effects.push(effect);
         lastStep.duration = stepDuration(lastStep.effects);
       } else {
         steps.push({ effects: [effect], duration: effect.duration });
       }
-      destructionTail = { step: steps[steps.length - 1], until: destruction.index };
+      destructionTail = { step: steps[steps.length - 1], until: departure.reportIndex };
       continue;
     }
 
@@ -1083,14 +1081,16 @@ export function normalizeEvents(
       ? planCardDrawSlots(stepEvents, (id) =>
           drawOwner(options?.postEventState, options?.preEventState, id) ?? drawPlayers.get(id))
       : undefined;
-    const quiet = classifyQuietRemovals(stepEvents);
+    const quiet = classifyQuietRemovals(stepEvents, departurePairs);
     for (const effect of step.effects) {
       if (isCardDrawMove(effect.event)) {
         const slot = slots?.get(effect.event);
         if (slot) effect.drawFlight = cardDrawFlight(slot, drawPace);
         effect.duration = Math.round(CLASSIC_DRAW_FLIGHT_MS * drawPace) + (effect.drawFlight?.delayMs ?? 0);
       }
+      if (effect.event.type !== "ZoneChanged") continue;
       const removal = quiet.get(effect.event);
+      effect.quietRemoval = removal ?? null;
       if (!removal) continue;
       const presentation = options?.quietRemovalPresentation;
       const pacing = presentation === "instant" ? 0 : pacingMultipliers.effects;

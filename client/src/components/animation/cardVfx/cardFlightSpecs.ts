@@ -5,9 +5,10 @@ import { resolvingEntry } from "../../../animation/damageCause.ts";
 import type { AnimationEvent } from "../../../animation/types.ts";
 import { cardDrawFlight, drawOwner, isCardDrawMove, planCardDrawSlots } from "../../../animation/cardDrawFlights.ts";
 import {
-  classifyQuietRemovals, QUIET_REMOVAL_DRAIN_MS, QUIET_REMOVAL_GROW,
+  quietRemovalFor, type QuietRemovalTiming, QUIET_REMOVAL_DRAIN_MS, QUIET_REMOVAL_GROW,
   QUIET_REMOVAL_LEAD_MS, QUIET_REMOVAL_LIFT_MS, QUIET_REMOVAL_LIFT_PX,
 } from "../../../animation/quietRemoval.ts";
+import { quietRemovalSurfaces, type QuietRemovalVeilOptions } from "../../../animation/presenters/quietRemovalVeil.ts";
 import type { DrawPresentation } from "../../../animation/presenters/types.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
 import {
@@ -137,8 +138,7 @@ export interface QuietFlightDrain {
   grow: number;
 }
 
-export interface RemovalFlightLifetime {
-  signal?: AbortSignal;
+export interface RemovalFlightLifetime extends QuietRemovalVeilOptions {
   onLanded?: () => void;
 }
 
@@ -190,6 +190,8 @@ export interface CardFlightSpecContext {
   /** Every event in the owning step, in order. */
   stepEvents: readonly AnimationEvent[];
   draw?: DrawPresentation;
+  quietRemoval?: QuietRemovalTiming | null;
+  reportedBattlefieldExit?: Zone | null;
   quietRemovalPacing?: number;
   removalSignal?: AbortSignal;
   onQuietRemovalLanded?: () => void;
@@ -303,7 +305,7 @@ function counteredLeave(
  *  matching the step timers' instant mode. */
 export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpecContext): CardFlightSpec | null {
   const { pre, post, owningStepMs, snapshotSeq, stepEvents } = context;
-  const quiet = event.type === "ZoneChanged" ? classifyQuietRemovals(stepEvents).get(event) : undefined;
+  const quiet = quietRemovalFor(event, stepEvents, context.quietRemoval);
   const pace = context.pace * (quiet ? context.quietRemovalPacing ?? 1 : 1);
   if (!(pace > 0)) return null;
   if (event.type === "ZoneChanged" && quiet?.look === "graveyard") {
@@ -322,7 +324,7 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
       pace, owningStepMs, snapshotSeq,
       delayMs: delayMs + QUIET_REMOVAL_LEAD_MS * pace,
       wash: null, sweep: null,
-      removal: { signal: context.removalSignal, onLanded: context.onQuietRemovalLanded },
+      removal: { ...quietRemovalSurfaces("Battlefield", before, after), signal: context.removalSignal, onLanded: context.onQuietRemovalLanded },
       drain: {
         delayMs, durationMs: QUIET_REMOVAL_DRAIN_MS * pace,
         riseMs: QUIET_REMOVAL_LIFT_MS * pace, risePx: QUIET_REMOVAL_LIFT_PX, grow: QUIET_REMOVAL_GROW,
@@ -372,7 +374,7 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
     owningStepMs,
     snapshotSeq,
     ...(context.draw && { draw: context.draw }),
-    ...(quiet && { removal: { signal: context.removalSignal } }),
+    ...(quiet && { removal: { ...quietRemovalSurfaces(from, before, endObject), signal: context.removalSignal } }),
     // A swept card leaves when the front reaches it, not in its batch's turn.
     ...(counteredLeave(objectId, routed.route, context) ?? {
       delayMs: quiet ? quiet.staggerMs * pace

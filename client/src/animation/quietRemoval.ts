@@ -12,7 +12,7 @@ const QUIET_REMOVAL_STAGGER_MS = 90;
 export type QuietRemovalLook = "graveyard" | "exile";
 type Move = Extract<AnimationEvent, { type: "ZoneChanged" }>;
 
-interface QuietRemovalTiming {
+export interface QuietRemovalTiming {
   look: QuietRemovalLook;
   /** Unpaced delay; the whole effect, including its first cue, waits its turn. */
   staggerMs: number;
@@ -20,27 +20,46 @@ interface QuietRemovalTiming {
 
 const quietByStep = new WeakMap<readonly AnimationEvent[], ReadonlyMap<AnimationEvent, QuietRemovalTiming>>();
 
-/** Only explicit engine reports cover a move. Match the report to the last
- * move of that object, not every occurrence of its id in the step. */
-export function classifyQuietRemovals(events: readonly AnimationEvent[]): ReadonlyMap<AnimationEvent, QuietRemovalTiming> {
-  const cached = quietByStep.get(events);
-  if (cached) return cached;
+type Report = Extract<AnimationEvent, { type: "CreatureDestroyed" | "PermanentSacrificed" }>;
+interface DeparturePair {
+  move: Move;
+  report: Report;
+  reportIndex: number;
+}
+
+/** Match each explicit report to its object's last move in the engine batch.
+ * A replacement may emit another visible event before reporting completion. */
+export function pairBattlefieldDepartures(events: readonly AnimationEvent[]): ReadonlyMap<AnimationEvent, DeparturePair> {
   const lastMove = new Map<number, Move>();
-  const covered = new Set<Move>();
-  for (const event of events) {
+  const pairs = new Map<AnimationEvent, DeparturePair>();
+  for (const [reportIndex, event] of events.entries()) {
     if (event.type === "ZoneChanged") {
       lastMove.set(event.data.object_id, event);
     } else if (event.type === "CreatureDestroyed" || event.type === "PermanentSacrificed") {
       const move = lastMove.get(event.data.object_id);
-      if (move?.data.from === "Battlefield") covered.add(move);
+      if (move?.data.from === "Battlefield" && move.data.to !== "Battlefield") {
+        const pair = { move, report: event, reportIndex };
+        pairs.set(move, pair);
+        pairs.set(event, pair);
+      }
       lastMove.delete(event.data.object_id);
     }
   }
+  return pairs;
+}
+
+export function classifyQuietRemovals(
+  events: readonly AnimationEvent[],
+  batchPairs?: ReadonlyMap<AnimationEvent, DeparturePair>,
+): ReadonlyMap<AnimationEvent, QuietRemovalTiming> {
+  const cached = batchPairs === undefined ? quietByStep.get(events) : undefined;
+  if (cached) return cached;
+  const pairs = batchPairs ?? pairBattlefieldDepartures(events);
   const quiet = new Map<AnimationEvent, QuietRemovalTiming>();
   let graveyard = 0;
   let exile = 0;
   for (const event of events) {
-    if (event.type !== "ZoneChanged" || covered.has(event)) continue;
+    if (event.type !== "ZoneChanged" || pairs.has(event)) continue;
     const { from, to } = event.data;
     if (from === "Battlefield" && to === "Graveyard") {
       quiet.set(event, { look: "graveyard", staggerMs: graveyard++ * QUIET_REMOVAL_STAGGER_MS });
@@ -48,6 +67,17 @@ export function classifyQuietRemovals(events: readonly AnimationEvent[]): Readon
       quiet.set(event, { look: "exile", staggerMs: exile++ * QUIET_REMOVAL_STAGGER_MS });
     }
   }
-  quietByStep.set(events, quiet);
+  if (batchPairs === undefined) quietByStep.set(events, quiet);
   return quiet;
+}
+
+/** Unnormalized previews can classify their local step; a normalized null
+ * is authoritative even when the matching report is in another step. */
+export function quietRemovalFor(
+  event: AnimationEvent,
+  stepEvents: readonly AnimationEvent[],
+  timing: QuietRemovalTiming | null | undefined,
+): QuietRemovalTiming | undefined {
+  if (event.type !== "ZoneChanged") return undefined;
+  return timing === undefined ? classifyQuietRemovals(stepEvents).get(event) : timing ?? undefined;
 }

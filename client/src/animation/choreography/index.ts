@@ -18,7 +18,7 @@ import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
 import { showsDamageNumber } from "../lifePop.ts";
 import { stepLandings } from "../stepLandings.ts";
-import { classifyQuietRemovals } from "../quietRemoval.ts";
+import { quietRemovalFor } from "../quietRemoval.ts";
 import { presentCardsRevealed } from "./cardsRevealed.ts";
 import { presentDamageDealt } from "./damageDealt.ts";
 import { presentDestruction } from "./destruction.ts";
@@ -112,7 +112,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   const offeredAtMs = performance.now();
   const draw = drawPresentation(effect, context);
   const stepEvents = stepEventsOf(context.stepEffects);
-  const removal = event.type === "ZoneChanged" ? classifyQuietRemovals(stepEvents).get(event) : undefined;
+  const removal = quietRemovalFor(event, stepEvents, effect.quietRemoval);
   const removalPace = context.pace * (effect.quietRemovalPacing ?? 1);
   if (removal && (context.reduceMotion || skipsDrawMotion() || removalPace <= 0
     || usePreferencesStore.getState().animationSpeedMultiplier <= 0)) return;
@@ -152,6 +152,8 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
         snapshotSeq: context.snapshotSeq,
         stepEvents,
         draw,
+        quietRemoval: removal ?? null,
+        reportedBattlefieldExit: effect.reportedBattlefieldExit,
         quietRemovalPacing: effect.quietRemovalPacing,
         removalSignal: context.presentationLifetime,
         onQuietRemovalLanded,

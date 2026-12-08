@@ -27,10 +27,11 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { getPlayerId } from "../../../hooks/usePlayerId.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
-import { trackFlight } from "../../../animation/presentationTail.ts";
+import { trackFlight, trackLandedVeil } from "../../../animation/presentationTail.ts";
 import { skipsDrawMotion } from "../../../animation/cardFlightTiming.ts";
 import { holdFlightVeil, releaseFlightVeilOnCommit } from "../../../animation/presenters/flightVeilHold.ts";
 import { releaseQuietRemovalVeil, type QuietRemovalVeilOptions } from "../../../animation/presenters/quietRemovalVeil.ts";
+import { hasUnclippedAnchor } from "../../../utils/visibleRect.ts";
 import { type AnimationImageSnapshot, ResolvedAnimationImage } from "../ResolvedAnimationImage.tsx";
 import {
   type Aim,
@@ -111,11 +112,17 @@ type VeilHolds = Record<VeilSlot, number | null> & { release: () => void };
 interface QuietFlightWatcher {
   cancelled: () => boolean;
   landed: () => void;
+  retire: () => void;
 }
 
 /** Whether the snapshot a step animates, or a newer one, has committed. */
 function committed(snapshotSeq: number) {
   return useGameStore.getState().lastCommittedSeq >= snapshotSeq;
+}
+
+function skipsQuietRemoval(removal: NonNullable<CardFlightSpec["removal"]>) {
+  return removal.signal?.aborted || skipsDrawMotion()
+    || usePreferencesStore.getState().animationSpeedMultiplier <= 0;
 }
 
 /** A flight waiting for its face image. Later presents for the same object
@@ -404,7 +411,11 @@ class CardVfxController {
 
   private presentFlight(scene: CardVfxScene, spec: CardFlightSpec, presentClassic: () => void) {
     const { objectId } = spec;
-    if (spec.draw?.signal?.aborted || spec.removal?.signal?.aborted) return;
+    if (spec.draw?.signal?.aborted) return;
+    if (spec.removal && skipsQuietRemoval(spec.removal)) {
+      spec.removal.onLanded?.();
+      return;
+    }
     // The opponent row clips below the nameplate; opening review layers above
     // its modal. Classic owns those lanes, not the shared board canvas.
     if (spec.draw && (!spec.draw.anchors.from || spec.draw.anchors.layer !== "board")) {
@@ -448,7 +459,7 @@ class CardVfxController {
       classic();
       return;
     }
-    if (!from && !scene.hasFlight(objectId)) {
+    if (!from && (spec.removal || !scene.hasFlight(objectId))) {
       classic();
       return;
     }
@@ -528,10 +539,13 @@ class CardVfxController {
   private presentBoardEffect(scene: CardVfxScene, spec: BoardEffectSpec, classic: () => void) {
     const { objectId } = spec;
     const removal = spec.kind === "dissolve" ? spec.removal : undefined;
-    if (removal?.signal?.aborted) return;
+    if (removal && skipsQuietRemoval(removal)) {
+      removal.onLanded?.();
+      return;
+    }
     const offeredMs = removal ? performance.now() : 0;
     const el = ownPermanentSurface(objectId);
-    if (!el) {
+    if (!el || (removal && (!this.canvas || !hasUnclippedAnchor(el, this.canvas.getBoundingClientRect())))) {
       classic();
       return;
     }
@@ -548,9 +562,9 @@ class CardVfxController {
       spec.owningStepMs,
       (scene, surface) => {
         settle();
-        if (removal && (removal.signal?.aborted || skipsDrawMotion()
-          || usePreferencesStore.getState().animationSpeedMultiplier <= 0)) {
+        if (removal && skipsQuietRemoval(removal)) {
           surface.surface.dispose();
+          removal.onLanded?.();
           return;
         }
         const board = { ...surface, objectId, tier: this.tier, pace: spec.pace };
@@ -576,11 +590,8 @@ class CardVfxController {
               onArrive: () => {
                 if (lifetime?.cancelled()) return;
                 lifetime?.landed();
-                this.releaseAfterCommit(objectId, "board", holder, spec.snapshotSeq, removal && {
-                  look: "exile",
-                  departingZone: "Battlefield",
-                  signal: removal.signal,
-                });
+                this.releaseAfterCommit(objectId, "board", holder, spec.snapshotSeq,
+                  removal && { ...removal, look: "exile", retire: lifetime?.retire });
               },
             });
             break;
@@ -845,8 +856,7 @@ class CardVfxController {
     }
     const pending = this.takePending(objectId, token);
     if (!pending) return;
-    if (pending.spec.removal && (pending.spec.removal.signal?.aborted || skipsDrawMotion()
-      || usePreferencesStore.getState().animationSpeedMultiplier <= 0)) {
+    if (pending.spec.removal && skipsQuietRemoval(pending.spec.removal)) {
       pending.rest?.surface.dispose();
       pending.spec.removal.onLanded?.();
       return;
@@ -903,7 +913,6 @@ class CardVfxController {
     const now = performance.now();
     const remainingDelay = Math.max(0, presentedMs + (drain?.delayMs ?? spec.delayMs) - now);
     const renderedDrain = drain && { ...drain, delayMs: remainingDelay };
-    const finalZone = removal && useAnimationStore.getState().animationNewState?.objects[objectId]?.zone;
     let quiet: QuietFlightWatcher | undefined;
     const started = scene.startCardFlight({
       departureLocalImage: gameSleeveUrlForSeat(localImages, gameId, spec.startBack?.seat, viewer),
@@ -937,10 +946,9 @@ class CardVfxController {
           if (drain && reason === "land") this.pulseGraveyardLanding(route, objectId, spec.pace, snapshotSeq);
           quiet?.landed();
           this.releaseAfterCommit(objectId, "flight", holder, snapshotSeq, removal && {
+            ...removal,
             look: drain ? "graveyard" : "exile",
-            departingZone: finalZone !== route.from ? route.from : undefined,
-            waitForGraveyardSurface: finalZone === "Graveyard",
-            signal: removal.signal,
+            retire: quiet?.retire,
           });
         } else {
           landed = true;
@@ -1018,25 +1026,33 @@ class CardVfxController {
     { signal, onLanded }: NonNullable<CardFlightSpec["removal"]>,
   ): QuietFlightWatcher {
     let cancelled = false;
-    const forget = () => {
+    let landed = false;
+    let finishLandedVeil: (() => void) | undefined;
+    const retire = () => {
       signal?.removeEventListener("abort", cancel);
       this.quietCancels.delete(holder);
       finishTail();
+      finishLandedVeil?.();
     };
     const cancel = () => {
+      if (cancelled) return;
       cancelled = true;
-      forget();
+      retire();
       this.cancelCommitWait(holder);
       this.release(objectId, slot, holder);
-      onLanded?.();
+      if (!landed) onLanded?.();
     };
     const finishTail = trackFlight(snapshotSeq, cancel);
     this.quietCancels.set(holder, cancel);
     signal?.addEventListener("abort", cancel, { once: true });
     return {
       cancelled: () => cancelled || signal?.aborted === true,
+      retire,
       landed: () => {
-        forget();
+        if (landed) return;
+        landed = true;
+        finishLandedVeil = trackLandedVeil(snapshotSeq, cancel);
+        finishTail();
         onLanded?.();
       },
     };
@@ -1045,13 +1061,14 @@ class CardVfxController {
   /** A landed effect must not expose the pre-commit surface again. */
   private releaseAfterCommit(
     objectId: ObjectId, slot: VeilSlot, holder: number, snapshotSeq: number,
-    quiet?: QuietRemovalVeilOptions & { look: "graveyard" | "exile" },
+    quiet?: QuietRemovalVeilOptions & { look: "graveyard" | "exile"; retire?: () => void },
   ) {
     if (this.veilHolds.get(objectId)?.[slot] !== holder) return;
     let released = false;
     const release = () => {
       released = true;
       this.commitWaits.delete(holder);
+      quiet?.retire?.();
       this.release(objectId, slot, holder);
     };
     const cancel = quiet
@@ -1069,8 +1086,8 @@ class CardVfxController {
     const el = sourceElement(spec.route, spec.sourceId);
     if (!el || !this.canvas) return null;
     const origin = this.canvas.getBoundingClientRect();
+    if (spec.removal && !hasUnclippedAnchor(el, origin)) return null;
     const pose = measureCardPose(el, origin);
-    if (spec.removal && (pose.x < 0 || pose.x > origin.width || pose.y < 0 || pose.y > origin.height)) return null;
     if (spec.route.from === "Stack") this.lastStackPose = pose;
     return pose;
   }

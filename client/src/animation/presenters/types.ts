@@ -14,6 +14,7 @@ import type { CardPose, DrawAnchors } from "../../components/animation/cardVfx/c
 import type { BackPresentation } from "../../services/sleeves.ts";
 import type { CardDrawFlight } from "../cardDrawFlights.ts";
 import type { QuietRemovalLook } from "../quietRemoval.ts";
+import type { QuietRemovalVeilOptions } from "./quietRemovalVeil.ts";
 import type {
   CardVfxSpec,
   DamageBlowSpec,
@@ -32,7 +33,7 @@ export interface CardRect extends Point {
   height: number;
 }
 
-export interface QuietRemovalRequest {
+export interface QuietRemovalRequest extends QuietRemovalVeilOptions {
   objectId: ObjectId;
   look: QuietRemovalLook;
   position: CardRect & { angleDeg?: number };
@@ -40,9 +41,6 @@ export interface QuietRemovalRequest {
   timeScale: number;
   delayMs: number;
   snapshotSeq: number;
-  waitForGraveyardSurface: boolean;
-  departingZone?: Zone;
-  signal?: AbortSignal;
   onLanded: () => void;
 }
 

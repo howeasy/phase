@@ -13,6 +13,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import type { ParticleCanvasHandle } from "../../components/animation/ParticleCanvas.tsx";
 import { currentSnapshot } from "../../hooks/useGameDispatch.ts";
 import type { VfxQuality } from "../types.ts";
+import { hasUnclippedAnchor, visibleRect } from "../../utils/visibleRect.ts";
 import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import type {
   ActiveCastArc,
@@ -194,25 +195,26 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     const bounds = presentingBounds();
     const state = useGameStore.getState().gameState;
     const source = from === "Library" ? null : zoneSurface(from, id, owner);
-    if (source && visibleCentre(source.getBoundingClientRect(), bounds)) {
+    if (source && hasUnclippedAnchor(source, bounds)) {
       const { x, y, w, h, angleDeg } = measureCardPose(source, { left: 0, top: 0 } as DOMRectReadOnly);
       if (w > 0 && h > 0) return { x: x - w / 2, y: y - h / 2, width: w, height: h, angleDeg };
     }
     const visibleAnchor = (selector: string) => {
       for (const el of document.querySelectorAll(selector)) {
-        const point = visibleCentre(el.getBoundingClientRect(), bounds);
+        const point = visibleCentre(visibleRect(el), bounds);
         if (point) return point;
       }
       return null;
     };
+    const hud = `[data-player-hud="${owner}"]`;
     const graveyardPile = `[data-graveyard-pile="${resolvePileSeat(state, "graveyard", owner)}"]`;
     const origin = from === "Graveyard" ? visibleAnchor(graveyardPile)
       : from === "Library" ? visibleAnchor(`[data-library-pile="${libraryPileSeat ?? resolvePileSeat(state, "library", owner)}"]`)
       : from === "Stack" ? visibleAnchor('[data-testid="stack-panel"]')
       : null;
-    const point = origin
+    const point = source ? visibleAnchor(hud) : origin
       ?? visibleAnchor(look === "graveyard" ? graveyardPile : `[data-exile-pile="${owner}"]`)
-      ?? visibleAnchor(`[data-player-hud="${owner}"]`);
+      ?? visibleAnchor(hud);
     return point ? { x: point.x - 40, y: point.y - 56, width: 80, height: 112 } : null;
   };
 

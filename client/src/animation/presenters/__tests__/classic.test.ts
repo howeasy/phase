@@ -203,3 +203,15 @@ it("places a quiet removal on its own offscreen seat's visible tab, not another 
   });
   expect(classic.quietRemovalPosition(7, "Battlefield", "graveyard", 5)).toBeNull();
 });
+
+it("uses the seat rather than a permanent clipped inside an otherwise visible board", () => {
+  const classic = presenter(false, new DOMRect(0, 0, 1024, 768));
+  const scroller = nodeAt("data-opponent-rows-scroller", "", 200, 100, 500, 150);
+  const card = nodeAt("data-permanent-card", "7", 300, 300);
+  scroller.append(card);
+  nodeAt("data-exile-pile", "4", 500, 300);
+  nodeAt("data-player-hud", "4", 800, 300);
+  expect(classic.quietRemovalPosition(7, "Battlefield", "exile", 4)).toEqual({
+    x: 780, y: 274, width: 80, height: 112,
+  });
+});

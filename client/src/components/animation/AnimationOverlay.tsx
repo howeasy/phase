@@ -12,11 +12,12 @@ import {
 // The Director owns the one step clock that advances animationStore's active
 // step; the overlay only reports when it has presented a step.
 import { director } from "../../animation/director.ts";
-import { cancelPresentationTails, trackFlight } from "../../animation/presentationTail.ts";
+import { cancelPresentationTails, trackFlight, trackLandedVeil } from "../../animation/presentationTail.ts";
 import { presentEffect } from "../../animation/choreography/index.ts";
 import { createClassicPresenter, nextDeathCloneId } from "../../animation/presenters/classic.ts";
 import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
 import { releaseQuietRemovalVeil, veilQuietRemoval } from "../../animation/presenters/quietRemovalVeil.ts";
+import { skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
 import type {
   ActiveCastArc,
   ActiveFloat,
@@ -229,7 +230,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   }, []);
 
   const spawnQuietRemoval = useCallback((request: QuietRemovalRequest) => {
-    if (request.signal?.aborted || !(request.timeScale > 0)
+    if (request.signal?.aborted || skipsDrawMotion() || !(request.timeScale > 0)
       || usePreferencesStore.getState().animationSpeedMultiplier <= 0) {
       request.onLanded();
       return;
@@ -237,6 +238,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     const id = ++nextQuietRemovalId.current;
     let release: (() => void) | undefined;
     let cancelWait: (() => void) | undefined;
+    let finishLandedVeil: (() => void) | undefined;
     let retired = false;
     let landed = false;
     const retire = () => {
@@ -244,6 +246,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       retired = true;
       request.signal?.removeEventListener("abort", cancel);
       release?.();
+      finishLandedVeil?.();
     };
     const cancel = () => {
       cancelWait?.();
@@ -257,13 +260,19 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       setActiveQuietRemovals((previous) => previous.filter((box) => box.id !== id));
       if (retired || !release) retire();
       else {
+        finishLandedVeil = trackLandedVeil(request.snapshotSeq, cancel);
         cancelWait = releaseQuietRemovalVeil(request.objectId, request.look, request.snapshotSeq, retire, request);
       }
       finishTail();
       request.onLanded();
     };
     const start = () => {
-      if (!retired && !release) release = veilQuietRemoval(request.objectId);
+      if (retired || release) return;
+      if (skipsDrawMotion() || usePreferencesStore.getState().animationSpeedMultiplier <= 0) {
+        cancel();
+        return;
+      }
+      release = veilQuietRemoval(request.objectId);
     };
     request.signal?.addEventListener("abort", cancel, { once: true });
     setActiveQuietRemovals((previous) => [...previous, { ...request, id, start, complete }]);
