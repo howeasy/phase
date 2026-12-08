@@ -13,12 +13,16 @@ import {
 // step; the overlay only reports when it has presented a step.
 import { director } from "../../animation/director.ts";
 import { cancelPresentationTails, trackFlight } from "../../animation/presentationTail.ts";
+import { clearCardLandings } from "../../animation/cardLanding.ts";
+import { clearReleaseOrigins } from "../../animation/releaseOrigin.ts";
+import { holdFlightVeil } from "../../animation/presenters/flightVeilHold.ts";
 import { presentEffect } from "../../animation/choreography/index.ts";
 import { createClassicPresenter, nextDeathCloneId } from "../../animation/presenters/classic.ts";
 import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
 import { releaseQuietRemovalVeil, veilQuietRemoval } from "../../animation/presenters/quietRemovalVeil.ts";
 import type {
   ActiveCastArc,
+  CastArc,
   ActiveFloat,
   ActiveHandDraw,
   ActiveMeldForge,
@@ -42,6 +46,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { cancelCardSlams } from "./CardSlamAnimation.tsx";
 import { CardRevealBurst } from "./CardRevealBurst.tsx";
 import { CastArcAnimation } from "./CastArcAnimation.tsx";
+import { PendingCastHoldCard } from "./PendingCastHoldCard.tsx";
 import { CommanderCastBurstLayer } from "./CommanderCastAffordance.tsx";
 import { DamageVignette } from "./DamageVignette.tsx";
 import { DeathShatter } from "./DeathShatter.tsx";
@@ -122,6 +127,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const [pendingDeaths, setPendingDeaths] = useState<PendingDeath[]>([]);
   const pendingDeathsRef = useRef<PendingDeath[]>([]);
   const [activeCastArcs, setActiveCastArcs] = useState<ActiveCastArc[]>([]);
+  const flyingCastIds = useMemo(() => new Set(activeCastArcs.map((arc) => arc.board.objectId)), [activeCastArcs]);
+  const boardCancels = useRef(new Set<() => void>());
   const [activeHandDraws, setActiveHandDraws] = useState<ActiveHandDraw[]>([]);
   const nextDrawId = useRef(0);
   const drawsByObject = useRef(new Map<number, () => void>());
@@ -228,6 +235,43 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveHandDraws((previous) => [...previous, { ...draw, id, release, complete }]);
   }, []);
 
+  const spawnBoardArc = useCallback((arc: CastArc) => {
+    const { board } = arc;
+    if (board.snapshotSeq <= 0 || document.hidden || board.signal?.aborted
+      || usePreferencesStore.getState().animationSpeedMultiplier <= 0) return;
+    const initial = useGameStore.getState();
+    let release: (() => void) | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let settled = false;
+    const complete = () => {
+      if (settled) return;
+      settled = true;
+      boardCancels.current.delete(complete);
+      unsubscribe?.();
+      board.signal?.removeEventListener("abort", complete);
+      release?.();
+      finish();
+      if (release) setActiveCastArcs((previous) => previous.filter((item) => item.id !== arc.id));
+    };
+    const finish = trackFlight(board.snapshotSeq, complete);
+    const onCommit = (game: typeof initial) => {
+      if (game.gameSessionGeneration !== initial.gameSessionGeneration || game.rewindCount !== initial.rewindCount
+        || game.pendingUndoId !== initial.pendingUndoId || game.lastCommittedSeq > board.snapshotSeq) {
+        complete();
+      } else if (game.lastCommittedSeq === board.snapshotSeq) {
+        if (!board.accepts(game.gameState)) complete();
+        else if (!release) {
+          release = holdFlightVeil(board.objectId);
+          setActiveCastArcs((previous) => [...previous, { ...arc, complete }]);
+        }
+      }
+    };
+    boardCancels.current.add(complete);
+    board.signal?.addEventListener("abort", complete, { once: true });
+    unsubscribe = useGameStore.subscribe(onCommit);
+    onCommit(initial);
+  }, []);
+
   const spawnQuietRemoval = useCallback((request: QuietRemovalRequest) => {
     if (request.signal?.aborted || !(request.timeScale > 0)
       || usePreferencesStore.getState().animationSpeedMultiplier <= 0) {
@@ -281,7 +325,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         setFloats: setActiveFloats,
         setDeathClones: setActiveDeathClones,
         setReveals: setActiveReveals,
-        setCastArcs: setActiveCastArcs,
+        spawnBoardArc,
         spawnHandDraw,
         spawnQuietRemoval,
         setMillReveals: setActiveMillReveals,
@@ -298,6 +342,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       reduceMotion,
       getPosition,
       addPendingDeath,
+      spawnBoardArc,
       spawnHandDraw,
       spawnQuietRemoval,
       scheduleStepTimeout,
@@ -341,11 +386,15 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   // Explicit invalidation is independent of natural step promotion/drain.
   useLayoutEffect(() => {
+    const boardFlights = boardCancels.current;
     const cancel = () => {
+      for (const finish of boardFlights) finish();
       const step = useAnimationStore.getState().activeStep;
       if (step) stepLandings(step.effects).cancel();
       presentationLifetimeRef.current?.abort();
       presentationLifetimeRef.current = null;
+      clearCardLandings();
+      clearReleaseOrigins();
     };
     const unsubscribeAnimation = useAnimationStore.subscribe((next, previous) => {
       if (next.presentationCancellationGeneration !== previous.presentationCancellationGeneration
@@ -423,10 +472,6 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveShatters((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
-  const handleCastArcComplete = useCallback((id: number) => {
-    setActiveCastArcs((prev) => prev.filter((a) => a.id !== id));
-  }, []);
-
   const handleMillRevealComplete = useCallback((id: number) => {
     setActiveMillReveals((prev) => prev.filter((m) => m.id !== id));
   }, []);
@@ -441,6 +486,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   return (
     <>
+      <PendingCastHoldCard flyingIds={flyingCastIds} spawn={classicPresenter.spawnCastArc} />
       <CommanderCastBurstLayer />
       {/* Death clones overlay (z-45) */}
       <div
@@ -516,8 +562,9 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           to={arc.to}
           snapshot={arc.snapshot}
           mode={arc.mode}
+          board={arc.board}
           timeScale={arc.timeScale}
-          onComplete={() => handleCastArcComplete(arc.id)}
+          onComplete={arc.complete}
         />
       ))}
 

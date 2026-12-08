@@ -314,20 +314,23 @@ describe("visual-pack animation consumers", () => {
     );
   });
 
-  it("uses the post-action cast identity and the pre-action stack identity", () => {
+  it("does not render the hidden pre-cast face or reveal a tucked spell's destination face", () => {
+    // Shock — “Shock deals 2 damage to any target.”
+    // Lightning Bolt — “Lightning Bolt deals 3 damage to any target.”
+    // Opt — “Scry 1. Draw a card.”
     const hiddenPre = buildGameObject({
       id: 40,
-      name: "Secret Hand Name",
+      name: "Shock",
       zone: "Hand",
       display_visible_to_viewer: false,
-      printed_ref: { oracle_id: "secret-pre", face_name: "Secret Hand Face" },
+      printed_ref: { oracle_id: "secret-pre", face_name: "Shock" },
     });
     const publicPost = visibleObject({
       ...hiddenPre,
       zone: "Stack",
-      name: "Public Stack Face",
+      name: "Lightning Bolt",
       display_visible_to_viewer: true,
-      printed_ref: { oracle_id: "public-post", face_name: "Public Stack Face" },
+      printed_ref: { oracle_id: "public-post", face_name: "Lightning Bolt" },
     });
     imageMock.results.set("public-post", {
       src: "public-post.png",
@@ -345,8 +348,10 @@ describe("visual-pack animation consumers", () => {
       }),
     );
     const { unmount } = render(<AnimationOverlay containerRef={containerRef} />);
-    expect(screen.getByAltText("Public Stack Face")).toHaveAttribute("src", "public-post.png");
-    expect(document.body.innerHTML).not.toContain("Secret Hand");
+    expect(screen.queryByAltText("Lightning Bolt")).toBeNull();
+    act(() => useGameStore.setState({ gameState: state([publicPost]), lastCommittedSeq: 1 }));
+    expect(screen.getByAltText("Lightning Bolt")).toHaveAttribute("src", "public-post.png");
+    expect(screen.queryByAltText("Shock")).toBeNull();
     unmount();
     useAnimationStore.getState().clearQueue();
     imageMock.calls.length = 0;
@@ -354,9 +359,8 @@ describe("visual-pack animation consumers", () => {
     const stackSource = visibleObject({
       id: 41,
       zone: "Stack",
-      name: "Current DFC Back",
-      transformed: true,
-      printed_ref: { oracle_id: "stack-pre", face_name: "Current DFC Back" },
+      name: "Opt",
+      printed_ref: { oracle_id: "stack-pre", face_name: "Opt" },
     });
     imageMock.results.set("stack-pre", {
       src: "stack-pre.png",
@@ -364,19 +368,22 @@ describe("visual-pack animation consumers", () => {
       isRotated: false,
       isFlip: false,
     });
+    const tucked = { ...stackSource, zone: "Library" as const, display_visible_to_viewer: false };
+    useGameStore.setState({ lastCommittedSeq: 0 });
     seedOverlay(
       state([stackSource]),
-      state([]),
+      state([tucked]),
       step({
         type: "ZoneChanged",
-        data: { object_id: stackSource.id, from: "Stack", to: "Graveyard" },
+        data: { object_id: stackSource.id, from: "Stack", to: "Library" },
       }),
     );
     render(<AnimationOverlay containerRef={containerRef} />);
-    expect(screen.getByAltText("Current DFC Back")).toHaveAttribute("src", "stack-pre.png");
+    act(() => useGameStore.setState({ gameState: state([tucked]), lastCommittedSeq: 1 }));
+    expect(screen.getByAltText("Opt")).toHaveAttribute("src", "stack-pre.png");
     expect(vi.mocked(useCardImage)).toHaveBeenLastCalledWith(
-      "Current DFC Back",
-      expect.objectContaining({ size: "normal", faceIndex: 1, oracleId: "stack-pre" }),
+      "Opt",
+      expect.objectContaining({ size: "normal", faceIndex: 0, oracleId: "stack-pre" }),
     );
   });
 

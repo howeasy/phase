@@ -308,12 +308,6 @@ let inFlightLocalAction: {
   waitingFor: WaitingFor | null;
 } | null = null;
 
-/** The post-event state the normalizer reads spell announcements from, when a
- *  card-flight layer will present them. */
-function announcementStateFor(state: GameState): GameState | null {
-  return useAnimationStore.getState().cardVfxReady ? state : null;
-}
-
 function isCurrentDispatchGeneration(generation: DispatchGeneration): boolean {
   return generation === dispatchGeneration;
 }
@@ -1024,11 +1018,12 @@ async function runAction(
     ? []
     : normalizeEvents(events, {
         pacingMultipliers,
-        announcementState: announcementStateFor(newState),
+        announcementState: newState,
         // `gameState` was read before the action was submitted and the new
         // snapshot (`newState`) is still uncommitted: this is the pre-event state.
         preEventState: gameState,
         postEventState: newState,
+        skipBoardMotion: skipsDrawMotion(),
         skipDrawMotion: skipsDrawMotion(),
         quietRemovalPresentation: skipsDrawMotion() ? "instant" : useAnimationStore.getState().cardVfxReady ? "webgl" : "classic",
       });
@@ -1674,10 +1669,11 @@ async function processRemoteUpdateInner(
     ? []
     : normalizeEvents(events, {
         pacingMultipliers,
-        announcementState: announcementStateFor(state),
+        announcementState: state,
         preEventState,
         postEventState: state,
         skipDrawMotion: skipsDrawMotion(),
+        skipBoardMotion: skipsDrawMotion(),
         quietRemovalPresentation: skipsDrawMotion() ? "instant" : useAnimationStore.getState().cardVfxReady ? "webgl" : "classic",
       });
 

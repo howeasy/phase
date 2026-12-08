@@ -5,7 +5,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import { getCardColors } from "../wubrgColors.ts";
 import type { Choreography } from "../presenters/types.ts";
-import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
+import { visiblePostEventSnapshot } from "./snapshots.ts";
 
 export const presentZoneChanged: Choreography = (effect, context) => {
   const { event } = effect;
@@ -23,19 +23,7 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       if (vfxQuality !== "minimal") {
         const summonColor = colors.length > 0 ? hexToRgb(getCardColors(colors)[0]) : undefined;
         classic.particles.summonBurst(pos.x, pos.y, summonColor);
-
-        if (fromZone === "Stack") {
-          const snapshot = visiblePreEventSnapshot(object_id);
-          const stackPos = classic.stackPosition(object_id);
-          classic.spawnCastArc(stackPos, pos, snapshot, "resolve-permanent", Math.min(1, pace));
-        }
       }
-    }
-  } else if (fromZone === "Stack" && toZone === "Graveyard") {
-    if (vfxQuality !== "minimal") {
-      const snapshot = visiblePreEventSnapshot(object_id);
-      const stackPos = classic.stackPosition(object_id);
-      classic.spawnCastArc(stackPos, stackPos, snapshot, "resolve-spell", Math.min(1, pace));
     }
   } else if (fromZone === "Library" && toZone === "Hand") {
     const { draw, snapshotSeq } = context;

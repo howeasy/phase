@@ -138,11 +138,14 @@ describe("AnimationOverlay re-render", () => {
 
     const { rerender } = render(<AnimationOverlay containerRef={containerRef} />);
     expect(useAnimationStore.getState().activeStep).not.toBeNull();
-    expect(particles.spellImpact).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("[data-board-card-flight]")).toBeNull();
+    act(() => useGameStore.setState({ gameState: useAnimationStore.getState().animationNewState, lastCommittedSeq: 1 }));
+    const flight = document.querySelector("[data-board-card-flight]");
+    expect(flight).not.toBeNull();
 
     rerender(<AnimationOverlay containerRef={containerRef} />);
 
-    expect(particles.spellImpact).toHaveBeenCalledTimes(1);
+    expect([...document.querySelectorAll("[data-board-card-flight]")]).toEqual([flight]);
   });
 
   it("ends every lifted swing with its run, its session and its unmount", () => {

@@ -20,6 +20,7 @@ import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
 import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
+import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useLocalizedCardName } from "../../hooks/useEngineCardData.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { getPlayerId, useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -215,7 +216,9 @@ function CommanderCard({
   const theme = COMMAND_CAST_THEME[castLook];
   const frameRef = useRef<HTMLDivElement>(null);
   const burstEpoch = useRef(0);
+  const flightHidden = useFlightVeil(commander.id);
   const gesture = useCardGesture<HTMLButtonElement>({
+    objectId: commander.id,
     source: "commander",
     carry,
     draggable: !interactionDisabled && (canCast || ownCommander),
@@ -341,7 +344,7 @@ function CommanderCard({
                 ? t("zone.commanderTitleTax", { name: displayName, tax })
                 : t("zone.commanderTitle", { name: displayName })
       }
-      style={{ width: "100%", height: "100%" }}
+      style={{ width: "100%", height: "100%", visibility: flightHidden ? "hidden" : undefined }}
     >
       <CardCarrySurface carry={carry}>
       <AbilityChoiceRing objectId={commander.id} />

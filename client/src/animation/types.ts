@@ -79,6 +79,8 @@ export interface StepEffect {
   drawFlight?: CardDrawFlight;
   /** Category pacing for an uncovered departure; zero means commit without motion. */
   quietRemovalPacing?: number;
+  /** Presentation-only pace of a cast, stack exit or hand-to-board landing. */
+  boardFlightPacing?: number;
   /** Index of the engine LifeChanged in its batch, retained through regrouping.
    *  Presentation metadata only; never part of the event payload. */
   sourceEventOrder?: number;
@@ -131,7 +133,6 @@ export const EVENT_DURATIONS: Record<string, number> = {
   ZoneChanged: 400,
   DamageDealt: COMBAT_ENGAGEMENT_DURATION_MS,
   LifeChanged: 300,
-  SpellCast: 500,
   CreatureDestroyed: 400,
   TokenCreated: 400,
   CounterAdded: 200,

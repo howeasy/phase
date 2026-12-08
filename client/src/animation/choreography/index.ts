@@ -4,8 +4,10 @@
 // card VFX layer first and otherwise runs the event's Classic choreography.
 
 import { cardVfxSpecFor } from "../../components/animation/cardVfx/cardVfxSpecs.ts";
+import { cardFlightSpecFor } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
 import { drawAnchors, type CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
 import { cardDrawFlight, drawOwner, isCardDrawMove, planCardDrawSlots } from "../cardDrawFlights.ts";
+import { isBoardFlightEvent } from "../boardMotion.ts";
 import { skipsDrawMotion } from "../cardFlightTiming.ts";
 import type { DrawPresentation } from "../presenters/types.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
@@ -26,7 +28,7 @@ import { presentGroupedDamageFlurry } from "./groupedDamageFlurry.ts";
 import { presentLifeChanged } from "./lifeChanged.ts";
 import { presentMelded } from "./melded.ts";
 import { presentPowerToughnessChanged } from "./powerToughnessChanged.ts";
-import { presentSpellCast } from "./spellCast.ts";
+import { presentBoardFlight } from "./spellCast.ts";
 import { presentTokenCreated } from "./tokenCreated.ts";
 import { presentTurnStarted } from "./turnStarted.ts";
 import { presentZoneChanged } from "./zoneChanged.ts";
@@ -38,7 +40,6 @@ const CHOREOGRAPHIES: Partial<Record<AnimationEvent["type"], Choreography>> = {
   PowerToughnessChanged: presentPowerToughnessChanged,
   CreatureDestroyed: presentDestruction,
   PermanentSacrificed: presentDestruction,
-  SpellCast: presentSpellCast,
   TurnStarted: presentTurnStarted,
   ZoneChanged: presentZoneChanged,
   Melded: presentMelded,
@@ -106,6 +107,21 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   if (event.type === "DamageDealt" && event.data.is_combat) {
     if (!context.presentationLifetime?.aborted && landings.isPending(effect)) {
       presentDamageDealt(effect, { ...context, landings });
+    }
+    return;
+  }
+  if (isBoardFlightEvent(event)) {
+    const pre = useGameStore.getState().gameState;
+    const post = useAnimationStore.getState().animationNewState;
+    const boardFlight = cardFlightSpecFor(event, {
+      pre, post,
+      pace: context.pace * (effect.boardFlightPacing ?? 1),
+      snapshotSeq: context.snapshotSeq,
+      owningStepMs: context.owningStepMs,
+      stepEvents: stepEventsOf(context.stepEffects),
+    });
+    if (boardFlight) {
+      presentBoardFlight(effect, { ...context, landings, boardFlight });
     }
     return;
   }

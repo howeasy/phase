@@ -21,6 +21,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { useAnimate, useDragControls, useIsPresent, useReducedMotion } from "framer-motion";
 import type { DragControls, PanInfo, Transition } from "framer-motion";
+import type { ObjectId } from "../adapter/types.ts";
+import { clearReleaseOrigin, rememberReleaseFromElement } from "../animation/releaseOrigin.ts";
 
 import type { CardCarry } from "../animation/cardCarry.ts";
 import {
@@ -65,6 +67,7 @@ export interface CardGestureReleaseContext {
 }
 
 export interface CardGestureOptions {
+  readonly objectId?: ObjectId;
   readonly source: CardGestureSource;
   /** Framer's `drag` gate: whether this surface can start a gesture at all. */
   readonly draggable: boolean;
@@ -325,7 +328,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     };
   }, []);
 
-  const settlePlay = useCallback(async (gesture: CardGesture) => {
+  const settlePlay = useCallback(async (gesture: CardGesture, forgetRelease?: () => void) => {
     apply({ type: "release" });
     let outcome: DispatchOutcome | null;
     try {
@@ -333,6 +336,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     } catch (error) {
       outcome = { status: "refused", error };
     }
+    forgetRelease?.();
     if (!mountedRef.current) return;
     if (outcome?.status !== "applied") {
       // Refused, superseded, or waiting on the player's choice: the card is
@@ -360,6 +364,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
         pointerId: pointerIdOf(event),
         returnAnimation: null,
       };
+      if (optionsRef.current.objectId !== undefined) clearReleaseOrigin(optionsRef.current.objectId);
       gestureRef.current = gesture;
       liveRef.current = true;
       movedRef.current = movedPastPanStart(info.offset);
@@ -446,13 +451,17 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
           if (motionOff()) returnToRest(gesture);
           else refuseToRest(gesture);
           break;
-        case "play":
+        case "play": {
+          // Measure before carry returns its composited pose to the fan.
+          const id = optionsRef.current.objectId;
+          const forgetRelease = id !== undefined && !motionOff() ? rememberReleaseFromElement(id, scope.current) : undefined;
           optionsRef.current.carry?.release();
-          void settlePlay(gesture);
+          void settlePlay(gesture, forgetRelease);
           break;
+        }
       }
     },
-    [cancelGesture, motionOff, refuseToRest, returnToRest, settlePlay],
+    [cancelGesture, motionOff, refuseToRest, returnToRest, scope, settlePlay],
   );
 
   const onClickCapture = useCallback((event: ReactMouseEvent<HTMLElement>) => {

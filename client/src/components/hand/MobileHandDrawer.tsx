@@ -8,6 +8,8 @@ import { ManaCostPips } from "../mana/ManaCostPips.tsx";
 import { spellCostDisplay } from "../../viewmodel/costLabel.ts";
 import { useBackFaceSpellCost } from "../../hooks/useBackFaceSpellCost.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
+import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
@@ -65,11 +67,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
 
   const waitingForType = useGameStore((s) => s.waitingFor?.type);
 
-  const pendingObjectId = useGameStore((s) => {
-    const wf = s.waitingFor;
-    if (wf?.type === "TargetSelection") return wf.data.pending_cast.object_id;
-    return null;
-  });
+  const pendingObjectId = useGameStore((s) => pendingCastObjectId(s.gameState));
 
   useEffect(() => {
     if (!interactionDisabled) return;
@@ -112,8 +110,8 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   const handFilter = useUiStore((s) => s.handFilter);
   const setHandFilter = useUiStore((s) => s.setHandFilter);
   const handCardIds = useMemo(
-    () => (player?.hand ?? []).filter((id) => objects?.[id] && id !== pendingObjectId),
-    [player?.hand, objects, pendingObjectId],
+    () => (player?.hand ?? []).filter((id) => objects?.[id]),
+    [player?.hand, objects],
   );
   const organizer = useCardOrganizer({
     cards: handCardIds,
@@ -399,6 +397,7 @@ const DrawerCard = memo(function DrawerCard({
   const { handlers, firedRef } = useCardHover(objectId, "playerHand");
   const { rose: refusalRose, nudge } = useUnplayableNudge();
   const cardRef = useRef<HTMLButtonElement>(null);
+  const flightHidden = useFlightVeil(objectId, "hand");
 
   const handleClick = useCallback(
     (e: React.MouseEvent) => {
@@ -440,6 +439,8 @@ const DrawerCard = memo(function DrawerCard({
       ref={cardRef}
       className={`relative aspect-[5/7] w-full overflow-hidden rounded-lg bg-gray-800 transition-shadow duration-150 ${glowClass} ${!isPlayable && refusalRose ? UNPLAYABLE_ROSE_EDGE : ""}`}
       data-object-id={objectId}
+      data-drawer-card={objectId}
+      style={flightHidden ? { visibility: "hidden" } : undefined}
       onClick={handleClick}
       {...handlers}
     >

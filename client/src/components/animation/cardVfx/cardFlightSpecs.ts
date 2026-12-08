@@ -1,4 +1,7 @@
 import type { GameState, ManaColor, ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
+import type { BoardFlightMode } from "../../../animation/boardMotion.ts";
+import { isBoardFlightEvent } from "../../../animation/boardMotion.ts";
+import { pendingCastObjectId } from "../../../viewmodel/pendingCast.ts";
 import { libraryBack, objectBack, type BackPresentation } from "../../../services/sleeves.ts";
 import { batchDelayMs } from "../../../animation/batchTiming.ts";
 import { resolvingEntry } from "../../../animation/damageCause.ts";
@@ -27,6 +30,14 @@ export interface CardFlightRoute {
   to: FlightDestination;
   ownerId: PlayerId;
   libraryPileSeat?: PlayerId;
+}
+
+export function boardFlightMode(route: CardFlightRoute): BoardFlightMode | null {
+  if (route.to === "Stack") return "cast";
+  if (route.to === "Battlefield") return "resolve-permanent";
+  if (route.from !== "Stack") return null;
+  if (route.to === "Graveyard" || route.to === "Exile") return "resolve-spell";
+  return "stack-transfer";
 }
 
 /** The zone changes a card flight presents, by origin. A move between zones
@@ -208,9 +219,11 @@ interface RoutedObject {
  *  announcing the cast (or, for a cast that completes in one step, the cast
  *  itself) starts the flight from the zone the card is cast from. */
 function castOf(objectId: ObjectId, pre: GameState | null, post: GameState | null): RoutedObject | null {
-  const from = pre?.objects[objectId]?.zone;
+  const before = pre?.objects[objectId];
+  const from = before?.zone;
   const owner = post?.objects[objectId]?.owner;
-  return from !== undefined && owner !== undefined
+  return from !== undefined && owner !== undefined && !before?.is_token
+    && (from !== "Stack" || pendingCastObjectId(pre) === objectId)
     ? { objectId, sourceId: objectId, route: { from, to: "Stack", ownerId: owner } }
     : null;
 }
@@ -243,7 +256,8 @@ export function castAnnounced(objectId: ObjectId, pre: GameState | null): boolea
 function routedObjectFor(event: AnimationEvent, pre: GameState | null, post: GameState | null): RoutedObject | null {
   switch (event.type) {
     case "SpellCast":
-      return castAnnounced(event.data.object_id, pre) ? null : castOf(event.data.object_id, pre, post);
+      return castAnnounced(event.data.object_id, pre) && pendingCastObjectId(pre) !== event.data.object_id
+        ? null : castOf(event.data.object_id, pre, post);
     case "StackPushed":
       return castOf(event.data.object_id, pre, post);
     case "TokenCreated":
@@ -339,16 +353,19 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
   const batch = drawTiming ? null : batchIndex(event, stepEvents);
   if ((drawTiming?.slotIndex ?? batch?.index ?? 0) >= FLIGHT_BATCH_MAX || drawTiming?.pace === 0) return null;
   const { objectId } = routed;
+  const boardMode = isBoardFlightEvent(event) ? boardFlightMode(routed.route) : null;
   const endObject = post?.objects[objectId];
-  const endFace = quiet && endObject?.zone !== routed.route.to ? null : visibleAnimationImageSnapshot(endObject);
+  const endFace = (boardMode && routed.route.to === "Library") ||
+    ((quiet || (boardMode && routed.route.to !== "Stack")) && endObject?.zone !== routed.route.to)
+      ? null : visibleAnimationImageSnapshot(endObject);
   // A token has no face before it exists; it comes out of its source already showing it.
   const before = pre?.objects[objectId];
-  const startFace = (drawEvent && !endFace) || (quiet && before?.zone !== routed.route.from)
+  const startFace = (drawEvent && !endFace) || ((quiet || boardMode) && before?.zone !== routed.route.from)
     ? null
     : routed.sourceId === objectId ? visibleAnimationImageSnapshot(before) : endFace;
   const { from, to } = routed.route;
   const libraryPile = event.type === "ZoneChanged"
-    ? event.data.record?.library_pile_seat ?? (drawEvent ? resolvePileSeat(pre, "library", routed.route.ownerId) : undefined)
+    ? event.data.record?.library_pile_seat ?? (drawEvent || to === "Library" ? resolvePileSeat(pre, "library", routed.route.ownerId) : undefined)
     : post?.derived?.stack_library_pile_seats?.[objectId];
   const prePileBack = libraryBack(pre, libraryPile);
   const postPileBack = libraryBack(post, libraryPile);

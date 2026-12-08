@@ -212,7 +212,7 @@ describe("normalizeEvents", () => {
     const steps = normalizeEvents(events);
     expect(steps).toHaveLength(1);
     expect(steps[0].effects[0].event.type).toBe("SpellCast");
-    expect(steps[0].duration).toBe(500);
+    expect(steps[0].duration).toBe(340);
   });
 
   it("DamageDealt: attacker and its blockers fight simultaneously (engagement grouping)", () => {
@@ -399,7 +399,7 @@ describe("normalizeEvents", () => {
     const steps = normalizeEvents(events);
     expect(steps).toHaveLength(1);
     expect(steps[0].effects).toHaveLength(2);
-    expect(steps[0].duration).toBe(500); // max(500, 400) = 500
+    expect(steps[0].duration).toBe(340);
   });
 
   it("LifeChanged groups with concurrent DamageDealt step", () => {
@@ -471,18 +471,18 @@ describe("normalizeEvents", () => {
     });
     expect(steps).toHaveLength(2);
     expect(steps[0].duration).toBeGreaterThan(EVENT_DURATIONS.DamageDealt);
-    expect(steps[1].duration).toBe(EVENT_DURATIONS.SpellCast);
+    expect(steps[1].duration).toBe(340);
   });
 
   it("step duration equals max of effect durations", () => {
-    // SpellCast (500) + ZoneChanged (400) => step duration = 500
+    // The 400 ms generic zone cue outlasts the cast's stack reflow.
     const events: GameEvent[] = [
       { type: "SpellCast", data: { card_id: 1, controller: 0, object_id: 1 } },
       { type: "ZoneChanged", data: { object_id: 1, from: "Hand", to: "Stack" } },
     ];
 
     const steps = normalizeEvents(events);
-    expect(steps[0].duration).toBe(500);
+    expect(steps[0].duration).toBe(400);
   });
 
   it("consecutive PermanentSacrificed events group into one step", () => {

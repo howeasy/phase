@@ -18,6 +18,8 @@ import { createCardVfxPresenter } from "../../presenters/cardVfx.ts";
 import type { ChoreographyContext, ClassicPresenter } from "../../presenters/types.ts";
 import { presentEffect } from "../index.ts";
 import { stepLandings } from "../../stepLandings.ts";
+import { clearCardLandings, takeCardLanding } from "../../cardLanding.ts";
+import { rememberReleaseFromElement } from "../../releaseOrigin.ts";
 import { normalizeEvents } from "../../eventNormalizer.ts";
 import { formatLifeReadout, useDisplayedLife } from "../../../hooks/useDisplayedLife.ts";
 
@@ -356,9 +358,9 @@ const cases: Case[] = [
     effect: spellCast,
     seed: () =>
       seed(gameState(boardObject(X, "Hand")), gameState(boardObject(X, "Stack"))),
-    specKinds: ["flight"],
-    none: ["particles.spellImpact", "castArc:cast"],
-    accept: [],
+    specKinds: [],
+    none: ["castArc:cast"],
+    accept: ["castArc:cast"],
   },
   {
     name: "TurnStarted",
@@ -371,8 +373,8 @@ const cases: Case[] = [
     name: "ZoneChanged",
     effect: zoneEntered,
     seed: () => seed(gameState(boardObject(X, "Stack")), gameState(boardObject(X))),
-    specKinds: ["flight"],
-    none: ["reveal", "particles.summonBurst", "castArc:resolve-permanent"],
+    specKinds: [],
+    none: [],
     accept: [],
   },
   {
@@ -408,6 +410,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearCardLandings();
   useAnimationStore.getState().clearQueue();
   useAnimationStore.getState().setAnimationNewState(null);
   useGameStore.getState().reset();
@@ -634,46 +637,65 @@ describe("DamageDealt under reduced motion", () => {
   });
 });
 
-describe("classic spell flights", () => {
-  function flightPoints(effect: StepEffect, post: GameState, pre: GameState) {
-    seed(pre, post);
-    const arcs: { from: { x: number; y: number }; to: { x: number; y: number } }[] = [];
-    const classic: ClassicPresenter = {
-      ...recordingClassic([]),
-      stackPosition: () => ({ x: 321, y: 123 }),
-      spawnCastArc: (from, to) => arcs.push({ from, to }),
-    };
+describe("commit-owned spell landing", () => {
+  it("launches a dragged land from the release pose, not its old hand slot", () => {
+    // Forest — “{T}: Add {G}.”
+    const before = { ...boardObject(X, "Hand"), name: "Forest", incarnation: 1 };
+    const after = { ...before, zone: "Battlefield" as const, incarnation: 2 };
+    seed(gameState(before), gameState(after));
+    const released = document.createElement("div");
+    released.getBoundingClientRect = () => new DOMRect(125, 230, 80, 112);
+    document.body.appendChild(released);
+    rememberReleaseFromElement(X, released);
+    const event = { type: "ZoneChanged", data: {
+      object_id: X, from: "Hand", to: "Battlefield", record: { entered_incarnation: 2 },
+    } } as const;
+    const effect = effectFor(event);
+    const spawnCastArc = vi.fn<ClassicPresenter["spawnCastArc"]>();
     presentEffect(effect, {
-      stepEffects: [effect],
-      owningStepMs: 500,
-      snapshotSeq: 1,
-      pace: 1,
-      vfxQuality: "full",
-      reduceMotion: false,
-      classic,
+      stepEffects: [effect], owningStepMs: 0, snapshotSeq: 5, pace: 1,
+      vfxQuality: "full", reduceMotion: false,
+      classic: { ...recordingClassic([]), spawnCastArc },
       cardVfx: createCardVfxPresenter(() => null),
     });
-    return arcs;
-  }
-
-  it("lands a cast on the measured stack instead of the assumed point", () => {
-    const arcs = flightPoints(
-      spellCast,
-      gameState(boardObject(X, "Stack")),
-      gameState(boardObject(X, "Hand")),
-    );
-
-    expect(arcs).toEqual([{ from: { x: 50, y: 60 }, to: { x: 321, y: 123 } }]);
+    const surface = document.createElement("div");
+    surface.getBoundingClientRect = () => new DOMRect(330, 180, 63, 88);
+    document.body.appendChild(surface);
+    takeCardLanding(X, 2, useGameStore.getState().gameSessionGeneration, 5, surface);
+    expect(spawnCastArc.mock.calls[0]?.[0]).toMatchObject({ x: 165, y: 286 });
   });
 
-  it("flies a resolving spell in from the measured stack", () => {
-    const arcs = flightPoints(
-      zoneEntered,
-      gameState(boardObject(X)),
-      gameState(boardObject(X, "Stack")),
+  it("starts a Llanowar Elves set-down only on its stamped entry's commit and generation", () => {
+    // Llanowar Elves — “{T}: Add {G}.”
+    const before = { ...boardObject(X, "Stack"), name: "Llanowar Elves", incarnation: 3 };
+    const after = { ...before, zone: "Battlefield" as const, incarnation: 4 };
+    const effect = effectFor({ type: "ZoneChanged", data: {
+      object_id: X, from: "Stack", to: "Battlefield", record: { entered_incarnation: 4 },
+    } });
+    seed(gameState(before), gameState(after));
+    const spawnCastArc = vi.fn<ClassicPresenter["spawnCastArc"]>();
+    const generation = useGameStore.getState().gameSessionGeneration;
+    const surface = document.createElement("div");
+    surface.getBoundingClientRect = () => new DOMRect(300, 240, 63, 88);
+    document.body.appendChild(surface);
+    presentEffect(effect, {
+      stepEffects: [effect], owningStepMs: 0, snapshotSeq: 5, pace: 1,
+      vfxQuality: "full", reduceMotion: false,
+      classic: { ...recordingClassic([]), spawnCastArc },
+      cardVfx: createCardVfxPresenter(() => null),
+    });
+    takeCardLanding(X, 4, generation, 4, surface);
+    takeCardLanding(X, 3, generation, 5, surface);
+    takeCardLanding(X, 4, generation + 1, 5, surface);
+    expect(spawnCastArc).not.toHaveBeenCalled();
+    takeCardLanding(X, 4, generation, 5, surface);
+    expect(spawnCastArc).toHaveBeenCalledWith(
+      expect.anything(), expect.objectContaining({ x: 331.5, y: 284 }),
+      expect.objectContaining({ cardName: "Llanowar Elves" }), "resolve-permanent", 1,
+      expect.objectContaining({ objectId: X, snapshotSeq: 5 }),
     );
-
-    expect(arcs).toEqual([{ from: { x: 321, y: 123 }, to: { x: 50, y: 60 } }]);
+    takeCardLanding(X, 4, generation, 5, surface);
+    expect(spawnCastArc).toHaveBeenCalledTimes(1);
   });
 });
 

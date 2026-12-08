@@ -4,7 +4,8 @@
 // card VFX offer goes through here, so the same body runs above the Classic
 // DOM presentation and above the card VFX layer.
 
-import type { ObjectId, PlayerId, TargetRef, Zone } from "../../adapter/types.ts";
+import type { GameState, ObjectId, PlayerId, TargetRef, Zone } from "../../adapter/types.ts";
+import type { BoardFlightMode } from "../boardMotion.ts";
 import type { MeldForgePiece } from "../../components/animation/MeldForgeAnimation.tsx";
 import type { MillCard } from "../../components/animation/MillRevealAnimation.tsx";
 import type { BatchTiming } from "../batchTiming.ts";
@@ -14,6 +15,7 @@ import type { CardPose, DrawAnchors } from "../../components/animation/cardVfx/c
 import type { BackPresentation } from "../../services/sleeves.ts";
 import type { CardDrawFlight } from "../cardDrawFlights.ts";
 import type { QuietRemovalLook } from "../quietRemoval.ts";
+import type { CardFlightSpec } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
 import type {
   CardVfxSpec,
   DamageBlowSpec,
@@ -93,9 +95,24 @@ export interface ActiveShatter {
   timeScale: number;
 }
 
-export type CastArcMode = "cast" | "resolve-permanent" | "resolve-spell";
+export type CastArcMode = BoardFlightMode;
 
-export interface ActiveCastArc {
+export interface BoardArcRequest {
+  objectId: ObjectId;
+  snapshotSeq: number;
+  signal?: AbortSignal;
+  from: CardPose;
+  /** A matching sequence alone does not prove the object reached this zone. */
+  accepts: (state: GameState | null) => boolean;
+  /** Read after commit; live slots may move during a layout or tap transition. */
+  aim: () => CardPose | null;
+  /** The face each endpoint is allowed to show. `null` is a card back. */
+  endFace: AnimationImageSnapshot | null;
+  startBack?: BackPresentation;
+  endBack?: BackPresentation;
+}
+
+export interface CastArc {
   id: number;
   from: Point;
   to: Point;
@@ -103,6 +120,11 @@ export interface ActiveCastArc {
   mode: CastArcMode;
   /** Fixed when the arc spawns, so a later pace change cannot retime it mid-flight. */
   timeScale: number;
+  board: BoardArcRequest;
+}
+
+export interface ActiveCastArc extends CastArc {
+  complete: () => void;
 }
 
 export interface DrawPresentation {
@@ -234,6 +256,7 @@ export interface ClassicPresenter {
     snapshot: AnimationImageSnapshot | null,
     mode: CastArcMode,
     timeScale: number,
+    board: BoardArcRequest,
   ): void;
   spawnMillReveal(
     cards: MillCard[],
@@ -297,6 +320,7 @@ export interface ChoreographyContext {
   readonly draw?: DrawPresentation;
   readonly quietRemoval?: { look: QuietRemovalLook; staggerMs: number; pace: number };
   readonly onQuietRemovalLanded?: () => void;
+  readonly boardFlight?: CardFlightSpec;
   readonly pace: number;
   readonly vfxQuality: VfxQuality;
   /** `null` while the reduced-motion query has no answer yet. */

@@ -1,0 +1,53 @@
+import type { GameState, PendingCast, WaitingFor } from "../adapter/types.ts";
+
+/** Defensive projection of the engine's prompt-owned or payment-owned cast.
+ * These wire payloads also represent activations; never lift their source. */
+function pendingFromPrompt(waiting: WaitingFor | null | undefined): Pick<PendingCast, "object_id" | "activation_ability_index"> | null {
+  switch (waiting?.type) {
+    case "ActivationCostOneOfChoice":
+    case "ChooseAnnouncingOpponent":
+    case "ChooseGiftRecipient":
+    case "ChooseXValue":
+    case "TargetSelection":
+    case "ModeChoice":
+    case "OptionalCostChoice":
+    case "CostTypeChoice":
+    case "SpliceOffer":
+    case "DefilerPayment":
+    case "OrderCostReductions":
+    case "BlightChoice":
+    case "HarmonizeTapChoice":
+      return pendingFields(waiting.data.pending_cast);
+    case "CollectEvidenceChoice": {
+      const resume = waiting.data.resume;
+      return resume.type === "Casting" && resume.data && typeof resume.data === "object" && "pending_cast" in resume.data
+        ? pendingFields(resume.data.pending_cast) : null;
+    }
+    case "PayCost": {
+      const resume = waiting.data.resume;
+      return resume.type === "Spell" || resume.type === "SpellCost" ? resume.Spell : null;
+    }
+    default: return null;
+  }
+}
+
+function pendingFields(value: unknown): Pick<PendingCast, "object_id" | "activation_ability_index"> | null {
+  if (!value || typeof value !== "object" || !("object_id" in value) || typeof value.object_id !== "number") return null;
+  return {
+    object_id: value.object_id,
+    activation_ability_index: "activation_ability_index" in value && typeof value.activation_ability_index === "number"
+      ? value.activation_ability_index : undefined,
+  };
+}
+
+export function pendingCastObjectId(state: {
+  objects: GameState["objects"];
+  waiting_for?: WaitingFor | null;
+  pending_cast?: PendingCast | null;
+} | null | undefined): number | null {
+  if (!state) return null;
+  const pending = pendingFromPrompt(state.waiting_for) ?? state.pending_cast;
+  if (!pending || pending.activation_ability_index != null) return null;
+  const object = state.objects[pending.object_id];
+  return object && object.zone !== "Battlefield" && !object.is_token ? object.id : null;
+}
