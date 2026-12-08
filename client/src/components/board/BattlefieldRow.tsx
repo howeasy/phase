@@ -800,13 +800,29 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     pileAttack={entry.forcedExpanded ? "stationary" : "advancing"}
     onExpand={() => onExpand(entry.group.ids[0])} />;
 
-  // Keep ordinary sizing only where its flat-slot solve describes the layout.
-  // A multi-state family wraps inside its own container, not across the row's free slots.
-  const plain = lane && lane.height > 0 && clusters.every(cluster => cluster.entries.length === 1)
-    ? solvePlain(lane.width, lane.height) : null;
+  const solved = lane && lane.height > 0 ? solvePlain(lane.width, lane.height) : null;
+  // Keep ordinary sizing only where its flat-slot solve describes the layout: a family moves to a new line
+  // whole, so keeping it whole must not cost a line the free slots would not use.
+  const linesAt = (list: typeof fitUnits, height: number, gap: number) => {
+    let lines = 1;
+    let used = 0;
+    for (const unit of list) {
+      const width = unit.widthFactor * height + unit.extraWidth;
+      if (width > lane!.width) return Infinity; // A family wider than the row would have to wrap inside itself.
+      if (used && used + gap + width > lane!.width) { lines += 1; used = width; }
+      else used += (used ? gap : 0) + width;
+    }
+    return lines;
+  };
+  const wholeLines = solved ? linesAt(fitUnits, solved.height, solved.columnGap ?? 8) : Infinity;
+  const plain = solved && (clusters.every(cluster => cluster.entries.length === 1)
+    || (Number.isFinite(wholeLines) && wholeLines <= linesAt(units, solved.height, solved.columnGap ?? 8)))
+    ? solved : null;
   // A tie goes to the ordinary row, so a tap that evens the two sizes never swaps layouts and remounts the cards.
   if (lane && plain && plain.exact && !plain.scrolls && plain.height >= (fit?.height ?? MIN_FITTED_FACE_PX) - .5) {
     const size = {
+      // A pixel under the bottom line holds a tapping card's spring overshoot inside the row.
+      paddingBottom: 1,
       ...(plain.columnGap === undefined ? {} : { columnGap: `${plain.columnGap}px` }),
       "--art-crop-w": `${plain.height * ART_CROP_AR}px`, "--art-crop-h": `${plain.height}px`,
       "--card-w": `${plain.height * FULL_CARD_AR}px`, "--card-h": `${plain.height}px`,

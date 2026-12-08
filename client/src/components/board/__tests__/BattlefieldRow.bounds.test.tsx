@@ -324,6 +324,32 @@ describe("measured creature fitting", () => {
     expect(2 * faceHeight + 12).toBeLessThanOrEqual(140);
     expect(container.querySelector("button")).toBeNull();
   });
+
+  it("keeps the ordinary row when a token family fits on a line whole", () => {
+    vi.stubGlobal("ResizeObserver", MeasuredResizeObserver);
+    size(1920, 1080);
+    const tokens = Array.from({ length: 3 }, (_, index) =>
+      creature("Soldier", 201 + index, 1, 1).params({ is_token: true, damage_marked: index }).build());
+    const bear = creature("Grizzly Bears", 101).build();
+    const state = gameStateFactory.withPlayers(0, 1).withObjects(...tokens, bear).priority(0).build();
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    usePreferencesStore.setState({ battlefieldCardDisplay: "art_crop", tapRotation: "mtga", cardSize: "medium" });
+    const { container } = render(<div data-fit-lane>
+      <BattlefieldRow groups={buildPlayerBattlefieldView(state, 0, false).creatures} rowType="creatures" fitted
+        overflow={<button>Creatures · 4</button>} />
+    </div>);
+    const lane = container.querySelector<HTMLElement>("[data-fit-lane]")!;
+    Object.defineProperties(lane, {
+      clientWidth: { configurable: true, value: 1200 },
+      clientHeight: { configurable: true, value: 140 },
+    });
+    act(() => {
+      for (const observer of observers) if (observer.targets.has(lane)) observer.deliver(lane, 1200, 140);
+    });
+    // Only the ordinary row keeps a pixel under its bottom line.
+    expect(container.querySelector<HTMLElement>("[data-battlefield-row]")!.style.paddingBottom).toBe("1px");
+    expect(container.querySelector("[data-token-family]")!.querySelectorAll("[data-row-unit]")).toHaveLength(3);
+  });
 });
 
 describe("resting creature decoration measurements", () => {
