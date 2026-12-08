@@ -1,4 +1,5 @@
 import {
+  useContext,
   memo,
   useCallback,
   useEffect,
@@ -30,8 +31,8 @@ import { type BlockerAssignments, useUiStore } from "../../stores/uiStore.ts";
 import { blockersByAttacker, blockTargetSelection, partitionBlockTargets } from "../../utils/combat.ts";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { MeldedCardFrame } from "./MeldedCardFrame.tsx";
-import { permanentTapAngle, tapRestOverhangCss } from "./tapGeometry.ts";
-import { useTiltHold } from "./useTiltHold.ts";
+import { permanentTapAngle, tapRestOverhangCss, TILTED_CARD_Z_INDEX } from "./tapGeometry.ts";
+import { TapRoomContext, useTiltHold } from "./useTiltHold.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { PermanentCard } from "./PermanentCard.tsx";
 import { type GroupRenderMode, groupStaggerPx, type BattlefieldRowType } from "./groupRenderMode.ts";
@@ -110,6 +111,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const isCompactHeight = useIsCompactHeight();
   const groupTilted = useTiltHold(group.representative?.tapped ? 1 : 0) > 0;
+  const groupHoldsTapRoom = useContext(TapRoomContext) || groupTilted;
   const combatMode = useUiStore((s) => s.combatMode);
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
   const setGroupSelectedAttackers = useUiStore((s) => s.setGroupSelectedAttackers);
@@ -364,6 +366,8 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
   }
 
   const staggerPx = groupStaggerPx(rowType);
+  // Each member sits in its own stacking context, so the layer a small tilt takes (PermanentCard) must be on that wrapper too.
+  const tiltLayer = groupTilted && permanentTapAngle(isCompactHeight, tapRotation) <= 45 ? TILTED_CARD_Z_INDEX : 0;
 
   return (
     <div
@@ -372,7 +376,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
       style={{
         // Reserve width for staggered cards beyond the first. A tapped pile (its members share the tapped state) also reserves the
         // tilt overhang of its first and last card: each card is inset by one overhang (PermanentCard) and paints one past that.
-        paddingRight: groupTilted
+        paddingRight: groupHoldsTapRoom
           ? `calc(${(group.count - 1) * staggerPx}px + 2 * ${tapRestOverhangCss(battlefieldCardDisplay === "art_crop" ? "--art-crop" : "--card", permanentTapAngle(isCompactHeight, tapRotation), 1).inline})`
           : `${(group.count - 1) * staggerPx}px`,
       }}
@@ -386,7 +390,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             left: `${i * staggerPx}px`,
             // A preview source must rise above unselected cards in this local
             // stacking context; its own outline cannot escape this wrapper.
-            zIndex: manaPaymentPreviewSourceIds.includes(id) ? group.count + i : i,
+            zIndex: tiltLayer + (manaPaymentPreviewSourceIds.includes(id) ? group.count + i : i),
           }}
         >
           <PermanentCard objectId={id} />

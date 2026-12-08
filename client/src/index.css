@@ -226,7 +226,8 @@ html {
   }
 
   [data-tap-through] > :where(:not([data-tap-through])) {
-    pointer-events: auto;
+    /* An input gate above (GamePage while reconnecting) sets --tap-through-events: none, so nothing is switched back on. */
+    pointer-events: var(--tap-through-events, auto);
   }
 }
 
@@ -1862,4 +1863,7 @@ select.select-dark option {
     opacity: 0;
     translate: 0 -26px;
   }
+/* useFitSeatZoom measures where cards sit in the layout, for one synchronous look: no tilt, attack slide or travel. */
+[data-seat-fit-probe] [data-permanent-card] {
+  transform: none !important;
 }
