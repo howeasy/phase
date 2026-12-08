@@ -1206,7 +1206,6 @@ const HandCard = memo(function HandCard({
             ? (slimBar ? GAME_Z.handActive : handSize + 20)
             : restingZ(index),
         visibility: flightHidden ? "hidden" : undefined,
-        touchAction: gesture.surface.drag ? "none" : undefined,
       }}
       {...longPressHandlers}
       onPointerEnter={hover.handlers.onPointerEnter}
@@ -1447,7 +1446,6 @@ const ZoneFanCard = memo(function ZoneFanCard({
       style={{
         marginLeft, zIndex: lifted ? GAME_Z.handActive : restingZ,
         visibility: flightHidden ? "hidden" : undefined,
-        touchAction: gesture.surface.drag ? "none" : undefined,
       }}
       {...longPressHandlers}
       onPointerEnter={hover.handlers.onPointerEnter}

@@ -107,7 +107,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
       className={`relative cursor-pointer leading-[0] select-none ${
         canActivate ? "" : "cursor-default"
       }`}
-      style={{ marginLeft, zIndex, touchAction: gesture.surface.drag ? "none" : undefined }}
+      style={{ marginLeft, zIndex }}
       title={
         canActivate
           ? t("zone.companionActivate", { name: cardName })

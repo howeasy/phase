@@ -278,7 +278,7 @@ function CommanderCard({
                 ? t("zone.commanderTitleTax", { name: displayName, tax })
                 : t("zone.commanderTitle", { name: displayName })
       }
-      style={{ width: "var(--card-w)", height: "var(--card-h)", touchAction: gesture.surface.drag ? "none" : undefined }}
+      style={{ width: "var(--card-w)", height: "var(--card-h)" }}
     >
       <AbilityChoiceRing objectId={commander.id} />
       {/* Card image */}
