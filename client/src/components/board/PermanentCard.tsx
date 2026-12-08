@@ -2,7 +2,7 @@ import { useObjectBack } from "../../hooks/useObjectBack.ts";
 import { AbilityChoiceRing, useAbilityChoiceRing } from "../card/AbilityChoiceRing.tsx";
 import { animate as animateMotion, motion, useReducedMotion, type Easing, type Transition } from "framer-motion";
 import type React from "react";
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { GameObject, Keyword, ObjectId } from "../../adapter/types.ts";
@@ -59,7 +59,17 @@ import {
   collectObjectActions,
   resolveObjectActivation,
 } from "../../viewmodel/cardActionChoice.ts";
-import { attachmentPeekPx, EXILE_GHOST_OFFSET_PX, PERMANENT_SPRING, permanentKeywordStrip, permanentTapAngle, permanentTapOvershoot } from "./tapGeometry.ts";
+import {
+  attachmentPeekPx,
+  EXILE_GHOST_OFFSET_PX,
+  PERMANENT_SPRING,
+  permanentKeywordStrip,
+  permanentTapAngle,
+  permanentTapOvershoot,
+  tapRestOverhangCss,
+  TILTED_CARD_Z_INDEX,
+} from "./tapGeometry.ts";
+import { TapRoomContext, useTiltHold } from "./useTiltHold.ts";
 
 interface PermanentCardProps {
   objectId: number;
@@ -81,6 +91,12 @@ interface PermanentCardProps {
 // subtype badge lives, so a rightward peek surfaces the type indicator
 // without eating any of the host's frame.
 //
+/** The furthest a permanent's mounted attachment tree peeks past its right edge. */
+function attachmentReachPx(card: Element): number {
+  return Math.max(0, ...Array.from(card.querySelectorAll<HTMLElement>(":scope > [data-attach-peek]"), (wrapper) =>
+    Number(wrapper.dataset.attachPeek) + (wrapper.firstElementChild ? attachmentReachPx(wrapper.firstElementChild) : 0)));
+}
+
 // `attachmentPeekPx` is shared with the scrollport's swept paint bounds. Each
 // subsequent attachment reveals another step, so multiple visible portions
 // remain distinguishable.
@@ -536,8 +552,23 @@ export const PermanentCard = memo(function PermanentCard({
   const setAttachmentFanHost = useUiStore((s) => s.setAttachmentFanHost);
   const dismissPreview = useUiStore((s) => s.dismissPreview);
   const cardRef = useRef<HTMLDivElement | null>(null);
+  // How far a fanned-out attachment tree reaches past this permanent's right edge. Read from what is mounted after every render, so
+  // a fan nested under an attachment counts too; only the outermost permanent takes the room.
+  const [fanReserve, setFanReserve] = useState(0);
+  const isAttachment = attachmentRenderPath.length > 0;
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    if (!card || isAttachment) return;
+    const next = card.matches("[data-fan]") || card.querySelector("[data-fan]") ? attachmentReachPx(card) : 0;
+    setFanReserve((previous) => (previous === next ? previous : next));
+  });
 
   const tapAngle = permanentTapAngle(isCompactHeight, tapRotation);
+  // Keeps the tilt's room until the untap spring has settled.
+  const reservesTilt = useTiltHold(obj?.tapped ? 1 : 0) > 0;
+  // A roomy row holds the same room for an untapped card.
+  const holdsTapRoom = useContext(TapRoomContext) || reservesTilt;
+  const useArtCropFace = battlefieldCardDisplay === "art_crop";
 
   const exileLinks = useGameStore(
     (s) => s.gameState?.derived?.linked_exile_ids?.[String(objectId)] ?? EMPTY_LINKED_EXILE_IDS,
@@ -1199,6 +1230,8 @@ export const PermanentCard = memo(function PermanentCard({
       ref={cardRef}
       data-object-id={objectId}
       data-permanent-card={objectId}
+      data-fan={obj.attachments.length > 1 && attachmentsExpanded ? "true" : undefined}
+      data-fan-reserve={fanReserve || undefined}
       data-object-incarnation={obj.incarnation ?? 0}
       data-tap-angle={isRotatedFull ? tapAngle : undefined}
       {...(touchableRef ? { [UN_TOUCH_ATTRIBUTE]: objectId, [UN_TOUCH_INCARNATION_ATTRIBUTE]: touchableRef.incarnation } : {})}
@@ -1211,14 +1244,32 @@ export const PermanentCard = memo(function PermanentCard({
       layoutId={`permanent-${objectId}`}
       className="relative inline-flex w-fit cursor-pointer overflow-visible rounded-lg self-end select-none"
       style={{
-        zIndex: attachmentsLifted ? HOVERED_ATTACHMENT_HOST_Z_INDEX : isHovered ? HOVERED_CARD_Z_INDEX : isAttacking ? 50 : undefined,
+        // A small tilt's corners reach into the row beside it, and that row's layer (z-10) would take their clicks.
+        zIndex: attachmentsLifted ? HOVERED_ATTACHMENT_HOST_Z_INDEX : isHovered ? HOVERED_CARD_Z_INDEX : isAttacking ? 50 : isRotatedFull && tapAngle <= 45 ? TILTED_CARD_Z_INDEX : undefined,
         visibility: isVeiledByAnimation || flightHidden ? "hidden" : undefined,
         transformOrigin: "center center",
-        // Reserve space below for exile ghost cards
+        // A tapped permanent on the board takes the room its tilt paints into on the inline axis (its own slot grows, untapped cards
+        // keep theirs); the row reserves the block axis once for all its cards so tapped and untapped cards keep one baseline.
+        // Attachments are positioned by their host.
+        ...(holdsTapRoom && attachmentRenderPath.length === 0
+          ? { marginInline: tapRestOverhangCss(useArtCropFace ? "--art-crop" : "--card", tapAngle, 1).inline }
+          : {}),
+        // A host whose attachments were fanned out on demand (selected, or a choice among them) also takes the room the fan
+        // peeks into past its right edge, so it cannot cover the next permanent.
+        ...(fanReserve > 0
+          ? {
+            marginRight: holdsTapRoom
+              ? `calc(${fanReserve}px + ${tapRestOverhangCss(useArtCropFace ? "--art-crop" : "--card", tapAngle, 1).inline})`
+              : `${fanReserve}px`,
+          }
+          : {}),
+        // Reserve space below for exile ghost cards, and for the peek a quarter-turned host's fanned attachments swing down by.
         marginBottom:
           visibleExileLinks.length > 0
             ? `calc(${visibleExileLinks.length * EXILE_GHOST_OFFSET_PX}px * var(--screen-scale))`
-            : undefined,
+            : reservesTilt && fanReserve > 0 && tapAngle > 45
+              ? `${Math.ceil(fanReserve * Math.sin(tapAngle * Math.PI / 180))}px`
+              : undefined,
       }}
       animate={{
         rotate: declarativeRotate,
@@ -1268,6 +1319,7 @@ export const PermanentCard = memo(function PermanentCard({
         return (
           <div
             key={attachId}
+            data-attach-peek={peekPx}
             className="absolute top-0"
             style={{
               left: "100%",
