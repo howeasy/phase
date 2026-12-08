@@ -270,6 +270,7 @@ async function loadBoard(page: Page, {
   layout = "focused", cardSize = "medium", seats = 4, bands, withBattle = false, scene,
   display = "full_card", tapRotation = "mtga", motion = "reduced", auraCount = 0,
   attachmentZone = "lands", collapsedZone, summaryScale, railScale, dismissedHints = [], commandZoneDisplay,
+  logPanelLastChoice,
 }: {
   layout?: "focused" | "split"; cardSize?: CardSizePreference; seats?: 2 | 4; bands?: GridBands; withBattle?: boolean;
   scene?: ReviewScene;
@@ -281,12 +282,13 @@ async function loadBoard(page: Page, {
   /** First-run rail hints already dismissed, so a later hint in the chain is wanted. */
   dismissedHints?: ReadonlyArray<"flow" | "sandbox">;
   commandZoneDisplay?: "inline" | "compact";
+  logPanelLastChoice?: "open" | "closed";
 } = {}) {
   await page.emulateMedia({ reducedMotion: motion === "normal" ? "no-preference" : "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
-  await page.addInitScript(({ layout, cardSize, bands, scene, display, tapRotation, motion, collapsedZone, summaryScale, railScale, dismissedHints, commandZoneDisplay }) => {
+  await page.addInitScript(({ layout, cardSize, bands, scene, display, tapRotation, motion, collapsedZone, summaryScale, railScale, dismissedHints, commandZoneDisplay, logPanelLastChoice }) => {
     if (localStorage.getItem("phase-preferences") !== null) return;
     localStorage.setItem("phase-preferences", JSON.stringify({
       version: 41,
@@ -300,6 +302,7 @@ async function loadBoard(page: Page, {
         ...(dismissedHints.includes("sandbox") ? { dismissedSandboxToolsNudge: true } : {}),
         ...(collapsedZone ? { [collapsedZone === "lands" ? "collapseLands" : "collapseSupport"]: "on" } : {}),
         ...(commandZoneDisplay ? { commandZoneDisplay } : {}),
+        ...(logPanelLastChoice ? { logPanelLastChoice } : {}),
         ...(bands || summaryScale !== undefined || railScale !== undefined ? { flexLayout: {
           ...(bands ? { gridBands: bands } : {}),
           ...(summaryScale !== undefined || railScale !== undefined ? { scales: {
@@ -309,7 +312,7 @@ async function loadBoard(page: Page, {
         } } : {}),
       },
     }));
-  }, { layout, cardSize, bands, scene, display, tapRotation, motion, collapsedZone, summaryScale, railScale, dismissedHints, commandZoneDisplay });
+  }, { layout, cardSize, bands, scene, display, tapRotation, motion, collapsedZone, summaryScale, railScale, dismissedHints, commandZoneDisplay, logPanelLastChoice });
   await page.goto("/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
   await page.getByRole("textbox").fill(JSON.stringify(boardState(seats, withBattle, scene, auraCount, attachmentZone)));
@@ -1743,12 +1746,10 @@ for (const { viewport, logOpen } of [
   for (const scene of ["stack-creature", "held-response", "attackers"] as const) {
     test(`${viewport.width}x${viewport.height}${logOpen ? ", docked log" : ""}: ${scene} controls stay inside the tight short panel`, async ({ page }) => {
       await page.setViewportSize(viewport);
-      await loadBoard(page, { seats: 4, scene, layout: "split" });
-      if (logOpen) {
-        await page.getByRole("button", { name: "Game menu", exact: true }).click();
-        await page.getByRole("button", { name: "Open Game Log", exact: true }).click();
-        await expect(page.getByRole("region", { name: "Game log panel", exact: true })).toBeVisible();
-      }
+      await loadBoard(page, { seats: 4, scene, layout: "split", logPanelLastChoice: logOpen ? "open" : "closed" });
+      const log = page.getByRole("region", { name: "Game log panel", exact: true });
+      if (logOpen) await expect(log).toBeVisible();
+      else await expect(log).toBeHidden();
       const panel = page.locator("[data-action-button-panel]");
       const controls = panel.getByRole("button");
       await expect(controls).toHaveCount(scene === "attackers" ? 2 : 3);
