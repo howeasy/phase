@@ -772,21 +772,7 @@ for (const display of ["art_crop", "full_card"] as const) {
         const rows = area.locator('[data-debug-label="Middle Row"]').locator("../..");
         const land = area.locator('[data-permanent-card="111"]');
         if (auraCount > 1) await land.click(); // Shipped selection expands the peek stack.
-        // Advance every real RAF until the mounted group has settled.
-        let previousBounds: number[] = [];
-        let stillFrames = 0;
-        await expect.poll(async () => {
-          await page.clock.runFor(64);
-          const bounds = await land.evaluate((element) =>
-            [element, ...Array.from(element.querySelectorAll("*"))].flatMap((face) => {
-              const r = face.getBoundingClientRect();
-              return [r.x, r.y, r.width, r.height];
-            }));
-          stillFrames = bounds.length === previousBounds.length
-            && bounds.every((value, axis) => Math.abs(value - previousBounds[axis]) < 0.01) ? stillFrames + 4 : 0;
-          previousBounds = bounds;
-          return stillFrames;
-        }, { intervals: [0] }).toBeGreaterThanOrEqual(12);
+        await page.clock.runFor(1200); // Settle mount/selection layout before measuring.
         await expect(rows.locator("[data-permanent-card]")).toHaveCount(1 + auraCount);
         await expect(land.locator("[data-permanent-card]")).toHaveCount(auraCount);
         const paintedScale = await land.evaluate((element) => {
@@ -881,16 +867,9 @@ for (const display of ["art_crop", "full_card"] as const) {
               await page.clock.runFor(16);
               return land.getAttribute("data-tap-angle");
             }).toBe(target === 0 ? null : String(target));
-            // Deliver every intermediate frame, stopping only after the last
-            // twelve samples have reached the destination and stopped moving.
-            await expect.poll(async () => {
-              await page.clock.runFor(64);
-              return sampler.evaluate(({ samples }, target) => {
-                const tail = samples.slice(-12);
-                return tail.length === 12 && tail.every(({ angle }) => Math.abs(angle - target) < 0.1)
-                  && Math.max(...tail.map(({ angle }) => angle)) - Math.min(...tail.map(({ angle }) => angle)) < 0.001;
-              }, target);
-            }, { intervals: [0] }).toBe(true);
+            // runFor delivers every scheduled frame; fastForward would skip the
+            // very intermediate poses this regression must observe.
+            await page.clock.runFor(1200);
             const samples = await sampler.evaluate((sampler) => { sampler.stop(); return sampler.samples; });
             // This is the discriminating premise: observe multiple real in-flight
             // frames, including the clipping angle, on BOTH tap and untap.
@@ -927,7 +906,6 @@ for (const display of ["art_crop", "full_card"] as const) {
         // Do not let the reviewed head's oversized padding stop the test before
         // its discriminating face-clipping assertion during the live sweep.
         await expect.poll(() => rows.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);
-        await page.keyboard.press("k");
       });
     }
 

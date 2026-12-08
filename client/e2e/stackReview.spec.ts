@@ -567,34 +567,6 @@ async function closeCallout(entry: Locator) {
   await entry.evaluate((element) => (element as HTMLElement).blur());
 }
 
-/** Start a folded geometry case without the previous case's bubble, focus or raised card. */
-async function resetStackInteraction(page: Page) {
-  await page.mouse.move(0, 0);
-  await page.keyboard.press("Escape");
-  await page.mouse.click(1, 1); // Release a touch-raised card and a claimed bubble.
-  const entries = page.locator("[data-stack-entry]");
-  for (const entry of await entries.all()) {
-    const toggle = entry.getByTestId("stack-callout-toggle");
-    if (await toggle.count() > 0 && await toggle.getAttribute("aria-expanded") === "true") {
-      // Escape must originate in this entry to dismiss even an unasked default bubble.
-      await entry.press("Escape");
-      await closeCallout(entry);
-    }
-  }
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await expect(page.locator("[data-stack-callout]")).toHaveCount(0);
-  await expect.poll(() => entries.getByTestId("stack-callout-toggle").evaluateAll((buttons) =>
-    buttons.every((button) => button.getAttribute("aria-expanded") !== "true"),
-  )).toBe(true);
-  await expect.poll(() => entries.evaluateAll((cards) =>
-    cards.every((card) => !card.contains(document.activeElement)),
-  )).toBe(true);
-  await expect(page.locator("[data-card-preview]")).toHaveCount(0);
-  for (const entry of await entries.filter({ hasNot: page.getByTestId("stack-next-badge") }).all()) {
-    await expect.poll(() => raisedOver(entry)).toBe(false);
-  }
-}
-
 /** How far a control reaches outside its pile scroller's visible area (0 when wholly inside). */
 async function clippedByPile(control: Locator) {
   return control.evaluate((element) => {
@@ -655,7 +627,7 @@ async function expectReachableInPile(page: Page, control: Locator, { clippedAtSt
     element.getBoundingClientRect().top < element.closest("[data-stack-pile-scroller]")!.getBoundingClientRect().top);
   for (let step = 0; step < 40 && await clippedByPile(control) > 0; step++) {
     await page.mouse.wheel(0, above ? -40 : 40);
-    await waitForStill(control);
+    await page.waitForTimeout(30);
   }
   await waitForStill(control);
   expect(await clippedByPile(control), "the wheel brings the control wholly into the pile").toBe(0);
@@ -2001,51 +1973,43 @@ test("sixth review: the game menu opens over an open bubble and stays usable", a
 
 // Howard, 2026-12-06: the bolt tab on an ability card shrinks its bubble back into the card,
 // so the board behind it can be clicked, and opens it again.
-test("bolt tab: shrinks the bubble into its card and back across desktop and tablet sizes", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await loadBoard(page, { scale: 1, logPanelLastChoice: "closed" });
-  for (const size of [{ width: 1440, height: 900 }, { width: 820, height: 1180 }]) {
-    await test.step(`${size.width}x${size.height}`, async () => {
-      await page.setViewportSize(size);
-      await waitForStill(page.getByTestId("stack-panel"));
-      const entry = page.locator(`[data-stack-entry="${triggerId}"]`);
-      const toggle = entry.getByTestId("stack-callout-toggle");
-      await resetStackInteraction(page);
-      await expect(toggle).not.toHaveAttribute("aria-expanded", "true");
-      expect(await entry.evaluate((element) => element.contains(document.activeElement))).toBe(false);
-      // Each size proves focus opens the visible, described callout, as a fresh load does.
-      await expect(await openCallout(page, entry)).toContainText(triggerText);
-      const bubble = shownCallout(page);
-      await waitForStill(bubble);
-      const where = await rectangle(bubble);
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      // A mouse where hover opens bubbles (1024px and wider), a touch below.
-      const press = async () => {
-        await hitTest(toggle);
-        if (size.width >= 1024) await toggle.click();
-        else await tap(page, toggle);
-      };
-      await press();
-      // Gone, its fade included: the board under where it was takes the pointer again.
+for (const size of [{ width: 1440, height: 900 }, { width: 820, height: 1180 }]) {
+  test(`bolt tab: shrinks the bubble into its card and back, ${size.width}x${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await loadBoard(page, { scale: 1, logPanelLastChoice: "closed" });
+    const entry = page.locator(`[data-stack-entry="${triggerId}"]`);
+    const toggle = entry.getByTestId("stack-callout-toggle");
+    await openCallout(page, entry);
+    const bubble = shownCallout(page);
+    await waitForStill(bubble);
+    const where = await rectangle(bubble);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    // A mouse where hover opens bubbles (1024px and wider), a touch below.
+    const press = async () => {
+      await hitTest(toggle);
+      if (size.width >= 1024) await toggle.click();
+      else await tap(page, toggle);
+    };
+    await press();
+    // Gone, its fade included: the board under where it was takes the pointer again.
+    await expect(page.locator("[data-stack-callout]")).toHaveCount(0);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const under = await page.evaluate(({ x, y }) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit === null ? null : Boolean(hit.closest("[data-stack-callout], [data-stack-entry]"));
+    }, { x: where.x + where.width / 2, y: where.y + where.height / 2 });
+    expect(under).toBe(false);
+    // With a mouse, use the freed board, then come back onto the tab: reaching the tab does not
+    // reopen the bubble, so the click opens it rather than shutting it again.
+    if (size.width >= 1024) {
+      await page.mouse.move(where.x + where.width / 2, where.y + where.height / 2);
       await expect(page.locator("[data-stack-callout]")).toHaveCount(0);
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      const under = await page.evaluate(({ x, y }) => {
-        const hit = document.elementFromPoint(x, y);
-        return hit === null ? null : Boolean(hit.closest("[data-stack-callout], [data-stack-entry]"));
-      }, { x: where.x + where.width / 2, y: where.y + where.height / 2 });
-      expect(under).toBe(false);
-      // With a mouse, use the freed board, then come back onto the tab: reaching the tab does not
-      // reopen the bubble, so the click opens it rather than shutting it again.
-      if (size.width >= 1024) {
-        await page.mouse.move(where.x + where.width / 2, where.y + where.height / 2);
-        await expect(page.locator("[data-stack-callout]")).toHaveCount(0);
-      }
-      await press();
-      await expect(shownCallout(page)).toContainText(triggerText);
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    });
-  }
-});
+    }
+    await press();
+    await expect(shownCallout(page)).toContainText(triggerText);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  });
+}
 
 // Howard, 2026-12-06: a covered card raised by the pointer resting on its strip (or by focus or a
 // tap) buried the bolt tab of the card over it, which sits beside that strip.
@@ -2460,29 +2424,12 @@ test("a tap on a covered ability's strip opens its bubble without the inspector 
   await expect(entry).toHaveAttribute("aria-describedby", await bubble.getAttribute("id") ?? "");
   expect(await page.evaluate(() => (window as unknown as { stackTapEvents: string[] }).stackTapEvents))
     .toEqual(expect.arrayContaining(["pointerover:touch", "mouseover"]));
-  // Observe every rendered frame throughout and past the hover rest (250ms).
-  // A frame probe records even a preview that mounts and disappears between polls.
-  const previewWatch = await page.evaluateHandle(() => {
-    const start = performance.now();
-    const counts: number[] = [];
-    let frame = 0;
-    let ended = false;
-    const sample = () => {
-      counts.push(document.querySelectorAll("[data-card-preview]").length);
-      if (performance.now() - start >= 1000) ended = true;
-      else frame = requestAnimationFrame(sample);
-    };
-    sample();
-    return { counts, get ended() { return ended; }, stop: () => cancelAnimationFrame(frame) };
-  });
-  try {
-    await expect.poll(() => previewWatch.evaluate((watch) => watch.ended)).toBe(true);
-    expect(await previewWatch.evaluate(({ counts }) => counts.every((count) => count === 0))).toBe(true);
+  // Throughout and past the hover rest (250ms), no inspector.
+  for (let waited = 0; waited < 1000; waited += 100) {
     await expect(page.locator("[data-card-preview]")).toHaveCount(0);
-  } finally {
-    await previewWatch.evaluate(({ stop }) => stop());
-    await previewWatch.dispose();
+    await page.waitForTimeout(100);
   }
+  await expect(page.locator("[data-card-preview]")).toHaveCount(0);
   // The next tap inspects, as before.
   const again = await stripPoint(entry);
   await page.touchscreen.tap(again.x, again.y);

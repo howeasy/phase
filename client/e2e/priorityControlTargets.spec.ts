@@ -283,11 +283,20 @@ for (const touch of [true, false]) test.describe(touch ? "with touch" : "with a 
   for (const seats of [2, 3, 4]) {
     test(`the mode tiles keep their glyphs, text and targets across device sizes: ${seats} seats`, async ({ page }) => {
       const forms = FORMS.filter((form) => form.touch === touch);
-      await page.setViewportSize(forms[0].viewport);
-      const control = await loadControl(page, seats);
+      // A session seeds its layout once, from the width it starts at: the game log starts
+      // closed below 1024px and open from 1024px (GameLogPanel, useIsMobile). Load afresh
+      // whenever a form starts on the other side of that line, so every form is measured
+      // with the log a fresh session at its own size would have.
+      let control: Locator | undefined;
+      let loadedNarrow: boolean | undefined;
       for (const form of forms) {
         await test.step(`the mode tiles show ${form.glyphs ? "glyphs" : "text"}: ${form.name}, ${seats} seats`, async () => {
           await page.setViewportSize(form.viewport);
+          const narrow = form.viewport.width < 1024;
+          if (control === undefined || loadedNarrow !== narrow) {
+            control = await loadControl(page, seats);
+            loadedNarrow = narrow;
+          }
           expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(form.touch);
           const tiles = control.getByRole("group").getByRole("button");
           await expect(tiles).toHaveCount(4);
