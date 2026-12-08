@@ -630,6 +630,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
       <div
       ref={handContainerRef}
       data-player-hand
+      data-draw-hand={playerId}
       className={`relative flex items-end justify-center overflow-visible px-4 py-1 ${
         isCompactHeight ? "min-h-[40px]" : "min-h-[calc(var(--card-h)*0.7)]"
       } ${isMobile ? "touch-none" : ""} ${interactionDisabled ? "pointer-events-none" : slimBar ? "pointer-events-auto" : ""}`}
@@ -1013,7 +1014,7 @@ const HandCard = memo(function HandCard({
       (s.mobileHandGesture?.phase === "drag" || s.mobileHandGesture?.phase === "return")
       && s.mobileHandGesture.objectId === objectId,
   );
-  const flightHidden = useFlightVeil(objectId);
+  const flightHidden = useFlightVeil(objectId, "hand");
 
   // Slide-apart displacement: derive this card's signed x offset from the shared
   // insertion signal. useTransform updates imperatively when the MotionValues
@@ -1022,6 +1023,7 @@ const HandCard = memo(function HandCard({
   // current after a reorder. A gentle spring keeps cards from oscillating;
   // prefers-reduced-motion binds the raw target so the gap snaps open/closed.
   const shouldReduceMotion = useReducedMotion();
+  const instantDraws = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
   const foilDragX = useMotionValue(0);
   const foilDragY = useMotionValue(0);
   useEffect(() => {
@@ -1163,7 +1165,7 @@ const HandCard = memo(function HandCard({
       data-hand-rotation={rotation}
       data-object-id={objectId}
       layout
-      initial={flightHidden ? false : { opacity: 0, y: restingY + 10 }}
+      initial={flightHidden || shouldReduceMotion || instantDraws ? false : { opacity: 0, y: restingY + 10 }}
       animate={{
         opacity: 1,
         y: lifted ? -arcOffset - 36 : isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
@@ -1235,6 +1237,7 @@ const HandCard = memo(function HandCard({
       <CardCarrySurface carry={carry}>
       <motion.div
         ref={nudgeRef}
+        data-draw-hand-card={objectId}
         className={`relative rounded-lg transition-shadow duration-150 ${glowClass} ${isSelected && !choosing ? "ring-2 ring-cyan-400" : ""} ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
         style={{ x: displaceX }}
       >

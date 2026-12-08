@@ -7,7 +7,7 @@
 
 import { audioManager } from "../../audio/AudioManager.ts";
 import { applyScreenShake } from "../../components/animation/ScreenShake.tsx";
-import { zoneSurface } from "../../components/animation/cardVfx/cardAnchors.ts";
+import { measureDrawHand, zoneSurface } from "../../components/animation/cardVfx/cardAnchors.ts";
 import { travellingCard } from "../../components/animation/CardSlamAnimation.tsx";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { ParticleCanvasHandle } from "../../components/animation/ParticleCanvas.tsx";
@@ -22,6 +22,7 @@ import type {
   ActiveRippleReveal,
   ClassicPresenter,
   DeathClone,
+  HandDrawRequest,
   MeldForgeRequest,
   PendingDeath,
   PendingDeathRequest,
@@ -75,6 +76,7 @@ export interface ClassicPresenterDeps {
   setDeathClones: (update: (previous: DeathClone[]) => DeathClone[]) => void;
   setReveals: (update: (previous: ActiveReveal[]) => ActiveReveal[]) => void;
   setCastArcs: (update: (previous: ActiveCastArc[]) => ActiveCastArc[]) => void;
+  spawnHandDraw: (draw: HandDrawRequest) => void;
   setMillReveals: (update: (previous: ActiveMillReveal[]) => ActiveMillReveal[]) => void;
   setRippleReveals: (update: (previous: ActiveRippleReveal[]) => ActiveRippleReveal[]) => void;
   setMeldForges: (update: (previous: ActiveMeldForge[]) => ActiveMeldForge[]) => void;
@@ -225,6 +227,9 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
         { id, from, to, snapshot, mode, timeScale },
       ]);
     },
+
+    spawnHandDraw: deps.spawnHandDraw,
+    measureDrawHand,
 
     spawnMillReveal: (cards, timing, from, to, timeScale) => {
       const id = ++millRevealIdCounter;

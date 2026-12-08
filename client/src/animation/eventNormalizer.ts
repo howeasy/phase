@@ -1,5 +1,7 @@
 import type { GameEvent, GameState, ReportedLife } from "../adapter/types";
 import type { AnimationEvent, AnimationStep, PacingCategory, StepEffect } from "./types";
+import { cardDrawFlight, drawOwner, isCardDrawMove, planCardDrawSlots } from "./cardDrawFlights.ts";
+import { CLASSIC_DRAW_FLIGHT_MS } from "./cardFlightTiming.ts";
 import {
   type CombatStrikeBand,
   combatStrikeBandForEvent,
@@ -36,7 +38,6 @@ const NON_VISUAL_EVENTS = new Set([
   "ManaAdded",
   "DamageCleared",
   "CardsDrawn",
-  "CardDrawn",
   "PermanentTapped",
   "PermanentUntapped",
   "StackPushed",
@@ -123,6 +124,8 @@ interface NormalizeEventsOptions {
    *  here, and carried on each effect. Omitted by callers that have none
    *  (tests, previews): every combat hit then keeps today's fixed slam. */
   preEventState?: GameState | null;
+  postEventState?: GameState | null;
+  skipDrawMotion?: boolean;
 }
 
 type AnnouncementState = Pick<GameState, "stack" | "has_pending_cast">;
@@ -923,6 +926,18 @@ export function normalizeEvents(
   );
   const skipIndices = meldPresentedZoneChanges(events);
   const announcements = pausedSpellAnnouncements(events, options?.announcementState);
+  // The move carries the draw cue when both events are delivered. A standalone
+  // CardDrawn (e.g. delayed delivery bookkeeping) still plays its own cue.
+  const unmatchedDrawMoves = new Map<number, number>();
+  const drawPlayers = new Map<number, number>();
+  for (const event of events) {
+    if (isCardDrawMove(event)) {
+      const id = event.data.object_id;
+      unmatchedDrawMoves.set(id, (unmatchedDrawMoves.get(id) ?? 0) + 1);
+    } else if (event.type === "CardDrawn") {
+      drawPlayers.set(event.data.object_id, event.data.player_id);
+    }
+  }
   for (const replacement of aggregateReplacements) {
     for (const index of replacement.skipIndices) skipIndices.add(index);
   }
@@ -952,6 +967,19 @@ export function normalizeEvents(
     }
 
     const event = events[index];
+    if (event.type === "CardDrawn") {
+      const { object_id } = event.data;
+      const moves = unmatchedDrawMoves.get(object_id) ?? 0;
+      if (moves > 0) {
+        unmatchedDrawMoves.set(object_id, moves - 1);
+      } else {
+        const audible: StepEffect = { event, duration: 0 };
+        const step = openStep();
+        if (step) step.effects.push(audible);
+        else steps.push({ effects: [audible], duration: 0 });
+      }
+      continue;
+    }
     const isAnnouncement = event.type === "StackPushed" && announcements.has(event.data.object_id);
     if (isNonVisualEvent(event) && !isAnnouncement) {
       if (event.type === "PhaseChanged" || event.type === "PhaseChangedFor") boundary = steps.length;
@@ -1042,6 +1070,22 @@ export function normalizeEvents(
     }
 
     steps.push({ effects: [effect], duration: effect.duration });
+  }
+
+  const drawPace = options?.skipDrawMotion ? 0 : pacingMultipliers.effects;
+  for (const step of steps) {
+    if (!step.effects.some(({ event }) => isCardDrawMove(event))) continue;
+    const slots = planCardDrawSlots(
+      step.effects.map(({ event }) => event),
+      (id) => drawOwner(options?.postEventState, options?.preEventState, id) ?? drawPlayers.get(id),
+    );
+    for (const effect of step.effects) {
+      if (!isCardDrawMove(effect.event)) continue;
+      const slot = slots.get(effect.event);
+      if (slot) effect.drawFlight = cardDrawFlight(slot, drawPace);
+      effect.duration = Math.round(CLASSIC_DRAW_FLIGHT_MS * drawPace) + (effect.drawFlight?.delayMs ?? 0);
+    }
+    step.duration = stepDuration(step.effects);
   }
 
   return steps;

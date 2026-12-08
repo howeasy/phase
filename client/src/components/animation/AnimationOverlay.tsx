@@ -12,12 +12,14 @@ import {
 // The Director owns the one step clock that advances animationStore's active
 // step; the overlay only reports when it has presented a step.
 import { director } from "../../animation/director.ts";
+import { cancelPresentationTails, trackFlight } from "../../animation/presentationTail.ts";
 import { presentEffect } from "../../animation/choreography/index.ts";
 import { createClassicPresenter, nextDeathCloneId } from "../../animation/presenters/classic.ts";
 import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
 import type {
   ActiveCastArc,
   ActiveFloat,
+  ActiveHandDraw,
   ActiveMeldForge,
   ActiveMillReveal,
   ActiveReveal,
@@ -25,6 +27,7 @@ import type {
   ActiveShatter,
   ChoreographyContext,
   DeathClone,
+  HandDrawRequest,
   PendingDeath,
 } from "../../animation/presenters/types.ts";
 import { stepLandings } from "../../animation/stepLandings.ts";
@@ -40,6 +43,7 @@ import { CommanderCastBurstLayer } from "./CommanderCastAffordance.tsx";
 import { DamageVignette } from "./DamageVignette.tsx";
 import { DeathShatter } from "./DeathShatter.tsx";
 import { FloatingNumber } from "./FloatingNumber.tsx";
+import { HandDrawAnimation } from "./HandDrawAnimation.tsx";
 import { MeldForgeAnimation } from "./MeldForgeAnimation.tsx";
 import { MillRevealAnimation } from "./MillRevealAnimation.tsx";
 import { RippleRevealAnimation } from "./RippleRevealAnimation.tsx";
@@ -114,6 +118,9 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const [pendingDeaths, setPendingDeaths] = useState<PendingDeath[]>([]);
   const pendingDeathsRef = useRef<PendingDeath[]>([]);
   const [activeCastArcs, setActiveCastArcs] = useState<ActiveCastArc[]>([]);
+  const [activeHandDraws, setActiveHandDraws] = useState<ActiveHandDraw[]>([]);
+  const nextDrawId = useRef(0);
+  const drawsByObject = useRef(new Map<number, () => void>());
   const [activeMillReveals, setActiveMillReveals] = useState<ActiveMillReveal[]>([]);
   const [activeRippleReveals, setActiveRippleReveals] = useState<ActiveRippleReveal[]>([]);
   const [activeMeldForges, setActiveMeldForges] = useState<ActiveMeldForge[]>([]);
@@ -123,6 +130,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   // plays, else the speed preference. The overlay schedules no step timer.
   const speedMultiplier = usePresentationPace();
   const reduceMotion = useReducedMotion();
+  const instantDraws = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
   const cardAnimationStyle = usePreferencesStore((s) => s.cardAnimationStyle);
   // Style Classic, tier minimal, reduced motion and no WebGL 2 mount no layer,
   // so every effect takes the Classic path and no three.js is loaded.
@@ -195,6 +203,25 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setPendingDeaths(current);
   }, [activeGeneration]);
 
+  const spawnHandDraw = useCallback((draw: HandDrawRequest) => {
+    if (draw.signal?.aborted) return;
+    const id = ++nextDrawId.current;
+    const release = useAnimationStore.getState().holdDrawVeil(draw.objectId);
+    const complete = () => {
+      if (drawsByObject.current.get(draw.objectId) !== complete) return;
+      drawsByObject.current.delete(draw.objectId);
+      draw.signal?.removeEventListener("abort", complete);
+      release();
+      finish();
+      setActiveHandDraws((previous) => previous.filter((flight) => flight.id !== id));
+    };
+    const finish = trackFlight(draw.snapshotSeq, complete);
+    drawsByObject.current.get(draw.objectId)?.();
+    drawsByObject.current.set(draw.objectId, complete);
+    draw.signal?.addEventListener("abort", complete, { once: true });
+    setActiveHandDraws((previous) => [...previous, { ...draw, id, release, complete }]);
+  }, []);
+
   const classicPresenter = useMemo(
     () =>
       createClassicPresenter({
@@ -208,6 +235,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         setDeathClones: setActiveDeathClones,
         setReveals: setActiveReveals,
         setCastArcs: setActiveCastArcs,
+        spawnHandDraw,
         setMillReveals: setActiveMillReveals,
         setRippleReveals: setActiveRippleReveals,
         setMeldForges: setActiveMeldForges,
@@ -222,6 +250,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       reduceMotion,
       getPosition,
       addPendingDeath,
+      spawnHandDraw,
       scheduleStepTimeout,
     ],
   );
@@ -256,6 +285,10 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   useLayoutEffect(() => {
     latestPresentation.current = { context, classicPresenter };
   }, [context, classicPresenter]);
+
+  useLayoutEffect(() => {
+    if (reduceMotion || instantDraws) cancelPresentationTails();
+  }, [reduceMotion, instantDraws]);
 
   // Explicit invalidation is independent of natural step promotion/drain.
   useLayoutEffect(() => {
@@ -438,6 +471,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
           onComplete={() => handleCastArcComplete(arc.id)}
         />
       ))}
+
+      {activeHandDraws.map((draw) => <HandDrawAnimation key={draw.id} draw={draw} />)}
 
       {/* Card flights (z-45), the New style's shared WebGL overlay */}
       {cardVfxMounted && <CardVfxLayer ref={cardVfxRef} tier={vfxQuality} />}

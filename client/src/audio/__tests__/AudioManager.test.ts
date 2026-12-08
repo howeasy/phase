@@ -2,6 +2,8 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { usePreferencesStore } from "../../stores/preferencesStore";
+import { normalizeEvents } from "../../animation/eventNormalizer";
+import type { GameEvent } from "../../adapter/types";
 
 // --- Web Audio API mocks ---
 
@@ -459,6 +461,22 @@ describe("AudioManager", () => {
     ]);
 
     expect(mockCreateBufferSource).toHaveBeenCalledTimes(1);
+  });
+
+  it("plays the existing draw sound once per card, not once per beat or once per event", async () => {
+    audioManager.warmUp();
+    await audioManager.preloadSfx();
+    mockCreateBufferSource.mockClear();
+    const events = [101, 102, 103].flatMap((id, index): GameEvent[] => [
+      { type: "ZoneChanged", data: { object_id: id, from: "Library", to: "Hand" } },
+      { type: "CardDrawn", data: { player_id: 2, object_id: id, nth_in_turn: index + 1, nth_in_step: index + 1 } },
+    ]);
+    const [step] = normalizeEvents(events);
+    audioManager.playSfxForStep(step.effects);
+    expect(mockCreateBufferSource).toHaveBeenCalledTimes(3);
+    mockCreateBufferSource.mockClear();
+    audioManager.playSfxForStep(events.map((event) => ({ event, duration: 0 })));
+    expect(mockCreateBufferSource).toHaveBeenCalledTimes(3);
   });
 
   // --- startMusic / setContext ---

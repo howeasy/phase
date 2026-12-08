@@ -82,13 +82,32 @@ describe("normalizeEvents", () => {
       { type: "ManaAdded", data: { player_id: 0, mana_type: "White", source_id: 1 } },
       { type: "DamageCleared", data: { object_id: 1 } },
       { type: "CardsDrawn", data: { player_id: 0, count: 1 } },
-      { type: "CardDrawn", data: { player_id: 0, object_id: 1, nth_in_turn: 1, nth_in_step: 1 } },
       { type: "PermanentTapped", data: { object_id: 1 } },
       { type: "PermanentUntapped", data: { object_id: 1 } },
       { type: "Milled", data: { player_id: 0, object_id: 1, to: "Graveyard" } },
     ];
 
     expect(normalizeEvents(events)).toEqual([]);
+  });
+
+  it("uses the longest owner's stagger, not the table's draw count, and keeps one cue per draw", () => {
+    const draws: GameEvent[] = [4, 2, 4, 0, 2].flatMap((seat, index): GameEvent[] => {
+      const id = 100 + index;
+      return [
+        { type: "CardDrawn", data: { player_id: seat, object_id: id, nth_in_turn: 1, nth_in_step: 1 } },
+        { type: "ZoneChanged", data: { object_id: id, from: "Library", to: "Hand" } },
+      ];
+    });
+    const [step] = normalizeEvents(draws, { pacingMultipliers: { effects: 2, banners: 1, combat: 1 } });
+    expect(step.effects.map((effect) => effect.drawFlight?.delayMs)).toEqual([0, 0, 240, 0, 240]);
+    expect(step.effects.map((effect) => effect.drawFlight?.ownerId)).toEqual([4, 2, 4, 0, 2]);
+    expect(step.duration).toBe(1140);
+    expect(normalizeEvents(draws, { skipDrawMotion: true })[0]?.duration).toBe(0);
+  });
+
+  it("preserves an unpaired draw marker as an audible zero-duration beat", () => {
+    const event: GameEvent = { type: "CardDrawn", data: { player_id: 2, object_id: 12, nth_in_turn: 1, nth_in_step: 1 } };
+    expect(normalizeEvents([event])).toEqual([{ effects: [{ event, duration: 0 }], duration: 0 }]);
   });
 
   it("AttackersDeclared is non-visual and produces no steps", () => {

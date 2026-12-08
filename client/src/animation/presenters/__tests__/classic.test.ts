@@ -25,6 +25,7 @@ function presenter(reduceMotion: boolean | null = false, board?: DOMRect) {
     setReveals: () => {},
     setCastArcs: () => {},
     setMillReveals: () => {},
+    spawnHandDraw: () => {},
     setRippleReveals: () => {},
     setMeldForges: () => {},
     setVignette: () => {},
