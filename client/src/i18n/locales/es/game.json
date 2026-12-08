@@ -769,6 +769,7 @@
     "fillHint": "(mayús+clic para añadir todos de una fuente)"
   },
   "hand": {
+    "reorderCard": "Arrastra {{card}} para cambiar el orden",
     "viewFullHand_one": "Ver la mano completa ({{count}} carta)",
     "viewFullHand_other": "Ver la mano completa ({{count}} cartas)",
     "handLabel": "Mano {{count}}",

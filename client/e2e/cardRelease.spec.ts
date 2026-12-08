@@ -177,6 +177,61 @@ test.describe("iPad portrait, touch targets", () => {
     await expectTouchSized(page, `${dialog} select >> nth=0`);
     await expectTouchSized(page, `${dialog} select >> nth=1`);
   });
+
+  test("a tap on the drawer reorder controls moves the card without a drag", async ({ page }) => {
+    await loadHand(page, 2);
+    const before = await shownHand(page);
+    await page.getByRole("button", { name: /^View full hand/ }).first().tap();
+    const dialog = '[role="dialog"]';
+    for (const label of ["Move Forest earlier", "Drag Forest to reorder", "Move Forest later"]) {
+      await expectTouchSized(page, `${dialog} button[aria-label="${label}"]`);
+    }
+    await page.getByRole("button", { name: "Move Forest later" }).tap();
+    await expect.poll(() => shownHand(page)).toEqual([before[0], before[2], before[1], ...before.slice(3)]);
+  });
+});
+
+test.describe("desktop card return while the pointer stays at the drop point", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("returns an unoffered card without waiting for another mouse movement", async ({ page }) => {
+    await loadHand(page, 2);
+    const [spell] = await shownHand(page);
+    const card = page.locator(`[data-hand-card][data-object-id="${spell}"]`);
+    const before = await restingBox(page, spell);
+    const from = await pointOn(page, spell);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y - 250, { steps: 12 });
+    await expect.poll(async () => before.y - (await card.boundingBox())!.y).toBeGreaterThan(120);
+    await page.mouse.up();
+    await expect.poll(async () => Math.abs((await card.boundingBox())!.y - before.y)).toBeLessThan(3);
+    await expect(page.locator("[data-hand-card]")).toHaveCount(HAND.length);
+  });
+
+  test("the primary pointer cannot move the card again after a second contact cancels", async ({ page }) => {
+    await loadHand(page, 2);
+    const [, forest] = await shownHand(page);
+    const card = page.locator(`[data-hand-card][data-object-id="${forest}"]`);
+    const before = await restingBox(page, forest);
+    const from = await pointOn(page, forest);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y - 220, { steps: 12 });
+    await expect.poll(async () => before.y - (await card.boundingBox())!.y).toBeGreaterThan(120);
+    await page.locator("body").dispatchEvent("pointerdown", {
+      bubbles: true, pointerId: 17, pointerType: "touch", isPrimary: false,
+    });
+    // Keep the primary held and moving. A still-live Motion session overwrites
+    // the return on this move, even when the app's release handler is disabled.
+    await page.mouse.move(from.x + 120, from.y - 290, { steps: 12 });
+    await expect.poll(async () => {
+      const box = (await card.boundingBox())!;
+      return Math.hypot(box.x - before.x, box.y - before.y);
+    }).toBeLessThan(3);
+    await page.mouse.up();
+    await expect(page.locator("[data-hand-card]")).toHaveCount(HAND.length);
+  });
 });
 
 for (const seats of [2, 4]) {

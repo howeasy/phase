@@ -22,17 +22,19 @@ function rect(left: number, right: number): DOMRect {
 
 function ScrubHarness({
   onOpen,
+  enabled = true,
   isPlayable,
   canReleaseToCast,
   onReleaseToCast,
 }: {
   onOpen: () => void;
+  enabled?: boolean;
   isPlayable?: (objectId: number) => boolean;
   canReleaseToCast?: (objectId: number) => boolean;
   onReleaseToCast?: (objectId: number) => Promise<unknown> | void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const { handlers, consumeClick } = useHandScrubPreview(ref, true, {
+  const { handlers, consumeClick } = useHandScrubPreview(ref, enabled, {
     isPlayable,
     canReleaseToCast,
     onReleaseToCast,
@@ -64,10 +66,53 @@ afterEach(() => {
     draggingGestureOwners: new Set(),
     mobileHandGesture: null,
   });
-  useGameStore.setState({ pendingUndoId: null });
+  useGameStore.setState({ pendingUndoId: null, waitingFor: null });
 });
 
 describe("useHandScrubPreview", () => {
+  it.each(["lost capture", "outside up", "outside cancel", "desktop viewport", "prompt change"])(
+    "clears the held preview and its auto-pass hold on %s",
+    (cause) => {
+      vi.useFakeTimers();
+      const onOpen = vi.fn();
+      const onReleaseToCast = vi.fn();
+      const { rerender } = render(<ScrubHarness onOpen={onOpen} onReleaseToCast={onReleaseToCast} />);
+      const hand = screen.getByTestId("hand");
+      const card = screen.getByTestId("card-11");
+      card.getBoundingClientRect = () => rect(0, 100);
+      const contact = { isPrimary: true, pointerId: 8, pointerType: "touch", clientX: 40, clientY: 100 };
+      fireEvent.pointerDown(hand, { ...contact, button: 0 });
+      act(() => vi.advanceTimersByTime(400));
+      expect(isCardGestureHeld(useUiStore.getState())).toBe(true);
+      expect(useUiStore.getState().mobileHandGesture).toMatchObject({ phase: "preview", objectId: 11 });
+
+      switch (cause) {
+        case "lost capture":
+          fireEvent(hand, new PointerEvent("lostpointercapture", { ...contact, bubbles: true }));
+          break;
+        case "outside up":
+          fireEvent.pointerUp(document.body, contact);
+          break;
+        case "outside cancel":
+          fireEvent.pointerCancel(document.body, contact);
+          break;
+        case "desktop viewport":
+          rerender(<ScrubHarness enabled={false} onOpen={onOpen} onReleaseToCast={onReleaseToCast} />);
+          break;
+        case "prompt change":
+          act(() => useGameStore.setState({ waitingFor: { type: "GameOver", data: { winner: 0 } } }));
+          break;
+      }
+
+      expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
+      expect(useUiStore.getState().mobileHandGesture).toBeNull();
+      expect(useUiStore.getState().inspectedObjectId).toBeNull();
+      expect(card).not.toHaveAttribute("data-hand-touch-active");
+      fireEvent.pointerUp(hand, contact);
+      expect(onReleaseToCast).not.toHaveBeenCalled();
+    },
+  );
+
   it("leaves a castable zone wing's pointer stream to its own drag gesture", () => {
     vi.useFakeTimers();
     const onOpen = vi.fn();

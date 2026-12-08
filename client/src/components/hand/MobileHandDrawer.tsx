@@ -26,6 +26,9 @@ import { useCardOrganizer } from "../modal/cardChoice/useCardOrganizer.ts";
 import { CardOrganizerToolbar } from "../modal/cardChoice/CardOrganizerToolbar.tsx";
 import { FocusScope } from "../ui/FocusScope.tsx";
 import { StormCopyBadge } from "./StormCopyBadge.tsx";
+import { useAimDrag, type AimPoint } from "../../hooks/useAimDrag.ts";
+import { AimDragArrow } from "../targeting/AimDragArrow.tsx";
+import { computeReorderedHand } from "./handInsertionSlot.ts";
 
 // Stable empty lookup so an undefined `objects` (pre-game) never busts the
 // organizer's filter memo with a fresh `{}` each render.
@@ -58,6 +61,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   const hasPriority = useGameStore((s) =>
     canActForWaitingState && s.waitingFor?.type === "Priority",
   );
+  const hasPendingCast = useGameStore((s) => s.gameState?.has_pending_cast);
 
   const waitingForType = useGameStore((s) => s.waitingFor?.type);
 
@@ -102,9 +106,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
     return new Set(Object.keys(legalActionsByObject ?? {}).map(Number));
   }, [legalActionsByObject]);
 
-  // Display-only organizing of the player's own hand: persisted sort + ephemeral
-  // hide-filter, sharing the discard grid's mechanism. The drawer is a flat grid
-  // with no reorder, so every axis is safe to apply (no ReorderHand hazard).
+  // The displayed indices only map to the engine hand while unsorted and unfiltered.
   const handSort = usePreferencesStore((s) => s.handSort);
   const setHandSort = usePreferencesStore((s) => s.setHandSort);
   const handFilter = useUiStore((s) => s.handFilter);
@@ -120,6 +122,20 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
     sort: { value: handSort, onChange: setHandSort },
     filter: { value: handFilter, onChange: setHandFilter },
   });
+  const reorderHand = player?.hand;
+  const reorderEnabled = !hasPendingCast && pendingObjectId == null
+    && handSort === "none" && handFilter === "none" && handCardIds.length > 1;
+  const moveCard = useCallback((objectId: ObjectId, targetSlot: number) => {
+    const ui = useUiStore.getState();
+    if (!ui.mobileHandOpen || interactionDisabled || ui.boardChoiceLayerActive || !reorderEnabled || !reorderHand) return;
+    const game = useGameStore.getState();
+    const liveHand = game.gameState?.players[playerId]?.hand;
+    // A slot is relative to the rendered order, not just its membership.
+    if (game.pendingUndoId !== null || game.gameState?.has_pending_cast
+      || !liveHand || liveHand.length !== reorderHand.length || liveHand.some((id, index) => id !== reorderHand[index])) return;
+    const order = computeReorderedHand(reorderHand, objectId, targetSlot, false);
+    if (order) return dispatchAction({ type: "ReorderHand", data: { order } }, playerId);
+  }, [interactionDisabled, playerId, reorderEnabled, reorderHand]);
 
   // Close the drawer first so the context menu isn't rendered beneath the
   // drawer's full-screen panel; coordinates flow through from the tap.
@@ -233,6 +249,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
                 </div>
 
                 <div
+                  data-aim-scroll
                   className="grid gap-3 overflow-y-auto overscroll-contain px-3 pb-4"
                   style={{ gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))" }}
                 >
@@ -241,23 +258,33 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
                     if (!obj) return null;
                     const isPlayable = hasPriority && playableObjectIds.has(Number(obj.id));
                     return (
-                      <DrawerCard
-                        key={obj.id}
-                        objectId={obj.id}
-                        cardName={obj.name}
-                        oracleId={obj.printed_ref?.oracle_id}
-                        faceName={obj.printed_ref?.face_name}
-                        ownerPrinting={obj.printing}
-                        isToken={obj.display_source === "Token"}
-                        tokenImageRef={obj.token_image_ref}
-                        manaCost={obj.mana_cost}
-                        backFaceManaCost={obj.back_face?.mana_cost}
-                        isPlayable={isPlayable}
-                        hasPriority={hasPriority}
-                        stormCopyCount={prospectiveStormCounts[String(obj.id)]}
-                        onPlay={playCard}
-                        onDebugOpen={handleDebugOpen}
-                      />
+                      <div key={obj.id} data-drawer-slot={obj.id} className="min-w-0">
+                        <DrawerCard
+                          objectId={obj.id}
+                          cardName={obj.name}
+                          oracleId={obj.printed_ref?.oracle_id}
+                          faceName={obj.printed_ref?.face_name}
+                          ownerPrinting={obj.printing}
+                          isToken={obj.display_source === "Token"}
+                          tokenImageRef={obj.token_image_ref}
+                          manaCost={obj.mana_cost}
+                          backFaceManaCost={obj.back_face?.mana_cost}
+                          isPlayable={isPlayable}
+                          hasPriority={hasPriority}
+                          stormCopyCount={prospectiveStormCounts[String(obj.id)]}
+                          onPlay={playCard}
+                          onDebugOpen={handleDebugOpen}
+                        />
+                        {reorderEnabled && (
+                          <DrawerReorderControls
+                            objectId={obj.id}
+                            name={obj.name}
+                            hand={player.hand}
+                            enabled={isOpen}
+                            moveCard={moveCard}
+                          />
+                        )}
+                      </div>
                     );
                   })}
                 </div>
@@ -267,6 +294,52 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
         </AnimatePresence>
       )}
     </FocusScope>
+  );
+}
+
+const REORDER_BUTTON_CLASS = "min-h-11 min-w-11 rounded bg-slate-800 px-2 text-white disabled:opacity-30";
+
+function DrawerReorderControls({ objectId, name, hand, enabled, moveCard }: {
+  objectId: ObjectId;
+  name: string;
+  hand: readonly ObjectId[];
+  enabled: boolean;
+  moveCard: (objectId: ObjectId, slot: number) => void | Promise<void>;
+}) {
+  const { t } = useTranslation("game");
+  const index = hand.indexOf(objectId);
+  const slotAt = (point: AimPoint) => {
+    const value = document.elementFromPoint(point.x, point.y)?.closest("[data-drawer-slot]")?.getAttribute("data-drawer-slot");
+    return value == null ? -1 : hand.indexOf(Number(value));
+  };
+  const aim = useAimDrag({
+    enabled,
+    identity: hand,
+    accepts: (point) => {
+      const slot = slotAt(point);
+      return slot >= 0 && slot !== index;
+    },
+    drop: (point) => {
+      const slot = slotAt(point);
+      if (slot >= 0) return moveCard(objectId, slot);
+    },
+  });
+  const handleLabel = t("hand.reorderCard", { card: name });
+  return (
+    <div className="mt-1 flex flex-wrap items-center justify-center gap-1">
+      <button type="button" className={REORDER_BUTTON_CLASS}
+        aria-label={t("cardChoice.moveCardEarlier", { card: name })}
+        disabled={!enabled || index <= 0}
+        onClick={() => moveCard(objectId, index - 1)}>←</button>
+      <button type="button" className={`${REORDER_BUTTON_CLASS} touch-none`}
+        aria-label={handleLabel} title={handleLabel} disabled={!enabled}
+        onPointerDownCapture={aim.onPointerDown}>⠿</button>
+      <button type="button" className={REORDER_BUTTON_CLASS}
+        aria-label={t("cardChoice.moveCardLater", { card: name })}
+        disabled={!enabled || index < 0 || index === hand.length - 1}
+        onClick={() => moveCard(objectId, index + 1)}>→</button>
+      <AimDragArrow line={aim.line} />
+    </div>
   );
 }
 

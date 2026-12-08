@@ -79,6 +79,13 @@ const DROP_ARROW_PX = 28;
 // stays on the gap center for any fan tilt.
 const ARROW_TIP_FRAC = 20 / 24;
 
+function readHandRects(container: HTMLElement) {
+  return Array.from(container.querySelectorAll<HTMLElement>(HAND_REORDER_SELECTOR), (el) => {
+    const { left, width, top, height } = el.getBoundingClientRect();
+    return { objectId: Number(el.dataset.objectId), left, width, top, height };
+  });
+}
+
 interface PlayerHandProps {
   interactionDisabled?: boolean;
   /** The desktop slim bar is docked under this hand: resting cards run on
@@ -302,7 +309,6 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
       });
   }, []);
 
-  const hoveredSlotRef = useRef<number | null>(null);
   const shouldReduceMotion = useReducedMotion();
 
   // Drop-position arrow (drag-to-rearrange). A single bouncing arrow marks the
@@ -343,21 +349,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
       if (!container) return;
 
       // One DOM sweep, reused for both the slot and the arrow position.
-      const rects = Array.from(
-        container.querySelectorAll<HTMLElement>(HAND_REORDER_SELECTOR),
-      ).map((el) => {
-        const r = el.getBoundingClientRect();
-        return {
-          objectId: Number(el.dataset.objectId),
-          left: r.left,
-          width: r.width,
-          top: r.top,
-          height: r.height,
-        };
-      });
-
+      const rects = readHandRects(container);
       const slot = computeHandInsertionSlot(rects, info.point.x, objectId);
-      hoveredSlotRef.current = slot;
       const fromIdx = rects.findIndex((r) => r.objectId === objectId);
 
       // Average fan tilt of the flanking card(s) (single neighbor at an edge) —
@@ -454,10 +447,10 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   );
 
   const commitHandReorder = useCallback(
-    (objectId: number) => {
-      const targetSlot = hoveredSlotRef.current;
-      hoveredSlotRef.current = null;
-      if (!hand) return;
+    (objectId: number, point: { x: number; y: number }) => {
+      const container = handContainerRef.current;
+      if (!hand || !container) return;
+      const targetSlot = computeHandInsertionSlot(readHandRects(container), point.x, objectId);
       // Reorder is suppressed while a cast is in progress (`pendingObjectId`)
       // OR while the hand is sorted/filtered (`organizeActive`): in both cases
       // the displayed slot index doesn't map 1:1 onto `player.hand`, so
@@ -951,7 +944,7 @@ interface HandCardProps {
   /** The card's play submission, with its settlement (null = choice modal). */
   commitPlay: (objectId: number) => Promise<DispatchOutcome | null>;
   /** The hand reorder commit (no settlement: the gesture ends at once). */
-  commitReorder: (objectId: number) => void;
+  commitReorder: (objectId: number, point: { x: number; y: number }) => void;
   /** A board choice overlay owns the board. */
   disabled: boolean;
   onDrag: (objectId: number, info: PanInfo) => void;
@@ -1095,7 +1088,7 @@ const HandCard = memo(function HandCard({
     restY: () => (lifted ? -arcOffset - 36 : isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset),
     decide: ({ offset, point }) => onDecideRelease(objectId, offset, point),
     commitPlay: () => commitPlay(objectId),
-    commitReorder: () => commitReorder(objectId),
+    commitReorder: (point) => commitReorder(objectId, point),
     onLift: () => {
       inspectObject(null);
       onDragStartProp(objectId);
@@ -1166,8 +1159,7 @@ const HandCard = memo(function HandCard({
       {...gesture.surface}
       onClick={(e) => {
         e.stopPropagation();
-        if (gesture.consumeClick()) return;
-        if (longPressFired.current) { longPressFired.current = false; return; }
+        if (e.detail !== 0 && longPressFired.current) { longPressFired.current = false; return; }
         if (!isPlayable) nudge(nudgeRef.current);
         onClick(objectId, e);
       }}
@@ -1198,6 +1190,7 @@ const HandCard = memo(function HandCard({
             ? (slimBar ? GAME_Z.handActive : handSize + 20)
             : restingZ(index),
         visibility: flightHidden ? "hidden" : undefined,
+        touchAction: gesture.surface.drag ? "none" : undefined,
       }}
       {...longPressHandlers}
       onPointerEnter={hover.handlers.onPointerEnter}
@@ -1414,8 +1407,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
       {...gesture.surface}
       onClick={(e) => {
         e.stopPropagation();
-        if (gesture.consumeClick()) return;
-        if (longPressFired.current) { longPressFired.current = false; return; }
+        if (e.detail !== 0 && longPressFired.current) { longPressFired.current = false; return; }
         if (!hasPriority) nudge(nudgeRef.current);
         onClick(objectId, e);
       }}
@@ -1429,7 +1421,11 @@ const ZoneFanCard = memo(function ZoneFanCard({
       }}
       onMouseLeave={onMouseLeave}
       className="relative cursor-grab active:cursor-grabbing leading-[0] select-none"
-      style={{ marginLeft, zIndex: lifted ? GAME_Z.handActive : restingZ, visibility: flightHidden ? "hidden" : undefined }}
+      style={{
+        marginLeft, zIndex: lifted ? GAME_Z.handActive : restingZ,
+        visibility: flightHidden ? "hidden" : undefined,
+        touchAction: gesture.surface.drag ? "none" : undefined,
+      }}
       {...longPressHandlers}
       onPointerEnter={hover.handlers.onPointerEnter}
       onPointerDown={(event) => {

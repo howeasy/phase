@@ -769,6 +769,7 @@
     "fillHint": "(Umschalt+Klick fügt alle einer Quelle hinzu)"
   },
   "hand": {
+    "reorderCard": "{{card}} zum Umsortieren ziehen",
     "viewFullHand_one": "Volle Hand ansehen ({{count}} Karte)",
     "viewFullHand_other": "Volle Hand ansehen ({{count}} Karten)",
     "handLabel": "Hand {{count}}",

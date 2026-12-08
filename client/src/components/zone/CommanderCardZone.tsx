@@ -232,8 +232,7 @@ function CommanderCard({
       ref={gesture.scope}
       {...hoverHandlers}
       onClick={(e: React.MouseEvent) => {
-        if (gesture.consumeClick()) return;
-        if (firedRef.current) return;
+        if (e.detail !== 0 && firedRef.current) return;
         if (useUiStore.getState().debugInteractionMode) {
           e.stopPropagation();
           useUiStore.getState().openDebugContextMenu({
@@ -279,7 +278,7 @@ function CommanderCard({
                 ? t("zone.commanderTitleTax", { name: displayName, tax })
                 : t("zone.commanderTitle", { name: displayName })
       }
-      style={{ width: "var(--card-w)", height: "var(--card-h)" }}
+      style={{ width: "var(--card-w)", height: "var(--card-h)", touchAction: gesture.surface.drag ? "none" : undefined }}
     >
       <AbilityChoiceRing objectId={commander.id} />
       {/* Card image */}

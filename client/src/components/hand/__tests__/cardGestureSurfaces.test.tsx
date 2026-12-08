@@ -21,6 +21,7 @@ const dragDouble = vi.hoisted(() => {
       onDrag?: Handler;
       onDragEnd?: Handler;
     }>(),
+    mobile: false,
     animate: vi.fn(async () => undefined),
     scope: { current: null as Element | null },
   };
@@ -33,7 +34,7 @@ vi.mock("framer-motion", async (importOriginal) => {
     "initial", "animate", "exit", "whileHover", "whileTap", "whileDrag", "whileFocus",
     "whileInView", "transition", "layout", "layoutId", "layoutDependency", "drag",
     "dragConstraints", "dragElastic", "dragMomentum", "dragPropagation",
-    "dragSnapToOrigin", "dragListener", "onDragStart", "onDrag", "onDragEnd",
+    "dragSnapToOrigin", "dragControls", "dragListener", "onDragStart", "onDrag", "onDragEnd",
     "onDirectionLock", "onDragTransitionEnd", "viewport", "transformTemplate",
     "custom", "inherit", "variants",
   ]);
@@ -111,7 +112,7 @@ vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardBackImage: () => ({ src: "back.png", isLoading: false }),
 }));
 
-vi.mock("../../../hooks/useIsMobile.ts", () => ({ useIsMobile: () => false }));
+vi.mock("../../../hooks/useIsMobile.ts", () => ({ useIsMobile: () => dragDouble.mobile }));
 
 vi.mock("../../../hooks/useEngineCardData.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../hooks/useEngineCardData.ts")>(),
@@ -164,6 +165,21 @@ function drive(element: Element, offset: { x: number; y: number }, endType = "po
   act(() => handlers.onDragEnd(pointer(endType), pan(offset)));
 }
 
+const contact = { pointerId: 1, isPrimary: true, button: 0, pointerType: "mouse" };
+
+function cancelPress(element: Element) {
+  fireEvent.pointerDown(element, contact);
+  fireEvent.pointerDown(window, { pointerId: 2, isPrimary: false, pointerType: "touch" });
+  fireEvent.pointerUp(element, contact);
+}
+
+function expectCancelledDoubleClickDoesNotCast(element: Element) {
+  cancelPress(element);
+  fireEvent.click(element, { detail: 2 });
+  fireEvent.doubleClick(element, { detail: 2 });
+  expect(adapter.submitAction).not.toHaveBeenCalled();
+}
+
 /** Let the release's async settlement finish. */
 async function settle(): Promise<void> {
   await act(async () => {
@@ -198,6 +214,7 @@ function seed(overrides: {
     pendingUndoId: null,
     lastCommittedSeq: 0,
     aiSeatIds: [],
+    manaPaymentPreviewSourceIds: [],
     spellCosts: {},
     stateHistory: [],
     eventHistory: [],
@@ -207,6 +224,7 @@ function seed(overrides: {
   useUiStore.setState({
     inspectedObjectId: null,
     boardChoiceLayerActive: false,
+    mobileHandOpen: false,
     pendingAbilityChoice: null,
     debugInteractionMode: false,
     manualManaOverride: false,
@@ -218,6 +236,8 @@ beforeEach(() => {
   abandonPendingDispatches();
   dragDouble.handlers.clear();
   dragDouble.animate.mockClear();
+  dragDouble.scope.current = null;
+  dragDouble.mobile = false;
   useUiStore.setState({
     isDragging: false,
     mobileHandGesture: null,
@@ -246,6 +266,58 @@ describe("hand card surface", () => {
     const { container } = render(<PlayerHand interactionDisabled={disabled} />);
     return container.querySelector(`[data-hand-card][data-object-id="${HAND_CARD}"]`)!;
   }
+
+  function setupFan() {
+    const cards = [HAND_CARD, 303, 304];
+    const state = gameStateFactory.withPlayers({ id: 0, hand: cards }, 1)
+      .withObjects(...cards.map((id) => gameObjectFactory.withId(id).inHand().build()))
+      .build();
+    seed({ state });
+    const { container } = render(<PlayerHand />);
+    const hand = container.querySelector<HTMLElement>("[data-player-hand]")!;
+    const elements = [...hand.querySelectorAll<HTMLElement>("[data-hand-card]")];
+    hand.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+    elements.forEach((element, index) => {
+      element.getBoundingClientRect = () => new DOMRect(80 + 100 * index, 450, 80, 100);
+    });
+    return { hand, card: elements[0], state, cards };
+  }
+
+  it("reorders from the release point even with no final drag sample", async () => {
+    const { card, cards } = setupFan();
+    const handlers = handlersFor(card);
+    const sample = pan({ x: -370, y: 0 }); // x=130, still before both neighbours.
+    act(() => handlers.onDragStart(pointer("pointerdown"), sample));
+    act(() => handlers.onDrag(pointer("pointermove"), sample));
+    act(() => handlers.onDragEnd(
+      new PointerEvent("pointerup", { pointerId: 1, clientX: 390, clientY: 500 }),
+      sample,
+    ));
+    await waitFor(() => expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith(
+      { type: "ReorderHand", data: { order: [cards[1], cards[2], cards[0]] } }, 0,
+    ));
+  });
+
+  it("clears the hand's dragging layer if the lifted card leaves the fan", async () => {
+    const { hand, card, cards, state } = setupFan();
+    act(() => handlersFor(card).onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
+    expect(hand.style.zIndex).toBe("40");
+    act(() => useGameStore.setState({
+      gameState: {
+        ...state,
+        players: state.players.map((player) => player.id === 0 ? { ...player, hand: cards.slice(1) } : player),
+      },
+    }));
+    await waitFor(() => expect(hand.style.zIndex).toBe(""));
+  });
+
+  it("does not cast on the click sequence belonging to a cancelled press", async () => {
+    const card = setup();
+    expectCancelledDoubleClickDoesNotCast(card);
+    await settle();
+    expect(adapter.submitAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().inspectedObjectId).toBeNull();
+  });
 
   it("sends nothing for a short drag", async () => {
     const card = setup();
@@ -310,7 +382,7 @@ describe("hand card surface", () => {
     const card = setup();
     drive(card, { x: 80, y: -5 });
     await settle();
-    fireEvent.click(card);
+    fireEvent.click(card, { detail: 1 });
     await settle();
     expect(useUiStore.getState().inspectedObjectId).toBeNull();
 
@@ -339,6 +411,14 @@ describe("wing card surface", () => {
     const { container } = render(<PlayerHand interactionDisabled={disabled} />);
     return container.querySelector(`[data-zone-fan-card][data-object-id="${WING_CARD}"]`)!;
   }
+
+  it("does not cast on the click sequence belonging to a cancelled press", async () => {
+    const wing = setup();
+    expectCancelledDoubleClickDoesNotCast(wing);
+    await settle();
+    expect(adapter.submitAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().inspectedObjectId).toBeNull();
+  });
 
   it("sends nothing for a short or sideways drag", async () => {
     const wing = setup();
@@ -374,7 +454,7 @@ describe("wing card surface", () => {
     const wing = setup();
     drive(wing, { x: 90, y: -5 });
     await settle();
-    fireEvent.click(wing);
+    fireEvent.click(wing, { detail: 1 });
     await settle();
     expect(useUiStore.getState().inspectedObjectId).toBeNull();
     expect(adapter.submitAction).not.toHaveBeenCalled();
@@ -407,6 +487,35 @@ describe("companion surface", () => {
     return container.firstElementChild!;
   }
 
+  it("does not activate on the cancelled click, but does on a fresh tap", async () => {
+    const card = setup();
+    cancelPress(card);
+    fireEvent.click(card, { detail: 1 });
+    await settle();
+    expect(adapter.submitAction).not.toHaveBeenCalled();
+    fireEvent.pointerDown(card, contact);
+    fireEvent.pointerUp(card, contact);
+    fireEvent.click(card, { detail: 1 });
+    await waitFor(() => expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith({ type: "CompanionToHand" }, 0));
+  });
+
+  it("lets the companion activate on touch without letting the mobile hand capture it", async () => {
+    dragDouble.mobile = true;
+    const state = gameStateFactory.withPlayers({ id: 0, companion }, 1).build();
+    seed({ state, legalActions: [{ type: "CompanionToHand" }] });
+    const { container } = render(<PlayerHand />);
+    const card = container.querySelector('img[alt="Alpha"]')!;
+    const hand = container.querySelector("[data-player-hand]")!;
+    let target: Element = card;
+    Object.defineProperty(hand, "setPointerCapture", { value: () => { target = hand; } });
+    const touch = { ...contact, pointerType: "touch" };
+    fireEvent.pointerDown(card, touch);
+    fireEvent.pointerUp(target, touch);
+    fireEvent.click(target, { detail: 1 });
+    await waitFor(() => expect(adapter.submitAction).toHaveBeenCalledExactlyOnceWith({ type: "CompanionToHand" }, 0));
+    expect(useUiStore.getState().mobileHandOpen).toBe(false);
+  });
+
   it("sends nothing for a short or sideways drag", async () => {
     const card = setup();
     drive(card, { x: 0, y: -5 });
@@ -434,7 +543,7 @@ describe("companion surface", () => {
     const card = setup();
     drive(card, { x: 0, y: -80 });
     await waitFor(() => expect(adapter.submitAction).toHaveBeenCalledTimes(1));
-    fireEvent.click(card);
+    fireEvent.click(card, { detail: 1 });
     await settle();
     expect(adapter.submitAction).toHaveBeenCalledTimes(1);
   });
@@ -471,6 +580,27 @@ describe("commander surface", () => {
     const { container } = render(<CommanderCardZone playerId={0} />);
     return container.querySelector(`[data-object-id="${COMMANDER_ID}"]`)!;
   }
+
+  it("does not cast on the click sequence belonging to a cancelled press", async () => {
+    const card = setup();
+    expectCancelledDoubleClickDoesNotCast(card);
+    await settle();
+    expect(adapter.submitAction).not.toHaveBeenCalled();
+    expect(useUiStore.getState().inspectedObjectId).toBeNull();
+  });
+
+  it("ignores an outstanding mana preview when the lifted commander unmounts", async () => {
+    const card = setup();
+    let complete!: (sources: number[]) => void;
+    const preview = new Promise<number[]>((resolve) => { complete = resolve; });
+    adapter.previewManaPayment = vi.fn(() => preview);
+    act(() => handlersFor(card).onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
+    expect(adapter.previewManaPayment).toHaveBeenCalledOnce();
+    cleanup();
+    complete([77]);
+    await settle();
+    expect(useGameStore.getState().manaPaymentPreviewSourceIds).toEqual([]);
+  });
 
   it("does not cast at 79 px up, sideways, or on pointercancel", async () => {
     const card = setup();
@@ -513,7 +643,7 @@ describe("commander surface", () => {
     const card = setup();
     drive(card, { x: 60, y: -30 });
     await settle();
-    fireEvent.click(card);
+    fireEvent.click(card, { detail: 1 });
     await settle();
     expect(useUiStore.getState().inspectedObjectId).toBeNull();
 

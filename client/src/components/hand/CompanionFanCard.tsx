@@ -90,6 +90,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
   return (
     <motion.div
       ref={gesture.scope}
+      data-companion-fan-card
       layout
       initial={{ opacity: 0, y: restingY + 10 }}
       animate={{ opacity: 1, y: restingY + arcOffset, rotate: rotation }}
@@ -100,14 +101,13 @@ const CompanionFanCard = memo(function CompanionFanCard({
       {...gesture.surface}
       onClick={(e) => {
         e.stopPropagation();
-        if (gesture.consumeClick()) return;
         if (canActivate) activate();
         else nudge(nudgeRef.current);
       }}
       className={`relative cursor-pointer leading-[0] select-none ${
         canActivate ? "" : "cursor-default"
       }`}
-      style={{ marginLeft, zIndex }}
+      style={{ marginLeft, zIndex, touchAction: gesture.surface.drag ? "none" : undefined }}
       title={
         canActivate
           ? t("zone.companionActivate", { name: cardName })
