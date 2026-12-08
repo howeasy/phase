@@ -394,7 +394,7 @@ export function PlayerBar({
         <div
           ref={contentRef}
           data-hud-bar-content=""
-          className={`flex h-full min-w-0 flex-1 items-center overflow-x-clip whitespace-nowrap ${tight ? "gap-[6px] touch-tablet:-mr-[11px] touch-tablet:pr-[11px]" : "gap-[10px]"}`}
+          className={`flex h-full min-w-0 flex-1 items-center overflow-x-clip whitespace-nowrap ${tight ? "gap-[6px]" : "gap-[10px]"}`}
         >
         {/* Avatar + turn owner over the life total. While the seat is a legal
             target this whole cluster is the target button the plate used to
@@ -477,7 +477,7 @@ export function PlayerBar({
         <div
           className={`${layout === "full" ? "hidden" : "flex"} ${
             tight ? "min-w-0 shrink" : "shrink-0"
-          } items-center gap-[6px] touch-tablet:mr-[10px]`}
+          } items-center gap-[6px]`}
         >
           {stepChip}
           {step.phase != null && hasTile ? <PhaseCurrentTile phase={step.phase} /> : null}
@@ -492,7 +492,7 @@ export function PlayerBar({
             menuWidthPx={248}
             ownsActivationKeys
             focusWhenTriggerHidden={shownPhaseControl}
-            triggerClassName="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-sm font-bold text-slate-300 hover:border-white/20 hover:text-white touch-tablet:before:absolute touch-tablet:before:-inset-[9px] touch-tablet:before:content-['']"
+            triggerClassName="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-sm font-bold text-slate-300 hover:border-white/20 hover:text-white"
           >
             {(close) => (
               <div
@@ -528,7 +528,7 @@ export function PlayerBar({
                 restoreWidestLayout();
               }
             }}
-            triggerClassName="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-sm font-bold text-slate-300 hover:border-white/20 hover:text-white touch-tablet:before:absolute touch-tablet:before:-inset-[9px] touch-tablet:before:content-['']"
+            triggerClassName="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-[7px] border border-white/10 bg-slate-950/90 text-sm font-bold text-slate-300 hover:border-white/20 hover:text-white"
           >
             {() => (
               <div className="flex flex-col gap-2 p-2">
@@ -562,7 +562,7 @@ export function PlayerBar({
             {trailing}
           </div>
         )}
-        <div className={`ml-auto flex shrink-0 items-center ${tight ? "touch-tablet:pl-0.5" : ""}`}>
+        <div className="ml-auto flex shrink-0 items-center">
           <PriorityModeChip />
         </div>
         </div>

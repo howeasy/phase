@@ -218,14 +218,11 @@ function PhaseDot({
   const flash = usePhaseFlash(isActive, speed);
   const tooltip = getPhaseTooltip(t, phase, stop?.scope, isActive);
 
-  // The slim bar uses 28px tiles (mock-up `.tile`); the row density stays the
-  // landscape phone's larger, tap-friendlier size.
+  // Reserve the whole target in layout: pseudo-element extensions can be
+  // clipped by the bar or overlap its overflow/chip neighbours. The 28px
+  // faces remain inset inside 44px boxes for mouse as well as touch.
   const sizing = density === "bar"
-    // On a touch tablet the tap area is 44px both ways: the tiles spread to give
-    // each its own half of the gap beside it, and the drawn tile stays 28px.
-    // The lit tile is one width for every step name, so the bar does not move
-    // as the turn goes on.
-    ? `h-7 rounded-[7px] p-0 touch-tablet:before:absolute touch-tablet:before:-inset-[9px] touch-tablet:before:content-[''] ${isActive ? "w-[6.5rem] min-w-0 gap-1.5 px-2 touch-tablet:min-w-7" : "w-7"}`
+    ? `h-11 min-w-11 p-0 ${isActive ? "w-[7.5rem]" : "w-11 shrink-0"}`
     : `h-6 w-6 gap-1.5 rounded-[7px] lg:h-8 lg:p-1 ${
         isActive ? "lg:w-auto lg:min-w-8 lg:px-2" : "lg:w-8"
       }`;
@@ -234,8 +231,8 @@ function PhaseDot({
     : isDone
       ? "bg-cyan-400/10 text-cyan-200"
       : hasStop
-        ? "bg-white/8 text-slate-200 hover:border-white/20 hover:text-white"
-        : "bg-transparent text-slate-500 hover:border-white/10 hover:bg-white/5 hover:text-slate-200";
+        ? "bg-white/8 text-slate-200 group-hover:border-white/20 group-hover:text-white"
+        : "bg-transparent text-slate-500 group-hover:border-white/10 group-hover:bg-white/5 group-hover:text-slate-200";
   const border = stop
     ? SCOPE_BORDER_CLASS[stop.scope]
     : isActive ? "border-cyan-300/45" : "border-transparent";
@@ -259,9 +256,14 @@ function PhaseDot({
       data-phase-done={isDone ? "true" : undefined}
       data-phase-dimmed={isLater && !hasStop ? "true" : undefined}
       data-phase-stop={stop?.scope}
-      className={`group relative flex items-center justify-center border transition-colors duration-150 ${sizing} ${border} ${fill} ${dimmed} ${flash ? "phase-tile-flash" : ""}`}
-      style={flash ? { animationDuration: `${PHASE_FLASH_MS * speed}ms` } : undefined}
+      className={`group relative flex items-center justify-center ${sizing} ${dimmed} ${density === "row" ? `border transition-colors duration-150 ${border} ${fill} ${flash ? "phase-tile-flash" : ""}` : ""}`}
+      style={flash && density === "row" ? { animationDuration: `${PHASE_FLASH_MS * speed}ms` } : undefined}
     >
+      <span
+        aria-hidden
+        className={density === "bar" ? `pointer-events-none absolute inset-2 flex items-center justify-center rounded-[7px] border transition-colors duration-150 ${isActive ? "gap-1.5 px-2" : ""} ${border} ${fill} ${flash ? "phase-tile-flash" : ""}` : "contents"}
+        style={flash && density === "bar" ? { animationDuration: `${PHASE_FLASH_MS * speed}ms` } : undefined}
+      >
       <PhaseIconFor phase={phase} className={iconClass} />
       {isActive && (
         <span
@@ -289,6 +291,7 @@ function PhaseDot({
           className={`pointer-events-none absolute inset-x-0.5 -bottom-1 h-1 rounded-sm ${SCOPE_DOT_CLASS[stop.scope]}`}
         />
       )}
+      </span>
       <GameplayTooltip id={tooltipId}>
         {tooltip}
       </GameplayTooltip>
@@ -333,7 +336,7 @@ export function PhaseBarTiles({ className = "" }: { className?: string } = {}) {
   return (
     <div
       data-testid="bar-phase-tiles"
-      className={`flex items-center gap-[3px] touch-tablet:gap-[18px] ${className}`}
+      className={`flex items-center gap-[3px] ${className}`}
     >
       {PHASE_TILE_ORDER.map((phase) => (
         <Fragment key={phase}>

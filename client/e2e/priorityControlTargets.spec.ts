@@ -118,8 +118,8 @@ for (const layout of LAYOUTS) test.describe(layout.name, () => {
         expect(Math.abs(modeBox.y + modeBox.height / 2 - phaseBox.y - phaseBox.height / 2)).toBeLessThan(1);
       }
 
-      // Measure the drawn faces, not the coarse pointer's larger tap boxes.
-      const modeBox = (await chip.locator(":scope > span").boundingBox())!, manualBox = (await manual.locator(":scope > span").boundingBox())!;
+      // Measure the 28px faces, not either pointer's larger hit boxes.
+      const modeBox = (await chip.locator(":scope > span").first().boundingBox())!, manualBox = (await manual.locator(":scope > span").first().boundingBox())!;
       expect(Math.abs(manualBox.x - modeBox.x - modeBox.width - (layout.touch ? 4 : 2) * modeBox.width / 28)).toBeLessThan(1);
       await chip.click();
       const menu = page.getByRole("menu", { name: "Priority control" });
@@ -196,22 +196,56 @@ test.describe("touch-tablet reach", () => {
   }
 });
 
-// Every touch screen size and seat count the rail's mode tiles were checked at,
-// now against the controls that replaced them. Mouse screens keep 28px chips.
-test.describe("the chips and menu take a finger", () => {
-  test.use({ hasTouch: true });
-  for (const [width, height] of [[744, 1133], [820, 1180], [1024, 1366], [1366, 1024], [1180, 820], [1024, 768]] as const) {
+// Preserve main's mouse gate, not only the touch gate, on the replacement
+// chips/menu. Include both tablet orientations and the smallest desktop.
+const REACH_VIEWPORTS = [
+  [744, 1133], [1133, 744], [768, 1024], [1024, 768],
+  [820, 1180], [1180, 820], [1024, 1366], [1366, 1024],
+  [1440, 900], [1920, 1080], [2560, 1440], [3840, 2160],
+] as const;
+
+for (const touch of [false, true]) test.describe(`${touch ? "touch" : "mouse"} target reach`, () => {
+  test.use({ hasTouch: touch });
+  for (const [width, height] of REACH_VIEWPORTS) {
     for (const seats of [2, 3, 4]) {
-      test(`at ${width}x${height} with ${seats} seats`, async ({ page }) => {
+      test(`chips, menu and bar neighbours at ${width}x${height} with ${seats} seats`, async ({ page }) => {
         await page.setViewportSize({ width, height });
         const chip = await loadControl(page, seats);
-        expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+        expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(touch);
+        const manual = page.getByTestId("bar-manual").filter({ visible: true });
         await expectReach44(chip);
-        await expectReach44(page.getByTestId("bar-manual").filter({ visible: true }));
+        await expectReach44(manual);
+        const modeBox = (await chip.boundingBox())!, manualBox = (await manual.boundingBox())!;
+        expect(Math.abs(manualBox.x - modeBox.x - modeBox.width)).toBeLessThan(0.1);
+        const modeFace = (await chip.locator(":scope > span").first().boundingBox())!, manualFace = (await manual.locator(":scope > span").first().boundingBox())!;
+        expect(Math.abs(modeFace.height / modeBox.height - 28 / 44)).toBeLessThan(0.01);
+        expect(Math.abs(manualFace.x - modeFace.x - modeFace.width - (touch ? 4 : 2) * modeFace.width / 28)).toBeLessThan(1);
         await chip.click();
         const rows = page.getByRole("menu", { name: "Priority control" }).getByRole("menuitemradio");
         await expect(rows).toHaveCount(4);
         await expectReach44(rows);
+        await page.keyboard.press("Escape");
+
+        if (width >= 1024) {
+          const actions = page.locator("[data-action-button-panel]").getByRole("button");
+          await expectReach44(actions);
+          expect(await actions.evaluateAll((buttons) => buttons.every((button) => button.getBoundingClientRect().width >= 128))).toBe(true);
+          const primary = page.locator("[data-action-button-panel]").getByRole("button", { name: "Begin Combat", exact: true });
+          expect((await primary.boundingBox())!.width).toBeGreaterThanOrEqual(192);
+          const bar = page.locator("[data-player-bar-layout]");
+          const tiles = bar.getByRole("button", { name: /^Phase stop:/ }).filter({ visible: true });
+          await expectReach44(tiles);
+          const overflow = bar.getByRole("button", { name: /Open phase stop settings\.$|^Show more bar details$/ }).filter({ visible: true });
+          if (await overflow.count()) {
+            await expectReach44(overflow);
+            await overflow.first().click();
+            const stops = page.getByTestId("bar-phase-stops").getByRole("button");
+            await expect(stops).toHaveCount(11);
+            await expectReach44(stops);
+          } else {
+            await expect(tiles).toHaveCount(11);
+          }
+        }
       });
     }
   }
