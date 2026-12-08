@@ -24,22 +24,22 @@ export const presentDamageDealt: Choreography = (effect, context) => {
   // A hit on a player whose life readout pops the amount draws no second number.
   const showNumber = () => showsDamageNumber(stepEffects, target);
 
-  // A still cue owns its actual timer; dependent totals do not predict it.
-  const landStillHit = () => {
-    const land = landings.registerHit(effect, () =>
-      classic.landDamageHit(pos, amount, "Player" in target, showNumber(), landings.exchangeAmount(effect)));
+  // A hit without travel still owns its contact timer. If the beat is too
+  // short (e.g. very fast non-combat pacing), report contact immediately.
+  const scheduleHit = (land: () => void) => {
     const keepsContactBeat = "Player" in target || stepEffects.some((e) => e.event.type === "LifeChanged");
     const delayMs = (effect.strikeBand?.flightMs ?? (keepsContactBeat ? CARD_SLAM_FLIGHT_MS : 0)) * pace;
-    if (delayMs > 0) classic.scheduleStepTimeout(land, delayMs);
+    if (delayMs > 0 && delayMs < owningStepMs) classic.scheduleStepTimeout(land, delayMs);
     else land();
   };
+  if (still) {
+    scheduleHit(landings.registerHit(effect, () =>
+      classic.landDamageHit(pos, amount, "Player" in target, showNumber(), landings.exchangeAmount(effect))));
+    return;
+  }
 
   // Creature-on-creature: slam the actual card element (Arena-style)
   if ("Object" in target && vfxQuality !== "minimal") {
-    if (still) {
-      landStillHit();
-      return;
-    }
     // Resolve via the group representative when this attacker is a
     // non-rendered member of a collapsed swarm (findCardElement).
     const sourceEl = classic.cardElement(source_id);
@@ -111,10 +111,6 @@ export const presentDamageDealt: Choreography = (effect, context) => {
 
   // Creature-to-player: card slam at the player HUD
   {
-    if (still) {
-      landStillHit();
-      return;
-    }
     // Resolve via the group representative for a collapsed swarm member.
     const sourceEl = vfxQuality !== "minimal" ? classic.cardElement(source_id) : null;
     let landBlow = () => classic.particles.playerDamage(pos.x, pos.y, amount);
@@ -151,10 +147,12 @@ export const presentDamageDealt: Choreography = (effect, context) => {
     }
 
     if (!slammed) {
-      landings.registerHit(effect, () => {
+      const showHit = landings.registerHit(effect, () => {
         audioManager.playSfx("DamageDealt");
         if (showNumber()) classic.spawnFloat(pos, -amount, "#ef4444");
-      })();
+      });
+      if ("Player" in target) scheduleHit(showHit);
+      else showHit();
     }
   }
 };

@@ -778,7 +778,10 @@ function matchingAdjacentDamageUnit(
   const first = events[firstIndex];
   const interveningSideEffects: number[] = [];
   let nextIndex = firstIndex + 1;
-  while (isCombatDamageSideEffect(events[nextIndex])) {
+  // Replacement bookkeeping may appear between a named loss and its hit.
+  // Use the same boundary for a single impact and a flurry.
+  while (isCombatDamageSideEffect(events[nextIndex])
+    || (first?.type === "LifeChanged" && events[nextIndex]?.type === "ReplacementApplied")) {
     interveningSideEffects.push(nextIndex);
     nextIndex++;
   }
@@ -966,6 +969,26 @@ export function normalizeEvents(
       continue;
     }
     destructionTail = null;
+
+    // The engine reports each hit's results before DamageDealt. A following
+    // loss can belong to the NEXT attacker (e.g. ordinary damage after infect),
+    // so only a life-first unit can attach a life cue to a single hit.
+    const damageUnit = event.type === "LifeChanged"
+      ? matchingAdjacentDamageUnit(events, index, null)
+      : null;
+    if (damageUnit?.lifeIndex === index && !heldLosses.has(damageUnit.damageIndex)
+      && damageUnit.consumed.every((eventIndex) => !skipIndices.has(eventIndex))) {
+      // Every consumed event keeps its effect, including a poison counter
+      // change between the life loss and the hit.
+      const effects = damageUnit.consumed.map((eventIndex) =>
+        eventIndex === index
+          ? effect
+          : toEffect(events[eventIndex], eventIndex, pacingMultipliers, strikeBands.get(events[eventIndex])),
+      );
+      steps.push({ effects, duration: stepDuration(effects) });
+      index = damageUnit.damageIndex;
+      continue;
+    }
 
     if (OWN_STEP_TYPES.has(event.type) || isAnnouncement) {
       steps.push({ effects: [effect], duration: effect.duration });
