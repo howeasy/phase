@@ -337,6 +337,12 @@ function isCombatDamageSideEffect(event: GameEvent | undefined): boolean {
   return event?.type === "PlayerCounterChanged";
 }
 
+// The engine emits toxic counter replacement bookkeeping between the hit's
+// life loss and DamageDealt. It is not a boundary in the life-first order.
+function isLifeFirstDamageSideEffect(event: GameEvent | undefined): boolean {
+  return isCombatDamageSideEffect(event) || event?.type === "ReplacementApplied";
+}
+
 function damageIndexKey(playerId: number, sourceId: number, amount: number): string {
   return `${playerId}:${sourceId}:${amount}`;
 }
@@ -375,7 +381,7 @@ function findLossOfHit(
     // An earlier hit of the same source on the same seat owns any loss further back.
     if (isCombatPlayerDamage(event, playerDamageTarget(hit)) && event.data.source_id === hit.data.source_id) break;
     if (consumed.has(index)) continue;
-    if (isCombatDamageSideEffect(event)) {
+    if (isLifeFirstDamageSideEffect(event)) {
       sideEffectIndices.push(index);
       continue;
     }
@@ -778,10 +784,10 @@ function matchingAdjacentDamageUnit(
   const first = events[firstIndex];
   const interveningSideEffects: number[] = [];
   let nextIndex = firstIndex + 1;
-  // Replacement bookkeeping may appear between a named loss and its hit.
-  // Use the same boundary for a single impact and a flurry.
-  while (isCombatDamageSideEffect(events[nextIndex])
-    || (first?.type === "LifeChanged" && events[nextIndex]?.type === "ReplacementApplied")) {
+  const isInterveningSideEffect = first?.type === "LifeChanged"
+    ? isLifeFirstDamageSideEffect
+    : isCombatDamageSideEffect;
+  while (isInterveningSideEffect(events[nextIndex])) {
     interveningSideEffects.push(nextIndex);
     nextIndex++;
   }

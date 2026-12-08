@@ -4,6 +4,7 @@ type Listener = () => void;
 interface Landing {
   landed: boolean;
   paint?: Listener;
+  lifeReports?: Landing[];
   listeners: Set<Listener>;
 }
 
@@ -84,10 +85,15 @@ export class StepLandings {
     // Mark first: a presenter callback or store subscriber may re-enter.
     entry.landed = true;
     try {
+      // A hit publishes its life reports at contact, before painting feedback.
+      if (entry.lifeReports) {
+        for (const life of entry.lifeReports) this.land(life);
+      }
       entry.paint?.();
       for (const listener of entry.listeners) listener();
     } finally {
       entry.paint = undefined;
+      entry.lifeReports = undefined;
       entry.listeners.clear();
       if (!this.closed) {
         this.pending -= 1;
@@ -127,7 +133,9 @@ export class StepLandings {
     }
     const cause = own ?? first;
     if (cause) {
-      this.whenHit(cause, () => this.land(entry));
+      const hit = this.hits.get(cause)!;
+      if (hit.landed) this.land(entry);
+      else (hit.lifeReports ??= []).push(entry);
     } else {
       // Count once instead of rescanning a large flurry on every report.
       let remaining = 1;
@@ -164,6 +172,7 @@ export class StepLandings {
     for (const entries of [this.hits, this.lives]) {
       for (const entry of entries.values()) {
         entry.paint = undefined;
+        entry.lifeReports = undefined;
         entry.listeners.clear();
       }
     }
