@@ -304,13 +304,43 @@ test("1024x768 with the log open: 2× rail fits, detaches and returns without sh
   await checkScaledDock();
 });
 
-test("768x1024: the turn status in the action rail still takes the pointer", async ({ page }) => {
-  await page.setViewportSize({ width: 768, height: 1024 });
-  await loadBoard(page, 2, "full_card");
-  const status = page.locator("[data-flex-zone='actionRail']").getByTestId("turn-status-line").filter({ visible: true });
-  await expect(status).toBeVisible();
-  await expect.poll(() => status.evaluate((element) => {
-    const box = element.getBoundingClientRect();
-    return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-  })).toBe(true);
+test.describe("action rail tooltips", () => {
+  test.use({ hasTouch: false });
+  test("768x1024: hovering the turn status in the action rail opens its tooltip", async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await loadBoard(page, 2, "full_card");
+    const status = page.locator("[data-flex-zone='actionRail']").getByTestId("turn-status-line").filter({ visible: true });
+    await expect(status).toBeVisible();
+    const box = (await status.boundingBox())!;
+    // Move the real pointer: locator.hover() would refuse a covered target before showing anything.
+    await page.mouse.move(box.x + box.width / 2 - 2, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 3 });
+    await expect(page.getByRole("tooltip")).toBeVisible();
+  });
+});
+
+test("1024x768 touch with the log open: a low bottom band never fits the rail under its own size", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await loadBoard(page, 2, "art_crop");
+  await openLog(page);
+  await expect.poll(() => geometry(page)).toMatchObject(expectedClearance);
+  await page.keyboard.press("Control+Shift+L");
+  const splitter = page.locator("[data-flex-splitter='bottom']");
+  await expect(splitter).toBeVisible();
+  const band = (await splitter.boundingBox())!;
+  await page.mouse.move(band.x + band.width / 2, band.y + band.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(band.x + band.width / 2, 760, { steps: 12 });
+  await page.mouse.up();
+  await page.keyboard.press("Escape");
+  const rail = page.locator("[data-flex-zone='actionRail']");
+  for (const name of expectedClearance.primaryActions) {
+    const button = rail.getByRole("button", { name }).filter({ visible: true });
+    await expect.poll(async () => (await button.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+  }
+  // The painted rail is at least its own size: fitting only takes back an enlargement.
+  await expect.poll(() => rail.evaluate((element) => {
+    if (!(element instanceof HTMLElement)) return 0;
+    return Math.round(element.getBoundingClientRect().height / element.offsetHeight * 100) / 100;
+  })).toBeGreaterThanOrEqual(1);
 });
