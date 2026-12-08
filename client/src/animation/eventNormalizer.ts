@@ -337,6 +337,12 @@ function isCombatDamageSideEffect(event: GameEvent | undefined): boolean {
   return event?.type === "PlayerCounterChanged";
 }
 
+// The engine emits toxic counter replacement bookkeeping between the hit's
+// life loss and DamageDealt. It is not a boundary in the life-first order.
+function isLifeFirstDamageSideEffect(event: GameEvent | undefined): boolean {
+  return isCombatDamageSideEffect(event) || event?.type === "ReplacementApplied";
+}
+
 function damageIndexKey(playerId: number, sourceId: number, amount: number): string {
   return `${playerId}:${sourceId}:${amount}`;
 }
@@ -375,7 +381,7 @@ function findLossOfHit(
     // An earlier hit of the same source on the same seat owns any loss further back.
     if (isCombatPlayerDamage(event, playerDamageTarget(hit)) && event.data.source_id === hit.data.source_id) break;
     if (consumed.has(index)) continue;
-    if (isCombatDamageSideEffect(event)) {
+    if (isLifeFirstDamageSideEffect(event)) {
       sideEffectIndices.push(index);
       continue;
     }
@@ -778,7 +784,10 @@ function matchingAdjacentDamageUnit(
   const first = events[firstIndex];
   const interveningSideEffects: number[] = [];
   let nextIndex = firstIndex + 1;
-  while (isCombatDamageSideEffect(events[nextIndex])) {
+  const isInterveningSideEffect = first?.type === "LifeChanged"
+    ? isLifeFirstDamageSideEffect
+    : isCombatDamageSideEffect;
+  while (isInterveningSideEffect(events[nextIndex])) {
     interveningSideEffects.push(nextIndex);
     nextIndex++;
   }
@@ -966,6 +975,26 @@ export function normalizeEvents(
       continue;
     }
     destructionTail = null;
+
+    // The engine reports each hit's results before DamageDealt. A following
+    // loss can belong to the NEXT attacker (e.g. ordinary damage after infect),
+    // so only a life-first unit can attach a life cue to a single hit.
+    const damageUnit = event.type === "LifeChanged"
+      ? matchingAdjacentDamageUnit(events, index, null)
+      : null;
+    if (damageUnit?.lifeIndex === index && !heldLosses.has(damageUnit.damageIndex)
+      && damageUnit.consumed.every((eventIndex) => !skipIndices.has(eventIndex))) {
+      // Every consumed event keeps its effect, including a poison counter
+      // change between the life loss and the hit.
+      const effects = damageUnit.consumed.map((eventIndex) =>
+        eventIndex === index
+          ? effect
+          : toEffect(events[eventIndex], eventIndex, pacingMultipliers, strikeBands.get(events[eventIndex])),
+      );
+      steps.push({ effects, duration: stepDuration(effects) });
+      index = damageUnit.damageIndex;
+      continue;
+    }
 
     if (OWN_STEP_TYPES.has(event.type) || isAnnouncement) {
       steps.push({ effects: [effect], duration: effect.duration });

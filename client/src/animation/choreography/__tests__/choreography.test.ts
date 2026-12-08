@@ -3,7 +3,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { act, createElement } from "react";
 
 import type { GameObject, GameState, ReportedLife } from "../../../adapter/types.ts";
-import { COMBAT_STRIKE_BANDS } from "../../combatStrike.ts";
+import { COMBAT_STRIKE_BANDS, FIXED_SLAM } from "../../combatStrike.ts";
 import { audioManager } from "../../../audio/AudioManager.ts";
 import type { CardVfxLayerHandle } from "../../../components/animation/cardVfx/CardVfxLayer.tsx";
 import type { CardVfxSpec } from "../../../components/animation/cardVfx/cardVfxSpecs.ts";
@@ -11,7 +11,7 @@ import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState, buildStackEntry, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
-import { type AnimationEvent, type StepEffect } from "../../types.ts";
+import { CARD_SLAM_FLIGHT_MS, type AnimationEvent, type StepEffect } from "../../types.ts";
 import type { BatchTiming } from "../../batchTiming.ts";
 import { FLIGHT_BATCH_MAX } from "../../../components/animation/cardVfx/cardFlightSpecs.ts";
 import { createCardVfxPresenter } from "../../presenters/cardVfx.ts";
@@ -555,16 +555,18 @@ describe("DamageDealt under reduced motion", () => {
       type: "LifeChanged",
       data: { player_id: 1, amount: -3, new_total: { total: 17 }, damage_source: X },
     });
-    const effects = [slamAtPlayer, lifeEffect];
+    // Engine order: the life loss is reported before the hit.
+    const effects = [lifeEffect, slamAtPlayer];
     seed(gameState(damageSource), gameState(damageSource));
-    const calls: string[] = [];
-    const delays: number[] = [];
+    const lifeAtHit = vi.fn();
+    // Hold every step timeout, so only the hit's own contact callback can run.
+    const held: { callback: () => void; delay: number }[] = [];
     const classic: ClassicPresenter = {
-      ...recordingClassic(calls),
-      scheduleStepTimeout: (callback, delay) => {
-        delays.push(delay);
-        setTimeout(callback, delay);
+      ...recordingClassic([]),
+      landDamageHit: (_position, amount, isPlayerTarget) => {
+        lifeAtHit(amount, isPlayerTarget, useAnimationStore.getState().displayedLife?.totals.get(1)?.total);
       },
+      scheduleStepTimeout: (callback, delay) => { held.push({ callback, delay }); },
     };
     const context: ChoreographyContext = {
       stepEffects: effects,
@@ -579,12 +581,42 @@ describe("DamageDealt under reduced motion", () => {
 
     for (const effect of effects) presentEffect(effect, context);
 
-    // Only the still hit owns a timer. Its report lands the total and feedback.
-    expect(delays).toEqual([200]);
+    expect(lifeAtHit).not.toHaveBeenCalled();
+    expect(useAnimationStore.getState().displayedLife?.totals.get(1)).toBeUndefined();
+    // The hit, presented last, waits for its contact.
+    const hit = held.at(-1)!;
+    expect(hit.delay).toBe(CARD_SLAM_FLIGHT_MS);
+    hit.callback();
+    expect(lifeAtHit).toHaveBeenCalledExactlyOnceWith(3, true, 17);
+  });
+});
 
-    vi.runAllTimers();
-    expect(calls).toContain("landDamageHit:3:true");
+describe("player contact recovery", () => {
+  it("lands a missed slam at swing end and ignores a later impact", () => {
+    const life = effectFor({
+      type: "LifeChanged",
+      data: { player_id: 1, amount: -3, new_total: { total: 17 }, damage_source: X },
+    });
+    seed(gameState(damageSource), gameState(damageSource));
+    const calls: string[] = [];
+    const effects = [life, slamAtPlayer];
+    const swingEnd = FIXED_SLAM.flightMs + FIXED_SLAM.returnMs;
+    const context: ChoreographyContext = {
+      stepEffects: effects,
+      owningStepMs: swingEnd + 100,
+      snapshotSeq: 1,
+      pace: 1,
+      vfxQuality: "full",
+      classic: recordingClassic(calls, () => document.createElement("div")),
+      cardVfx: createCardVfxPresenter(() => null),
+    };
+    for (const effect of effects) presentEffect(effect, context);
+    vi.advanceTimersByTime(swingEnd - 1);
+    expect(useAnimationStore.getState().displayedLife?.totals.get(1)).toBeUndefined();
+    vi.advanceTimersByTime(1);
     expect(useAnimationStore.getState().displayedLife?.totals.get(1)?.total).toBe(17);
+    slams.impact?.();
+    expect(calls.filter((call) => call === "landDamageHit:3:true")).toHaveLength(1);
   });
 });
 

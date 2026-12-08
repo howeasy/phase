@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,8 +11,11 @@ import {
   lifeTierClass,
 } from "../../hooks/useDisplayedLife.ts";
 import { useLifeBarModel } from "../../hooks/useLifeBar.ts";
+import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
+import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { HordeClockReadout } from "./HordeClockReadout.tsx";
 
 interface LifeTotalProps {
@@ -42,12 +45,23 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false, pop: 
   );
   const activeStep = useAnimationStore((s) => s.activeStep);
   const [flashColor, setFlashColor] = useState<"red" | "green" | null>(null);
-  // Mock-up `.pop`: the engine's change amount floats up from the number.
-  // Display only: it is the event's own amount, never a second life total.
-  const [pop, setPop] = useState<{ amount: number; key: number } | null>(null);
-  const reducedMotion = useReducedMotion();
+  // The HUD shows the event's change amount, never a second life total.
+  const [pop, setPop] = useState<{ amount: number; key: number; duration: number } | null>(null);
+  const pace = usePresentationPace();
+  const effectMultiplier = usePreferencesStore((s) => s.pacingMultipliers.effects);
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const effectPace = pace * effectMultiplier;
+  const popDuration = reducedMotion ? 0 : 0.2 * effectPace;
+  const showsAmount = popsAmount && !reducedMotion && effectPace > 0;
   const flashTimerRef = useRef<number | undefined>(undefined);
   const lastFlashedEffectRef = useRef<StepEffect | null>(null);
+  // Sliders affect the cue at contact, but cannot reschedule the hit itself.
+  const effectPaceRef = useRef(effectPace);
+  const showsAmountRef = useRef(showsAmount);
+  effectPaceRef.current = effectPace;
+  showsAmountRef.current = showsAmount;
+
+  useEffect(() => () => clearTimeout(flashTimerRef.current), []);
 
   // Engine-supplied totals are the sole authority for the displayed number —
   // the committed snapshot, or, while its animation is still playing, the
@@ -72,15 +86,21 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false, pop: 
       return stepLandings(activeStep.effects).whenLife(effect, () => {
         if (lastFlashedEffectRef.current === effect) return;
         lastFlashedEffectRef.current = effect;
+        const currentPace = effectPaceRef.current;
+        if (currentPace <= 0) return;
         setFlashColor(lifeEvent.data.amount < 0 ? "red" : "green");
         clearTimeout(flashTimerRef.current);
-        flashTimerRef.current = window.setTimeout(() => setFlashColor(null), 400);
-        if (popsAmount && !reducedMotion && lifeEvent.data.amount !== 0 && lifePopOwnsStep(activeStep.effects, playerId)) {
-          setPop((previous) => ({ amount: lifeEvent.data.amount, key: (previous?.key ?? 0) + 1 }));
+        flashTimerRef.current = window.setTimeout(() => setFlashColor(null), 400 * currentPace);
+        if (showsAmountRef.current && lifeEvent.data.amount !== 0 && lifePopOwnsStep(activeStep.effects, playerId)) {
+          setPop((previous) => ({
+            amount: lifeEvent.data.amount,
+            key: (previous?.key ?? 0) + 1,
+            duration: 900 * currentPace,
+          }));
         }
       });
     }
-  }, [activeStep, playerId, reducedMotion, popsAmount]);
+  }, [activeStep, playerId]);
 
   const colorClass = model?.numberColorHex ? "" : lifeTierClass(readout);
   const numberColor = model?.numberColorHex ?? null;
@@ -93,11 +113,13 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false, pop: 
       : undefined;
 
   const flashBg =
-    flashColor === "red"
-      ? "bg-red-500/30"
-      : flashColor === "green"
-        ? "bg-green-500/30"
-        : "bg-transparent";
+    effectPace <= 0
+      ? "bg-transparent"
+      : flashColor === "red"
+        ? "bg-red-500/30"
+        : flashColor === "green"
+          ? "bg-green-500/30"
+          : "bg-transparent";
   const sizeClass = size === "lg"
     ? "text-lg lg:text-2xl"
     : size === "sm"
@@ -118,18 +140,18 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false, pop: 
   return (
     <div
       className={`relative flex items-baseline ${size === "sm" ? "gap-1" : "gap-2"}`}
-      data-life-pop-host={popsAmount && !reducedMotion ? playerId : undefined}
+      data-life-pop-host={showsAmount ? playerId : undefined}
     >
       {!hideLabel && <span className="text-xs text-slate-400">{t("lifeTotal.playerLabel", { seat: playerId + 1 })}</span>}
       <motion.span
         key={life}
-        initial={{ scale: 1.3 }}
+        initial={popDuration > 0 ? { scale: 1.3 } : false}
         animate={{ scale: 1 }}
-        transition={{ duration: 0.2 }}
+        transition={{ duration: popDuration }}
         title={surplusLabel ?? title}
         aria-label={surplusLabel ?? title}
-        style={numberColor ? { color: numberColor } : undefined}
-        className={`rounded-md px-1 py-0.5 font-bold tabular-nums transition-colors duration-400 ${size === "sm" ? "" : "lg:px-1.5"} ${sizeClass} ${colorClass} ${flashBg}`}
+        style={{ color: numberColor ?? undefined, transitionDuration: `${400 * effectPace}ms` }}
+        className={`rounded-md px-1 py-0.5 font-bold tabular-nums transition-colors ${size === "sm" ? "" : "lg:px-1.5"} ${sizeClass} ${colorClass} ${flashBg}`}
       >
         {life}
       </motion.span>
@@ -141,6 +163,7 @@ export function LifeTotal({ playerId, size = "default", hideLabel = false, pop: 
           aria-hidden
           data-testid="life-pop"
           data-pop={pop.amount > 0 ? `+${pop.amount}` : String(pop.amount)}
+          style={{ animationDuration: `${pop.duration}ms` }}
           className={`life-pop ${pop.amount < 0 ? "life-pop-loss" : "life-pop-gain"}`}
         />
       ) : null}
