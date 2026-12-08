@@ -1,14 +1,15 @@
 import { audioManager } from "../../audio/AudioManager.ts";
 import {
   DAMAGE_FLURRY_SOURCE_SAMPLE_LIMIT,
-  impactDelayMsForAnimationEvent,
+  GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
 } from "../types.ts";
 import type { Choreography, Point } from "../presenters/types.ts";
+import { lifePopShows } from "../lifePop.ts";
 
 export const presentGroupedDamageFlurry: Choreography = (effect, context) => {
   const { event } = effect;
   if (event.type !== "GroupedDamageFlurry") return;
-  const { classic, cardVfx, pace, vfxQuality } = context;
+  const { classic, cardVfx, landings, pace, stepEffects, vfxQuality } = context;
 
   const { player_id, source_ids, total_damage, hit_count } = event.data;
   const to = classic.playerHudPosition(player_id);
@@ -17,7 +18,7 @@ export const presentGroupedDamageFlurry: Choreography = (effect, context) => {
     .map((sourceId) => classic.objectPosition(sourceId))
     .filter((position): position is Point => position != null);
   const origins = fromPoints.length > 0 ? fromPoints : [to];
-  const impactDelay = impactDelayMsForAnimationEvent(event) * pace;
+  const impactDelay = GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS * pace;
   let landBlow = () => classic.particles.playerDamage(to.x, to.y, total_damage);
 
   if (vfxQuality !== "minimal") {
@@ -36,9 +37,9 @@ export const presentGroupedDamageFlurry: Choreography = (effect, context) => {
     );
   }
 
-  classic.scheduleStepTimeout(() => {
+  const land = landings.registerHit(effect, () => {
     audioManager.playSfx("DamageDealt");
-    classic.spawnFloat(to, -total_damage, "#ef4444");
+    if (!lifePopShows(stepEffects, player_id)) classic.spawnFloat(to, -total_damage, "#ef4444");
 
     if (vfxQuality !== "minimal") {
       landBlow();
@@ -50,5 +51,6 @@ export const presentGroupedDamageFlurry: Choreography = (effect, context) => {
       const intensity = total_damage >= 20 ? "heavy" : total_damage >= 10 ? "medium" : "light";
       classic.screenShake(intensity);
     }
-  }, impactDelay);
+  });
+  classic.scheduleStepTimeout(land, impactDelay);
 };
