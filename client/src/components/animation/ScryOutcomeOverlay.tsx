@@ -25,7 +25,7 @@ export function ScryOutcomeOverlay() {
     <AnimatePresence>
       {outcome && (
         <motion.div
-          className="pointer-events-none fixed top-[max(env(safe-area-inset-top),0.75rem)] left-1/2 z-[52] -translate-x-1/2"
+          className="game-board-x pointer-events-none fixed top-[max(env(safe-area-inset-top),0.75rem)] z-[52] flex justify-center px-2"
           role="status"
           aria-live="polite"
           initial={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -12, scale: 0.96 }}
@@ -33,7 +33,7 @@ export function ScryOutcomeOverlay() {
           exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.98 }}
           transition={{ duration: shouldReduceMotion ? 0.1 : 0.22 }}
         >
-          <div className="min-w-56 rounded-xl border border-sky-300/45 bg-slate-950/90 px-4 py-3 text-center shadow-[0_0_28px_rgba(56,189,248,0.24)] backdrop-blur-md">
+          <div className="min-w-[min(14rem,100%)] rounded-xl border border-sky-300/45 bg-slate-950/90 px-4 py-3 text-center shadow-[0_0_28px_rgba(56,189,248,0.24)] backdrop-blur-md [overflow-wrap:anywhere]">
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-200">
               {t("scryOutcome.title")}
             </p>

@@ -64,13 +64,13 @@ export function GotchaButton() {
   if (spectator || visible.length === 0) return null;
 
   return (
-    <div className="fixed inset-x-0 bottom-40 z-[54] flex flex-wrap justify-center gap-3">
+    <div className="game-board-x fixed bottom-40 z-[54] flex flex-wrap justify-center gap-3 px-2">
       <AnimatePresence>
         {visible.map((offer) => (
           <motion.button
             key={offer.id}
             type="button"
-            className="relative overflow-hidden rounded-2xl border-4 border-yellow-200 bg-rose-600 px-8 py-4 text-3xl font-black uppercase tracking-widest text-white shadow-[0_0_40px_rgba(244,63,94,0.8)]"
+            className="relative max-w-full overflow-hidden rounded-2xl border-4 border-yellow-200 bg-rose-600 px-8 py-4 text-3xl font-black uppercase tracking-widest text-white shadow-[0_0_40px_rgba(244,63,94,0.8)] [overflow-wrap:anywhere]"
             initial={{ scale: 0, rotate: -20 }}
             animate={{ scale: [0, 1.3, 1], rotate: [-20, 6, 0] }}
             exit={{ scale: 0, opacity: 0 }}

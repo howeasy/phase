@@ -97,7 +97,7 @@ export function RevealOverlay() {
   if (revealed.length < 2) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-20 z-30 flex justify-center px-4">
+    <div className="game-board-x pointer-events-none fixed top-20 z-30 flex justify-center px-4">
       <motion.div
         layout
         initial={{ opacity: 0, y: -8 }}

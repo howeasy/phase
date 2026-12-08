@@ -248,6 +248,22 @@ html[data-document-hidden] *::after {
   -webkit-overflow-scrolling: touch;
 }
 
+/* Opt in only the foreground. The portal and any scrim stay viewport-sized. */
+:is(.game-board-x, .game-board-chip) {
+  left: var(--game-board-left, 0px);
+  right: var(--game-board-right, 0px);
+}
+
+.game-board-chip {
+  width: max-content;
+  max-width: calc(
+    100% - var(--game-board-left, 0px) - var(--game-board-right, 0px) -
+    var(--game-board-chip-gutters, 1rem)
+  );
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
 /* Game-only: prevent selection, callout, and tap-highlight during matches */
 .game-no-select {
   -webkit-user-select: none;

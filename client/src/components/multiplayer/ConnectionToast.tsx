@@ -95,10 +95,8 @@ function ToastBanner({
   return (
     <motion.div
       className={
-        "fixed z-50 flex items-center gap-3 rounded-lg bg-gray-900 px-4 py-3 shadow-2xl ring-1 " +
-        (toast.showCountdown
-          ? "left-1/2 -translate-x-1/2 ring-amber-500/60"
-          : "left-1/2 -translate-x-1/2 ring-red-700/50")
+        "game-board-chip fixed z-50 flex flex-wrap items-center justify-center gap-3 rounded-lg bg-gray-900 px-4 py-3 text-center shadow-2xl ring-1 " +
+        (toast.showCountdown ? "ring-amber-500/60" : "ring-red-700/50")
       }
       style={
         toast.showCountdown

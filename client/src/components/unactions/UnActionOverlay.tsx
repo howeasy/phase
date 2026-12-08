@@ -193,7 +193,7 @@ function Gag({ fx }: { fx: UnFx }) {
 
   return (
     <motion.div
-      className="pointer-events-none absolute inset-0 flex items-center justify-center"
+      className="game-board-x pointer-events-none absolute inset-y-0 flex items-center justify-center px-2"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, scale: 0.9 }}

@@ -68,7 +68,7 @@ export function TurnBanner() {
             transition={{ duration: 0.2 }}
           >
             <div className="absolute inset-0 bg-black/50" />
-            <div className={`relative flex w-full flex-col items-center select-none gap-8 ${BANNER_TITLE_GUTTERS}`}>
+            <div className={`game-board-x absolute inset-y-0 flex flex-col items-center justify-center select-none gap-8 ${BANNER_TITLE_GUTTERS}`}>
               {turnBannerNumber != null && (
                 <span
                   className="text-3xl font-bold tracking-[0.5em] uppercase"
@@ -114,7 +114,7 @@ export function TurnBanner() {
 
           {/* Horizontal light ray burst from center */}
           <motion.div
-            className="absolute inset-0"
+            className="game-board-x absolute inset-y-0"
             style={{
               background: `radial-gradient(ellipse 120% 40% at 50% 50%, ${colors.ray}, transparent)`,
             }}
@@ -124,12 +124,11 @@ export function TurnBanner() {
             transition={{ duration: 0.6, ease: "easeOut" }}
           />
 
-          {/* Banner band: spans the screen and is as tall as the title, so the
-              strip, lines and subtitle frame a long name that wraps instead of
-              cutting through it. One line keeps the original geometry: 12px of
-              padding around the 48px title puts each line 36px from the centre,
-              and the strip reaches 4px past them. */}
-          <div className={`relative w-full py-3 ${BANNER_TITLE_GUTTERS}`}>
+          {/* The board-wide strip, lines and subtitle frame a long name that
+              wraps instead of cutting through it. One line keeps the original
+              geometry: 12px of padding around the 48px title puts each line
+              36px from the centre, and the strip reaches 4px past them. */}
+          <div className={`game-board-x absolute top-1/2 -translate-y-1/2 py-3 ${BANNER_TITLE_GUTTERS}`}>
             {/* Banner strip background — horizontal bar */}
             <motion.div
               className="absolute left-0 right-0"

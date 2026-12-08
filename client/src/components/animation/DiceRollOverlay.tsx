@@ -168,11 +168,7 @@ export function DiceRollOverlay() {
     <AnimatePresence>
       {diceRoll && (
         <motion.div
-          className={`fixed inset-0 flex justify-center pointer-events-none ${
-            yieldsToPrompt
-              ? `${GAME_Z_LAYER.boardChoiceGrid} items-start ${tightHeight ? "pt-2" : "pt-16"}`
-              : "z-[55] items-center"
-          } ${BANNER_TITLE_GUTTERS}`}
+          className={`fixed inset-0 pointer-events-none ${yieldsToPrompt ? GAME_Z_LAYER.boardChoiceGrid : "z-[55]"}`}
           role="status"
           aria-live="polite"
           initial={{ opacity: 0 }}
@@ -191,27 +187,31 @@ export function DiceRollOverlay() {
               className="absolute inset-0 cursor-pointer bg-[radial-gradient(circle_at_center,rgba(2,6,23,0.55),rgba(2,6,23,0.86)_70%)] backdrop-blur-[2px] pointer-events-auto"
             />
           )}
-          <div className={`relative flex w-full flex-col items-center ${tightHeight ? "gap-2" : "gap-6"}`}>
-          {/* Keyed by payload identity so each roll the FIFO advances to gets a
-              fresh component instance (resets settle state, re-runs the 3D mount),
-              and by `animate` so a roll that falls back to its static face
-              remounts already landed. */}
-          <DiceRollBoundary
-            key={`${diceRollKey(diceRoll)}:${animate ? "animated" : "static"}`}
-            fallback={<DiceRollContent payload={diceRoll} animate={false} compact={tightHeight} />}
+          <div
+            data-testid="dice-roll-board-box"
+            className={`game-board-x absolute inset-y-0 flex justify-center ${
+              yieldsToPrompt ? `items-start ${tightHeight ? "pt-2" : "pt-16"}` : "items-center"
+            } ${BANNER_TITLE_GUTTERS}`}
           >
-            <DiceRollContent payload={diceRoll} animate={animate} compact={tightHeight} />
-          </DiceRollBoundary>
-          {!yieldsToPrompt && (
-            <motion.span
-              className={`pointer-events-none text-center font-medium uppercase tracking-[0.2em] text-slate-300 ${tightHeight ? "text-sm" : "text-[clamp(1rem,1.6vmin+0.5rem,2rem)]"}`}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 1, duration: 0.5 }}
-            >
-              {dismissHint}
-            </motion.span>
-          )}
+            <div className={`relative flex w-full flex-col items-center ${tightHeight ? "gap-2" : "gap-6"}`}>
+              {/* Remount on payload changes or when falling back to the static face. */}
+              <DiceRollBoundary
+                key={`${diceRollKey(diceRoll)}:${animate ? "animated" : "static"}`}
+                fallback={<DiceRollContent payload={diceRoll} animate={false} compact={tightHeight} />}
+              >
+                <DiceRollContent payload={diceRoll} animate={animate} compact={tightHeight} />
+              </DiceRollBoundary>
+              {!yieldsToPrompt && (
+                <motion.span
+                  className={`pointer-events-none text-center font-medium uppercase tracking-[0.2em] text-slate-300 ${tightHeight ? "text-sm" : "text-[clamp(1rem,1.6vmin+0.5rem,2rem)]"}`}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ delay: 1, duration: 0.5 }}
+                >
+                  {dismissHint}
+                </motion.span>
+              )}
+            </div>
           </div>
         </motion.div>
       )}
@@ -485,7 +485,7 @@ function ContestDice({
         {roundIndex === 0 ? t("diceRoll.rollingForFirst") : t("diceRoll.tieReroll")}
       </motion.span>
 
-      <div className="flex items-center justify-center gap-8">
+      <div className="flex w-full flex-wrap items-center justify-center gap-8">
         {currentRolls.map((roll) => {
           const isWinner = roll.playerId === winner;
           return (
@@ -494,6 +494,7 @@ function ContestDice({
             <motion.div
               key={`${roundIndex}-${roll.playerId}`}
               className="flex flex-col items-center gap-3"
+              style={{ width: DIE_SIZE }}
               initial={{ opacity: 0, y: 8 }}
               animate={{
                 opacity: revealed && !isWinner ? 0.45 : 1,
@@ -503,7 +504,7 @@ function ContestDice({
               transition={{ type: "spring", stiffness: 260, damping: 22 }}
             >
               <span
-                className="text-center text-balance text-base font-bold uppercase tracking-wide transition-colors"
+                className="text-center text-balance text-base font-bold uppercase tracking-wide transition-colors [overflow-wrap:anywhere]"
                 style={{ color: revealed && isWinner ? `rgb(${GOLD})` : "#cbd5e1" }}
               >
                 {playerLabel(roll.playerId)}
@@ -589,7 +590,7 @@ function InGameDice({
   }, [landed, onLanded]);
 
   return (
-    <div className="relative flex items-end justify-center gap-10 select-none">
+    <div className="relative flex max-w-full flex-wrap items-end justify-center gap-x-10 gap-y-4 select-none">
       {payload.rolls.map((roll, i) => (
         <DieFace
           key={i}

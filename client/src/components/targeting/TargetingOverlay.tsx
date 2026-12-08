@@ -118,39 +118,24 @@ export const TARGET_NOUN_SLUG: Record<TargetObjectCategory, TargetNounSlug> = {
   Object: "target",
 };
 
-/**
- * Where the board-choice buttons go: this overlay is portaled over the whole
- * window, but they belong over the board column (a docked log narrows it) and
- * above the local player's plate, which grows with the screen.
- */
-function useBoardChoiceAnchor(
+/** Keep board choices clear of the live player plate; CSS owns the board x-axis. */
+function useBoardChoicePlateClearance(
   actionsRef: RefObject<HTMLDivElement | null>,
-  boardRef: RefObject<HTMLDivElement | null> | undefined,
   plate: HTMLElement | null | undefined,
   visible: boolean,
 ) {
   useLayoutEffect(() => {
     const actions = actionsRef.current;
-    const column = boardRef?.current;
-    if (!visible || !actions || !column) return;
+    if (!visible || !actions) return;
     let frame = 0;
-    let left = -1;
-    let right = -1;
     let clearance = -1;
     const measure = () => {
-      const board = column.getBoundingClientRect();
       const hud = plate?.getBoundingClientRect();
-      const nextLeft = board.width ? Math.round(board.left) : 0;
-      const nextRight = board.width ? Math.round(window.innerWidth - board.right) : 0;
       // A plate dragged to the top edge must not push the choices off screen.
       const nextClearance = hud?.height
         ? Math.max(0, Math.min(Math.ceil(window.innerHeight - hud.top) + 8, window.innerHeight - actions.offsetHeight - 8))
         : 0;
-      if (nextLeft !== left) actions.style.left = `${nextLeft}px`;
-      if (nextRight !== right) actions.style.right = `${nextRight}px`;
       if (nextClearance !== clearance) actions.style.setProperty("--board-choice-plate-clearance", `${nextClearance}px`);
-      left = nextLeft;
-      right = nextRight;
       clearance = nextClearance;
       // A band resize, a reflow in an adjacent row, or a HUD drag can move the
       // plate without resizing it. Follow the rendered position while choices
@@ -159,14 +144,12 @@ function useBoardChoiceAnchor(
     };
     measure();
     return () => cancelAnimationFrame(frame);
-  }, [actionsRef, boardRef, plate, visible]);
+  }, [actionsRef, plate, visible]);
 }
 
 export function TargetingOverlay({
-  boardRef,
   playerHud,
 }: {
-  boardRef?: RefObject<HTMLDivElement | null>;
   playerHud?: HTMLElement | null;
 }) {
   const { t } = useTranslation(["game", "common"]);
@@ -335,7 +318,7 @@ export function TargetingOverlay({
     isCopyRetarget || isExploreChoice || isEquipTarget || isPopulateChoice || isReturnAsAuraTarget ||
     isChooseTokenHost || isChooseObjectsSinglePick || isRetargetChoice || isTapCreatureChoice || isBoardChoice);
   const actionsRef = useRef<HTMLDivElement>(null);
-  useBoardChoiceAnchor(actionsRef, boardRef, playerHud, showOverlay);
+  useBoardChoicePlateClearance(actionsRef, playerHud, showOverlay);
   // Offer the disclosure only when the collapsed caption actually clips. This
   // keeps short engine descriptions from presenting a control with no visible
   // effect, while measuring the live line preserves the existing truncation
@@ -670,7 +653,7 @@ export function TargetingOverlay({
         <div
           ref={attachPromptBlock}
           data-targeting-prompt
-          className="absolute left-0 right-0 flex flex-col items-center gap-1 px-2"
+          className="game-board-x absolute flex flex-col items-center gap-1 px-2"
           style={{ top: "var(--game-targeting-prompt-top, 0.25rem)" }}
         >
           {/* `min(48rem, 100%)` rather than a plain `max-w-3xl`: the caption
@@ -764,7 +747,7 @@ export function TargetingOverlay({
             // operable without the block eating board clicks around it.
             <div
               id={DESCRIPTION_PANEL_ID}
-              className="pointer-events-auto max-h-24 max-w-md overflow-y-auto rounded-md bg-gray-800/90 px-4 py-1 text-center text-xs text-gray-300 shadow"
+              className="pointer-events-auto max-h-24 max-w-[min(28rem,100%)] overflow-y-auto rounded-md bg-gray-800/90 px-4 py-1 text-center text-xs text-gray-300 shadow [overflow-wrap:anywhere]"
             >
               <RichLabel text={enginePrompt} size="xs" />
             </div>
@@ -779,7 +762,7 @@ export function TargetingOverlay({
             that ties each control to its seat.
 
             Pointer events sit on each control, never on this container: it
-            spans `left-0 right-0`, and with `flex-wrap` a 4-player "any
+            spans the board, and with `flex-wrap` a 4-player "any
             target" prompt (four `Choose:` controls plus Cancel) wraps to
             several rows at narrow widths, so an interactive container would
             block board clicks across a strip that grows with the number of
@@ -791,7 +774,7 @@ export function TargetingOverlay({
         <div
           ref={actionsRef}
           data-board-choice-actions
-          className="absolute inset-x-0 flex flex-wrap justify-center gap-4 px-2"
+          className="game-board-x absolute flex flex-wrap justify-center gap-4 px-2 [overflow-wrap:anywhere]"
           style={{ bottom: "max(var(--game-board-choice-bottom), var(--board-choice-plate-clearance, 0px))" }}
         >
           {legalPlayerTargets.map((targetPlayerId) => {
