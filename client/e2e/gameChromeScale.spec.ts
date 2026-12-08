@@ -1738,7 +1738,7 @@ test("a wider font keeps split-board spell controls on one row", async ({ page }
     return { y, height };
   }));
   expect(boxes.map(({ y }) => y)).toEqual([boxes[0].y, boxes[0].y, boxes[0].y]);
-  expect(boxes.map(({ height }) => height)).toEqual([36, 36, 36]);
+  expect(boxes.map(({ height }) => height)).toEqual([32, 32, 32]);
 });
 
 for (const { viewport, logOpen } of [
