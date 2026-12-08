@@ -322,16 +322,6 @@ async function expectSavedCardSize(page: Page, cardSize: CardSizePreference) {
   )).toBe(cardSize === "small" ? 0.8 : cardSize === "large" ? 1.25 : 1);
 }
 
-/** Restore another native fixture without reloading the app, database or WASM worker. */
-async function restoreBoard(page: Page, state: unknown) {
-  await page.getByRole("button", { name: "Game menu", exact: true }).click();
-  await page.getByRole("button", { name: "Main Menu", exact: true }).click();
-  await page.getByRole("button", { name: "Load Game State", exact: true }).click();
-  await page.getByRole("textbox").fill(JSON.stringify(state));
-  await page.getByRole("button", { name: "Load", exact: true }).click();
-  await expect(page.getByTestId("player-area-0")).toBeVisible();
-}
-
 /** Wait for the painted group (including overhanging controls) to stop moving. */
 async function waitForPaintedGroup(group: Locator) {
   await expect.poll(() => group.evaluate(async (element) => {
@@ -1023,18 +1013,20 @@ for (const display of ["art_crop", "full_card"] as const) {
                 await expect.poll(readZoom).toMatch(/^\d+(?:\.\d+)?$/);
                 expect(await land.evaluate((element, original) => element === original && original.isConnected, mounted)).toBe(true);
                 expect(await rows.evaluate((element) => element.scrollTop)).toBe(0);
-                const stability = await land.evaluateHandle((element) => {
+                // Sample the node the identity check just proved, not a fresh lookup.
+                const stability = await mounted.evaluateHandle((element) => {
                   const row = element.closest('[data-opponent-paint-row="lands"]');
                   if (!(row instanceof HTMLElement)) throw new Error("Not a fitted row");
                   const viewport = element.closest("[data-opponent-rows-scroller]");
                   if (!viewport) throw new Error("No opponent scrollport");
                   const faces = [element, ...Array.from(element.querySelectorAll("[data-permanent-card], [data-attachment-type-badge], [data-keyword-badge], button"))];
-                  const readings: { zoom: string; bounds: number[]; clipping: number; scrollTop: number }[] = [];
+                  const readings: { connected: boolean; zoom: string; bounds: number[]; clipping: number; scrollTop: number }[] = [];
                   let frame = 0;
                   const sample = () => {
                     const band = viewport.getBoundingClientRect();
                     const rects = faces.map((face) => face.getBoundingClientRect());
                     readings.push({
+                      connected: element.isConnected,
                       zoom: row.style.zoom,
                       bounds: rects.flatMap((rect) => [rect.x, rect.y, rect.width, rect.height]),
                       clipping: Math.max(...rects.map((rect) =>
@@ -1049,6 +1041,7 @@ for (const display of ["art_crop", "full_card"] as const) {
                 try {
                   await expect.poll(() => stability.evaluate(({ readings }) => readings.length)).toBe(16);
                   const frames = await stability.evaluate(({ readings }) => readings);
+                  expect(frames.every(({ connected }) => connected), "the sampled Forest stays the mounted one").toBe(true);
                   expect(new Set(frames.map(({ zoom }) => zoom)).size, "fitting settles without zoom feedback").toBe(1);
                   expect(Math.max(...frames.flatMap(({ bounds }) => bounds.map((value, axis) => Math.abs(value - frames[0].bounds[axis])))),
                     "the same mounted Forest, every Wild Growth and their controls stay stable").toBeLessThan(0.1);
@@ -1082,10 +1075,15 @@ for (const display of ["art_crop", "full_card"] as const) {
           }
         }
 
-        // Restore the constrained support/Battle scene through the same shipped
-        // UI and WASM, not injected DOM geometry. Compact tapping uses 12°.
+        // Load the constrained support/Battle scene on a fresh page, through the
+        // same shipped UI and WASM, not injected DOM geometry. A fresh load starts
+        // with the Forest unselected, so its Auras are collapsed as a player first
+        // sees them. Compact tapping uses 12°.
         await page.setViewportSize({ width: 844, height: 330 });
-        await restoreBoard(page, boardState(2, true, "tapped", settledAuraCount));
+        await loadBoard(page, { seats: 2, scene: "tapped", display, tapRotation, withBattle: true, auraCount: settledAuraCount });
+        if (settledAuraCount > 1) {
+          await expect(area.getByRole("button", { name: /^Show \d+ hidden attached cards?$/ })).toBeVisible();
+        }
         await expect(land).toHaveAttribute("data-tap-angle", "12");
         await expect.poll(() => rows.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(1);
         await rows.evaluate((element) => { element.scrollTop = 0; });
