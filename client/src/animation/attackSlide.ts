@@ -59,17 +59,17 @@ export function useAttackStep(
     observer.observe(el);
     return () => observer.disconnect();
   }, [card, active]);
-  // Whole pixels, and never back up to a step already tried for the same layout: a measurement that moves with the
-  // step it caused would otherwise re-render without end.
-  const tried = useRef({ layout: "", steps: new Set<number>() });
+  // Whole pixels. A measurement that moves with the step it caused would re-render without end, so after a few
+  // changes in one frame the step may only get shorter. The next frame may lengthen it again.
+  const changes = useRef(0);
   useLayoutEffect(() => {
     if (!active) return;
-    const layout = `${direction}:${full}:${turnedDeg}:${resized}`;
-    if (tried.current.layout !== layout) tried.current = { layout, steps: new Set() };
     const next = Math.min(full, Math.floor(freeAttackRoom(card.current, direction, turnedDeg) + 0.01));
-    if (next === step || (next > step && tried.current.steps.has(next))) return;
-    tried.current.steps.add(step);
+    if (next === step || (next > step && changes.current >= 4)) return;
+    if (changes.current === 0) requestAnimationFrame(() => { changes.current = 0; });
+    changes.current += 1;
     setStep(next);
   });
+  void resized;
   return Math.min(step, full);
 }
