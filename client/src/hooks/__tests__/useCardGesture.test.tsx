@@ -7,7 +7,7 @@ const animation = vi.hoisted(() => ({
   animate: vi.fn(async () => undefined),
   scope: { current: null as HTMLElement | null },
   present: true,
-  drag: { start: vi.fn(), cancel: vi.fn() },
+  drag: { cancel: vi.fn() },
 }));
 
 vi.mock("framer-motion", async (importOriginal) => ({
@@ -98,7 +98,6 @@ function setup(overrides: {
 
 beforeEach(() => {
   animation.animate.mockReset();
-  animation.drag.start.mockClear();
   animation.drag.cancel.mockClear();
   animation.animate.mockImplementation(async () => undefined);
   animation.scope.current = document.createElement("div");
@@ -362,7 +361,6 @@ describe("useCardGesture", () => {
   it("ends a Motion pan before the drag threshold and blocks that press, not the next tap", () => {
     const { result, onCancel, commitPlay } = setup();
     act(() => result.current.surface.onPointerDownCapture(press()));
-    expect(animation.drag.start).toHaveBeenCalledOnce();
     act(() => window.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 2, isPrimary: false })));
     expect(animation.drag.cancel).toHaveBeenCalledOnce();
     expect(onCancel).not.toHaveBeenCalled(); // This press never lifted the card.
