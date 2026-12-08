@@ -40,6 +40,7 @@ import { permanentTapAngle, tapRestOverhangCss, TILTED_CARD_Z_INDEX } from "./ta
 import { TapRoomContext, useTiltHold } from "./useTiltHold.ts";
 import { PermanentCard } from "./PermanentCard.tsx";
 import { type GroupRenderMode, groupStaggerPx, type BattlefieldRowType } from "./groupRenderMode.ts";
+import { KEEP_TAP_SIZE } from "./useFitSeatZoom.ts";
 
 interface GroupedPermanentProps {
   group: GroupedPermanentType;
@@ -322,6 +323,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
           type="button"
           onClick={onExpand}
           className="absolute left-1 top-1 z-30 flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-[10px] font-bold text-white ring-1 ring-gray-500 transition-colors hover:bg-black [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[44px] [@media(pointer:coarse)]:before:w-full [@media(pointer:coarse)]:before:min-w-[44px] [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2 [@media(pointer:coarse)]:before:content-['']"
+          style={KEEP_TAP_SIZE}
           aria-label={t("permanent.collapseGroup", { name: group.name })}
           title={t("permanent.collapseGroup", { name: group.name })}
         >
@@ -357,6 +359,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             onExpand();
           }}
           className="absolute -left-3 -top-3 z-40 flex h-8 min-w-8 items-center justify-center rounded-full bg-black px-1.5 text-sm font-extrabold text-white ring-2 ring-white/80 shadow-[0_2px_8px_rgba(0,0,0,0.65)] transition-transform hover:scale-105 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[44px] [@media(pointer:coarse)]:before:w-full [@media(pointer:coarse)]:before:min-w-[44px] [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2 [@media(pointer:coarse)]:before:content-['']"
+          style={KEEP_TAP_SIZE}
           aria-label={t("permanent.expandGroup", { name: group.name })}
         >
           {group.isUnboundedPile ? "∞" : `×${group.count}`}
@@ -369,6 +372,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
               setPickerOpen((open) => !open);
             }}
             className="absolute -bottom-2 left-1/2 z-40 -translate-x-1/2 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold uppercase leading-none text-black ring-1 ring-black/40 shadow-[0_2px_8px_rgba(0,0,0,0.55)] transition-transform hover:scale-105 hover:bg-amber-300 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[44px] [@media(pointer:coarse)]:before:w-full [@media(pointer:coarse)]:before:min-w-[44px] [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2 [@media(pointer:coarse)]:before:content-['']"
+            style={KEEP_TAP_SIZE}
             aria-label={t("permanent.chooseToken", { name: group.name })}
             aria-expanded={pickerOpen}
           >
@@ -459,6 +463,7 @@ export const GroupedPermanentDisplay = memo(function GroupedPermanentDisplay({
             ? "ring-2 ring-sky-400 shadow-[0_0_8px_2px_rgba(56,189,248,0.6)]"
             : "ring-1 ring-gray-500"
         }`}
+        style={KEEP_TAP_SIZE}
         aria-label={`Expand ${group.name} group`}
       >
         {group.isUnboundedPile ? "∞" : group.count}

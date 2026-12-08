@@ -18,6 +18,7 @@ import { SelectField } from "../ui/SelectField.tsx";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
 import { ResizeHandle } from "../flexlayout/ResizeHandle.tsx";
+import { KEEP_TAP_SIZE } from "./useFitSeatZoom.ts";
 
 type OverflowZone = "lands" | "support" | "creatures";
 type DrawerSide = "left" | "right";
@@ -151,6 +152,7 @@ export function BattlefieldZoneOverflow({
 
   const launcher = isCreatures ? (
     <button type="button" data-creature-pile-launcher="" data-grouped-ids={objectIds.join(" ")}
+      style={KEEP_TAP_SIZE}
       className="max-w-full truncate rounded border border-white/30 bg-slate-950 px-1 text-xs text-white [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
       aria-label={t("battlefieldOverflow.creatures.open", { count: objectIds.length })}
       onClick={() => setOpen(true)}>
@@ -387,7 +389,7 @@ function ZoneSummaryTile({
         type="button"
         onClick={onOpen}
         data-grouped-ids={objectIds.join(" ")}
-        style={tileMinStyle}
+        style={{ ...tileMinStyle, ...KEEP_TAP_SIZE }}
         className={`relative flex ${sizeClass} max-w-full flex-col justify-center rounded-lg border text-left shadow-[0_10px_24px_rgba(0,0,0,0.28)] backdrop-blur-md transition hover:border-white/30 hover:bg-slate-900/80 ${
           hasInteraction
             ? "border-cyan-300/60 bg-cyan-950/45 ring-1 ring-cyan-300/40"

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { creatureHeightDemand, fitBattlefieldLines } from "./boardSizing.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { observeViewportSize, screenScale } from "../../utils/screenScale.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
@@ -13,6 +14,7 @@ import { GroupedPermanentDisplay } from "./GroupedPermanent.tsx";
 import { permanentTapAngle, tapInlineOvershootCss, tapRestOverhang, tapRestSpill, tapRestOverhangCss, tapRestOverhangFixedPx, tapSpill, tapSpillCss } from "./tapGeometry.ts";
 import { useTiltClearance } from "./useTiltClearance.ts";
 import { TapRoomContext, useHeldTapIds } from "./useTiltHold.ts";
+import { KEEP_TAP_SIZE } from "./useFitSeatZoom.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   getGroupRenderMode,
@@ -114,6 +116,7 @@ export function BattlefieldRow({
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const isCompactHeight = useIsCompactHeight();
+  const isPhone = useIsPhoneScreen();
   const combatMode = useUiStore((s) => s.combatMode);
   const [viewportScale, setViewportScale] = useState(screenScale);
   useEffect(() => observeViewportSize(() => setViewportScale(screenScale())), []);
@@ -214,7 +217,9 @@ export function BattlefieldRow({
 
   const tapAngleNow = permanentTapAngle(isCompactHeight, tapRotation);
   // A quarter turn reserves its own height, so classic taps never need the nudge.
-  useTiltClearance(containerRef, rowType === "creatures" && tapAngleNow <= 45);
+  // A fixed-size row sits in a scrollport, where moving it only pushes its cards out of view. A phone's scrollport is shorter than a
+  // card, so there it still moves to keep the two sides' tilts apart.
+  useTiltClearance(containerRef, rowType === "creatures" && tapAngleNow <= 45 && (!fixedSize || isPhone), !isPhone);
 
   const isArtCrop = battlefieldCardDisplay === "art_crop";
   const overhang = tapRestOverhang(isArtCrop ? ART_CROP_AR : FULL_CARD_AR, tapAngleNow);
@@ -372,16 +377,21 @@ export function BattlefieldRow({
       }
     }
     const facesHeight = bestRows * tallestCardScale * bestH + (bestRows - 1) * Math.max(rowGap, facingTilts * spillPerHeight * tiltedCardScale * bestH) + (anyTapped ? 2 * bestRows * blockPerHeight * tiltedCardScale * bestH : 0);
+    // Closed piles in a desktop split pane borrow the empty room around the band;
+    // seat fitting handles real collisions. Phones and opened groups must scroll.
+    const staysOpen = splitOverview && !isPhone && !renderedGroups.some(({ renderMode }) => renderMode === "expanded");
     return {
-      height: bestH, wraps: true, scrolls: facesHeight > ch + 0.5, exact, tapRoom: false,
+      height: bestH, wraps: true, scrolls: !staysOpen && facesHeight > ch + 0.5, exact, tapRoom: false,
       columnGap: closesGaps ? bestGap : undefined,
     };
   };
 
   if (rowType === "creatures" && fixedSize) {
     // Inherit card size from the parent's CSS vars; wrap top-down and let the
-    // parent scroll. No rowStyle override.
+    // parent scroll. A small tilt's room comes out of the gaps, so tapping does
+    // not cost a card its place on the line; a quarter turn keeps them.
     creatureWrap = true;
+    if (anyTapped && tapAngleNow <= 45 && !renderedGroups.some(({ renderMode }) => renderMode === "expanded")) rowStyle = { columnGap: `${TIGHT_GAP_PX}px` };
   } else if (rowType === "creatures" && !fitted) {
     if (containerSize && containerSize.height > 0) {
       // Measure-based sizing: fill available space
@@ -432,6 +442,7 @@ export function BattlefieldRow({
     <div className="contents [@media(pointer:coarse)]:order-first [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:w-full [@media(pointer:coarse)]:shrink-0 [@media(pointer:coarse)]:justify-end">
       <button type="button"
         className="absolute right-1 top-1 z-50 flex h-7 w-7 items-center justify-center rounded-full bg-black/85 text-white ring-1 ring-white/70 shadow-[0_2px_8px_rgba(0,0,0,0.7)] transition-transform hover:scale-105 hover:bg-slate-800 [@media(pointer:coarse)]:static [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] [@media(pointer:coarse)]:shrink-0 [@media(pointer:coarse)]:hover:scale-100"
+        style={KEEP_TAP_SIZE}
         onClick={() => setExpandedGroupIds(new Set())}
         aria-label={t("board.regroupCreatures")} title={t("board.regroupCreatures")}>
         <span aria-hidden="true" className="flex flex-col items-center gap-0.5">
@@ -689,10 +700,11 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   const cardSize = usePreferencesStore(s => s.cardSize);
   const tapRotation = usePreferencesStore(s => s.tapRotation);
   const compact = useIsCompactHeight();
+  const isPhone = useIsPhoneScreen();
   const probe = useRef<HTMLSpanElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const tapAngle = permanentTapAngle(compact, tapRotation);
-  useTiltClearance(rowRef, tapAngle <= 45);
+  useTiltClearance(rowRef, tapAngle <= 45, !isPhone);
   const ink = useGroupOutsets(probe, entries);
   const [lane, setLane] = useState<{ width: number; height: number; scale: number }>();
   const hasRegroup = Boolean(regroup);
