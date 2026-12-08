@@ -1,6 +1,6 @@
 import { useObjectBack } from "../../hooks/useObjectBack.ts";
 import { AbilityChoiceRing, useAbilityChoiceRing } from "../card/AbilityChoiceRing.tsx";
-import { motion, useReducedMotion, type Easing } from "framer-motion";
+import { motion, useReducedMotion, type Easing, type Transition } from "framer-motion";
 import type React from "react";
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -394,6 +394,7 @@ export const PermanentCard = memo(function PermanentCard({
     incomingAttackerCounts,
     manaTappableObjectIds,
     selectableManaCostCreatureIds,
+    showActivationRings,
     undoableTapObjectIds,
     validAttackerIds,
     validTargetObjectIds,
@@ -563,6 +564,36 @@ export const PermanentCard = memo(function PermanentCard({
     || (combatMode === "attackers" && selectedAttackers.includes(objectId));
   const [lunge, setLunge] = useState<CardLunge | null>(null);
   const sessionGeneration = useGameStore((s) => s.gameSessionGeneration);
+  const rewindCount = useGameStore((s) => s.rewindCount);
+  const effectPace = usePreferencesStore((s) => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
+  const tapped = obj?.tapped === true;
+  const incarnation = obj?.incarnation;
+  const tapVisible = obj != null && !isVeiledByAnimation && !flightHidden;
+  const previousTap = useRef({ objectId, incarnation, sessionGeneration, rewindCount, tapped, visible: tapVisible });
+  const [tapEdge, setTapEdge] = useState<{ tapped: boolean } | null>(null);
+
+  // Only an on-screen state change turns and flashes; mounting or restoring a
+  // tapped card is not a tap edge. The rotation remains Framer-owned so a tap
+  // during an attack never replaces the lunge's transform.
+  useLayoutEffect(() => {
+    const previous = previousTap.current;
+    previousTap.current = { objectId, incarnation, sessionGeneration, rewindCount, tapped, visible: tapVisible };
+    if (reduceMotion || !(effectPace > 0) || !tapVisible
+      || previous.objectId !== objectId || previous.incarnation !== incarnation
+      || previous.sessionGeneration !== sessionGeneration || previous.rewindCount !== rewindCount) {
+      setTapEdge(null);
+      return;
+    }
+    if (previous.tapped !== tapped && previous.visible && document.visibilityState !== "hidden") {
+      setTapEdge({ tapped });
+    }
+  }, [objectId, incarnation, sessionGeneration, rewindCount, tapped, tapVisible, reduceMotion, effectPace]);
+
+  useEffect(() => {
+    if (!tapEdge) return;
+    const timer = window.setTimeout(() => setTapEdge(null), 300 * effectPace);
+    return () => window.clearTimeout(timer);
+  }, [tapEdge, effectPace]);
   const seenAttack = useRef<{ generation: number; attacking: boolean } | null>(null);
 
   useLayoutEffect(() => {
@@ -656,11 +687,14 @@ export const PermanentCard = memo(function PermanentCard({
 
   const lungeY = lunge?.yKeyframes ?? null;
   const lungeScale = lunge?.scaleKeyframes ?? null;
-  const cardTransition = useMemo(() => {
+  const tapEdgeActive = tapEdge?.tapped === tapped && !reduceMotion && effectPace > 0;
+  const cardTransition = useMemo<Transition>(() => {
     const spring = PERMANENT_SPRING;
-    if (!lunge) return { rotate: spring, opacity: spring, y: spring, scale: spring };
-    // The spring stays on rotate/opacity (attackers tap while they slide); only
-    // y and scale run keyframes.
+    const rotate: Transition = tapEdgeActive
+      ? { type: "tween", duration: 0.22 * effectPace, times: [0, 0.7, 1], ease: "easeOut" }
+      : spring;
+    if (!lunge) return { rotate, opacity: spring, y: spring, scale: spring };
+    // The tap edge owns rotate; only y and scale run lunge keyframes.
     const keyframes = {
       duration: lunge.durationMs / 1000,
       times: lunge.times,
@@ -668,8 +702,8 @@ export const PermanentCard = memo(function PermanentCard({
       // A negative delay starts the run partway through.
       delay: -lunge.elapsedMs / 1000,
     };
-    return { rotate: spring, opacity: spring, y: keyframes, scale: keyframes };
-  }, [lunge]);
+    return { rotate, opacity: spring, y: keyframes, scale: keyframes };
+  }, [lunge, effectPace, tapEdgeActive]);
 
   if (!obj) return null;
 
@@ -780,7 +814,7 @@ export const PermanentCard = memo(function PermanentCard({
   } else if (isSelectableForManaCost) {
     glowClass =
       "ring-2 ring-emerald-300/70 shadow-[0_0_10px_3px_rgba(74,222,128,0.35)]";
-  } else if (isActivatable) {
+  } else if (isActivatable && showActivationRings) {
     glowClass =
       "ring-2 ring-cyan-400 shadow-[0_0_14px_4px_rgba(34,211,238,0.55)]";
   } else if (isUndoableTap) {
@@ -1025,8 +1059,9 @@ export const PermanentCard = memo(function PermanentCard({
             ? `${visibleExileLinks.length * EXILE_GHOST_OFFSET_PX}px`
             : undefined,
       }}
+      initial={false}
       animate={{
-        rotate: isRotatedFull ? tapAngle : 0,
+        rotate: tapEdgeActive ? [null, tapped ? tapAngle + 5 : -5, tapped ? tapAngle : 0] : isRotatedFull ? tapAngle : 0,
         opacity: tapOpacity,
         y: lungeY ?? attackSlide,
         ...(lungeScale ? { scale: lungeScale } : {}),
@@ -1038,6 +1073,17 @@ export const PermanentCard = memo(function PermanentCard({
       onPointerLeave={handlePointerLeave}
     >
       {isAttacking && <AttackArrow upward={attacksUpward} />}
+      {tapEdgeActive && (
+        <motion.div
+          key={`tap-flash-${tapped}`}
+          data-tap-flash
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-[70] rounded-lg bg-white"
+          initial={{ opacity: 0.75 }}
+          animate={{ opacity: 0 }}
+          transition={{ duration: 0.3 * effectPace, ease: "easeOut" }}
+        />
+      )}
       {isManaPaymentPreviewSource && (
         <div
           aria-hidden
