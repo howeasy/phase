@@ -238,6 +238,7 @@
     "resolveAllTooltip": "スタックが解決される間、優先権をパスし続けます。必須の選択や停止で中断されることがあります。",
     "priorityTooltip": "優先権をパスします。スタックが空なら、現在の優先権ウィンドウを進めます。ショートカット: Space。",
     "pass": "ターンをパス",
+    "stopPassing": "自動パスを停止",
     "passToEndTooltip": "選択、停止、フルコントロールで中断されない限り、終了ステップまで自動的にパスします。ショートカット: Enter。",
     "autoPassing": "終了ステップまで自動パス中…",
     "resolvingStack": "スタック解決中…"
@@ -810,6 +811,7 @@
     "fillHint": "（Shiftクリックで1つのマナ源からすべて追加）"
   },
   "hand": {
+    "reorderCard": "{{card}}をドラッグして並べ替え",
     "viewFullHand_one": "手札全体を表示（{{count}}枚）",
     "viewFullHand_other": "手札全体を表示（{{count}}枚）",
     "handLabel": "手札 {{count}}",

@@ -1,17 +1,20 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { PanInfo } from "framer-motion";
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const animation = vi.hoisted(() => ({
   animate: vi.fn(async () => undefined),
   scope: { current: null as HTMLElement | null },
   present: true,
+  drag: { start: vi.fn(), cancel: vi.fn() },
 }));
 
 vi.mock("framer-motion", async (importOriginal) => ({
   ...(await importOriginal<typeof import("framer-motion")>()),
   useAnimate: () => [animation.scope, animation.animate],
   useIsPresent: () => animation.present,
+  useDragControls: () => animation.drag,
 }));
 
 import { useCardGesture } from "../useCardGesture";
@@ -24,6 +27,16 @@ type DragEvent = MouseEvent | TouchEvent | PointerEvent;
 
 const pointerEvent = (type: string, pointerId = 1): DragEvent =>
   ({ type, pointerId }) as unknown as PointerEvent;
+
+function press(pointerId = 1) {
+  return { pointerId, pointerType: "touch", button: 0, isPrimary: true } as ReactPointerEvent<HTMLElement>;
+}
+
+function clickWasBlocked(handler: (event: ReactMouseEvent<HTMLElement>) => void, detail = 1, pointerId?: number) {
+  const stopPropagation = vi.fn();
+  handler({ detail, nativeEvent: { pointerId }, stopPropagation, preventDefault: vi.fn() } as unknown as ReactMouseEvent<HTMLElement>);
+  return stopPropagation.mock.calls.length !== 0;
+}
 
 const pan = (offset: { x: number; y: number }): PanInfo => ({
   point: { x: 400 + offset.x, y: 400 + offset.y },
@@ -59,7 +72,7 @@ function setup(overrides: {
   const commitReorder = vi.fn();
   const onCancel = vi.fn();
   const onRelease = vi.fn();
-  const { result, rerender } = renderHook(
+  const { result, rerender, unmount } = renderHook(
     ({ disabled }: { disabled: boolean }) => useCardGesture({
       source: "hand",
       draggable: true,
@@ -80,11 +93,13 @@ function setup(overrides: {
     }),
     { initialProps: { disabled: overrides.disabled ?? false } },
   );
-  return { result, rerender, commitPlay, commitReorder, onCancel, onRelease };
+  return { result, rerender, unmount, commitPlay, commitReorder, onCancel, onRelease };
 }
 
 beforeEach(() => {
   animation.animate.mockReset();
+  animation.drag.start.mockClear();
+  animation.drag.cancel.mockClear();
   animation.animate.mockImplementation(async () => undefined);
   animation.scope.current = document.createElement("div");
   animation.present = true;
@@ -208,6 +223,7 @@ describe("useCardGesture", () => {
     // The first pointer's release acts on nothing.
     act(() => result.current.surface.onDragEnd(pointerEvent("pointerup", 1), pan({ x: 0, y: -90 })));
     expect(commitPlay).not.toHaveBeenCalled();
+    expect(animation.drag.cancel).toHaveBeenCalledOnce();
   });
 
   it("returns the card and releases the auto-pass hold when the tab hides mid-drag", async () => {
@@ -306,8 +322,8 @@ describe("useCardGesture", () => {
     act(() => result.current.surface.onDragStart(pointerEvent("pointerdown"), pan({ x: 0, y: 0 })));
     act(() => result.current.surface.onDrag(pointerEvent("pointermove"), pan({ x: 0, y: -10 })));
     act(() => result.current.surface.onDragEnd(pointerEvent("pointerup"), pan({ x: 0, y: -10 })));
-    expect(result.current.consumeClick()).toBe(true);
-    expect(result.current.consumeClick()).toBe(false);
+    expect(clickWasBlocked(result.current.surface.onClickCapture)).toBe(true);
+    expect(clickWasBlocked(result.current.surface.onClickCapture)).toBe(false);
   });
 
   it("does not swallow the next real click after a pointercancel", () => {
@@ -316,7 +332,7 @@ describe("useCardGesture", () => {
     act(() => result.current.surface.onDrag(pointerEvent("pointermove"), pan({ x: 0, y: -80 })));
     act(() => result.current.surface.onDragEnd(pointerEvent("pointercancel"), pan({ x: 0, y: -80 })));
     // No compatibility click follows a cancel, so the guard must not stay armed.
-    expect(result.current.consumeClick()).toBe(false);
+    expect(clickWasBlocked(result.current.surface.onClickCapture)).toBe(false);
   });
 
   it("does not re-arm the guard when the click beats Framer's deferred drag end", () => {
@@ -324,21 +340,75 @@ describe("useCardGesture", () => {
     act(() => result.current.surface.onDragStart(pointerEvent("pointerdown"), pan({ x: 0, y: 0 })));
     act(() => result.current.surface.onDrag(pointerEvent("pointermove"), pan({ x: 0, y: -80 })));
     // The browser's click lands before Framer dispatches `onDragEnd`.
-    expect(result.current.consumeClick()).toBe(true);
+    expect(clickWasBlocked(result.current.surface.onClickCapture)).toBe(true);
     act(() => result.current.surface.onDragEnd(pointerEvent("pointerup"), pan({ x: 0, y: -80 })));
     // The next deliberate click must reach the card, not be eaten by a re-arm.
-    expect(result.current.consumeClick()).toBe(false);
+    expect(clickWasBlocked(result.current.surface.onClickCapture)).toBe(false);
   });
 
   it("clears an unconsumed guard on a fresh pointerdown", () => {
     const { result } = setup();
     act(() => result.current.surface.onDragStart(pointerEvent("pointerdown", 1), pan({ x: 0, y: 0 })));
     act(() => result.current.surface.onDrag(pointerEvent("pointermove", 1), pan({ x: 0, y: -80 })));
-    act(() => result.current.surface.onDragEnd(pointerEvent("pointercancel", 1), pan({ x: 0, y: -80 })));
+    // Browsers can deliver no click after pointerup when the targets differ.
+    // A normal moved release leaves the guard armed, unlike pointercancel.
+    act(() => result.current.surface.onDragEnd(pointerEvent("pointerup", 1), pan({ x: 0, y: -80 })));
     act(() => {
-      window.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 9, isPrimary: true }));
+      window.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 9, isPrimary: true, button: 0 }));
     });
-    expect(result.current.consumeClick()).toBe(false);
+    expect(clickWasBlocked(result.current.surface.onClickCapture)).toBe(false);
+  });
+
+  it("ends a Motion pan before the drag threshold and blocks that press, not the next tap", () => {
+    const { result, onCancel, commitPlay } = setup();
+    act(() => result.current.surface.onPointerDownCapture(press()));
+    expect(animation.drag.start).toHaveBeenCalledOnce();
+    act(() => window.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 2, isPrimary: false })));
+    expect(animation.drag.cancel).toHaveBeenCalledOnce();
+    expect(onCancel).not.toHaveBeenCalled(); // This press never lifted the card.
+    act(() => window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 })));
+    expect(clickWasBlocked(result.current.surface.onClickCapture, 0)).toBe(false);
+    expect(clickWasBlocked(result.current.surface.onClickCapture, 1, 2)).toBe(false);
+    expect(clickWasBlocked(result.current.surface.onClickCapture, 1, 1)).toBe(true);
+
+    // The browser can count the blocked click as the first half of a double
+    // click. The second tap itself is still available, but not the double.
+    act(() => window.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 3, isPrimary: true, button: 0 })));
+    expect(clickWasBlocked(result.current.surface.onClickCapture, 2)).toBe(false);
+    expect(clickWasBlocked(result.current.surface.onDoubleClickCapture, 2)).toBe(true);
+    expect(commitPlay).not.toHaveBeenCalled();
+  });
+
+  it("resumes the return on a plain press even if the stopped spring resolves late", async () => {
+    const stoppedSpring = deferred<undefined>();
+    const resumedSpring = deferred<undefined>();
+    const stop = vi.fn();
+    animation.animate.mockReturnValueOnce(Object.assign(stoppedSpring.promise, { stop }))
+      .mockReturnValueOnce(resumedSpring.promise);
+    const { result } = setup();
+    act(() => result.current.surface.onDragStart(pointerEvent("pointerdown"), pan({ x: 0, y: 0 })));
+    act(() => result.current.surface.onDrag(pointerEvent("pointermove"), pan({ x: 110, y: 0 })));
+    act(() => result.current.surface.onDragEnd(pointerEvent("pointerup"), pan({ x: 110, y: 0 })));
+    act(() => result.current.surface.onPointerDownCapture(press(2)));
+    expect(stop).toHaveBeenCalledOnce();
+    act(() => window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 2 })));
+    expect(animation.animate).toHaveBeenNthCalledWith(2, animation.scope.current, { x: 0, y: 0 }, expect.anything());
+    stoppedSpring.resolve(undefined);
+    await flush();
+    expect(result.current.phase).toBe("Cancelled");
+    resumedSpring.resolve(undefined);
+    await flush();
+    expect(result.current.phase).toBe("Idle");
+  });
+
+  it("cancels the lift's work on unmount, not just its auto-pass hold", () => {
+    const { result, onCancel, onRelease, unmount } = setup();
+    act(() => result.current.surface.onDragStart(pointerEvent("pointerdown"), pan({ x: 0, y: 0 })));
+    expect(isCardGestureHeld(useUiStore.getState())).toBe(true);
+    unmount();
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(onRelease).not.toHaveBeenCalled();
+    expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
   });
 
   // The same hook instance: one card dragged again while its earlier gesture is

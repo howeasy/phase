@@ -153,6 +153,37 @@ test("the hand and the bar keep clear of an action rail that Flex Layout scales 
   expect(await coveredByRail(page)).toEqual([]);
 });
 
+for (const [width, height] of [[1024, 768], [1024, 1366]] as const) {
+  test(`a rail saved at 200% stops where the bar still holds its buttons at ${width}x${height}`, async ({ page }) => {
+    // Flex Layout's saved scale, written into the preferences the page seeds.
+    await page.addInitScript(() => {
+      const set = localStorage.setItem.bind(localStorage);
+      localStorage.setItem = (key: string, value: string) => {
+        if (key !== "phase-preferences") return set(key, value);
+        const stored = JSON.parse(value);
+        stored.state.flexLayout ??= { widgets: {}, opponentHudByTableSize: {} };
+        stored.state.flexLayout.scales = { ...stored.state.flexLayout.scales, actionRail: 2 };
+        set(key, JSON.stringify(stored));
+      };
+    });
+    await load(page, width, height, "open", 7, 4);
+    const rail = page.locator('[data-flex-zone="actionRail"]');
+    // Drawn, not doubled: the saved 200% would take 400px of this 704px board.
+    await expect.poll(async () => (await rail.boundingBox())!.width).toBeLessThan(260);
+    for (const control of [
+      page.getByTestId("bar-manual"),
+      page.locator('[data-player-bar-layout] [aria-label^="Priority control"]'),
+      page.locator('[data-player-bar-layout] button[data-phase-current="true"]').filter({ visible: true }),
+    ]) {
+      await expect.poll(() => control.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return !!hit && node.contains(hit);
+      })).toBe(true);
+    }
+  });
+}
+
 // The buttons beside the bar sit outside it; the action panel must not take
 // their clicks. Sizes where the bar fills its slot, with each log setting.
 for (const [width, height, log, seats] of [
@@ -436,6 +467,31 @@ test("a hand card ignores a pointer passing across it", async ({ page }) => {
   await point(other, false);
   await expect.poll(preview).toContain("Forest");
 });
+
+for (const [width, height] of [[1024, 768], [1440, 900]] as const) {
+  test(`a pointer resting low on a hand card keeps it lifted at ${width}x${height}`, async ({ page }) => {
+    await load(page, width, height, "closed", 7, 2, "no-preference");
+    await page.waitForTimeout(1500);
+    const card = page.locator("[data-hand-card]").nth(3);
+    const rest = (await card.boundingBox())!;
+    const bar = (await page.locator("[data-player-bar-layout]").boundingBox())!;
+    const x = rest.x + rest.width / 2;
+    await page.mouse.move(x, bar.y - 4);
+    await page.waitForTimeout(800);
+    // A hand's small tremor, which re-tests what is under the pointer.
+    const tops: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      await page.mouse.move(x + (i % 2), bar.y - 4);
+      await page.waitForTimeout(80);
+      tops.push(Math.round((await card.boundingBox())!.y));
+    }
+    expect(rest.y - Math.max(...tops)).toBeGreaterThan(40);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+    // The kept space stops at the bar, which still takes the pointer.
+    expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest("[data-hand-card]"),
+      [x, bar.y + 6] as const)).toBe(false);
+  });
+}
 
 test("a life change amount rising out of the bar is not clipped", async ({ page }) => {
   // With motion on: a reduced-motion readout draws no amount at all.

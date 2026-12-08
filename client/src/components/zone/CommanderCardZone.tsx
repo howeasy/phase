@@ -292,8 +292,7 @@ function CommanderCard({
       ref={gesture.scope}
       {...hoverHandlers}
       onClick={(e: React.MouseEvent) => {
-        if (gesture.consumeClick()) return;
-        if (firedRef.current) return;
+        if (e.detail !== 0 && firedRef.current) return;
         if (useUiStore.getState().debugInteractionMode) {
           e.stopPropagation();
           useUiStore.getState().openDebugContextMenu({
@@ -314,7 +313,6 @@ function CommanderCard({
         inspectObject(commander.id);
       }}
       onDoubleClick={canCast && !interactionDisabled ? () => {
-        if (gesture.consumeClick()) return;
         dispatchAction(castAction);
       } : undefined}
       {...gesture.surface}

@@ -95,6 +95,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
   return (
     <motion.div
       ref={gesture.scope}
+      data-companion-fan-card
       layout
       initial={{ opacity: 0, y: restingY + 10 }}
       animate={{ opacity: 1, y: restingY + arcOffset, rotate: carry.enabled ? 0 : rotation }}
@@ -105,7 +106,6 @@ const CompanionFanCard = memo(function CompanionFanCard({
       {...gesture.surface}
       onClick={(e) => {
         e.stopPropagation();
-        if (gesture.consumeClick()) return;
         if (canActivate) activate();
         else nudge(nudgeRef.current);
       }}
