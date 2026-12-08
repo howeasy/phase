@@ -650,6 +650,60 @@ describe("useHandScrubPreview", () => {
     expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
   });
 
+  it.each(["undo", "takeback", "session", "unmount"] as const)(
+    "drops a released pose on %s instead of bringing it back when dispatch is superseded",
+    async (boundary) => {
+      vi.useFakeTimers();
+      let settle!: (outcome: { status: "superseded" }) => void;
+      const submission = new Promise<{ status: "superseded" }>((resolve) => { settle = resolve; });
+      const { unmount } = render(
+        <ScrubHarness
+          onOpen={vi.fn()}
+          isPlayable={() => true}
+          canReleaseToCast={() => true}
+          onReleaseToCast={() => submission}
+        />,
+      );
+      const hand = screen.getByTestId("hand");
+      hand.getBoundingClientRect = () => rect(0, 200);
+      screen.getByTestId("card-11").getBoundingClientRect = () => rect(0, 100);
+      const contact = { pointerId: 35, pointerType: "touch", isPrimary: true, button: 0, clientX: 40, clientY: 100 };
+      fireEvent.pointerDown(hand, contact);
+      act(() => vi.advanceTimersByTime(400));
+      fireEvent.pointerMove(hand, { ...contact, clientY: 10 });
+      fireEvent.pointerUp(hand, { ...contact, clientY: 10 });
+      expect(useUiStore.getState().mobileHandGesture).toMatchObject({ objectId: 11, phase: "drag" });
+      expect(isCardGestureHeld(useUiStore.getState())).toBe(true);
+
+      act(() => {
+        switch (boundary) {
+          case "undo":
+            useGameStore.setState({ pendingUndoId: 7 });
+            useGameStore.setState({ pendingUndoId: null });
+            break;
+          case "takeback":
+            useGameStore.setState((s) => ({ rewindCount: s.rewindCount + 1 }));
+            break;
+          case "session":
+            useGameStore.setState((s) => ({ gameSessionGeneration: s.gameSessionGeneration + 1 }));
+            break;
+          case "unmount":
+            unmount();
+            break;
+        }
+      });
+      expect(useUiStore.getState().mobileHandGesture).toBeNull();
+      expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
+
+      await act(async () => {
+        settle({ status: "superseded" });
+        await submission;
+      });
+      expect(useUiStore.getState().mobileHandGesture).toBeNull();
+      expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
+    },
+  );
+
   it("cancels a held scrub when a second contact lands outside the hand", () => {
     vi.useFakeTimers();
     const onOpen = vi.fn();

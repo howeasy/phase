@@ -233,17 +233,20 @@ function CommanderCard({
     commitPlay: async () => {
       if (!castAction) return { status: "superseded", cause: "abandoned" };
       // This rect is local to the spark; no travel animation consumes it.
+      // As in the reference, this is an acknowledgement spark, not the
+      // engine-event flight. Payment can continue after acknowledgement.
       const rect = carry.enabled
         ? frameRef.current?.querySelector("[data-card-carry]")?.getBoundingClientRect()
         : undefined;
       const epoch = burstEpoch.current;
-      const { gameSessionGeneration, pendingUndoId } = useGameStore.getState();
+      const { gameSessionGeneration, pendingUndoId, rewindCount } = useGameStore.getState();
       const outcome = await dispatchActionWithOutcome(castAction);
       const current = useGameStore.getState();
       if (outcome.status === "applied" && rect && rect.width > 0 && rect.height > 0
         && burstEpoch.current === epoch
         && current.gameSessionGeneration === gameSessionGeneration
         && current.pendingUndoId === pendingUndoId
+        && current.rewindCount === rewindCount
         && usePreferencesStore.getState().animationSpeedMultiplier > 0) {
         useCommanderCastStore.getState().show({
           left: rect.left, top: rect.top, width: rect.width, height: rect.height, look: castLook,
@@ -316,7 +319,7 @@ function CommanderCard({
         dispatchAction(castAction);
       } : undefined}
       {...gesture.surface}
-      whileDrag={{ cursor: "grabbing", scale: carry.enabled ? 1 : 1.04 }}
+      whileDrag={{ cursor: "grabbing" }}
       data-object-id={commander.id}
       data-command-card={commander.id}
       className={`group relative ${

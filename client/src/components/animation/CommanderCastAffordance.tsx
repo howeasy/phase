@@ -235,14 +235,22 @@ export function CommanderCastBurstLayer() {
   const bursts = useCommanderCastStore((s) => s.bursts);
   const remove = useCommanderCastStore((s) => s.remove);
   const clear = useCommanderCastStore((s) => s.clear);
-  const generation = useGameStore((s) => s.gameSessionGeneration);
-  const undo = useGameStore((s) => s.pendingUndoId);
   const reduced = useReducedMotion();
   const speed = usePreferencesStore((s) => s.animationSpeedMultiplier);
-  useEffect(() => {
+  useLayoutEffect(() => {
     clear();
-    return clear;
-  }, [generation, undo, clear]);
+    const unsubscribe = useGameStore.subscribe((next, previous) => {
+      if (
+        next.gameSessionGeneration !== previous.gameSessionGeneration
+        || next.pendingUndoId !== previous.pendingUndoId
+        || next.rewindCount !== previous.rewindCount
+      ) clear();
+    });
+    return () => {
+      unsubscribe();
+      clear();
+    };
+  }, [clear]);
   useEffect(() => {
     if (reduced || speed <= 0) clear();
   }, [clear, reduced, speed]);
