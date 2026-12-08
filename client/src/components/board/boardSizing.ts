@@ -19,7 +19,10 @@ export interface RowFootprint {
 export function fitBattlefieldLines(
   items: readonly RowFootprint[], width: number, height: number,
   demand: number, floor: number, gap: number, rowGap: number, rowGapFactor = 0,
+  /** Items that tilt. When given, no two neighbouring lines may both hold one. */
+  tilted?: readonly boolean[],
 ) {
+  const holdsTilt = (start: number, stop: number) => tilted!.slice(start, stop).some(Boolean);
   const end = items.length;
   const used = new Float64Array(end + 1);
   const from = new Int32Array(end + 1);
@@ -35,6 +38,7 @@ export function fitBattlefieldLines(
         tallest = Math.max(tallest, item.heightFactor * h + item.extraHeight);
         const y = used[i] + (i ? Math.max(rowGap, rowGapFactor * h) : 0) + tallest;
         if (y > height) break;
+        if (tilted && i && holdsTilt(from[i], i) && holdsTilt(i, j + 1)) break;
         if (y < used[j + 1]) {
           used[j + 1] = y;
           from[j + 1] = i;
