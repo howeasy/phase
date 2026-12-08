@@ -22,7 +22,7 @@ import type { FilterKey } from "../components/modal/cardChoice/gridSelection";
 export type BlockerAssignments = Map<ObjectId, Set<ObjectId>>;
 export type PreviewPlacement = "cursor" | "side";
 /** Where a preview was opened, for a surface that must close only its own. */
-export type PreviewSource = "playerHand" | "stack";
+export type PreviewSource = "playerHand" | "stack" | "pointerHover";
 export type DebugContextMenuSurface =
   | "game"
   | "zone-viewer"
