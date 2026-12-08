@@ -82,6 +82,8 @@ describe("CardPreview chosen attributes", () => {
   });
 
   it("anchors a hand preview to the viewport bottom and grows from its source card", () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 768 });
     const object = battlefieldObject({ zone: "Hand" });
     useGameStore.setState({ gameState: gameStateWithObject(object), spellCosts: {} });
     const source = document.createElement("div");
@@ -111,9 +113,16 @@ describe("CardPreview chosen attributes", () => {
     expect(preview).not.toBeNull();
     expect(preview?.style.bottom).toBe("0px");
     expect(preview?.style.transformOrigin).toBe("50% 100%");
-    expect(screen.getByAltText("Pithing Needle").parentElement!).toHaveClass(
-      "w-[clamp(190px,18vw,300px)]",
-    );
+    const frame = screen.getByAltText("Pithing Needle").parentElement;
+    expect(Number.parseFloat(frame?.parentElement?.style.width ?? "")).toBeCloseTo(230.4);
+    expect(frame?.style.aspectRatio).toBe("488 / 680");
+
+    act(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 3840 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 2160 });
+      fireEvent(window, new Event("resize"));
+    });
+    expect(frame?.parentElement).toHaveStyle({ width: "600px" });
     source.remove();
   });
 

@@ -95,7 +95,11 @@ describe("useHandScrubPreview", () => {
     const first = screen.getByTestId("card-11");
     const second = screen.getByTestId("card-12");
     first.getBoundingClientRect = () => rect(0, 100);
-    second.getBoundingClientRect = () => rect(70, 170);
+    second.getBoundingClientRect = () => rect(0, 100);
+    const carriedFace = document.createElement("div");
+    carriedFace.dataset.cardCarry = "";
+    carriedFace.getBoundingClientRect = () => rect(70, 170);
+    second.append(carriedFace);
 
     fireEvent.pointerDown(hand, {
       button: 0,
@@ -122,6 +126,11 @@ describe("useHandScrubPreview", () => {
     expect(useUiStore.getState().inspectedObjectId).toBe(12);
     expect(first).not.toHaveAttribute("data-hand-touch-active");
     expect(second).toHaveAttribute("data-hand-touch-active", "true");
+    expect(useUiStore.getState().mobileHandGesture).toMatchObject({
+      sourceOrigin: { centerX: 120 },
+      grabX: 20,
+      grabY: -10,
+    });
 
     fireEvent.pointerUp(hand, {
       button: 0,
@@ -364,7 +373,8 @@ describe("useHandScrubPreview", () => {
     });
 
     expect(onReleaseToCast).not.toHaveBeenCalled();
-    expect(useUiStore.getState().mobileHandGesture).toBeNull();
+    expect(useUiStore.getState().mobileHandGesture).toMatchObject({ phase: "return", offsetY: -10, castReady: false });
+    expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
   });
 
   it("holds auto-pass while the mobile gesture is live and releases it after", () => {
@@ -448,7 +458,7 @@ describe("useHandScrubPreview", () => {
     });
 
     expect(onReleaseToCast).not.toHaveBeenCalled();
-    expect(useUiStore.getState().mobileHandGesture).toBeNull();
+    expect(useUiStore.getState().mobileHandGesture).toMatchObject({ phase: "return", refused: false, castReady: false });
     expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
     // The cancelled gesture's synthetic click is swallowed, not treated as a tap.
     fireEvent.click(hand);
@@ -549,10 +559,10 @@ describe("useHandScrubPreview", () => {
     expect(useUiStore.getState().mobileHandGesture).toBeNull();
   });
 
-  it("holds the pose and auto-pass until the cast submission settles", async () => {
+  it.each(["applied", "refused"] as const)("holds the pose until a %s cast settles", async (status) => {
     vi.useFakeTimers();
-    let settle!: () => void;
-    const submission = new Promise<void>((resolve) => {
+    let settle!: (outcome: { status: "applied" | "refused" }) => void;
+    const submission = new Promise<{ status: "applied" | "refused" }>((resolve) => {
       settle = resolve;
     });
     const onReleaseToCast = vi.fn(() => submission);
@@ -586,11 +596,12 @@ describe("useHandScrubPreview", () => {
     expect(isCardGestureHeld(useUiStore.getState())).toBe(true);
 
     await act(async () => {
-      settle();
+      settle({ status });
       await submission;
       await Promise.resolve();
     });
-    expect(useUiStore.getState().mobileHandGesture).toBeNull();
+    if (status === "applied") expect(useUiStore.getState().mobileHandGesture).toBeNull();
+    else expect(useUiStore.getState().mobileHandGesture).toMatchObject({ phase: "return", castReady: false });
     expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
   });
 

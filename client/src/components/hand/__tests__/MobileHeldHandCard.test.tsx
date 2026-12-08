@@ -42,7 +42,7 @@ describe("MobileHeldHandCard", () => {
     expect(heldCard).not.toBeNull();
     expect(heldCard).toHaveAttribute("data-mobile-held-card-state", "cast-ready");
     expect(heldCard).toHaveAttribute("data-mobile-held-card-motion", "velocity");
-    expect(heldCard).toHaveClass("ring-amber-300");
+    expect(heldCard?.querySelector(".ring-amber-300")?.closest("[data-card-carry]")).not.toBeNull();
     expect(heldCard?.style.left).toBe("232px");
     expect(heldCard?.style.top).toBe("490px");
     expect(heldCard?.style.width).toBe("120px");

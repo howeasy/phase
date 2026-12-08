@@ -86,7 +86,7 @@ export interface ScryOutcomePayload {
  * ever become true; offsets and the release threshold are presentation only. */
 export interface MobileHandGesture {
   objectId: ObjectId;
-  phase: "preview" | "drag";
+  phase: "preview" | "drag" | "return";
   sourceOrigin: {
     bottom: number;
     centerX: number;
@@ -97,6 +97,11 @@ export interface MobileHandGesture {
   };
   offsetX: number;
   offsetY: number;
+  /** Finger offset from the source card's center at pickup. */
+  grabX?: number;
+  grabY?: number;
+  /** A return caused by releasing an unplayable card above its line. */
+  refused?: boolean;
   playable: boolean;
   castReady: boolean;
 }
@@ -288,6 +293,8 @@ interface UiStoreState {
   /** The subset of hold owners whose desktop drag suppresses the hover
    *  preview. */
   draggingGestureOwners: ReadonlySet<string>;
+  /** Visual-only clip claims; never part of the priority hold. */
+  cardCarrySettleOwners: ReadonlySet<symbol>;
   /**
    * A board choice layer (a modal prompt) is covering the board. Cards read
    * this to refuse a drag that was already active when the overlay appeared;
@@ -480,6 +487,7 @@ interface UiStoreActions {
   setAttachmentFanHost: (id: ObjectId | null) => void;
   setMobileHandOpen: (open: boolean) => void;
   setMobileHandGesture: (gesture: MobileHandGesture | null) => void;
+  setCardCarrySettling: (owner: symbol, settling: boolean) => void;
   setHandFilter: (filter: FilterKey) => void;
   toggleDebugPanel: () => void;
   setDebugPanelTab: (tab: "console" | "actions") => void;
@@ -561,6 +569,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   isDragging: false,
   cardGestureHoldOwners: new Set(),
   draggingGestureOwners: new Set(),
+  cardCarrySettleOwners: new Set(),
   boardChoiceLayerActive: false,
   showTurnBanner: false,
   turnBannerText: "",
@@ -905,6 +914,14 @@ export const useUiStore = create<UiStore>()((set, get) => ({
         draggingGestureOwners: dragging,
         isDragging: dragging.size > 0,
       };
+    }),
+  setCardCarrySettling: (owner, settling) =>
+    set((state) => {
+      if (state.cardCarrySettleOwners.has(owner) === settling) return state;
+      const owners = new Set(state.cardCarrySettleOwners);
+      if (settling) owners.add(owner);
+      else owners.delete(owner);
+      return { cardCarrySettleOwners: owners };
     }),
   setBoardChoiceLayerActive: (active) => {
     if (get().boardChoiceLayerActive !== active) set({ boardChoiceLayerActive: active });

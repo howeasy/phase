@@ -8,7 +8,7 @@
  * the adapter (`buildEngineAdapterMock`). Assertions read that adapter, so a
  * gesture that sends twice or sends on a cancel is observable.
  */
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { PanInfo } from "framer-motion";
 import { createElement, forwardRef, useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -127,6 +127,7 @@ import { buildEngineAdapterMock } from "../../../test/factories/engineAdapterFac
 import { buildCommanderGameObject, gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
 import { gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
 import { ZONE_THEME } from "../../../viewmodel/zoneAffordance.ts";
+import { CommanderCastBurstLayer } from "../../animation/CommanderCastAffordance.tsx";
 import { CommanderCardZone } from "../../zone/CommanderCardZone.tsx";
 import { CompanionFanCard } from "../CompanionFanCard.tsx";
 import { PlayerHand } from "../PlayerHand.tsx";
@@ -454,7 +455,7 @@ describe("companion surface", () => {
 });
 
 describe("commander surface", () => {
-  function setup({ overlay = false } = {}): Element {
+  function setup({ overlay = false, burstLayer = false } = {}): Element {
     const commander = buildCommanderGameObject({ id: COMMANDER_ID, owner: 0, controller: 0 });
     const state = gameStateFactory
       .withPlayers(0, 1)
@@ -468,7 +469,12 @@ describe("commander surface", () => {
       legalActionsByObject: { [String(COMMANDER_ID)]: [castSpell(COMMANDER_ID)] },
     });
     if (overlay) useUiStore.setState({ boardChoiceLayerActive: true });
-    const { container } = render(<CommanderCardZone playerId={0} />);
+    const { container } = render(
+      <>
+        <CommanderCardZone playerId={0} />
+        {burstLayer && <CommanderCastBurstLayer />}
+      </>,
+    );
     return container.querySelector(`[data-object-id="${COMMANDER_ID}"]`)!;
   }
 
@@ -490,6 +496,21 @@ describe("commander surface", () => {
     expect(adapter.submitAction).toHaveBeenCalledWith(castSpell(COMMANDER_ID), 0);
   });
 
+  it("keeps the acknowledged cast burst after the commander leaves its zone", async () => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+    const card = setup({ burstLayer: true });
+    const carried = card.querySelector("[data-card-carry]")!;
+    vi.spyOn(carried, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 120, 168));
+    drive(card, { x: 0, y: -80 });
+    const burst = await screen.findByTestId("commander-cast-burst");
+    const state = useGameStore.getState().gameState!;
+    act(() => useGameStore.setState({ gameState: { ...state, command_zone: [] } }));
+    expect(card).not.toBeInTheDocument();
+    expect(burst).toBeInTheDocument();
+    fireEvent.animationEnd(burst);
+    expect(burst).not.toBeInTheDocument();
+  });
+
   it("sends nothing while the board choice overlay is up", async () => {
     const card = setup({ overlay: true });
     drive(card, { x: 0, y: -120 });
@@ -502,8 +523,11 @@ describe("commander surface", () => {
     const handlers = handlersFor(card);
     act(() => handlers.onDragStart(pointer("pointerdown"), pan({ x: 0, y: 0 })));
     act(() => handlers.onDrag(pointer("pointermove"), pan({ x: 0, y: -120 })));
+    const frame = card.closest("[data-commander-cast-frame]");
+    expect(frame?.querySelector("[data-commander-cast-affordance]")).toHaveAttribute("data-armed", "true");
     // The pointer returns below the band before release: armed toggles back.
     act(() => handlers.onDrag(pointer("pointermove"), pan({ x: 0, y: -20 })));
+    expect(frame?.querySelector("[data-commander-cast-affordance]")).not.toHaveAttribute("data-armed");
     act(() => handlers.onDragEnd(pointer("pointerup"), pan({ x: 0, y: -20 })));
     await settle();
     expect(adapter.submitAction).not.toHaveBeenCalled();

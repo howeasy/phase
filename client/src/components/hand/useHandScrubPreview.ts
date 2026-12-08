@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
+import { carryFaceRect } from "../../animation/cardCarry.ts";
 import { HAND_PLAY_THRESHOLD_PX } from "../../game/cardGesture/release.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { newCardGestureHoldOwner, useUiStore } from "../../stores/uiStore.ts";
@@ -13,26 +14,20 @@ const HELD_CARD_DRAG_START_PX = 16;
 const VERTICAL_SCRUB_TOLERANCE_PX = 28;
 const RELEASE_CLICK_SUPPRESSION_MS = 750;
 
-function cardAtPoint(container: HTMLElement, x: number, y: number): HTMLElement | null {
-  const candidates = Array.from(
-    container.querySelectorAll<HTMLElement>("[data-hand-card][data-object-id]"),
-  )
-    .map((element) => ({ element, rect: element.getBoundingClientRect() }))
-    .filter(({ rect }) =>
-      x >= rect.left
-      && x <= rect.right
-      && y >= rect.top - VERTICAL_SCRUB_TOLERANCE_PX
-      && y <= rect.bottom + VERTICAL_SCRUB_TOLERANCE_PX
-    );
-
-  if (candidates.length === 0) return null;
-
-  candidates.sort((a, b) => {
-    const aDistance = Math.abs(x - (a.rect.left + a.rect.right) / 2);
-    const bDistance = Math.abs(x - (b.rect.left + b.rect.right) / 2);
-    return aDistance - bDistance;
-  });
-  return candidates[0].element;
+function cardAtPoint(container: HTMLElement, x: number, y: number) {
+  let closest: { card: HTMLElement; rect: DOMRect } | null = null;
+  let bestDistance = Infinity;
+  for (const card of container.querySelectorAll<HTMLElement>("[data-hand-card][data-object-id]")) {
+    const rect = carryFaceRect(card);
+    if (x < rect.left || x > rect.right
+      || y < rect.top - VERTICAL_SCRUB_TOLERANCE_PX
+      || y > rect.bottom + VERTICAL_SCRUB_TOLERANCE_PX) continue;
+    const distance = Math.abs(x - (rect.left + rect.right) / 2);
+    if (distance >= bestDistance) continue;
+    closest = { card, rect };
+    bestDistance = distance;
+  }
+  return closest;
 }
 
 /**
@@ -70,6 +65,7 @@ export function useHandScrubPreview(
   const activeCardRef = useRef<HTMLElement | null>(null);
   const activeObjectIdRef = useRef<number | null>(null);
   const cardGrabOffsetXRef = useRef(0);
+  const cardGrabOffsetYRef = useRef(0);
   const sourceOriginRef = useRef({
     bottom: 0,
     centerX: 0,
@@ -127,8 +123,9 @@ export function useHandScrubPreview(
     (x: number, y: number) => {
       const container = containerRef.current;
       if (!container) return null;
-      const card = cardAtPoint(container, x, y);
-      if (!card) return activeObjectIdRef.current;
+      const hit = cardAtPoint(container, x, y);
+      if (!hit) return activeObjectIdRef.current;
+      const { card, rect } = hit;
       if (card === activeCardRef.current) return activeObjectIdRef.current;
 
       const objectId = Number(card.dataset.objectId);
@@ -138,7 +135,6 @@ export function useHandScrubPreview(
       card.dataset.handTouchActive = "true";
       activeCardRef.current = card;
       activeObjectIdRef.current = objectId;
-      const rect = card.getBoundingClientRect();
       const centerX = (rect.left + rect.right) / 2;
       const rotation = Number(card.dataset.handRotation);
       const height = card.offsetHeight || rect.height;
@@ -151,6 +147,7 @@ export function useHandScrubPreview(
         width: card.offsetWidth || rect.width,
       };
       cardGrabOffsetXRef.current = x - centerX;
+      cardGrabOffsetYRef.current = y - (rect.bottom - height / 2);
       inspectObject(objectId, undefined, "immediate", "cursor", "playerHand");
       setPreviewSticky(true);
       return objectId;
@@ -179,6 +176,8 @@ export function useHandScrubPreview(
         sourceOrigin: sourceOriginRef.current,
         offsetX: x - sourceOriginRef.current.centerX - cardGrabOffsetXRef.current,
         offsetY,
+        grabX: cardGrabOffsetXRef.current,
+        grabY: cardGrabOffsetYRef.current,
         playable,
         castReady,
       });
@@ -194,6 +193,15 @@ export function useHandScrubPreview(
     const owner = holdOwnerRef.current;
     // Read before the preview is dismissed: dismissal also drops the gesture.
     const heldGesture = useUiStore.getState().mobileHandGesture;
+    const returnHeldCard = () => {
+      setMobileHandGesture(heldGesture?.phase === "drag" ? {
+        ...heldGesture,
+        phase: "return",
+        playable: false,
+        castReady: false,
+        refused: allowCast && !heldGesture.playable && heldGesture.offsetY < HAND_PLAY_THRESHOLD_PX,
+      } : null);
+    };
     clearHoldTimer();
     scrubbingRef.current = false;
     pointerIdRef.current = null;
@@ -214,7 +222,7 @@ export function useHandScrubPreview(
     }
     if (castObjectId == null) {
       releaseHold(owner);
-      setMobileHandGesture(null);
+      returnHeldCard();
       return;
     }
     // The submission owns the held pose and the auto-pass hold until it
@@ -228,10 +236,17 @@ export function useHandScrubPreview(
       return;
     }
     setMobileHandGesture(heldGesture);
-    void pending.finally(() => {
+    const settle = (returning: boolean) => {
       releaseHold(owner);
-      if (gestureGenerationRef.current === generation) setMobileHandGesture(null);
-    });
+      if (gestureGenerationRef.current !== generation) return;
+      if (returning) returnHeldCard();
+      else setMobileHandGesture(null);
+    };
+    void pending.then((outcome) => {
+      settle(outcome === null || (
+        typeof outcome === "object" && "status" in outcome && outcome.status !== "applied"
+      ));
+    }, () => settle(true));
   }, [clearActiveCard, clearClickSuppression, clearHoldTimer, dismissPreview, onReleaseToCast, releaseHold, setMobileHandGesture]);
 
   /** Cancel without a cast: a hidden tab, undo, session or prompt change must

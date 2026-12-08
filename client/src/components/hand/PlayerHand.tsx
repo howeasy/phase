@@ -9,6 +9,8 @@ import { ManaCostPips } from "../mana/ManaCostPips.tsx";
 import { spellCostDisplay } from "../../viewmodel/costLabel.ts";
 import { useBackFaceSpellCost } from "../../hooks/useBackFaceSpellCost.ts";
 import { useCardGesture } from "../../hooks/useCardGesture.ts";
+import { CARD_CARRY_REFAN_DURATION_S, useCardCarry } from "../../animation/cardCarry.ts";
+import { CardCarrySurface } from "../animation/CardCarrySurface.tsx";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
 import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -262,8 +264,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
     isPlayable: isMobileHandCardPlayable,
     canReleaseToCast: canReleaseMobileHandCardToCast,
     // The held overlay is the mobile card's only pose. The submission owns it:
-    // the hook keeps the pose and the auto-pass hold until this settles, then
-    // dismisses in every outcome (there is no fan-card pose to spring home).
+    // the hook keeps the pose and the auto-pass hold until it settles. A
+    // refused submission returns visually without extending the hold.
     onReleaseToCast: (objectId: number) => commitPlay(objectId),
   });
 
@@ -1003,7 +1005,7 @@ const HandCard = memo(function HandCard({
   const inspectObject = useUiStore((s) => s.inspectObject);
   const isMobileDragged = useUiStore(
     (s) =>
-      s.mobileHandGesture?.phase === "drag"
+      (s.mobileHandGesture?.phase === "drag" || s.mobileHandGesture?.phase === "return")
       && s.mobileHandGesture.objectId === objectId,
   );
   const flightHidden = useFlightVeil(objectId);
@@ -1087,8 +1089,11 @@ const HandCard = memo(function HandCard({
   // flicked past the play line. Same engine fact as the playable glow.
   const { rose: refusalRose, nudge } = useUnplayableNudge();
   const nudgeRef = useRef<HTMLDivElement>(null);
+  const refanDelay = slimBar && hover.visited.current ? 0 : index * 0.03;
+  const carry = useCardCarry(rotation, refanDelay, flightHidden ? 0 : CARD_CARRY_REFAN_DURATION_S);
   const gesture = useCardGesture<HTMLDivElement>({
     source: "hand",
+    carry,
     draggable: true,
     disabled,
     playable: isPlayable,
@@ -1152,15 +1157,15 @@ const HandCard = memo(function HandCard({
         opacity: 1,
         y: lifted ? -arcOffset - 36 : isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
         scale: lifted ? 1.08 : 1,
-        rotate: rotation,
+        rotate: carry.enabled ? 0 : rotation,
       }}
       exit={{ opacity: 0, scale: 0.8 }}
       whileHover={slimBar ? undefined : { y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
-      whileDrag={{ scale: 1.05, zIndex: dragZ }}
+      whileDrag={{ scale: carry.enabled ? 1 : 1.05, zIndex: dragZ }}
       transition={{
         // The deal-in stagger must not hold back a card the pointer has visited.
-        delay: slimBar && hover.visited.current ? 0 : index * 0.03,
-        duration: 0.25,
+        delay: refanDelay,
+        duration: CARD_CARRY_REFAN_DURATION_S,
         layout: { duration: 0.15, delay: 0 },
       }}
       {...gesture.surface}
@@ -1192,7 +1197,7 @@ const HandCard = memo(function HandCard({
         // Selected card sits above every non-selected hand card. Offset by
         // handSize (not a fixed 20) so it still wins in a Commander-sized hand
         // whose plain indices can exceed 20.
-        zIndex: isDragging
+        zIndex: isDragging || gesture.phase !== "Idle"
           ? dragZ
           : isSelected || lifted
             ? (slimBar ? GAME_Z.handActive : handSize + 20)
@@ -1214,6 +1219,7 @@ const HandCard = memo(function HandCard({
         hover.handlers.onPointerLeave();
       }}
     >
+      <CardCarrySurface carry={carry}>
       <motion.div
         ref={nudgeRef}
         className={`relative rounded-lg transition-shadow duration-150 ${glowClass} ${isSelected && !choosing ? "ring-2 ring-cyan-400" : ""} ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
@@ -1256,6 +1262,7 @@ const HandCard = memo(function HandCard({
           <ManaCostPips cost={displayCost} isReduced={isReduced} backFace={backFace} size="fluid" />
         </div>
       </motion.div>
+      </CardCarrySurface>
     </motion.div>
   );
 });
@@ -1362,8 +1369,10 @@ const ZoneFanCard = memo(function ZoneFanCard({
   // sideways drag springs home sending nothing.
   const { rose: refusalRose, nudge } = useUnplayableNudge();
   const nudgeRef = useRef<HTMLDivElement>(null);
+  const carry = useCardCarry(rotation);
   const gesture = useCardGesture<HTMLDivElement>({
     source: "wing",
+    carry,
     draggable: true,
     disabled,
     playable: hasPriority,
@@ -1405,11 +1414,11 @@ const ZoneFanCard = memo(function ZoneFanCard({
         opacity: 1,
         y: lifted ? -arcOffset - 36 : isSelected && slimBar ? -arcOffset - 28 : restingY + arcOffset,
         scale: lifted ? 1.08 : 1,
-        rotate: rotation,
+        rotate: carry.enabled ? 0 : rotation,
       }}
       exit={{ opacity: 0, scale: 0.8 }}
       whileHover={slimBar ? undefined : { y: hoverY + arcOffset, scale: 1.08, zIndex: 30 }}
-      whileDrag={{ scale: 1.05, zIndex: dragZ }}
+      whileDrag={{ scale: carry.enabled ? 1 : 1.05, zIndex: dragZ }}
       transition={{ duration: 0.25, layout: { duration: 0.15, delay: 0 } }}
       {...gesture.surface}
       onClick={(e) => {
@@ -1429,7 +1438,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
       }}
       onMouseLeave={onMouseLeave}
       className="relative cursor-grab active:cursor-grabbing leading-[0] select-none"
-      style={{ marginLeft, zIndex: lifted ? GAME_Z.handActive : restingZ, visibility: flightHidden ? "hidden" : undefined }}
+      style={{ marginLeft, zIndex: gesture.phase !== "Idle" ? dragZ : lifted ? GAME_Z.handActive : restingZ, visibility: flightHidden ? "hidden" : undefined }}
       {...longPressHandlers}
       onPointerEnter={hover.handlers.onPointerEnter}
       onPointerDown={(event) => {
@@ -1445,6 +1454,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
         hover.handlers.onPointerLeave();
       }}
     >
+      <CardCarrySurface carry={carry}>
       <div
         ref={nudgeRef}
         className={`relative overflow-hidden rounded-lg transition-shadow duration-150 ${
@@ -1474,6 +1484,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
       <div className="pointer-events-none absolute inset-0 @container">
         <ManaCostPips cost={displayCost} isReduced={isReduced} backFace={backFace} size="fluid" />
       </div>
+      </CardCarrySurface>
     </motion.div>
   );
 });
