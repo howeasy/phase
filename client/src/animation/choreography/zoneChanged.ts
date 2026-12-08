@@ -37,24 +37,6 @@ export const presentZoneChanged: Choreography = (effect, context) => {
       const stackPos = classic.stackPosition(object_id);
       classic.spawnCastArc(stackPos, stackPos, snapshot, "resolve-spell", Math.min(1, pace));
     }
-  } else if (fromZone === "Library" && toZone === "Hand") {
-    const { draw, snapshotSeq } = context;
-    if (!draw) return;
-    const { ownerId } = draw.timing;
-    classic.spawnHandDraw({
-      ...draw.anchors,
-      objectId: object_id,
-      ownerId,
-      snapshotSeq,
-      snapshot: draw.snapshot,
-      projectionEpoch: draw.projectionEpoch,
-      startsFaceUp: draw.startsFaceUp,
-      startBack: draw.startBack,
-      endBack: draw.endBack,
-      signal: draw.signal,
-      pace: pace * draw.timing.pace,
-      delayMs: Math.max(0, draw.timing.delayMs * pace - (elapsedMs ?? 0)),
-    });
   } else if (fromZone === "Library" && toZone === "Graveyard") {
     // CR 701.17a: each milled card goes from its owner's library to
     // their graveyard. Every event presents its own card, in its place in

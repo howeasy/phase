@@ -8,7 +8,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { CardBackFallback } from "../card/CardBackFallback.tsx";
 import { CARD_IMAGE_REVEAL_MAX_MS } from "../card/DecodedCardImage.tsx";
 import { ResolvedAnimationImage } from "./ResolvedAnimationImage.tsx";
-import { drawFaceReady, drawHandSurface, measureDrawHandCard, type CardPose } from "./cardVfx/cardAnchors.ts";
+import { anonymousDrawHandSurface, drawFaceReady, drawHandSurface, measureDrawHandCard, type CardPose } from "./cardVfx/cardAnchors.ts";
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp = (t: number) => Math.min(1, Math.max(0, t));
@@ -128,13 +128,16 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
           paint(pose);
         } else {
           committedAt ??= now;
-          const target = drawHandSurface(objectId, ownerId);
+          const target = draw.handIndex === undefined
+            ? drawHandSurface(objectId, ownerId)
+            : anonymousDrawHandSurface(ownerId, draw.handIndex);
           if (target) {
             missingFrames = 0;
             landingAt ??= now;
             const settle = clamp((now - landingAt) / (DRAW_LANDING_MS * pace));
             paint(between(to, measureDrawHandCard(target).pose, ease(settle)));
-            released = settle >= 1 && (drawFaceReady(target) || now - committedAt >= CARD_IMAGE_REVEAL_MAX_MS);
+            released = settle >= 1 && (draw.handIndex !== undefined || drawFaceReady(target)
+              || now - committedAt >= CARD_IMAGE_REVEAL_MAX_MS);
           } else {
             released = ++missingFrames >= 3;
           }

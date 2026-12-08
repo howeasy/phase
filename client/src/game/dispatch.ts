@@ -10,6 +10,7 @@ import { reportStructuredActionRejection } from "./actionRejectionReporter";
 import { attemptOwnedStateRehydrate, attemptStateRehydrate, handleOwnedLocalEngineFailure, isEnginePanic, notifyEngineLost, routePanic } from "./engineRecovery";
 import { normalizeEvents } from "../animation/eventNormalizer";
 import { director } from "../animation/director";
+import { inferAnonymousDraws } from "../animation/cardDrawFlights";
 import { skipsDrawMotion } from "../animation/cardFlightTiming";
 import { discardPresentationTail, waitForPresentationTail } from "../animation/presentationTail";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
@@ -32,6 +33,7 @@ import {
   claimLocalInstallation,
   commitLocalGameSnapshot,
   getLocalGameBinding,
+  hasRemoteHumans,
   isAuthorityRemote,
   isLocalGameBindingCurrent,
   localMutationRejection,
@@ -714,7 +716,7 @@ async function runAction(
     throw error;
   };
   if (!isDispatchContextCurrent(generation, session)) return lost();
-  const { adapter, gameState } = useGameStore.getState();
+  const { adapter, gameState, gameMode } = useGameStore.getState();
   if (!adapter || !gameState) {
     debugLog("processAction called with no adapter or gameState");
     throw new Error("Game not initialized");
@@ -1030,6 +1032,8 @@ async function runAction(
         preEventState: gameState,
         postEventState: newState,
         skipDrawMotion: skipsDrawMotion(),
+        drawObserver: hasRemoteHumans(gameMode) && result.delivery === undefined
+          && useGameStore.getState().gameState === gameState ? getPlayerId() : undefined,
       });
 
   // 7. Play animations through the Director, which owns the one clock. It
@@ -1558,6 +1562,16 @@ export async function dispatchInteraction(
     const snapshot = await adapter.getSnapshot();
     if (!isDispatchContextCurrent(generation, session)) return { status: "stale" };
 
+    // A modal response can resume an instruction that draws for another seat.
+    // Hand that update to the same serialized presentation as a remote action
+    // instead of committing its incoming slots before the flight can veil them.
+    if (hasRemoteHumans(gameMode) && result.delivery === undefined && !isDocumentHidden()
+        && useGameStore.getState().gameState === gameState
+        && inferAnonymousDraws(result.events, gameState, snapshot.state, getPlayerId()).length > 0) {
+      await processRemoteUpdate(snapshot, result.events, result.log_entries);
+      return { status: useGameStore.getState().lastCommittedSeq === snapshot.seq ? "applied" : "stale" };
+    }
+
     const committed = useGameStore.getState().commitEngineSnapshot(snapshot, {
       events: result.events,
       logEntries: result.log_entries ?? [],
@@ -1668,7 +1682,7 @@ async function processRemoteUpdateInner(
   const pacingMultipliers = usePreferencesStore.getState().pacingMultipliers;
   // The store has not committed this update yet (step 5): its gameState is the
   // state before `events`, while `state` is the post-update snapshot.
-  const preEventState = useGameStore.getState().gameState;
+  const { gameState: preEventState, gameMode, lastCommittedSeq } = useGameStore.getState();
   const steps = skipAnimation
     ? []
     : normalizeEvents(events, {
@@ -1677,6 +1691,7 @@ async function processRemoteUpdateInner(
         preEventState,
         postEventState: state,
         skipDrawMotion: skipsDrawMotion(),
+        drawObserver: snapshot.seq > lastCommittedSeq && hasRemoteHumans(gameMode) ? getPlayerId() : undefined,
       });
 
   // 4. Play animations through the Director (the one clock, paced by speed ×

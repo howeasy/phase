@@ -4,7 +4,7 @@ import { useAnimationStore, type AnimationStore } from "../stores/animationStore
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { pressureMultiplier } from "../utils/stackPressure";
 import { effectiveStackPressure } from "../utils/stackThroughput";
-import { isCardDrawMove } from "./cardDrawFlights.ts";
+import { isDrawPresentation } from "./cardDrawFlights.ts";
 import { drawMotionPreference } from "./cardFlightTiming.ts";
 import { compileBeat } from "./compileStepsToBeats";
 import type { AnimationStep } from "./types";
@@ -137,10 +137,10 @@ function handleStepChange(): void {
   const step = state.activeStep;
   if (!step) return;
 
-  const draw = step.effects.some(({ event }) => isCardDrawMove(event));
+  const draw = step.effects.some(({ event }) => isDrawPresentation(event));
   const query = draw ? drawMotionPreference() : undefined;
   const withoutDraw = draw
-    ? step.effects.reduce((duration, effect) => isCardDrawMove(effect.event) ? duration : Math.max(duration, effect.duration), 0)
+    ? step.effects.reduce((duration, effect) => isDrawPresentation(effect.event) ? duration : Math.max(duration, effect.duration), 0)
     : step.duration;
   const skipDraw = query?.matches ?? false;
   const timing = activeTiming = {
