@@ -5,7 +5,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import { getCardColors } from "../wubrgColors.ts";
 import type { Choreography } from "../presenters/types.ts";
-import { visiblePostEventSnapshot } from "./snapshots.ts";
+import { visiblePostEventSnapshot, visiblePreEventSnapshot } from "./snapshots.ts";
 
 export const presentZoneChanged: Choreography = (effect, context) => {
   const { event } = effect;
