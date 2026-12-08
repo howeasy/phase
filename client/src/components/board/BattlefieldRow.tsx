@@ -830,7 +830,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
             <div className="relative flex">
               {display(entry, representativeId)}
               {/* The whole pile's size, on the card as in the token-group mock-up; the launcher carries the accessible count. */}
-              {total > entry.group.count && <span aria-hidden data-pile-total="" className="pointer-events-none absolute -bottom-1 -left-1 z-30 rounded-md bg-gradient-to-b from-[#26304f] to-[#0a0f20] px-1.5 text-[clamp(12px,12cqh,24px)] font-bold tabular-nums leading-snug text-[#f6c453] shadow-[0_0_0_1px_#f6c453,0_3px_6px_rgba(0,0,0,0.55)]">×{total}</span>}
+              {total > entry.group.count && <span aria-hidden data-pile-total="" className="pointer-events-none absolute -bottom-1 -left-1 z-[60] rounded-md bg-gradient-to-b from-[#26304f] to-[#0a0f20] px-1.5 text-[clamp(12px,12cqh,24px)] font-bold tabular-nums leading-snug text-[#f6c453] shadow-[0_0_0_1px_#f6c453,0_3px_6px_rgba(0,0,0,0.55)]">×{total}</span>}
             </div>
           </TokenFamily>
         </div>
