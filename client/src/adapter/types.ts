@@ -3362,10 +3362,10 @@ export type WaitingFor =
     }
   | { type: "CollectEvidenceChoice"; data: { player: PlayerId; minimum_mana_value: number; cards: ObjectId[]; resume: CollectEvidenceResume } }
   | { type: "HarmonizeTapChoice"; data: { player: PlayerId; eligible_creatures: ObjectId[]; pending_cast: PendingCast } }
-  | { type: "OptionalEffectChoice"; data: { player: PlayerId; decision_subject_id?: ObjectId; source_id: ObjectId; description?: string; may_trigger_key?: MayTriggerAutoChoiceKey; same_card_may_trigger_choice_available?: boolean } }
+  | { type: "OptionalEffectChoice"; data: { player: PlayerId; decision_subject_id?: ObjectId; source_id: ObjectId; source_display_name?: string; description?: string; may_trigger_key?: MayTriggerAutoChoiceKey; same_card_may_trigger_choice_available?: boolean } }
   | { type: "ResolutionOptionalPaymentChoice"; data: { player: PlayerId; source_id: ObjectId; costs: Array<{ index: number; cost: SerializedAbilityCost }> } }
   | { type: "PairChoice"; data: { player: PlayerId; source_id: ObjectId; choices: ObjectId[] } }
-  | { type: "OpponentMayChoice"; data: { player: PlayerId; decision_subject_id?: ObjectId; source_id: ObjectId; description?: string; remaining: PlayerId[] } }
+  | { type: "OpponentMayChoice"; data: { player: PlayerId; decision_subject_id?: ObjectId; source_id: ObjectId; source_display_name?: string; description?: string; remaining: PlayerId[] } }
   | { type: "LoopShortcut"; data: { proposer: PlayerId; predicted_winner: PlayerId | null; certificate: LoopCertificate; schema: ShortcutDecisionSchema } }
   | { type: "RespondToShortcut"; data: { player: PlayerId; remaining_players?: PlayerId[]; proposal: ShortcutProposal } }
   | { type: "PrecastCopyShortcutOffer"; data: { proposer: PlayerId; epoch: number; route_count: number } }
@@ -4153,10 +4153,13 @@ export type GameEvent =
   | { type: "ExhaustAbilityActivated"; data: { player_id: PlayerId; source_id: ObjectId; is_mana_ability: boolean } }
   // `from` is null for an object that enters from no zone (a created token).
   | { type: "ZoneChanged"; data: { object_id: ObjectId; from: Zone | null; to: Zone; record?: { library_pile_seat?: PlayerId } } }
-  // `new_total` is the settled displayed total: shared-side life for a pooled
-  // seat, otherwise individual life. `player_id`/`amount` remain individual.
-  // Supplied by the engine; absent on old events, which retain snapshot fallback.
-  | { type: "LifeChanged"; data: { player_id: PlayerId; amount: number; new_total?: number } }
+  // `new_total` is the settled displayed total and its projection: shared-side
+  // life for a pooled seat, otherwise individual life. `player_id`/`amount`
+  // remain individual. Supplied by the engine; absent on old events, which
+  // retain snapshot fallback.
+  // CR 120.3a: `damage_source` is set only on the loss a hit's damage causes; that hit's
+  // `DamageDealt` is reported after it.
+  | { type: "LifeChanged"; data: { player_id: PlayerId; amount: number; new_total?: ReportedLife; damage_source?: ObjectId } }
   | { type: "ManaAdded"; data: { player_id: PlayerId; mana_type: ManaType; source_id: ObjectId; tapped_for_mana?: boolean } }
   | { type: "PermanentTapped"; data: { object_id: ObjectId } }
   | { type: "PlayerLost"; data: { player_id: PlayerId; reasons: LossReason[] } }
@@ -4822,6 +4825,30 @@ export type PassDestination =
   | { type: "NextTurn" }
   | { type: "Unknown" };
 
+/** Mirrors `engine::types::events::LifeTier`. */
+export type LifeTier = "High" | "Mid" | "Low";
+
+/** Mirrors `engine::types::events::LifeBarView`; every value is in life points. */
+export interface LifeBarView {
+  starting: number;
+  filled: number;
+  layer: number;
+  layer_filled: number;
+  surplus: number;
+}
+
+/** Mirrors `engine::types::events::LifeProjection`. No `bar` for an unbounded total. */
+export interface LifeProjection {
+  tier: LifeTier;
+  bar?: LifeBarView;
+}
+
+/** Mirrors `engine::types::events::ReportedLife`. */
+export interface ReportedLife {
+  total: number;
+  projection?: LifeProjection;
+}
+
 /** One engine-published shared reading; clients never reconstruct membership. */
 export interface SharedLifeView {
   current: number;
@@ -4842,12 +4869,21 @@ export interface TurnView {
   owner: TurnOwner | null;
 }
 
+/** Why the viewer's own Resolve All run waits on the viewer's pass. */
+export type StackRunPause = "FullControl";
+
 export interface DerivedViews {
   /** Where the viewer's next pass leads. `null` is the engine withholding it
    *  (an explicit null on the wire); absent means a writer that predates it. */
   pass_destination?: PassDestination | null;
   /** The engine's own pass, as the exact interaction submission. */
   pass_submission?: InteractionSubmission;
+  /** CR 117.1 + CR 117.4: the viewer's own Resolve All run waits on their
+   *  explicit pass at a window they answer (absent otherwise). Visibility only:
+   *  `pass_destination` says whether the pass can be sent now. */
+  stack_run_pause?: StackRunPause;
+  /** A shortened-shortcut refusal for the eligible viewer, or a server frame without a decision. */
+  auto_pass_refusal?: "ShortenedShortcut" | "NoDecision";
   stack_library_pile_seats?: Record<ObjectId, PlayerId>;
   /** Chooser-private printed creature types, ranked by deck frequency. */
   named_choice_suggestions?: string[];
@@ -5169,6 +5205,12 @@ export interface DerivedViews {
    */
   starting_life?: Record<string, number>;
   shared_life?: SharedLifeView[];
+  /**
+   * Per-seat life tier and bar numbers (`DerivedViews::life_projections`). Shared
+   * sides repeat the side's projection on each living member; seats with no life
+   * total are absent.
+   */
+  life_projections?: Record<string, LifeProjection>;
   turn?: TurnView;
   /**
    * CR 508.1a + CR 510.1a + CR 120.3a/b: per-candidate-attacker projection of unblocked damage,
@@ -5421,7 +5463,7 @@ export interface GameState {
   auto_pass?: Record<number, AutoPassMode>;
   phase_stops?: Record<number, PhaseStop[]>;
   priority_passing_modes?: Record<number, PriorityPassingMode>;
-  /** Viewer-private interruption of standing AutoPass, retained across reconnects. */
+  /** Legacy viewer-private AutoPass interruption restored from older saves; new stack activity never sets it. */
   priority_passing_interrupted?: PlayerId[];
   /** CR 117.3d: the viewer's standing priority-yield preferences. */
   priority_yields?: PriorityYield[];

@@ -170,7 +170,7 @@
      so a full fan never starts under the piles. */
   --hand-piles-reserve: 0px;
   --hand-fan-width-budget: 92vw;
-  /* Desktop slim bar: 50px docked 6px above the viewport edge. Resting hand
+  /* Desktop slim bar: 54px docked 6px above the viewport edge. Resting hand
      cards run on behind it; the hand band is lifted by exactly the bar's height
      plus its bottom gap (`--player-bar-clearance`). Zero below `lg` (the
      stacked HUD keeps today's layout). */
@@ -556,7 +556,7 @@ select.select-dark option {
    the corner column's reserve, the docked log and the pile cluster. */
 @media (min-width: 64rem) {
   :root {
-    --player-bar-height: calc(50px * var(--screen-scale));
+    --player-bar-height: calc(54px * var(--screen-scale));
     --player-bar-bottom: 6px;
     /* Bar height + the gap to the bottom edge: the band's bottom edge lands on
        the bar's top edge, so the hand is lifted exactly as far as the bar covers
@@ -1250,8 +1250,7 @@ select.select-dark option {
 }
 
 /* Your priority keeps its dark-backed glow at a calmer strength. It draws no
-   edge line: the wash's box reaches under the hand, so a line at its bottom
-   would cross the hand's cards. */
+   edge line, only the soft fade below. */
 .state-light[data-state-tone="emerald"] {
   bottom: 0;
   background: radial-gradient(
@@ -1259,6 +1258,23 @@ select.select-dark option {
     color-mix(in srgb, var(--state-who) 30%, transparent),
     rgb(2 20 14 / 0.3) 45%,
     transparent 78%
+  );
+}
+
+/* The glow carries on a little way past the box's bottom, under the hand,
+   instead of stopping at it. */
+.state-light[data-state-tone="emerald"][data-state-side="bottom"]::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 120px;
+  background: radial-gradient(
+    75% 100% at 50% 0%,
+    color-mix(in srgb, var(--state-who) 30%, transparent),
+    rgb(2 20 14 / 0.3) 45%,
+    transparent 92%
   );
 }
 

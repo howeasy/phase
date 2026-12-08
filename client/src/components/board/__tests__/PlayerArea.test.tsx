@@ -50,7 +50,7 @@ describe("PlayerArea", () => {
 
   it("marks the turn owner's area with a seat-colour glow and dims the others", () => {
     const state = useGameStore.getState().gameState!;
-    useGameStore.setState({ gameState: { ...state, active_player: 1, turn_number: 3 } });
+    useGameStore.setState({ gameState: { ...state, active_player: 1, turn_number: 3, derived: { turn: { owner: { type: "Individual" as const, data: 1 } } } } });
 
     const { rerender } = render(<PlayerArea playerId={1} mode="focused" />);
     const active = document.querySelector<HTMLElement>('[data-testid="player-area-1"]')!;
@@ -63,6 +63,16 @@ describe("PlayerArea", () => {
     expect(idle).not.toHaveAttribute("data-turn-active");
     expect(idle.style.boxShadow).toBe("");
     expect(idle.className).toContain("opacity-[0.82]");
+  });
+
+  it("puts no glow on the viewer's own area, which the hand reaches up over", () => {
+    const state = useGameStore.getState().gameState!;
+    useGameStore.setState({ gameState: { ...state, active_player: 0, turn_number: 3, derived: { turn: { owner: { type: "Individual" as const, data: 0 } } } } });
+
+    render(<PlayerArea playerId={0} mode="full" />);
+    const own = document.querySelector<HTMLElement>('[data-testid="player-area-0"]')!;
+    expect(own).toHaveAttribute("data-turn-active", "true");
+    expect(own.style.boxShadow).toBe("");
   });
 
   it("dims nothing before the first turn", () => {

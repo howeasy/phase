@@ -116,7 +116,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
     >
       <div
         ref={nudgeRef}
-        className={`relative overflow-hidden rounded-lg border transition-shadow duration-150 ${theme.cardBorder} ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
+        className={`relative overflow-hidden rounded-lg transition-shadow duration-150 ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
       >
         {src ? (
           <CardFoilImage
@@ -131,8 +131,9 @@ const CompanionFanCard = memo(function CompanionFanCard({
         ) : (
           <div className="h-[var(--hand-card-h)] w-[var(--hand-card-w)] bg-gray-700" />
         )}
-        {/* Translucent wash marking the companion affordance. */}
-        <div className={`pointer-events-none absolute inset-0 transition-colors ${theme.overlayCard}`} />
+        {/* Translucent wash marking the companion affordance, with the border
+            drawn over the face so the card keeps a hand card's width. */}
+        <div className={`pointer-events-none absolute inset-0 rounded-lg border transition-colors ${theme.cardBorder} ${theme.overlayCard}`} />
       </div>
       {/* Identity badge — required so the purple companion card never reads as
           just another purple exile wing. */}

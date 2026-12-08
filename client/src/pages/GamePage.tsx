@@ -86,7 +86,7 @@ import { CardReportDialog } from "../components/card/CardReportDialog.tsx";
 import { isFocusTargetAvailable } from "../components/ui/focusTarget.ts";
 import { ActionButton } from "../components/board/ActionButton.tsx";
 import { ActionRailStatusRow } from "../components/board/ActionRailStatusRow.tsx";
-import { PriorityControl } from "../components/controls/PriorityControl.tsx";
+import { PriorityModeChip } from "../components/controls/PriorityModeChip.tsx";
 import { CombatPhaseIndicator, PhaseTick } from "../components/controls/PhaseStopBar.tsx";
 import { MobilePhaseChip } from "../components/controls/MobilePhaseChip.tsx";
 import { MayTriggerAutoChoiceList } from "../components/board/MayTriggerAutoChoiceList.tsx";
@@ -1274,7 +1274,11 @@ function GamePageContent({
   // screens, so it needs the HUD's node. A callback ref into state (the setter
   // is stable, so the memo holds) hands over each node the HUD mounts with.
   const [playerHudElement, setPlayerHudElement] = useState<HTMLDivElement | null>(null);
-  const playerHud = useMemo(() => <PlayerHud ref={setPlayerHudElement} />, []);
+  const [sideControlsHost, setSideControlsHost] = useState<HTMLDivElement | null>(null);
+  const playerHud = useMemo(
+    () => <PlayerHud ref={setPlayerHudElement} sideControlsHost={sideControlsHost} />,
+    [sideControlsHost],
+  );
 
   useAudioContext("battlefield");
 
@@ -1779,13 +1783,15 @@ function GamePageContent({
           gridTemplateColumns: "1fr",
         }}
       >
-        {/* Background layer for the table wash: below every grid row, so the
-            wash sits behind the hand, the slim bar and all controls. */}
+        {/* Background layer for the table wash: the battlefield row's own box,
+            painted under every row, so the wash sits behind the hand, the slim
+            bar and all controls. Absolute, so it takes no grid track. */}
         <div
           ref={setTableWashHost}
           aria-hidden
           data-testid="table-wash-host"
           className="pointer-events-none absolute inset-0 z-0"
+          style={{ gridArea: "2 / 1 / 3 / 2" }}
         />
 
         {/* Row 1: Opponent hand + zone piles. Equal flexible side tracks keep
@@ -1960,17 +1966,22 @@ function GamePageContent({
               className="@container pointer-events-none absolute inset-x-0 flex justify-center"
               style={{
                 bottom: "var(--player-bar-bottom, 0px)",
-                // The left side mirrors the buttons' room only while the bar can
-                // spare it: tight tables give up the centring before the bar.
-                paddingLeft: "calc(var(--hand-piles-reserve, 0px) + max(0px, min(var(--hud-side-reserve, 0px), 100% - var(--hand-piles-reserve, 0px) - var(--corner-hand-reserve, 0px) - var(--hud-side-reserve, 0px) * 2 - 17rem)))",
-                paddingRight: "calc(var(--corner-hand-reserve, 0px) + var(--hud-side-reserve, 0px))",
+                // This container's content width excludes only the piles and
+                // action rail; the side buttons reserve nothing in it.
+                paddingLeft: "var(--hand-piles-reserve, 0px)",
+                // 8px of clear board between a full-width bar and the action
+                // panel, whose left edge the reserve ends on.
+                paddingRight: "calc(var(--corner-hand-reserve, 0px) + 8px)",
                 zIndex: GAME_Z.slimBar,
               }}
             >
               <DraggableWidget
                 target={{ kind: "widget", key: "playerHud" }}
                 flexZone="playerHud"
-                className="pointer-events-auto w-fit min-w-0 max-w-full"
+                // Only the bar and its buttons take the pointer: the boxes
+                // around them would take it from a card showing past the
+                // bar's rounded corners.
+                className="pointer-events-none w-fit min-w-0 max-w-full [&_[data-hud-plate]]:pointer-events-auto"
               >
                 {playerHud}
               </DraggableWidget>
@@ -1979,7 +1990,7 @@ function GamePageContent({
         </div>
       </div>
 
-      {/* Bottom UI: mobile splits hand/full-control (left) from phases + pass (right). */}
+      {/* Bottom UI: portrait separates phase/mode chips (left) from pass (right). */}
       <DraggableWidget
         target={{ kind: "widget", key: "actionRail" }}
         flexZone="actionRail"
@@ -1993,13 +2004,29 @@ function GamePageContent({
           transformOrigin: "bottom right",
         }}
       >
+        {slimBar && !isSpectatorMode && (
+          // First, and outside data-mobile-action-right: growing upward from
+          // the fixed bottom moves no existing chip, action or first-run hint,
+          // nor does it change the hint's independently measured footprint.
+          // Empty means display:none, so there is no unused row or flex gap.
+          // Zero width keeps control labels out of the rail/hand width reserve.
+          // Portaled controls follow the rail's drag/scale, not the HUD's drag.
+          <div
+            ref={setSideControlsHost}
+            data-player-hud-side-host=""
+            className="pointer-events-none flex w-0 flex-col items-end empty:hidden"
+          />
+        )}
         {!isSpectatorMode && (
           <div
             data-mobile-action-left
             className="hidden flex-col gap-1 max-lg:portrait:flex max-lg:portrait:min-w-0"
           >
             <div className="flex flex-col gap-1 max-lg:gap-1">
-              <MobilePhaseChip className="w-full" />
+              <div className="flex items-center gap-1.5">
+                <MobilePhaseChip compact />
+                {isMobile && <PriorityModeChip />}
+              </div>
               <HandBadge className="w-full" />
               <DayNightBadge />
             </div>
@@ -2011,7 +2038,9 @@ function GamePageContent({
         )}
         <div
           data-mobile-action-right
-          className="flex flex-col items-end gap-1.5 max-lg:min-w-0 max-lg:portrait:items-stretch lg:items-end tight-rail:w-[12.5rem] tight-rail:[&>*]:max-w-full"
+          // Beside the slim bar the column's width is fixed, since the bar is
+          // placed from it: a wider one-time tip overhangs to the left instead.
+          className={`flex flex-col items-end gap-1.5 max-lg:min-w-0 max-lg:portrait:items-stretch lg:items-end ${slimBar ? "w-[21.5rem] [&>[data-rail-nudge]]:w-max" : ""} tight-rail:w-[12.5rem] tight-rail:[&>*]:max-w-full`}
         >
           {railNudge === "flow" && !railNudgeYields && <FlowHelpNudge />}
           {railNudge === "sandbox" && !railNudgeYields && <SandboxToolsNudge />}
@@ -2032,11 +2061,17 @@ function GamePageContent({
                 <TurnStatusLine />
               </div>
               <ActionRailStatusRow playerHud={playerHudElement} />
-              {/* The control is as wide as the action panel under it, never wider:
-                  `w-0 min-w-full` keeps it out of the column's content width, so the
-                  panel sets that width and the control stretches to it. */}
-              <div className="flex min-w-[15rem] w-fit flex-col gap-1.5 max-lg:portrait:w-full max-lg:portrait:min-w-0 tight-rail:w-full tight-rail:min-w-0">
-                <PriorityControl className="w-0 min-w-full" />
+              <div
+                data-testid="action-column"
+                // Beside the slim bar the column is one width whatever the button
+                // says: the bar is placed from it.
+                className={`flex min-w-[15rem] ${slimBar ? "w-[21.5rem]" : "w-fit"} flex-col gap-1.5 max-lg:portrait:w-full max-lg:portrait:min-w-0 tight-rail:w-full tight-rail:min-w-0 tight-rail:[&>:last-child_button]:!min-h-12`}
+              >
+                {!slimBar && !isMobile && (
+                  <div className="flex justify-end">
+                    <PriorityModeChip />
+                  </div>
+                )}
                 <ActionButton />
               </div>
             </>

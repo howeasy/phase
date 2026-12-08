@@ -66,7 +66,7 @@ describe("PlayerHud", () => {
     expect(screen.queryByText("Speed")).toBeNull();
   });
 
-  it("hands its root to a ref and marks the Manual / Undo column for the action rail", () => {
+  it("hands its root to a ref and marks the Undo column for the action rail", () => {
     // ActionRailStatusRow measures this root and this column to keep its
     // status chips clear of the plate on short landscape screens (#11010).
     const ref = createRef<HTMLDivElement>();
@@ -74,6 +74,15 @@ describe("PlayerHud", () => {
 
     expect(ref.current).toHaveAttribute("data-player-hud", "0");
     expect(ref.current?.querySelector("[data-player-hud-side-controls]")).not.toBeNull();
+  });
+
+  it("keeps the mode and Manual chips on the slim bar, not in its side controls", () => {
+    render(<PlayerHud />);
+    const bar = document.querySelector<HTMLElement>("[data-player-bar-layout]")!;
+    expect(within(bar).getByRole("button", { name: /^Priority control:/ })).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Manual" })).toBeInTheDocument();
+    const side = document.querySelector<HTMLElement>("[data-player-hud-side-controls]")!;
+    expect(within(side).queryByRole("button", { name: "Manual" })).toBeNull();
   });
 
   describe("turn mark (CR 805.4a, CR 800.4j)", () => {
@@ -96,8 +105,7 @@ describe("PlayerHud", () => {
     it("marks nobody while a beginning-of-game ability is offered (CR 103.6)", () => {
       // Captured shape: the engine begins turn 1 at the starter but publishes no
       // `turn` view (derived_views.rs `turn_view`, mulligan.rs begin-game test)
-      // and still writes `pass_destination`. The prompt is not one of the four
-      // pregame prompts, so only the engine's omission says "not yet".
+      // and still writes `pass_destination`: the omitted view says "not yet".
       const gameState = buildGameState({
         turn_number: 1,
         active_player: 0,
@@ -112,7 +120,7 @@ describe("PlayerHud", () => {
       expect(plateClass()).not.toContain(ACTIVE);
     });
 
-    it("still marks the active seat when an older wire path carries no derived views", () => {
+    it("marks nobody when a payload carries no derived views, whatever active_player says", () => {
       useGameStore.setState({
         gameState: buildGameState({
           turn_number: 1, active_player: 0, players: buildPlayers([0, 1]), derived: {},
@@ -120,7 +128,7 @@ describe("PlayerHud", () => {
         waitingFor: { type: "OptionalEffectChoice", data: { player: 0, source_id: 1 } },
       });
       render(<PlayerHud />);
-      expect(plateClass()).toContain(ACTIVE);
+      expect(plateClass()).not.toContain(ACTIVE);
     });
 
     it("leaves the plate unmarked on the opposing team's turn and on a turn with no owner", () => {
@@ -136,6 +144,11 @@ describe("PlayerHud", () => {
     });
   });
 
+  const SEVENTEEN_OF_20 = {
+    tier: "High" as const,
+    bar: { starting: 20, filled: 17, layer: 0, layer_filled: 0, surplus: 0 },
+  };
+
   describe("life bar hide threshold (Howard 2026-12-06)", () => {
     // A desktop this short keeps the stacked plate, so no narrow width is needed.
     const originalHeight = window.innerHeight;
@@ -148,7 +161,7 @@ describe("PlayerHud", () => {
         gameState: buildGameState({
           turn_number: 5,
           players: buildPlayers([{ id: 0, life: 17 }, { id: 1, life: 20 }]),
-          derived: { starting_life: { "0": 20, "1": 20 } },
+          derived: { life_projections: { "0": SEVENTEEN_OF_20 } },
         }),
       });
       return render(<PlayerHud />);
@@ -169,7 +182,7 @@ describe("PlayerHud", () => {
   describe("a seat with no bar reserves no bar space (mounted, with the rail and phase chip)", () => {
     useStackedPlate();
     const states = {
-      "an infinite total": { players: [{ id: 0, life: 17 }, { id: 1, life: 20 }], derived: { starting_life: { "0": 20, "1": 20 }, life_magnitude: { "0": "Unbounded" as const } } },
+      "an infinite total": { players: [{ id: 0, life: 17 }, { id: 1, life: 20 }], derived: { life_magnitude: { "0": "Unbounded" as const }, life_projections: { "0": { tier: "High" as const } } } },
       "no published starting total": { players: [{ id: 0, life: 17 }, { id: 1, life: 20 }], derived: {} },
     };
     for (const [name, { players, derived }] of Object.entries(states)) {
@@ -191,7 +204,7 @@ describe("PlayerHud", () => {
         gameState: buildGameState({
           turn_number: 5,
           players: buildPlayers([{ id: 0, life: 17 }, { id: 1, life: 20 }]),
-          derived: { starting_life: { "0": 20, "1": 20 } },
+          derived: { life_projections: { "0": SEVENTEEN_OF_20 } },
         }),
       });
       const { container } = render(<PlayerHud />);
@@ -218,7 +231,7 @@ describe("PlayerHud", () => {
   describe("2HG with the other side eliminated (engine projection: living side only)", () => {
     useStackedPlate();
     // life_views / shared_life_members publish living seats only, so the departed
-    // side appears nowhere: no shared_life entry and no per-seat starting_life.
+    // side has no shared_life entry; its life projection is a tier with no bar.
     const sideGone = () => buildGameState({
       turn_number: 6,
       // The engine sums the members' own life fields into the pool (players.rs life_fields_total,
@@ -229,6 +242,12 @@ describe("PlayerHud", () => {
         pass_destination: null,
         shared_life: [{ current: 22, starting: 30, members: [0, 1] }],
         starting_life: null,
+        life_projections: {
+          "0": { tier: "High", bar: { starting: 30, filled: 22, layer: 0, layer_filled: 0, surplus: 0 } },
+          "1": { tier: "High", bar: { starting: 30, filled: 22, layer: 0, layer_filled: 0, surplus: 0 } },
+          "2": { tier: "Low" },
+          "3": { tier: "Low" },
+        },
       } as never,
     });
 
@@ -257,7 +276,7 @@ describe("PlayerHud", () => {
   it("draws the slim bar's life bar only when the engine published a starting total", () => {
     const players = buildPlayers([{ id: 0, life: 17 }, { id: 1, life: 20 }]);
     useGameStore.setState({
-      gameState: buildGameState({ players, derived: { starting_life: { "0": 20, "1": 20 } } }),
+      gameState: buildGameState({ players, derived: { life_projections: { "0": SEVENTEEN_OF_20 } } }),
     });
     render(<PlayerHud />);
     expect(document.querySelector("[data-player-bar-layout] [data-life-bar]")).not.toBeNull();
@@ -269,11 +288,12 @@ describe("PlayerHud", () => {
     // The desktop slim bar replaces the stacked label/tiles/plate: one 50px row
     // with the tiles between the life block and the plate's content. The amber
     // tick follows the same `data-phase-current` marker as before.
+    useGameStore.setState({ gameState: buildGameState({ derived: { turn: { owner: { type: "Individual", data: 0 } } } }) });
     render(<PlayerHud />);
 
     const bar = document.querySelector<HTMLElement>("[data-hud-plate]");
     expect(bar).not.toBeNull();
-    expect(bar).toHaveClass("h-[50px]", "rounded-[10px]");
+    expect(bar).toHaveClass("h-[54px]", "rounded-[10px]");
 
     const tiles = screen.getByTestId("bar-phase-tiles");
     expect(within(tiles).getAllByRole("button", { name: /^Phase stop:/ })).toHaveLength(11);
@@ -317,6 +337,42 @@ describe("PlayerHud", () => {
     expect(bar()).toHaveAttribute("data-player-bar-layout", "collapsed");
 
     // The badge goes with no resize and no popover.
+    crowded = false;
+    const players = gameState.players.map((player, seat) => (seat === 0 ? { ...player, speed: 0 } : player));
+    act(() => useGameStore.setState({ gameState: { ...gameState, players } }));
+    expect(bar()).toHaveAttribute("data-player-bar-layout", "full");
+    scrollWidth.mockRestore();
+    clientWidth.mockRestore();
+  });
+
+  it("recovers after a resize takes the open details popover away", () => {
+    const gameState = buildGameState();
+    gameState.players[0].speed = 3;
+    act(() => useGameStore.setState({ gameState }));
+    render(<PlayerHud />);
+    const bar = () => document.querySelector("[data-player-bar-layout]")!;
+    let crowded = true;
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return crowded && this.matches("[data-hud-bar-content], [data-hud-bar-trailing]") ? 300 : 0;
+    });
+    const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
+    const resize = () => act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    resize();
+    fireEvent.click(screen.getByRole("button", { name: "Show more bar details" }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+
+    // Widened with the popover open: the panel goes with its trigger.
+    crowded = false;
+    resize();
+    expect(bar()).toHaveAttribute("data-player-bar-layout", "full");
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    // Collapsed again, and the badge goes with no resize: the bar still widens.
+    crowded = true;
+    resize();
+    expect(bar()).toHaveAttribute("data-player-bar-layout", "collapsed");
     crowded = false;
     const players = gameState.players.map((player, seat) => (seat === 0 ? { ...player, speed: 0 } : player));
     act(() => useGameStore.setState({ gameState: { ...gameState, players } }));
@@ -386,7 +442,7 @@ describe("PlayerHud", () => {
   });
 
   it("fills the turn owner's identity block with the seat colour on their own turn", () => {
-    useGameStore.setState({ gameState: buildGameState({ active_player: 0 }) });
+    useGameStore.setState({ gameState: buildGameState({ active_player: 0, derived: { turn: { owner: { type: "Individual", data: 0 } } } }) });
     render(<PlayerHud />);
 
     const identity = document.querySelector<HTMLElement>("[data-hud-target]");
