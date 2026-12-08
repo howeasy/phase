@@ -138,14 +138,17 @@ async function load(page: Page, st: unknown, language = "en", fullControl = fals
 }
 
 /** Visible controls, the log panel, the status row and line, and the hand cards that intersect either pass button; empty when nothing overlaps. */
-async function overlapsWithPassButtons(page: Page, passTexts: string[], logLabel: string) {
+async function overlapsWithPassButtons(page: Page, [primary, secondary]: [string, string], logLabel: string) {
   // PROBE_DROP (button | log | row | status | hand) removes one neighbour class from the probe, to show by a red run that
   // the per-class "seen" assertions below catch a selector that stops matching. Unset in every normal run.
   const drop = process.env.PROBE_DROP ?? "";
-  return page.evaluate(({ passTexts, logLabel, drop }) => {
+  // Hints add visible text without changing the action's accessible name.
+  const controls = page.getByRole("button", { name: primary, exact: true })
+    .or(page.getByRole("button", { name: secondary, exact: true }));
+  return controls.evaluateAll((matches, { logLabel, drop }) => {
     const visible = (el: Element) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
     const buttons = Array.from(document.querySelectorAll("button")).filter(visible);
-    const passes = buttons.filter((b) => passTexts.includes((b.textContent ?? "").trim()));
+    const passes = matches.filter(visible);
     const classes: Record<string, Element[]> = {
       button: drop === "button" ? [] : buttons,
       log: drop === "log" ? [] : Array.from(document.querySelectorAll(`aside[aria-label="${logLabel}"]`)).filter(visible),
@@ -179,7 +182,7 @@ async function overlapsWithPassButtons(page: Page, passTexts: string[], logLabel
       }
     }
     return { passCount: passes.length, found, seen };
-  }, { passTexts, logLabel, drop });
+  }, { logLabel, drop });
 }
 
 const noOverflow = (page: Page) =>
@@ -282,10 +285,12 @@ for (const viewport of VIEWPORTS) {
           probe.remove();
           return best;
         }, [...Object.values<string>(strings.phaseName), strings.advance.passPriority, strings.advance.toNextTurn]);
-        await mainButton.evaluate((el, text) => {
-          const leaf = Array.from(el.querySelectorAll("*")).reverse().find((n) => n.children.length === 0 && n.textContent?.trim() === el.textContent?.trim());
-          (leaf ?? el).textContent = text;
-        }, longest);
+        await mainButton.evaluate((el, { main, longest }) => {
+          const label = Array.from(el.childNodes).find((node) =>
+            node.nodeType === Node.TEXT_NODE && node.textContent?.trim() === main);
+          if (!label) throw new Error(`Missing primary pass label: ${main}`);
+          label.textContent = longest;
+        }, { main, longest });
         const swapped = await overlapsWithPassButtons(page, [longest, secondary], logLabel);
         expect(swapped.seen.hand).toBeGreaterThan(0);
         expect(swapped.seen.log).toBeGreaterThan(0);
