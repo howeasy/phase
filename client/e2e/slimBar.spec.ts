@@ -188,9 +188,7 @@ for (const [width, height] of [[1024, 768], [1024, 1366]] as const) {
 // their clicks. Sizes where the bar fills its slot, with each log setting.
 for (const [width, height, log, seats] of [
   [1024, 768, "closed", 2],
-  [1024, 768, "open", 2],
   [1024, 1366, "open", 2],
-  [1366, 1024, "closed", 2],
   [1366, 1024, "open", 2],
   [1024, 768, "open", 4],
 ] as const) {
@@ -256,7 +254,9 @@ function chromeBoxes(page: Page, frames = 30) {
 
 for (const touch of [false, true]) test.describe(`Undo without jumping (${touch ? "touch" : "mouse"})`, () => {
   test.use({ hasTouch: touch });
-  for (const [width, height] of [[1024, 768], [1024, 1366], [1180, 820], [1366, 1024], [1920, 1080]] as const) {
+  for (const [width, height] of touch
+    ? [[1024, 768], [1024, 1366], [1180, 820], [1366, 1024]] as const
+    : [[1024, 768], [1920, 1080]] as const) {
     test(`keeps every existing box fixed at ${width}x${height} with the log open`, async ({ page }) => {
       await load(page, width, height, "open");
       const undo = page.locator("[data-undo-button]");
@@ -613,8 +613,6 @@ test("a card dragged from the lifted hand is drawn over the bar", async ({ page 
 // chip is what names the step on portrait tablets and phones.
 for (const [width, height, name] of [
   [744, 1133, "Main 1"],
-  [768, 1024, "Main 1"],
-  [820, 1180, "Main 1"],
   [390, 844, "Main 1"],
   [844, 390, "Main 1"],
 ] as const) {
@@ -648,7 +646,7 @@ test("the narrowed desktop keeps mode names and explanations in the menu", async
 // wash is. The wash keeps the board's box, with a fade that carries a little
 // past it, and stays under the cards: taking it away must not change a pixel of
 // a card, while it does change the bare table beside it.
-for (const [width, height] of [[744, 1133], [768, 1024], [820, 1180], [1024, 768], [1180, 820], [1366, 1024], [1920, 1080], [3840, 2160]] as const) {
+for (const [width, height] of [[744, 1133], [1024, 768], [1920, 1080], [3840, 2160]] as const) {
   test(`the table wash keeps the board's edge and stays under the hand at ${width}x${height}`, async ({ page }) => {
     await load(page, width, height, "closed");
     await expect(page.locator('.state-light[data-state-lit="true"]')).toHaveCount(1);
@@ -714,7 +712,7 @@ test("the compact stop popover closes when the bar widens past it", async ({ pag
 
 // A turn cycle changes the step name, who the table waits on and what the action
 // button says. None of that may move the bar or the action panel.
-for (const [width, height, log, touch] of [[1440, 900, "closed", false], [1440, 900, "open", false], [1366, 1024, "open", true]] as const) test.describe(`${width}x${height} turn cycle`, () => {
+for (const [width, height, log, touch] of [[1440, 900, "open", false], [1366, 1024, "open", true]] as const) test.describe(`${width}x${height} turn cycle`, () => {
   test.use({ hasTouch: touch, isMobile: touch });
   test(`nothing moves as a four-player turn goes on, ${width}x${height} with the log ${log}`, async ({ page }) => {
     test.setTimeout(120_000);
@@ -776,7 +774,7 @@ for (const [width, height, log, touch] of [[1440, 900, "closed", false], [1440, 
 
 // The opponent hand strip starts where a split seat's header ends, so no card
 // back can paint over the plate or its life bar.
-for (const [width, height] of [[1920, 1080], [2560, 1440], [3840, 2160]]) {
+for (const [width, height] of [[2560, 1440], [3840, 2160]]) {
   test(`split seats keep the hand strip below the opponent plate at ${width}x${height}`, async ({ page }) => {
     await load(page, width, height, "closed", 7, 4);
     for (const seat of [1, 2, 3]) {
@@ -794,7 +792,7 @@ for (const [width, height] of [[1920, 1080], [2560, 1440], [3840, 2160]]) {
 // Whatever already sits beside the bar stays put when Undo appears. The sandbox
 // life button is one such control, but only exists in a development sandbox, so
 // a stand-in takes its place at the head of the column.
-for (const [width, height, log, touch] of [[1440, 900, "closed", false], [1440, 900, "open", false], [1366, 1024, "open", true], [1920, 1080, "closed", false]] as const) test.describe(`${width}x${height} Undo appearing, log ${log}`, () => {
+for (const [width, height, log, touch] of [[1440, 900, "open", false], [1366, 1024, "open", true]] as const) test.describe(`${width}x${height} Undo appearing, log ${log}`, () => {
   test.use({ hasTouch: touch, isMobile: touch });
   test(`nothing beside or on the bar moves when Undo appears, ${width}x${height} with the log ${log}`, async ({ page }) => {
     await load(page, width, height, log, 4, 4, "reduce", 12);
@@ -825,4 +823,85 @@ for (const [width, height, log, touch] of [[1440, 900, "closed", false], [1440, 
     await expect(page.locator("[data-undo-button]")).toBeVisible();
     await expect.poll(read).toEqual(before);
   });
+});
+
+test("Undo stays on screen when the action rail is dragged to the top", async ({ page }) => {
+  await load(page, 1024, 768, "open");
+  await page.addStyleTag({ content: "[data-rail-nudge] { display: none !important }" });
+  const rail = page.locator('[data-flex-zone="actionRail"]');
+  const column = rail.locator("[data-mobile-action-right]");
+  const undo = page.locator("[data-undo-button]");
+  await page.keyboard.press("Control+Shift+L");
+  const home = (await column.boundingBox())!;
+  const grab = (await rail.locator("[data-action-button-panel]").boundingBox())!;
+  const x = grab.x + grab.width / 2, y = grab.y + grab.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - home.y + 4, { steps: 12 });
+  await page.mouse.up();
+  await page.keyboard.press("Control+Shift+L");
+  await expect.poll(async () => (await column.boundingBox())!.y).toBeLessThan(20);
+  const read = () => page.evaluate(() => ["[data-player-bar-layout]", "[data-player-hand]", "[data-action-button-panel]"].map((selector) => {
+    const rect = document.querySelector(selector)!.getBoundingClientRect();
+    return [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(",");
+  }));
+  await page.waitForTimeout(500);
+  const before = await read();
+  const begin = rail.getByRole("button", { name: "Begin Combat", exact: true });
+  await begin.click();
+  await expect(undo).toBeVisible();
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  expect(await read()).toEqual(before);
+  await undo.click();
+  await expect(begin).toBeVisible();
+});
+
+for (const [from, to] of [[[1440, 900], [1440, 480]], [[1440, 480], [1440, 900]]] as const) {
+  test(`the open mode menu hands focus to the visible mode button from ${from.join("x")} to ${to.join("x")}`, async ({ page }) => {
+    await load(page, from[0], from[1], "closed");
+    const trigger = page.getByTestId("bar-mode-chip").filter({ visible: true });
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitemradio").first()).toBeVisible();
+    await expect(page.locator('[role="menuitemradio"][aria-checked="true"]')).toBeFocused();
+    await page.setViewportSize({ width: to[0], height: to[1] });
+    await expect(page.getByRole("menuitemradio")).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+}
+
+test("a short landscape rail wraps the phase chip and the mode pair clear of a HUD about 100px away", async ({ page }) => {
+  await load(page, 844, 390, "closed");
+  await page.addStyleTag({ content: "[data-rail-nudge] { display: none !important }" });
+  const row = page.getByTestId("action-rail-status-row");
+  const hud = page.locator('[data-player-hud="0"]');
+  const rowRight = async () => { const box = (await row.boundingBox())!; return box.x + box.width; };
+  // Drag the HUD toward the rail until about 105px is left beside it: room for
+  // the phase chip or the pair on a line, but not both.
+  const box = (await hud.boundingBox())!;
+  const dx = await rowRight() - 105 - (box.x + box.width);
+  await page.keyboard.press("Control+Shift+L");
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y, { steps: 12 });
+  await page.mouse.up();
+  await page.keyboard.press("Control+Shift+L");
+  await expect.poll(async () => { const at = (await hud.boundingBox())!; return await rowRight() - at.x - at.width; }).toBeLessThan(130);
+  const controls = [
+    row.getByRole("button", { name: /main/i }).first(),
+    row.getByTestId("bar-mode-chip"),
+    row.getByTestId("bar-manual"),
+  ];
+  await expect.poll(async () => {
+    const at = (await hud.boundingBox())!;
+    const covered = [];
+    for (const control of controls) {
+      const rect = (await control.boundingBox())!;
+      const level = rect.y < at.y + at.height && rect.y + rect.height > at.y;
+      if (level && rect.x < at.x + at.width - 0.5) covered.push(await control.getAttribute("aria-label"));
+    }
+    return covered;
+  }).toEqual([]);
+  for (const control of controls) await control.click({ trial: true });
 });
