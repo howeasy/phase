@@ -1,8 +1,9 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BattlefieldRow } from "../BattlefieldRow.tsx";
 import { getStackCardSize } from "../boardSizing.ts";
+import { tapRestOverhangCss } from "../tapGeometry.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
@@ -20,9 +21,9 @@ class MeasuredResizeObserver implements ResizeObserver {
   observe(target: Element) { this.targets.add(target); }
   unobserve(target: Element) { this.targets.delete(target); }
   disconnect() { this.targets.clear(); }
-  deliver(target: Element) {
+  deliver(target: Element, width = 1200) {
     this.callback([{
-      target, contentRect: new DOMRect(0, 0, 1200, 600),
+      target, contentRect: new DOMRect(0, 0, width, 600),
       borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [],
     }], this);
   }
@@ -82,6 +83,161 @@ describe("BattlefieldRow responsive ceiling", () => {
     }
     act(() => { size(844, 390); window.dispatchEvent(new Event("resize")); });
     expect(row!.style.getPropertyValue("--card-h")).toBe("90px");
+  });
+});
+
+const creature = (name: string, id: number, power = 2, toughness = 2) =>
+  gameObjectFactory.creature(power, toughness).named(name).onBattlefield().ownedBy(0).withId(id);
+
+/** The card height an art-crop creature row `width` wide solves for these permanents; `expand` opens that pile first. */
+function rowCardHeight(objects: ReturnType<typeof creature>[], width: number, expand?: string): number {
+  vi.stubGlobal("ResizeObserver", MeasuredResizeObserver);
+  size(1920, 1080);
+  const built = objects.map((object) => object.build());
+  const state = gameStateFactory.withPlayers(0, 1).withObjects(...built).priority(0).build();
+  useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+  usePreferencesStore.setState({ battlefieldCardDisplay: "art_crop", tapRotation: "mtga" });
+  const groups = buildPlayerBattlefieldView(state, 0, false).creatures;
+  const { container, getByRole } = render(<div><BattlefieldRow groups={groups} rowType="creatures" /></div>);
+  if (expand) fireEvent.click(getByRole("button", { name: new RegExp(`^Expand ${expand}`) }));
+  const row = container.querySelector<HTMLElement>("[data-battlefield-row]")!;
+  const observer = observers.find((candidate) => candidate.targets.has(row.parentElement!))!;
+  act(() => observer.deliver(row.parentElement!, width));
+  expect(row.querySelectorAll("[data-permanent-card]").length).toBeGreaterThan(0);
+  const height = parseFloat(row.style.getPropertyValue("--card-h"));
+  cleanup();
+  observers.length = 0;
+  return height;
+}
+
+const singles = () => [creature("Savannah Lions", 101, 2, 1), creature("Grizzly Bears", 102), creature("Isamaru, Hound of Konda", 103)];
+const elves = (count: number) => Array.from({ length: count }, (_, i) => creature("Llanowar Elves", 201 + i, 1, 1).tapped());
+// Art crop at 8 degrees: each tapped face adds 0.0631 of its height and 1px on each side; a staggered pile adds 20px per extra card.
+// The 8px gaps close to 2px before any card shrinks, and tapping never makes a card larger than the untapped row draws it.
+const solved = (width: number, slots: number, gaps: number, faces: number, scaled = faces, stagger = 0) =>
+  Math.min(
+    (width - gaps * 2 - stagger - 2 * faces) / (slots * (4 / 3) + 2 * scaled * 0.0631),
+    (width - gaps * 8 - stagger) / (slots * (4 / 3)),
+  );
+
+describe("BattlefieldRow tilt room", () => {
+  it("keeps room for one tilted face in a staggered tapped pile", () => {
+    const height = rowCardHeight([...singles(), ...elves(3)], 558);
+    expect(height).toBeCloseTo(solved(558, 4, 3, 1, 1, 40), 1);
+    // One face's room fits in the gaps: the untapped size.
+    expect(height).toBeCloseTo(92.6, 1);
+  });
+
+  it("keeps room for one tilted face in a collapsed tapped pile, however many it holds", () => {
+    for (const count of [5, 20]) expect(rowCardHeight([...singles(), ...elves(count)], 780)).toBeCloseTo(solved(780, 4, 3, 1), 1);
+  });
+
+  it("keeps room for every face of an expanded tapped pile", () => {
+    // The open pile keeps its own two 4px gaps; the row's three gaps close to 2px. Half a pixel is kept so the pile cannot wrap.
+    expect(rowCardHeight([...singles(), ...elves(3)], 900, "Llanowar Elves")).toBeCloseTo((900 - 3 * 2 - 2 * 4 - 0.5 - 2 * 3) / (6 * (4 / 3) + 2 * 3 * 0.0631), 1);
+  });
+
+  it("keeps an expanded pile's own gaps in a wrapped grid", () => {
+    // Eight faces at 300px wrap into four lines of two; the open pile's gap in such a line stays 4px when the row's close.
+    expect(rowCardHeight([...singles(), ...elves(5)], 300, "Llanowar Elves")).toBeCloseTo((300 - 2 * 2 - 4) / (2 * (4 / 3) + 2 * 2 * 0.0631), 1);
+  });
+
+  it("charges no tilt room to an untapped melded card beside a tapped one", () => {
+    // Brisela renders 1.4 cards wide and is not tapped; the tapped Grizzly Bears pays for its own face only.
+    const brisela = creature("Brisela, Voice of Nightmares", 301, 9, 10).melded([302, 303]);
+    expect(rowCardHeight([brisela, creature("Grizzly Bears", 102).tapped()], 400)).toBeCloseTo(solved(400, 2.4, 1, 1), 1);
+  });
+});
+
+describe("BattlefieldRow tap gaps", () => {
+  it("closes the gaps before it shrinks any card", () => {
+    // 4 faces, 3 gaps: one tilt takes about 16px of the 18px the gaps can give, two do not fit.
+    const untapped = (600 - 24) / (4 * (4 / 3));
+    expect(rowCardHeight([...singles(), creature("Elvish Mystic", 104).tapped()], 600)).toBeCloseTo(untapped, 1);
+    const two = rowCardHeight([...singles().slice(0, 2), creature("Elvish Mystic", 104).tapped(), creature("Birds of Paradise", 105, 0, 1).tapped()], 600);
+    expect(two).toBeLessThan(untapped);
+  });
+});
+
+describe("BattlefieldRow fixed grid that wraps", () => {
+  // Ten faces 100px wide wrap five to a line. At 600px each keeps its tilt's room and still five fit a line; at 560px only four would.
+  it.each([[600, ""], [560, "2px"]])("closes its gaps for a tap only when keeping the room would cost a place, at %ipx", (width, gap) => {
+    size(1920, 1080);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(75);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+    const names = ["Savannah Lions", "Grizzly Bears", "Isamaru, Hound of Konda", "Elvish Mystic", "Birds of Paradise", "Llanowar Elves", "Serra Angel", "Hill Giant", "Runeclaw Bear"];
+    const built = [...names.map((name, i) => creature(name, 101 + i).build()), creature("Gray Ogre", 120).tapped().build()];
+    const state = gameStateFactory.withPlayers(0, 1).withObjects(...built).priority(0).build();
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    usePreferencesStore.setState({ battlefieldCardDisplay: "art_crop", tapRotation: "mtga" });
+    const { container } = render(<div><BattlefieldRow groups={buildPlayerBattlefieldView(state, 0, false).creatures} rowType="creatures" fixedSize /></div>);
+    const row = container.querySelector<HTMLElement>("[data-battlefield-row]")!;
+    expect(row.querySelectorAll("[data-permanent-card]")).toHaveLength(10);
+    expect(row.style.columnGap).toBe(gap);
+  });
+});
+
+describe("BattlefieldRow fixed grid that wraps beside an open pile", () => {
+  // Seven pieces: six cards, an open pile of three (it wraps as one piece) and a tapped card, 100px faces. At 600px the first line
+  // holds five cards and the second the rest whether or not each keeps its tilt's room; at 560px only four would fit a line.
+  it.each([[600, ""], [560, "2px"]])("closes its gaps for a tap only when keeping the room would move a piece, at %ipx", (width, gap) => {
+    size(1920, 1080);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(75);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+    const names = ["Savannah Lions", "Grizzly Bears", "Isamaru, Hound of Konda", "Serra Angel", "Hill Giant", "Runeclaw Bear"];
+    const built = [...names.map((name, i) => creature(name, 101 + i).build()), ...elves(3).map((elf) => elf.build()), creature("Gray Ogre", 120).tapped().build()];
+    const state = gameStateFactory.withPlayers(0, 1).withObjects(...built).priority(0).build();
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    usePreferencesStore.setState({ battlefieldCardDisplay: "art_crop", tapRotation: "mtga" });
+    const { container, getByRole } = render(<div><BattlefieldRow groups={buildPlayerBattlefieldView(state, 0, false).creatures} rowType="creatures" fixedSize /></div>);
+    fireEvent.click(getByRole("button", { name: /^Expand Llanowar Elves/ }));
+    const row = container.querySelector<HTMLElement>("[data-battlefield-row]")!;
+    expect(row.querySelectorAll("[data-permanent-card]")).toHaveLength(10);
+    expect(row.style.columnGap).toBe(gap);
+  });
+});
+
+describe("BattlefieldRow fixed grid with an open pile", () => {
+  it("keeps the cards on a single line where they are when a card beside an open pile taps and every tilt fits", () => {
+    size(1920, 1080);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(100);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(75);
+    // Nine faces of 111.46px with their tilt room, six 8px gaps and the pile's two of 4px: 1059px. Eight gaps of 8px would be 1067px.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1063);
+    const names = ["Savannah Lions", "Grizzly Bears", "Isamaru, Hound of Konda", "Serra Angel", "Hill Giant"];
+    const built = [...names.map((name, i) => creature(name, 101 + i).build()), creature("Gray Ogre", 120).build(), ...elves(3).map((elf) => elf.build())];
+    const state = gameStateFactory.withPlayers(0, 1).withObjects(...built).priority(0).build();
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    usePreferencesStore.setState({ battlefieldCardDisplay: "art_crop", tapRotation: "mtga" });
+    const row_ = (from: typeof state) => <div><BattlefieldRow groups={buildPlayerBattlefieldView(from, 0, false).creatures} rowType="creatures" fixedSize /></div>;
+    const { container, getByRole, rerender } = render(row_(state));
+    fireEvent.click(getByRole("button", { name: /^Expand Llanowar Elves/ }));
+    const row = container.querySelector<HTMLElement>("[data-battlefield-row]")!;
+    expect(row.querySelectorAll("[data-permanent-card]")).toHaveLength(9);
+    expect(row.style.columnGap).toBe("");
+    const tapped = { ...state, objects: { ...state.objects, 120: { ...state.objects[120], tapped: true } } };
+    act(() => useGameStore.setState({ gameState: tapped }));
+    rerender(row_(tapped));
+    expect(row.querySelector('[data-permanent-card="120"]')).not.toBeNull();
+    expect(row.style.columnGap, "no gap closed, so no card moved").toBe("");
+  });
+});
+
+describe("BattlefieldRow quarter-turn room beside an untapped meld", () => {
+  it("draws the room of the tapped card, which is what the size solve budgets", () => {
+    vi.stubGlobal("ResizeObserver", MeasuredResizeObserver);
+    size(1920, 1080);
+    const built = [creature("Brisela, Voice of Nightmares", 301, 9, 10).melded([302, 303]).build(), creature("Grizzly Bears", 102).tapped().build()];
+    const state = gameStateFactory.withPlayers(0, 1).withObjects(...built).priority(0).build();
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    usePreferencesStore.setState({ battlefieldCardDisplay: "art_crop", tapRotation: "classic" });
+    const { container } = render(<div><BattlefieldRow groups={buildPlayerBattlefieldView(state, 0, false).creatures} rowType="creatures" /></div>);
+    const row = container.querySelector<HTMLElement>("[data-battlefield-row]")!;
+    const expected = document.createElement("div");
+    expected.style.paddingBlock = tapRestOverhangCss("--art-crop", 90, 1).block;
+    expect(row.style.paddingBlock).toBe(expected.style.paddingBlock);
   });
 });
 
