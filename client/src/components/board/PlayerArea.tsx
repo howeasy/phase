@@ -763,6 +763,7 @@ export function PlayerArea({
       // The viewer's board box reaches over the top of the hand: its empty
       // layout boxes let taps through to the cards.
       data-tap-through={mode === "full" ? "" : undefined}
+      data-play-surface={playerId}
       data-turn-active={turnActive ? "true" : undefined}
       data-phased-out={isPhasedOut ? "true" : undefined}
       // Turn mark: a soft glow in the seat's own colour, with no hard line, as an
