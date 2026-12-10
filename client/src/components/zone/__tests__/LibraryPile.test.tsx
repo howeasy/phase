@@ -266,6 +266,8 @@ describe("LibraryPile play/cast surfacing (#297)", () => {
     render(<LibraryPile playerId={0} />);
     const button = screen.getByRole("button", { name: /play sol ring from top of library/i });
     expect(button).not.toBeDisabled();
+    expect(button).toHaveClass("border-cyan-400", "ring-cyan-400/60");
+    expect(button).not.toHaveClass("border-amber-400");
     fireEvent.click(button);
     expect(dispatchMock).toHaveBeenCalledTimes(1);
     expect(dispatchMock).toHaveBeenCalledWith(
