@@ -987,7 +987,8 @@ async function runAction(
   // NON_VISUAL so normalizeEvents skips them below.
   // The same presentation runs when the store commits a delivered receipt
   // (a modal's answer, a publication this dispatch did not make), once per batch.
-  presentBatchOnce(receipt ?? events, events);
+  // A stale correlated reply carries an older board's events, so it shows none.
+  if (!result.stale) presentBatchOnce(receipt ?? events, events);
 
   // 6. Normalize events into animation steps
   const pacingMultipliers = usePreferencesStore.getState().pacingMultipliers;

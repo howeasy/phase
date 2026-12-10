@@ -189,6 +189,32 @@ describe("an engine batch's rolls and scry show once for a game the engine does 
     expect(scry).not.toHaveBeenCalled();
   });
 
+  it("settles a stale board reply without showing its rolls or scry", async () => {
+    const adapter = await remoteGameThatRolls();
+    adapter.submitAction.mockResolvedValue({ events: [...ROLLS], delivery: "advanced", stale: true });
+    const { dice, scry } = watchPresentation();
+
+    await expect(dispatchActionWithOutcome(ORDER, 0)).resolves.toEqual({ status: "superseded", cause: "later-board" });
+    await vi.waitFor(() => expect(isDispatchIdle()).toBe(true));
+
+    expect(adapter.submitAction).toHaveBeenCalledOnce();
+    expect(dice).not.toHaveBeenCalled();
+    expect(scry).not.toHaveBeenCalled();
+  });
+
+  it("shows a board result an AI follow-up advanced past once, which is not stale", async () => {
+    const adapter = await remoteGameThatRolls();
+    adapter.submitAction.mockResolvedValue({ events: [...ROLLS], delivery: "advanced" });
+    const { dice, scry } = watchPresentation();
+
+    await expect(dispatchActionWithOutcome(ORDER, 0)).resolves.toEqual({ status: "superseded", cause: "later-board" });
+    await vi.waitFor(() => expect(isDispatchIdle()).toBe(true));
+
+    expect(adapter.submitAction).toHaveBeenCalledOnce();
+    expect(dice).toHaveBeenCalledExactlyOnceWith(DICE);
+    expect(scry).toHaveBeenCalledExactlyOnceWith(SCRY);
+  });
+
   it("shows them for the board's dispatch", async () => {
     const adapter = await remoteGameThatRolls();
     const { dice, scry } = watchPresentation();
