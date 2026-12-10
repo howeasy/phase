@@ -33,7 +33,7 @@ export function getGroupRenderMode(
   // blockable attacker: its members are reached through the collapsed-group
   // picker (GroupedPermanent.tsx::BlockTargetGroupControls) instead of a
   // mount per member.
-  if (group.count >= GROUP_COLLAPSE_THRESHOLD) return "collapsed";
+  if (group.tokenFamily !== undefined || group.count >= GROUP_COLLAPSE_THRESHOLD) return "collapsed";
   if (containsBlockableAttackerDuringBlockers) return "expanded";
   return "staggered";
 }

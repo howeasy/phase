@@ -21,7 +21,7 @@ import {
   isFaceDownExileCardVisibleToViewer,
   isLibraryCardRevealedToViewer,
 } from "../../viewmodel/gameStateView.ts";
-import { CASTABLE_AFFORDANCE_ACTIVE } from "../../viewmodel/castableAffordance.ts";
+import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
 import {
   collectObjectActions,
   isManaObjectAction,
@@ -297,7 +297,7 @@ function ZoneCard({
     interactive ? "cursor-pointer " : ""
   }${
     isValidTarget
-      ? CASTABLE_AFFORDANCE_ACTIVE
+      ? TARGET_MARK
       : canDelve
         ? "ring-2 ring-cyan-400 shadow-[0_0_14px_4px_rgba(34,211,238,0.55)]"
         : canCast

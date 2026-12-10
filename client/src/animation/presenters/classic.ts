@@ -8,6 +8,8 @@
 import { audioManager } from "../../audio/AudioManager.ts";
 import { applyScreenShake } from "../../components/animation/ScreenShake.tsx";
 import { zoneSurface } from "../../components/animation/cardVfx/cardAnchors.ts";
+import { travellingCard } from "../../components/animation/CardSlamAnimation.tsx";
+import { useGameStore } from "../../stores/gameStore.ts";
 import type { ParticleCanvasHandle } from "../../components/animation/ParticleCanvas.tsx";
 import { currentSnapshot } from "../../hooks/useGameDispatch.ts";
 import type { VfxQuality } from "../types.ts";
@@ -296,13 +298,23 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     objectPosition,
     playerHudPosition,
     stackPosition,
-    damageTargetPosition: (target) =>
-      "Player" in target
-        ? playerHudPosition(target.Player)
-        : (objectPosition(target.Object) ?? {
-            x: window.innerWidth / 2,
-            y: window.innerHeight / 2,
-          }),
+    damageTargetPosition: (target, combat = false) => {
+      if ("Player" in target) return playerHudPosition(target.Player);
+      if (combat) {
+        const moving = travellingCard(target.Object);
+        if (moving) return { x: moving.x, y: moving.y };
+        // The committed attack slide and tap belong to the live painted card,
+        // not the snapshot captured before that movement began.
+        const surface = findCardElement(target.Object);
+        if (surface) {
+          const rect = surface.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        }
+        const controller = useGameStore.getState().gameState?.objects[target.Object]?.controller;
+        if (controller !== undefined) return playerHudPosition(controller);
+      }
+      return objectPosition(target.Object) ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    },
     center: (rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }),
     cardElement: findCardElement,
     pileRect: (pile, seat) =>
