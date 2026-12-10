@@ -220,10 +220,11 @@ test.describe("step names", () => {
   // the viewer then receives disables Pass turn. Nothing here is a hand-written priority_passes value. This is NOT a guard
   // for the Space gate; that is guarded by the unit tests in useKeyboardShortcuts.enterAutoPass.test.tsx.
   for (const seats of [3]) {
-    test(`after the viewer really passes (${seats} seats) Pass turn is disabled and the main button is gone`, async ({ page }) => {
+    test(`after the viewer really passes (${seats} seats) Pass turn and Waiting are disabled`, async ({ page }) => {
       await load(page, state(seats, "PreCombatMain", { populated: true }));
       await page.getByRole("button", { name: "Begin Combat", exact: true }).click();
       await expect(page.getByRole("button", { name: "Pass turn", exact: true })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Waiting", exact: true })).toBeDisabled();
       await expect(page.getByRole("button", { name: "Begin Combat", exact: true })).toHaveCount(0);
       expect(await noOverflow(page)).toBe(true);
     });
