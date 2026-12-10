@@ -12,7 +12,6 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { blockerAssignmentPairs, useUiStore } from "../../stores/uiStore.ts";
 import { buildAttacks, hasMultipleAttackTargets, getValidAttackTargets, getValidAttackTargetsByAttacker } from "../../utils/combat.ts";
-import { gameButtonClass } from "../ui/buttonStyles.ts";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { AttackTargetPicker } from "../controls/AttackTargetPicker.tsx";
 import { ManaCostSymbols } from "../mana/ManaCostSymbols.tsx";
@@ -55,13 +54,9 @@ const CORNER_TONE = {
   stop: "border-orange-200/60 bg-orange-600 text-white hover:bg-orange-500",
 } as const;
 
-// Phones and short screens keep compact heights; the larger primary and its
-// hint line start at tablet size.
 const CORNER_SIZE = {
-  primary:
-    "flex-col [@media(min-height:501px)_and_(min-width:640px)]:!min-h-[var(--corner-primary-height,2.625rem)] [@media(min-height:501px)_and_(min-width:640px)]:!text-[11px] [@media(pointer:coarse)_and_(min-height:501px)_and_(min-width:640px)]:[--corner-primary-height:2.75rem] [@media(max-height:500px)]:!min-w-[var(--corner-primary-min,5.5rem)] tight-rail:[@media(max-height:500px)]:flex-auto tight-rail:[@media(max-height:500px)]:!py-0",
-  secondary:
-    "flex-1 max-lg:portrait:flex-none max-sm:portrait:flex-1 tight-rail:min-h-10 [@media(pointer:coarse)_and_(min-height:501px)_and_(min-width:640px)]:!min-h-11 [@media(max-height:500px)]:!min-w-[var(--corner-secondary-min,4.5rem)] tight-rail:[@media(max-height:500px)]:flex-none tight-rail:[@media(max-height:500px)]:whitespace-nowrap",
+  primary: "corner-action-primary flex-col",
+  secondary: "corner-action-secondary-button",
 } as const;
 
 function cornerButtonClass(
@@ -70,24 +65,8 @@ function cornerButtonClass(
   disabled: boolean,
   className = "",
 ): string {
-  return `group relative inline-flex min-h-7 min-w-0 cursor-pointer items-center justify-center rounded-lg border border-solid px-1.5 py-[2.5px] text-center text-[10px] font-semibold leading-tight transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 touch-tablet:!min-w-11 [@media(max-height:500px)]:!min-h-7 [@media(max-height:500px)]:!py-0.5 tight-rail:[@media(max-height:500px)]:!px-0.5 ${CORNER_TONE[tone]} ${CORNER_SIZE[size]}${disabled ? " pointer-events-none opacity-40" : ""}${className ? ` ${className}` : ""}`;
+  return `corner-action-button group relative inline-flex min-w-0 cursor-pointer items-center justify-center rounded-lg border border-solid px-1.5 py-0.5 text-center font-semibold leading-tight wrap-anywhere transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-inset ${CORNER_TONE[tone]} ${CORNER_SIZE[size]}${disabled ? " pointer-events-none opacity-40" : ""}${className ? ` ${className}` : ""}`;
 }
-
-// A short screen has no height for two rows, so the pass sits beside the others.
-// On a tight short rail, size the lesser controls to their labels and let the
-// primary use the remaining width.
-const CORNER_STACK =
-  "flex w-64 min-w-0 max-w-full flex-col gap-[4.5px] max-lg:portrait:gap-1 [@media(max-height:500px)]:w-auto [@media(max-height:500px)]:flex-row-reverse [@media(max-height:500px)]:gap-1 tight-rail:[@media(max-height:500px)]:w-full tight-rail:[@media(max-height:500px)]:[--corner-primary-min:min-content] tight-rail:[@media(max-height:500px)]:[--corner-secondary-min:0px]";
-const CORNER_ROW =
-  "flex gap-[4.5px] max-lg:portrait:flex-col max-lg:portrait:gap-1 max-sm:portrait:flex-row [@media(max-height:500px)]:gap-1 tight-rail:[@media(max-height:500px)]:!flex-[0_1_auto] tight-rail:[@media(max-height:500px)]:min-w-min";
-
-// In split view the stack sits immediately above the rail, over the rightmost
-// opponent's pane. Keep the compact one-row layout there; a tall focused
-// board can give its localized labels the full width of the stacked layout.
-const STACK_RESOLVE_GROUP = `${CORNER_STACK} flex-wrap [@media(max-height:500px)]:flex-nowrap max-lg:landscape:in-data-log-open:flex-row-reverse lg:in-[body:has([data-split-seats])]:flex-row-reverse lg:in-[body:has([data-split-seats])]:[--corner-primary-height:2rem]`;
-const STACK_RESOLVE_ROW = `${CORNER_ROW} empty:hidden [@media(max-height:500px)]:flex-[2] tight-rail:flex-[2_1_min-content] tight-rail:[&>button]:min-w-min tight-rail:[&>button]:flex-auto tight-rail:[&>button]:px-1 max-lg:landscape:in-data-log-open:flex-[2_1_min-content] lg:in-[body:has([data-split-seats])]:flex-[2_1_max-content] lg:in-[body:has([data-split-seats])]:[&>button]:flex-auto`;
-const STACK_RESOLVE_PRIMARY = "tight-rail:min-w-min tight-rail:flex-[1_1_min-content] tight-rail:!px-1 max-lg:landscape:in-data-log-open:flex-[1_1_min-content] lg:in-[body:has([data-split-seats])]:flex-[1_1_max-content]";
-const STACK_RESOLVE_HIDE_HINT = "tight-rail:!hidden max-lg:landscape:in-data-log-open:!hidden lg:in-[body:has([data-split-seats])]:!hidden";
 
 export function ActionButton() {
   const { t } = useTranslation("game");
@@ -376,13 +355,12 @@ export function ActionButton() {
   const blocked = idle || actionBlocked;
   const showIdle = idle && !isResolvingStack && !showsStackResolve && !showCancelButton;
   const showStackPanel = showsStackResolve || (showIdle && stackLength > 0);
-  // Keep the panel independently right-aligned inside the fixed action rail:
-  // groups set their own width, but a standalone button or note does not stretch.
-  const panelClassName =
-    "flex max-w-[min(100%,32rem,calc(100vw-1.25rem))] flex-row flex-wrap items-center justify-end gap-[4.5px] self-end rounded-[9px] border border-white/10 bg-slate-950/92 p-1.5 shadow-[0_12px_32px_rgba(15,23,42,0.45)] max-lg:portrait:max-w-[min(100%,8rem)] max-lg:portrait:flex-col max-lg:portrait:flex-nowrap max-lg:portrait:gap-1 max-lg:portrait:p-[4.5px] [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:p-1 [@media(max-height:500px)]:rounded-[8px] tight-rail:p-[4.5px] tight-rail:[@media(min-height:501px)]:max-w-[10.25rem] tight-rail:[@media(max-height:500px)]:has-[>div>button]:w-full";
-  const auxiliaryButtonClass = "!min-h-7 !rounded-lg !px-[11px] !py-1.5 !text-[10px] max-lg:portrait:w-full max-lg:portrait:min-w-0 [@media(max-height:500px)]:!px-2 [@media(max-height:500px)]:!py-0.5 tight-rail:[@media(pointer:fine)]:!min-h-10 [@media(pointer:coarse)_and_(min-height:501px)_and_(min-width:640px)]:!min-h-11 touch-tablet:!min-w-11 tight-rail:flex-1 tight-rail:!px-1.5 tight-rail:leading-tight";
-  const primaryButtonClass = `${auxiliaryButtonClass} min-w-32 lg:min-w-[9.375rem] [@media(max-height:500px)]:!min-w-[5.5rem] tight-rail:!min-w-[5.5rem]`;
-  const secondaryButtonClass = `${auxiliaryButtonClass} min-w-25 [@media(max-height:500px)]:!min-w-[4.5rem] tight-rail:!min-w-[4.5rem]`;
+  const showEmptyPanel =
+    (mode === "priority-empty" && !isEndingTurn && !isResolvingStack) || (showIdle && !showStackPanel);
+  const showPriorityPanel = showStackPanel || showEmptyPanel;
+  const primaryBlocked = (showStackPanel ? showIdle || actionBlocked : blocked) || passWithheld;
+  const priorityLabel = showStackPanel ? t("actionButton.resolve") : passLabel;
+  const priorityDescriptionId = showStackPanel ? resolveTooltipId : priorityTooltipId;
 
   const passTurnButton = (
     <button
@@ -391,9 +369,9 @@ export function ActionButton() {
       aria-describedby={showIdle ? undefined : passToEndTooltipId}
       className={cornerButtonClass("secondary", "secondary", blocked || autoPassRefused)}
     >
-      <span className="flex items-center gap-[3.5px]">
-        {t("actionButton.pass")}
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="size-3 shrink-0" aria-hidden>
+      <span>
+        {t("actionButton.pass")}{" "}
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="inline-block size-3 align-text-bottom" aria-hidden>
           <path fillRule="evenodd" d="M2 10a.75.75 0 0 1 .75-.75h12.59l-2.1-1.95a.75.75 0 1 1 1.02-1.1l3.5 3.25a.75.75 0 0 1 0 1.1l-3.5 3.25a.75.75 0 1 1-1.02-1.1l2.1-1.95H2.75A.75.75 0 0 1 2 10Z" clipRule="evenodd" />
         </svg>
       </span>
@@ -415,38 +393,19 @@ export function ActionButton() {
       {t("actionButton.stopPassing")}
     </button>
   );
-  const stackTurnControl = heldForResponse
+  const turnControl = showStackPanel && heldForResponse
     ? (cancelSeatCount ?? 0) > 0 ? stopPassingButton : null
     : isEndingTurn ? null : passTurnButton;
-  // The second line of the pass button names what a press does and its key. The
-  // key is hidden where there is no keyboard to press it on, and a button that
-  // already reads "Pass Priority" does not say it twice.
-  const passHint = (label: string, className = "") => (
-    <span aria-hidden className={`hidden text-[10px] font-medium opacity-80 [@media(min-height:501px)_and_(min-width:640px)]:block ${className}`}>
-      {label !== t("advance.passPriority") && <span>{t("actionButton.passHint")}</span>}
+  // Compact rails keep the tooltip as the accessible description, rather
+  // than duplicating it in a second visible line.
+  const priorityHint = (
+    <span aria-hidden className="corner-action-hint text-[10px] font-medium opacity-80">
+      {priorityLabel !== t("advance.passPriority") && <span>{t("actionButton.passHint")}</span>}
       <span className="[@media(pointer:coarse)]:hidden">
-        {label !== t("advance.passPriority") && " · "}
+        {priorityLabel !== t("advance.passPriority") && " · "}
         {t("actionButton.spaceKey")}
       </span>
     </span>
-  );
-
-  // Let the regular label and hint size the disabled button, including on
-  // compact rails that size to content. Only Waiting enters its accessible
-  // name; TurnStatusLine remains the live announcement of who and why.
-  const primaryContents = (label: string, hintClass?: string) => showIdle ? (
-    <>
-      <span aria-hidden className="invisible">{label}</span>
-      {passHint(label, `${hintClass ?? ""} invisible`)}
-      <span className="absolute inset-0 flex items-center justify-center px-1">
-        {t("playerLatency.waiting")}
-      </span>
-    </>
-  ) : (
-    <>
-      {label}
-      {passHint(label, hintClass)}
-    </>
   );
 
   const cancelAutoPassButton = (
@@ -455,25 +414,31 @@ export function ActionButton() {
       onClick={() => dispatchAction({ type: "CancelAutoPass" })}
       className={cornerButtonClass(
         "stop",
-        showsStackResolve && isResolvingStack ? "secondary" : "primary",
+        showPriorityPanel ? "secondary" : "primary",
         actionBlocked,
-        showsStackResolve && isResolvingStack
-          ? "tight-rail:[@media(max-height:500px)]:!flex-[0_1_auto] tight-rail:[@media(max-height:500px)]:!whitespace-normal tight-rail:[@media(max-height:500px)]:!py-0"
-          : "max-w-full lg:min-w-[9.375rem]",
       )}
     >
       {isResolvingStack ? t("actionButton.resolvingStack") : t("actionButton.stopPassing")}
     </button>
   );
+  const autoPassNote = (
+    <div
+      role="status"
+      className={`corner-action-button ${showPriorityPanel ? CORNER_SIZE.secondary : CORNER_SIZE.primary} flex min-w-0 !flex-row items-center justify-center gap-[3.5px] rounded-lg border border-amber-300/25 bg-amber-950/40 px-1.5 text-center font-semibold wrap-anywhere leading-tight text-amber-200`}
+    >
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="size-3 shrink-0 animate-spin" aria-hidden>
+        <path fillRule="evenodd" d="M15.312 11.424a5.5 5.5 0 0 1-9.201 2.466l-.312-.311h2.451a.75.75 0 0 0 0-1.5H4.5a.75.75 0 0 0-.75.75v3.75a.75.75 0 0 0 1.5 0v-2.033l.364.363a7 7 0 0 0 11.712-3.138.75.75 0 0 0-1.449-.39Zm-10.624-2.85a5.5 5.5 0 0 1 9.201-2.465l.312.31H11.75a.75.75 0 0 0 0 1.5h3.75a.75.75 0 0 0 .75-.75V3.42a.75.75 0 0 0-1.5 0v2.033l-.364-.364A7 7 0 0 0 3.074 8.227a.75.75 0 0 0 1.449.39l.165-.044Z" clipRule="evenodd" />
+      </svg>
+      {t("actionButton.autoPassing")}
+    </div>
+  );
 
   return (
     <>
-      <div className={panelClassName} data-action-button-panel>
+      <div className="corner-action-panel rounded-[9px] border border-white/10 bg-slate-950/92 shadow-[0_12px_32px_rgba(15,23,42,0.45)]" data-action-button-panel>
         {mode === "combat-attackers" && (
-          // The same stack as the pass controls: the lesser choice above, the
-          // large button below.
-          <div className={CORNER_STACK}>
-            <div className={CORNER_ROW}>
+          <>
+            <div className="corner-action-secondary">
               {selectedAttackers.length > 0 ? (
                 <button
                   disabled={actionBlocked}
@@ -511,33 +476,35 @@ export function ActionButton() {
                 {t("actionButton.attackWithAll")}
               </button>
             )}
-          </div>
+          </>
         )}
 
         {mode === "combat-blockers" && (
           <>
             {blockerPairs.length > 0 ? (
               <>
+                <div className="corner-action-secondary">
+                  <button
+                    disabled={actionBlocked}
+                    onClick={handleClearBlockers}
+                    className={cornerButtonClass("secondary", "secondary", actionBlocked)}
+                  >
+                    {t("actionButton.resetBlocks")}
+                  </button>
+                </div>
                 <button
                   disabled={actionBlocked}
                   onClick={handleConfirmBlockers}
-                  className={gameButtonClass({ tone: "emerald", size: "md", disabled: actionBlocked, className: primaryButtonClass })}
+                  className={cornerButtonClass("resolve", "primary", actionBlocked)}
                 >
                   {t("actionButton.confirmBlockers", { count: blockerPairs.length })}
-                </button>
-                <button
-                  disabled={actionBlocked}
-                  onClick={handleClearBlockers}
-                  className={gameButtonClass({ tone: "neutral", size: "md", disabled: actionBlocked, className: secondaryButtonClass })}
-                >
-                  {t("actionButton.resetBlocks")}
                 </button>
               </>
             ) : (
               <button
                 disabled={actionBlocked}
                 onClick={() => handleSkipConfirm("blockers")}
-                className={gameButtonClass({ tone: "slate", size: "md", disabled: actionBlocked, className: primaryButtonClass })}
+                className={cornerButtonClass("secondary", "primary", actionBlocked)}
               >
                 {skipArmed === "blockers"
                   ? t("actionButton.blockWithNoneConfirm")
@@ -552,151 +519,79 @@ export function ActionButton() {
           </>
         )}
 
-        {showStackPanel && (
+        {showPriorityPanel && (
           <>
-            {!showIdle && !isResolvingStack && canCompanionToHand && (
-              <button
-                disabled={actionBlocked}
-                onClick={() => dispatchAction({ type: "CompanionToHand" })}
-                className={gameButtonClass({ tone: "amber", size: "md", disabled: actionBlocked, className: secondaryButtonClass })}
-              >
-                {t("actionButton.companionToHand")}
-              </button>
-            )}
-            {/* CR 116.2c: pay a continuous effect's printed termination cost.
-                No timing gate — the engine offers this at any priority window
-                for as long as the effect lives and the cost is payable. */}
-            {!showIdle && !isResolvingStack && endContinuousEffectOffers.map((offer) => (
-              <button
-                key={offer.data.group}
-                disabled={actionBlocked}
-                onClick={() => dispatchAction(offer)}
-                className={gameButtonClass({
-                  tone: "amber",
-                  size: "md",
-                  disabled: actionBlocked,
-                  className: secondaryButtonClass,
-                })}
-              >
-                <span className="inline-flex items-center gap-1">
-                  {t("actionButton.endContinuousEffect", { source: offer.data.source_name })}
-                  <ManaCostSymbols cost={offer.data.cost} size="xs" />
-                </span>
-              </button>
-            ))}
-            <div className={STACK_RESOLVE_GROUP}>
-              <div className={STACK_RESOLVE_ROW}>
-                {stackTurnControl}
-                {isResolvingStack ? (showCancelButton && cancelAutoPassButton) : (
-                  <button
-                    disabled={showIdle || actionBlocked}
-                    onClick={showIdle ? undefined : () => void dispatchResolveAll(playerId)}
-                    aria-describedby={showIdle ? undefined : resolveAllTooltipId}
-                    className={cornerButtonClass("secondary", "secondary", showIdle || actionBlocked)}
-                  >
-                    {t("actionButton.resolveAll")}
-                    {!showIdle && (
-                      <GameplayTooltip id={resolveAllTooltipId}>
-                        {t("actionButton.resolveAllTooltip")}
-                      </GameplayTooltip>
-                    )}
-                  </button>
-                )}
-              </div>
-              {/* CR 117.4: Resolve is the stack-window pass, so it follows the same
-                  engine offer as the empty-stack button: a withheld offer
-                  (`pass_destination: null`) leaves nothing to send. */}
-              <button
-                disabled={showIdle || actionBlocked || passWithheld}
-                onClick={showIdle ? undefined : () => dispatchAction({ type: "PassPriority" })}
-                aria-describedby={showIdle ? undefined : resolveTooltipId}
-                className={cornerButtonClass(
-                  showIdle ? "secondary" : "resolve", "primary", showIdle || actionBlocked || passWithheld,
-                  `${STACK_RESOLVE_PRIMARY} ${attentionClass}`,
-                )}
-              >
-                {primaryContents(t("actionButton.resolve"), STACK_RESOLVE_HIDE_HINT)}
-                {!showIdle && (
-                  <GameplayTooltip id={resolveTooltipId}>
-                    {t("actionButton.resolveTooltip")}
-                  </GameplayTooltip>
-                )}
-              </button>
-            </div>
-          </>
-        )}
-
-        {((mode === "priority-empty" && !isEndingTurn && !isResolvingStack) || (showIdle && !showStackPanel)) && (
-          <>
-            {canCompanionToHand && !idle && (
-              <button
-                disabled={actionBlocked}
-                onClick={() => dispatchAction({ type: "CompanionToHand" })}
-                className={gameButtonClass({ tone: "amber", size: "md", disabled: actionBlocked, className: secondaryButtonClass })}
-              >
-                {t("actionButton.companionToHand")}
-              </button>
-            )}
-            {/* CR 116.2c: pay a continuous effect's printed termination cost.
-                No timing gate — the engine offers this at any priority window
-                for as long as the effect lives and the cost is payable. */}
-            {!idle &&
-              endContinuousEffectOffers.map((offer) => (
+            <div className="corner-action-secondary">
+              {turnControl}
+              {showStackPanel && !isResolvingStack && (
+                <button
+                  disabled={showIdle || actionBlocked}
+                  onClick={showIdle ? undefined : () => void dispatchResolveAll(playerId)}
+                  aria-describedby={showIdle ? undefined : resolveAllTooltipId}
+                  className={cornerButtonClass("secondary", "secondary", showIdle || actionBlocked)}
+                >
+                  {t("actionButton.resolveAll")}
+                  {!showIdle && (
+                    <GameplayTooltip id={resolveAllTooltipId}>
+                      {t("actionButton.resolveAllTooltip")}
+                    </GameplayTooltip>
+                  )}
+                </button>
+              )}
+              {showCancelButton && cancelAutoPassButton}
+              {showAutoPassNote && autoPassNote}
+              {!idle && !isResolvingStack && canCompanionToHand && (
+                <button
+                  disabled={actionBlocked}
+                  onClick={() => dispatchAction({ type: "CompanionToHand" })}
+                  className={cornerButtonClass("nextTurn", "secondary", actionBlocked)}
+                >
+                  {t("actionButton.companionToHand")}
+                </button>
+              )}
+              {/* CR 116.2c: pay a continuous effect's printed termination cost.
+                  No timing gate — the engine offers this at any priority window
+                  for as long as the effect lives and the cost is payable. */}
+              {!idle && !isResolvingStack && endContinuousEffectOffers.map((offer) => (
                 <button
                   key={offer.data.group}
                   disabled={actionBlocked}
                   onClick={() => dispatchAction(offer)}
-                  className={gameButtonClass({
-                    tone: "amber",
-                    size: "md",
-                    disabled: actionBlocked,
-                    className: secondaryButtonClass,
-                  })}
+                  className={cornerButtonClass("nextTurn", "secondary", actionBlocked)}
                 >
-                  <span className="inline-flex items-center gap-1">
-                    {t("actionButton.endContinuousEffect", {
-                      source: offer.data.source_name,
-                    })}
+                  <span>
+                    {t("actionButton.endContinuousEffect", { source: offer.data.source_name })}{" "}
                     <ManaCostSymbols cost={offer.data.cost} size="xs" />
                   </span>
                 </button>
               ))}
-            <div className={CORNER_STACK}>
-              <div className={CORNER_ROW}>{passTurnButton}</div>
-              <button
-                disabled={blocked || passWithheld}
-                onClick={showIdle ? undefined : () => dispatchAction({ type: "PassPriority" })}
-                aria-describedby={showIdle ? undefined : priorityTooltipId}
-                className={cornerButtonClass(
-                  showIdle ? "secondary" : destination?.type === "NextTurn" ? "nextTurn" : "step",
-                  "primary",
-                  blocked || passWithheld,
-                  attentionClass,
-                )}
-              >
-                {primaryContents(passLabel)}
-                {!showIdle && (
-                  <GameplayTooltip id={priorityTooltipId}>
-                    {t("actionButton.priorityTooltip")}
-                  </GameplayTooltip>
-                )}
-              </button>
             </div>
+            <button
+              disabled={primaryBlocked}
+              onClick={showIdle ? undefined : () => dispatchAction({ type: "PassPriority" })}
+              aria-describedby={showIdle ? undefined : priorityDescriptionId}
+              className={cornerButtonClass(
+                showIdle ? "secondary" : showStackPanel ? "resolve" : destination?.type === "NextTurn" ? "nextTurn" : "step",
+                "primary",
+                primaryBlocked,
+                attentionClass,
+              )}
+            >
+              {showIdle ? t("playerLatency.waiting") : priorityLabel}
+              {!showIdle && (
+                <>
+                  {priorityHint}
+                  <GameplayTooltip id={priorityDescriptionId}>
+                    {showStackPanel ? t("actionButton.resolveTooltip") : t("actionButton.priorityTooltip")}
+                  </GameplayTooltip>
+                </>
+              )}
+            </button>
           </>
         )}
 
-        {showAutoPassNote && (
-          <div
-            role="status"
-            className="flex min-h-7 min-w-0 max-w-full items-center justify-center gap-[3.5px] rounded-[7px] border border-amber-300/25 bg-amber-950/40 px-1.5 py-[2.5px] text-center text-[11px] font-semibold wrap-anywhere leading-tight text-amber-200 max-lg:portrait:text-[10px] touch-tablet:min-h-11"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="size-3 shrink-0 animate-spin" aria-hidden>
-              <path fillRule="evenodd" d="M15.312 11.424a5.5 5.5 0 0 1-9.201 2.466l-.312-.311h2.451a.75.75 0 0 0 0-1.5H4.5a.75.75 0 0 0-.75.75v3.75a.75.75 0 0 0 1.5 0v-2.033l.364.363a7 7 0 0 0 11.712-3.138.75.75 0 0 0-1.449-.39Zm-10.624-2.85a5.5 5.5 0 0 1 9.201-2.465l.312.31H11.75a.75.75 0 0 0 0 1.5h3.75a.75.75 0 0 0 .75-.75V3.42a.75.75 0 0 0-1.5 0v2.033l-.364-.364A7 7 0 0 0 3.074 8.227a.75.75 0 0 0 1.449.39l.165-.044Z" clipRule="evenodd" />
-            </svg>
-            {t("actionButton.autoPassing")}
-          </div>
-        )}
-        {showCancelButton && !(showsStackResolve && isResolvingStack) && cancelAutoPassButton}
+        {!showPriorityPanel && showAutoPassNote && autoPassNote}
+        {!showPriorityPanel && showCancelButton && cancelAutoPassButton}
       </div>
 
       {showTargetPicker && (
