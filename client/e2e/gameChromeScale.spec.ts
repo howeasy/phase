@@ -1725,20 +1725,23 @@ test.describe("touch tablet", () => {
   }
 });
 
-// A wider font still fits the compact spell row in split view, where lifting
-// the stack would cover more of the right opponent's battlefield.
-test("a wider font keeps split-board spell controls on one row", async ({ page }) => {
+// A system font wider than the one this runs with (DejaVu Sans) wrapped "Pass
+// turn" and made the spell window's corner taller than the empty-stack one, so
+// the corner moved when the stack emptied. The extra letter spacing stands in
+// for that font: the panel and every control keep the size they had.
+test("a wider font keeps the spell window's panel and controls the same size", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1200 });
   await loadBoard(page, { seats: 4, scene: "stack-creature", layout: "split" });
-  const controls = page.locator("[data-action-button-panel] button");
+  const panel = page.locator("[data-action-button-panel]");
+  const controls = panel.locator("button");
   await expect(controls).toHaveCount(3);
+  const measure = async () => ({
+    panel: (await panel.boundingBox())!.height,
+    controls: await controls.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height)),
+  });
+  const before = await measure();
   await page.addStyleTag({ content: "[data-action-button-panel] button { letter-spacing: 0.12em; }" });
-  const boxes = await controls.evaluateAll((buttons) => buttons.map((button) => {
-    const { y, height } = button.getBoundingClientRect();
-    return { y, height };
-  }));
-  expect(boxes.map(({ y }) => y)).toEqual([boxes[0].y, boxes[0].y, boxes[0].y]);
-  expect(boxes.map(({ height }) => height)).toEqual([32, 32, 32]);
+  expect(await measure()).toEqual(before);
 });
 
 for (const { viewport, logOpen } of [
