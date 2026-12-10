@@ -11,6 +11,7 @@ import { collectObjectActions, isManaObjectAction } from "../../viewmodel/cardAc
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { CardArtFallback } from "../card/CardArtFallback.tsx";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
+import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
 
 const EMPTY: readonly number[] = [];
 
@@ -120,7 +121,7 @@ export function GraveyardPile({ playerId, onClick, size }: GraveyardPileProps) {
   return (
     <button
       onClick={(event) => onClick(event.currentTarget)}
-      className={`touch-hit group relative shrink-0 cursor-pointer ${hasTargetableCards || hasDelveableCards ? "ring-2 ring-amber-400/60 rounded-lg shadow-[0_0_12px_3px_rgba(201,176,55,0.8)]" : ""}`}
+      className={`touch-hit group relative shrink-0 cursor-pointer rounded-lg ${hasTargetableCards ? TARGET_MARK : hasDelveableCards ? "ring-2 ring-amber-400/60 shadow-[0_0_12px_3px_rgba(201,176,55,0.8)]" : ""}`}
       title={t("zone.graveyardTitle", { count })}
       data-graveyard-pile={pileSeat}
       data-grouped-ids={graveyard.join(" ")}

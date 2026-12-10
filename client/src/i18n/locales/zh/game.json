@@ -363,11 +363,9 @@
       "label": "生物",
       "open_one": "打开生物抽屉（{{count}}个生物）",
       "open_other": "打开生物抽屉（{{count}}个生物）",
-      "scrollHint": "滚动",
       "title_one": "生物（{{count}}）",
       "title_other": "生物（{{count}}）",
-      "totalPower": "{{power}}/{{toughness}}总力量与防御力",
-      "viewAll": "点击查看全部"
+      "totalPower": "{{power}}/{{toughness}}总力量与防御力"
     },
     "groupCount_one": "{{count}}个分组",
     "groupCount_other": "{{count}}个分组",

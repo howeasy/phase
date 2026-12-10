@@ -1,5 +1,8 @@
 import { audioManager } from "../../audio/AudioManager.ts";
 import {
+  applyCombatKnockback,
+  applyCombatSlam,
+  travellingCard,
   applyCardKnockback,
   applyCardSlam,
 } from "../../components/animation/CardSlamAnimation.tsx";
@@ -9,11 +12,110 @@ import {
 import type { Choreography } from "../presenters/types.ts";
 import { showsDamageNumber } from "../lifePop.ts";
 import { visiblePreEventSnapshot } from "./snapshots.ts";
+import { FIXED_SLAM } from "../combatStrike.ts";
+
+/** Combat copies use the measured, already advanced card in either renderer.
+ * Non-combat damage keeps its existing cause-specific presentation below. */
+const presentCombatDamage: Choreography = (effect, context) => {
+  if (effect.event.type !== "DamageDealt") return;
+  const { source_id, target, amount } = effect.event.data;
+  const { classic, landings, presentationLifetime: signal, pace, stepEffects } = context;
+  const band = effect.strikeBand ?? FIXED_SLAM;
+  const pos = classic.damageTargetPosition(target, true);
+  // The returning half of an exchange follows its lead's landing and does not swing (the lead's blow is the exchange).
+  const lead = landings.pairLead(effect, () => false);
+  const paired = lead !== undefined;
+  const still = context.reduceMotion === true || !(pace > 0);
+  const cue = () => {
+    audioManager.playSfx("DamageDealt");
+    if (showsDamageNumber(stepEffects, target)) classic.spawnFloat(classic.damageTargetPosition(target, true), -amount, "#ef4444");
+  };
+  const targetNode = "Object" in target
+    ? classic.cardElement(target.Object)
+    : document.querySelector<HTMLElement>(`[data-player-hud="${target.Player}"]`);
+  const objectRecoil = "Object" in target && context.cardVfx.available;
+  const candidate = paired || still || context.vfxQuality === "minimal" ? null : classic.cardElement(source_id);
+  const rect = candidate?.getBoundingClientRect();
+  const source = rect && rect.width > 0 && rect.height > 0 && candidate?.isConnected ? candidate : null;
+  const sourceAt = rect && source ? classic.center(rect) : classic.objectPosition(source_id);
+  let knockBack = () => {
+    if (signal?.aborted || !targetNode?.isConnected || still || paired
+        || context.vfxQuality === "minimal" || ("Object" in target && travellingCard(target.Object))) return;
+    // Object recoil belongs to the New presenter; Classic keeps its impact burst.
+    if ("Object" in target && !objectRecoil) return;
+    const at = classic.damageTargetPosition(target, true);
+    applyCombatKnockback(targetNode, at.x - (sourceAt?.x ?? at.x), at.y - (sourceAt?.y ?? at.y), band, pace, signal);
+  };
+  // Every presentation reports through the step's once-only landing, so changes waiting on this hit are released.
+  const land = landings.registerHit(effect, () => {
+    if (signal?.aborted || (targetNode && !targetNode.isConnected)) return;
+    if (paired) { cue(); return; }
+    knockBack();
+    const at = classic.damageTargetPosition(target, true);
+    classic.landDamageHit(at, amount, "Player" in target, showsDamageNumber(stepEffects, target), landings.exchangeAmount(effect));
+  });
+  if (lead) { landings.whenHit(lead, land); return; }
+  // Minimal quality retains the immediate numeric-only combat presentation.
+  if (context.vfxQuality === "minimal" && !still) {
+    landings.registerHit(effect, () => {
+      audioManager.playSfx("DamageDealt");
+      if (showsDamageNumber(stepEffects, target)) classic.spawnFloat(pos, -amount, "#ef4444");
+    })();
+    return;
+  }
+  if (!source) {
+    // A card that is on the page but has no measurable box has nothing to copy; it swings in place, on the frame clock,
+    // and lands even if it leaves the page or the swing is called off before contact.
+    if (candidate?.isConnected && !signal?.aborted) {
+      const blowAt = () => {
+        if ("Player" in target) classic.particles.playerDamage(pos.x, pos.y, amount);
+        else classic.particles.slamImpact(pos.x, pos.y, amount);
+        land();
+      };
+      if (applyCardSlam(candidate, pos.x, pos.y, pace, blowAt, performance.now(), band, land)) return;
+    }
+    // No card to swing: the hit lands at once. Only reduced motion keeps the contact beat, as a still cue.
+    if (!still) { land(); return; }
+    const delay = Math.max(0, band.flightMs * pace);
+    if (delay > 0) classic.scheduleStepTimeout(land, delay);
+    else land();
+    return;
+  }
+  let blow = () => {
+    if ("Player" in target) classic.particles.playerDamage(pos.x, pos.y, amount);
+    else classic.particles.slamImpact(pos.x, pos.y, amount);
+  };
+  const slam = { amount, pace, startMs: performance.now(), impactDelayMs: band.flightMs * pace };
+  const swing = applyCombatSlam(source, source_id, pos.x, pos.y, pace, band, () => { blow(); land(); }, signal);
+  if (!swing) {
+    // The card could not be lifted after all: the hit lands on the same clock without a swing.
+    classic.scheduleStepTimeout(land, Math.max(0, band.flightMs * pace));
+    return;
+  }
+  blow = context.cardVfx.presentBlow(
+    { kind: "blow", sourceId: source_id, target, ...slam },
+    blow,
+  );
+  if ("Object" in target && targetNode && context.cardVfx.available) {
+    knockBack = context.cardVfx.presentBlow(
+      {
+        kind: "knockback",
+        objectId: target.Object,
+        face: visiblePreEventSnapshot(target.Object),
+        sourceId: source_id,
+        owningStepMs: context.owningStepMs,
+        ...slam,
+      },
+      knockBack,
+    );
+  }
+};
 
 export const presentDamageDealt: Choreography = (effect, context) => {
   const { event } = effect;
   if (event.type !== "DamageDealt") return;
   const { classic, cardVfx, landings, owningStepMs, pace, reduceMotion, stepEffects, vfxQuality } = context;
+  if (event.data.is_combat) { presentCombatDamage(effect, context); return; }
 
   const { source_id, target, amount } = event.data;
   const pos = classic.damageTargetPosition(target);

@@ -7,6 +7,7 @@ import {
   getPlayerZoneIds,
   getWaitingForObjectChoiceIds,
 } from "../../viewmodel/gameStateView.ts";
+import { TARGET_MARK } from "../../viewmodel/boardAffordance.ts";
 
 interface ExilePileProps {
   playerId: number;
@@ -38,7 +39,7 @@ export function ExilePile({ playerId, onClick, size }: ExilePileProps) {
   return (
     <button
       onClick={(event) => onClick(event.currentTarget)}
-      className={`touch-hit group relative shrink-0 cursor-pointer ${hasSelectableCards ? "ring-2 ring-amber-400/60 rounded-lg shadow-[0_0_12px_3px_rgba(201,176,55,0.8)]" : ""}`}
+      className={`touch-hit group relative shrink-0 cursor-pointer rounded-lg ${hasSelectableCards ? TARGET_MARK : ""}`}
       title={t("zone.exileTitle", { count })}
       data-exile-pile={playerId}
       data-grouped-ids={visibleExileObjectIds.length > 0 ? visibleExileObjectIds.join(" ") : undefined}

@@ -1,7 +1,8 @@
 import type { CombatStrikeBand } from "../../animation/combatStrike.ts";
 import { FIXED_SLAM } from "../../animation/combatStrike.ts";
 import { SWING_BOW_PX, swingPoseAt } from "../../animation/swingPath.ts";
-import { CARD_SURFACE_IDENTITY_ATTRIBUTES } from "./cardVfx/cardAnchors.ts";
+import { CARD_SURFACE_IDENTITY_ATTRIBUTES, measureSurface, viewportVector, type CardPose } from "./cardVfx/cardAnchors.ts";
+import { GAME_Z } from "../../constants/ui.ts";
 
 /** Height of the card the swing was drawn on; its pixel distances scale from it. */
 const DRAWN_CARD_HEIGHT_PX = 102;
@@ -60,6 +61,24 @@ const liveSwings = new Set<LiveSwing>();
  */
 export function cancelCardSlams(): void {
   for (const swing of [...liveSwings]) swing.cancel();
+}
+
+/** Register finite combat motion with the overlay's existing cancellation owner. */
+export function ownCombatMotion(dispose: () => void, signal?: AbortSignal): () => void {
+  let stopped = false;
+  const swing = {
+    cancel: () => {
+      if (stopped) return;
+      stopped = true;
+      signal?.removeEventListener("abort", swing.cancel);
+      liveSwings.delete(swing);
+      dispose();
+    },
+  };
+  liveSwings.add(swing);
+  signal?.addEventListener("abort", swing.cancel, { once: true });
+  if (signal?.aborted) swing.cancel();
+  return swing.cancel;
 }
 
 /** Attributes other surfaces resolve a battlefield card by, from the anchor
@@ -342,4 +361,251 @@ export function applyCardKnockback(
 
   requestAnimationFrame(frame);
   return true;
+}
+
+const travellingCards = new Map<number, CardPose[]>();
+const combatVeils = new WeakMap<HTMLElement, { count: number; visibility: string }>();
+let combatCopySequence = 0;
+
+export function travellingCard(id: number): CardPose | undefined {
+  return travellingCards.get(id)?.at(-1);
+}
+
+/** Capture inherited type, badges and filters without borrowing live identities. */
+function combatCardCopy(source: HTMLElement): HTMLElement {
+  const copy = source.cloneNode(true) as HTMLElement;
+  const originals = [source, ...source.querySelectorAll<HTMLElement>("*")];
+  const copies = [copy, ...copy.querySelectorAll<HTMLElement>("*")];
+  const prefix = `combat-copy-${++combatCopySequence}-`;
+  const ids = new Map<string, string>();
+  for (const node of originals) if (node.id) ids.set(node.id, prefix + node.id);
+  originals.forEach((node, index) => {
+    const clone = copies[index];
+    const style = getComputedStyle(node);
+    for (let i = 0; i < style.length; i++) {
+      const property = style.item(i);
+      clone.style.setProperty(property, style.getPropertyValue(property));
+    }
+    for (const attribute of [...clone.attributes]) {
+      if (attribute.name.startsWith("data-")) clone.removeAttribute(attribute.name);
+    }
+    if (node.id) clone.id = ids.get(node.id)!;
+    clone.style.animation = "none";
+    clone.style.transition = "none";
+    clone.style.pointerEvents = "none";
+  });
+  // Preserve SVG gradients and clips locally, including references in inline CSS.
+  for (const clone of copies) for (const attribute of [...clone.attributes]) {
+    if ((attribute.name === "href" || attribute.name === "xlink:href") && attribute.value.startsWith("#")) {
+      const id = ids.get(attribute.value.slice(1));
+      if (id) clone.setAttribute(attribute.name, `#${id}`);
+    } else if (attribute.value.includes("url(")) {
+      clone.setAttribute(attribute.name, attribute.value.replace(/url\(([^)]*)\)/g, (url: string) => {
+        const id = /#([^"'()\s]+)/.exec(url)?.[1];
+        return id && ids.has(id) ? url.replace(`#${id}`, `#${ids.get(id)}`) : url;
+      }));
+    }
+  }
+  return copy;
+}
+
+/** A complete member swings in viewport space, outside clipped or turned piles.
+ * The original keeps its layout; concurrent members of a counted pile do not
+ * hide the representative that still stands for its remaining members. */
+export function applyCombatSlam(
+  element: HTMLElement,
+  objectId: number,
+  targetX: number,
+  targetY: number,
+  pace: number,
+  band: CombatStrikeBand,
+  onImpact: () => void,
+  signal?: AbortSignal,
+): (() => void) | null {
+  // `null`: no swing started, so the caller lands the hit itself.
+  if (signal?.aborted || !element.isConnected || !(pace > 0)) return null;
+  // A counted launcher supplies the origin, not the image: borrow the front
+  // card's face and dimensions while leaving both the card and button in place.
+  const source = element.hasAttribute("data-creature-pile-launcher")
+    ? element.closest("[data-battlefield-row]")?.querySelector<HTMLElement>("[data-permanent-card]")
+    : element;
+  if (!source) return null;
+  const { pose, opacity } = measureSurface(source, { left: 0, top: 0 } as DOMRectReadOnly);
+  if (source !== element) {
+    const origin = element.getBoundingClientRect();
+    pose.x = origin.left + origin.width / 2;
+    pose.y = origin.top + origin.height / 2;
+  }
+  if (!(pose.w > 0 && pose.h > 0)) return null;
+  const layoutW = source.offsetWidth || pose.w;
+  const layoutH = source.offsetHeight || pose.h;
+  const { w, h } = pose;
+  const unit = h / DRAWN_CARD_HEIGHT_PX;
+  const dx = targetX - pose.x, dy = targetY - pose.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const ux = dx / length, uy = dy / length;
+  const layer = document.createElement("div");
+  layer.dataset.combatStrike = String(objectId);
+  layer.setAttribute("aria-hidden", "true");
+  layer.setAttribute("inert", "");
+  Object.assign(layer.style, { position: "fixed", inset: "0", pointerEvents: "none", zIndex: String(GAME_Z.handDrag) });
+  const shadow = document.createElement("div");
+  const motion = document.createElement("div");
+  for (const node of [shadow, motion]) {
+    Object.assign(node.style, { position: "absolute", width: `${w}px`, height: `${h}px`, left: `${pose.x - w / 2}px`, top: `${pose.y - h / 2}px`, borderRadius: "7px" });
+  }
+  Object.assign(shadow.style, { background: "#000", filter: `blur(${7 * unit}px)`, opacity: "0" });
+  const turn = document.createElement("div");
+  Object.assign(turn.style, { width: "100%", height: "100%", transform: `rotate(${pose.angleDeg}deg)` });
+  const heldVeil = combatVeils.get(source);
+  if (heldVeil) source.style.visibility = heldVeil.visibility;
+  const copy = combatCardCopy(source);
+  if (heldVeil) source.style.visibility = "hidden";
+  const filters: string[] = [];
+  for (let node: HTMLElement | null = source; node; node = node.parentElement) {
+    const filter = getComputedStyle(node).filter;
+    if (filter && filter !== "none") filters.push(filter);
+  }
+  Object.assign(copy.style, {
+    position: "relative", left: "auto", top: "auto", margin: "0", width: `${layoutW}px`, height: `${layoutH}px`,
+    transform: `scale(${w / layoutW}, ${h / layoutH})`, transformOrigin: "top left",
+    translate: "none", rotate: "none", scale: "none", zoom: "1", visibility: "visible",
+    opacity: String(opacity), filter: filters.join(" ") || "none",
+  });
+  turn.append(copy);
+  motion.append(turn);
+  layer.append(shadow, motion);
+  document.body.append(layer);
+  const shared = source !== element || (element.dataset.groupedIds ?? "").trim().includes(" ");
+  const veil = shared ? null : combatVeils.get(element) ?? { count: 0, visibility: element.style.visibility };
+  if (veil) {
+    veil.count++;
+    combatVeils.set(element, veil);
+    element.style.visibility = "hidden";
+  }
+  const visible = { ...pose };
+  const travelling = travellingCards.get(objectId) ?? [];
+  travelling.push(visible);
+  travellingCards.set(objectId, travelling);
+  const start = performance.now();
+  let frameId = 0;
+  let stopped = false;
+  // The hit lands once, however the swing ends: a card that leaves the page or a hidden tab must not strand it.
+  let landed = false;
+  const land = () => {
+    if (landed) return;
+    landed = true;
+    onImpact();
+  };
+  const draw = (t: number) => {
+    const p = swingPoseAt(t, band, true);
+    const bow = SWING_BOW_PX * unit * p.lift;
+    const x = dx * p.s + uy * bow, y = dy * p.s - ux * bow;
+    const scale = 1 + .24 * p.lift;
+    motion.style.translate = `${x}px ${y}px`;
+    motion.style.transform = `perspective(${PERSPECTIVE_PX * unit}px) rotate3d(${-uy}, ${ux}, 0, ${p.pitch}deg) rotate(${p.roll}deg) scale(${scale * (1 + p.squash * .6)}, ${scale * (1 - p.squash)})`;
+    shadow.style.translate = `${x + 22 * unit * p.lift}px ${y + 34 * unit * p.lift}px`;
+    shadow.style.transform = `scale(${1 + .12 * p.lift})`;
+    shadow.style.opacity = p.lift > .02 ? String(.68 - .14 * p.lift) : "0";
+    Object.assign(visible, { x: pose.x + x, y: pose.y + y, w: w * scale * (1 + p.squash * .6), h: h * scale * (1 - p.squash), angleDeg: pose.angleDeg + p.roll });
+  };
+  // Contact has its own clock so a stalled frame cannot drop a visible hit.
+  const contact = window.setTimeout(() => {
+    if (stopped) return;
+    if (element.isConnected && document.visibilityState !== "hidden") draw(band.flightMs);
+    land();
+  }, band.flightMs * pace);
+  // A background tab can suspend RAF indefinitely; the veil still has a deadline.
+  const deadline = window.setTimeout(() => stop(), (band.flightMs + band.returnMs) * pace);
+  const stop = ownCombatMotion(() => {
+    stopped = true;
+    clearTimeout(contact);
+    clearTimeout(deadline);
+    cancelAnimationFrame(frameId);
+    layer.remove();
+    travelling.splice(travelling.indexOf(visible), 1);
+    if (!travelling.length) travellingCards.delete(objectId);
+    if (veil && --veil.count === 0) {
+      element.style.visibility = veil.visibility;
+      combatVeils.delete(element);
+    }
+  }, signal);
+  const frame = (now: number) => {
+    if (stopped) return;
+    const elapsed = (now - start) / pace;
+    if (!element.isConnected) { stop(); land(); return; }
+    // A frame that arrives after the whole swing (a stalled thread) still lands the hit its overdue contact timer would have.
+    if (elapsed >= band.flightMs + band.returnMs) { stop(); land(); return; }
+    draw(elapsed);
+    frameId = requestAnimationFrame(frame);
+  };
+  frameId = requestAnimationFrame(frame);
+  return stop;
+}
+
+interface RecoilPart { x: number; y: number; rock: number; press: number }
+const recoils = new WeakMap<HTMLElement, {
+  original: { translate: string; rotate: string; scale: string };
+  parts: Set<RecoilPart>;
+}>();
+
+/** Concurrent blows compose on one defender in its parent's turned axes. */
+export function applyCombatKnockback(
+  element: HTMLElement,
+  dirX: number,
+  dirY: number,
+  band: CombatStrikeBand,
+  pace: number,
+  signal?: AbortSignal,
+): () => void {
+  if (signal?.aborted || !element.isConnected || !(pace > 0)) return () => {};
+  element = element.closest<HTMLElement>("[data-group-visual]") ?? element;
+  const surface = recoils.get(element) ?? {
+    original: { translate: element.style.translate, rotate: element.style.rotate, scale: element.style.scale },
+    parts: new Set<RecoilPart>(),
+  };
+  recoils.set(element, surface);
+  const length = Math.hypot(dirX, dirY) || 1;
+  const { x: ux, y: uy } = viewportVector(element, dirX / length, dirY / length);
+  const weight = band.arc <= .4 ? .25 : band.arc <= .6 ? .5 : band.arc <= .85 ? .75 : 1;
+  const part: RecoilPart = { x: 0, y: 0, rock: 0, press: 1 };
+  surface.parts.add(part);
+  const paint = () => {
+    let x = 0, y = 0, rock = 0, press = 1;
+    for (const p of surface.parts) { x += p.x; y += p.y; rock += p.rock; press *= p.press; }
+    const base = surface.original.translate === "none" ? "" : surface.original.translate;
+    element.style.translate = `calc(${base.split(" ")[0] || "0px"} + ${x}px) calc(${base.split(" ")[1] || "0px"} + ${y}px)`;
+    element.style.rotate = `calc(${surface.original.rotate && surface.original.rotate !== "none" ? surface.original.rotate : "0deg"} + ${rock}deg)`;
+    const [bx = 1, by = bx] = (surface.original.scale && surface.original.scale !== "none" ? surface.original.scale : "1").split(" ").map(Number);
+    element.style.scale = `${bx * press} ${by * press}`;
+  };
+  const start = performance.now();
+  let frameId = 0;
+  let stopped = false;
+  const deadline = window.setTimeout(() => stop(), CARD_KNOCKBACK_MS * pace);
+  const stop = ownCombatMotion(() => {
+    stopped = true;
+    clearTimeout(deadline);
+    cancelAnimationFrame(frameId);
+    surface.parts.delete(part);
+    if (surface.parts.size) paint();
+    else {
+      Object.assign(element.style, surface.original);
+      recoils.delete(element);
+    }
+  }, signal);
+  const frame = (now: number) => {
+    if (stopped) return;
+    const k = (now - start) / pace / 1000;
+    if (!element.isConnected || k >= .8) { stop(); return; }
+    const push = (7 + 8 * weight) * (1 - Math.exp(-k * 40)) * Math.exp(-k * 6);
+    part.x = ux * push;
+    part.y = uy * push;
+    part.rock = (4 + 7 * weight) * Math.exp(-k * 8) * Math.sin(k * 22);
+    part.press = 1 - .05 * (1 - Math.exp(-k * 50)) * Math.exp(-k * 9);
+    paint();
+    frameId = requestAnimationFrame(frame);
+  };
+  frameId = requestAnimationFrame(frame);
+  return stop;
 }
