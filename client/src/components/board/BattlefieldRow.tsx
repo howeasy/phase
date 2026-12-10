@@ -136,14 +136,20 @@ export function BattlefieldRow({
       // sizing them for the zoomed one makes them too big at full size, so the seat could never come off the zoom again.
       let zoom = 1;
       for (let node: Element | null = el; node; node = node.parentElement) zoom *= Number(getComputedStyle(node).zoom) || 1;
+      // Above 1080p, spend the split lane's existing inter-row gap before
+      // shrinking a width-bound creature to make room for growing pile rails.
+      // Cards are bottom-aligned, so this only uses empty space above the lane.
+      const gap = splitOverview && screenScale() > 1 && el.parentElement
+        ? Number.parseFloat(getComputedStyle(el.parentElement).rowGap) || 0
+        : 0;
       setContainerSize({
         width: entry.contentRect.width * zoom,
-        height: entry.contentRect.height * zoom,
+        height: (entry.contentRect.height + gap) * zoom,
       });
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [rowType, hasGroups, fixedSize]);
+  }, [rowType, hasGroups, fixedSize, splitOverview]);
 
   useEffect(() => {
     const currentGroupIds = new Set(groups.map((group) => group.ids[0]));
@@ -245,8 +251,10 @@ export function BattlefieldRow({
    *  Split panes drop lower still: `cardHFromHeight` already guarantees the
    *  wrapped rows fit the band, and it's only the up-clamp to this floor that
    *  can break containment — 44px matches the pane's mini-card scale, so the
-   *  clamp stops firing for any band tall enough to matter. */
-  const MIN_CARD_H = splitOverview ? MINI_CARD_H : isCompactHeight ? 56 : 80;
+   *  clamp stops firing for any band tall enough to matter. The floor is in the
+   *  same coordinate scale as the cards: leaving it at 44px on a larger viewport
+   *  switches a wrapped board back to one tiny row. */
+  const MIN_CARD_H = splitOverview ? MINI_CARD_H * viewportScale : isCompactHeight ? 56 : 80;
   /** Maximum creature card height — prevents oversized cards with few creatures */
   const MAX_CARD_H = isCompactHeight ? 90 : Math.round(150 * viewportScale);
   let creatureWrap = false;

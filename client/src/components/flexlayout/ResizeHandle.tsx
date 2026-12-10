@@ -63,7 +63,7 @@ export function ResizeHandle({
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     start.current = null;
     setLiveScale(null);
-    (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
   };
 
   // Overhang the corner so the (oversized, finger-friendly) hit area clears the
@@ -83,6 +83,7 @@ export function ResizeHandle({
       aria-label="Resize"
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
       className={`pointer-events-auto absolute z-50 flex h-9 w-9 touch-none items-center justify-center ${placement}`}
     >
       {liveScale != null && (

@@ -14,6 +14,7 @@ import {
   type MiddleCell,
 } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { useDockedRailClearance } from "../../hooks/useDockedRailClearance.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
@@ -73,6 +74,8 @@ const JUSTIFY_CLASS: Record<CellAlign, string> = {
   center: "justify-center",
   end: "justify-end",
 };
+
+const LOCAL_RAIL_CLEARANCE = "ml-[var(--local-rail-left,0px)] mr-[var(--local-rail-right,0px)]";
 
 /** One reorderable middle-row cell, described once and rendered either plain or
  *  wrapped in a draggable {@link MiddleRowCell}. */
@@ -423,6 +426,8 @@ export function PlayerArea({
     }).join(",") ?? "";
   // The seat's element exists only once there is a game and the area is not the compact strip.
   useFitSeatZoom(seatContentRef, (splitOverview || fitSeat) && Boolean(gameState) && mode !== "compact", seatIds);
+  const isOwnArea = mode === "full";
+  useDockedRailClearance(seatContentRef, isOwnArea && gameState !== null);
 
   if (!gameState) return null;
 
@@ -462,7 +467,7 @@ export function PlayerArea({
       // Staggered/expanded copies already reserve their offsets in layout.
       // Inspect every member, not just the collapsed representative.
       if (group.count >= GROUP_COLLAPSE_THRESHOLD) {
-        const badge = `${PERMANENT_BADGE_OUTSET_PX}px`;
+        const badge = `calc(${PERMANENT_BADGE_OUTSET_PX}px * var(--screen-scale))`;
         starts.push(badge);
         ends.push(badge);
         inlines.push(badge);
@@ -483,7 +488,7 @@ export function PlayerArea({
     // BattlefieldRow's one-line footprint includes 8px of layout slack. Fit a
     // whole swept attachment group, not the combined height of all rows: other
     // rows and wrapped lines must still overflow and remain scrollable.
-    const paintHeight = `calc(var(${faceVar}-h) * ${scale} + ${layoutBlock + 8}px + ${blockStart} + ${blockEnd})`;
+    const paintHeight = `calc(var(${faceVar}-h) * ${scale} + ${layoutBlock}px * var(--screen-scale) + 8px + ${blockStart} + ${blockEnd})`;
     return {
       paddingBlockStart: blockStart,
       paddingBlockEnd: blockEnd,
@@ -497,10 +502,6 @@ export function PlayerArea({
     } as CSSProperties;
   };
   const otherPaintStyle = constrainOpponentRows ? tapPadding(battlefieldView?.other ?? []) : undefined;
-  // The viewer's own area (mode "full"). Only this area exposes the lands↔support
-  // boundary markers so the editor grabs a single, predictable divider — the
-  // ratio it sets is global, so every area reflows in step.
-  const isOwnArea = mode === "full";
   const partitioned = battlefieldView;
 
   const creatures = creatureOverride ?? partitioned?.creatures ?? [];
@@ -542,9 +543,15 @@ export function PlayerArea({
   const middleCells: Record<MiddleCell, MiddleCellDescriptor> = {
     lands: {
       // `flexGrow` overrides `flex-1`'s grow so the lands/support boundary sits
-      // at the stored ratio; shrink/basis from `flex-1` are unchanged.
+      // at the stored ratio; shrink/basis from `flex-1` are unchanged. The viewer's own area
+      // takes its basis from the docked-rail clearance instead.
       className: `z-10 flex gap-2 pl-2 ${middleCellWidth} flex-1 ${landAlignClass}`,
-      style: { ...landStyle, flexGrow: landSupportRatio },
+      style: {
+        ...landStyle,
+        flexGrow: landSupportRatio,
+        flexShrink: 1 - landSupportRatio,
+        ...(isOwnArea && !splitOverview ? { flexBasis: "var(--local-rail-cell-basis, 0px)" } : {}),
+      },
       debugLabel: "Lands",
       flexZone: isOwnArea ? "lands-col" : undefined,
       labelKey: "battlefieldOverflow.lands.label",
@@ -571,7 +578,12 @@ export function PlayerArea({
     // the two sub-clusters without stacking them onto a second row.
     support: {
       className: `z-10 flex gap-2 ${middleCellWidth} flex-1 ${supportAlignClass}`,
-      style: { ...supportStyle, flexGrow: 1 - landSupportRatio },
+      style: {
+        ...supportStyle,
+        flexGrow: 1 - landSupportRatio,
+        flexShrink: landSupportRatio,
+        ...(isOwnArea && !splitOverview ? { flexBasis: "var(--local-rail-cell-basis, 0px)" } : {}),
+      },
       debugLabel: "Support",
       flexZone: isOwnArea ? "support-col" : undefined,
       labelKey: "battlefieldOverflow.support.label",
@@ -628,7 +640,7 @@ export function PlayerArea({
   const middleRowGap = "gap-2";
   // Focused opponents keep preference-sized cards in one bounded viewport for
   // every row above creatures. The HUD remains outside the scroller.
-  const middleRowClass = `flex min-h-0 min-w-0 items-stretch justify-between ${stacksMiddleRow ? "flex-wrap " : ""}${middleRowGap}`;
+  const middleRowClass = `flex min-h-0 min-w-0 items-stretch justify-between ${stacksMiddleRow ? "flex-wrap " : ""}${middleRowGap}${isOwnArea ? ` ${LOCAL_RAIL_CLEARANCE}` : ""}`;
   // Drag-to-reorder is enabled only in the viewer's own area while editing; the
   // resulting order persists globally and applies to every area (incl. plain
   // render below). Framer's Reorder distinguishes a drag from a tap, so cards
@@ -814,7 +826,7 @@ export function PlayerArea({
               {middleRow}
               {hudBand}
             </div>
-            <BattlefieldRow groups={partitioned?.other ?? []} rowType="other" />
+            <BattlefieldRow groups={partitioned?.other ?? []} rowType="other" className={LOCAL_RAIL_CLEARANCE} />
           </>
         )}
       </div>
