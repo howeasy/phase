@@ -374,6 +374,11 @@ export function ActionButton() {
   const actionBlocked = actionPending;
   const idle = mode === "hidden" && !isEndingTurn;
   const blocked = idle || actionBlocked;
+  const showIdle = idle && !isResolvingStack && !showsStackResolve && !showCancelButton;
+  const showStackPanel = showsStackResolve || (showIdle && stackLength > 0);
+  // Keep the real priority layout in flow, including its responsive sizing,
+  // without exposing inactive Resolve or pass destinations as controls.
+  const idleSizingClass = showIdle ? " invisible" : "";
   // Keep the panel independently right-aligned inside the fixed action rail:
   // groups set their own width, but a standalone button or note does not stretch.
   const panelClassName =
@@ -382,12 +387,15 @@ export function ActionButton() {
   const primaryButtonClass = `${auxiliaryButtonClass} min-w-32 lg:min-w-[9.375rem] [@media(max-height:500px)]:!min-w-[5.5rem] tight-rail:!min-w-[5.5rem]`;
   const secondaryButtonClass = `${auxiliaryButtonClass} min-w-25 [@media(max-height:500px)]:!min-w-[4.5rem] tight-rail:!min-w-[4.5rem]`;
 
-  const passTurnButton = (
+  const passTurnButton = (compact = false) => (
     <button
       disabled={blocked || autoPassRefused}
-      onClick={() => void dispatchPassTurn()}
-      aria-describedby={passToEndTooltipId}
-      className={cornerButtonClass("secondary", "secondary", blocked || autoPassRefused, idle ? secondaryButtonClass : "")}
+      onClick={showIdle ? undefined : () => void dispatchPassTurn()}
+      aria-describedby={showIdle ? undefined : passToEndTooltipId}
+      className={cornerButtonClass(
+        "secondary", "secondary", blocked || autoPassRefused,
+        compact ? `${secondaryButtonClass} !absolute bottom-0 right-0` : "",
+      )}
     >
       <span className="flex items-center gap-[3.5px]">
         {t("actionButton.pass")}
@@ -395,9 +403,11 @@ export function ActionButton() {
           <path fillRule="evenodd" d="M2 10a.75.75 0 0 1 .75-.75h12.59l-2.1-1.95a.75.75 0 1 1 1.02-1.1l3.5 3.25a.75.75 0 0 1 0 1.1l-3.5 3.25a.75.75 0 1 1-1.02-1.1l2.1-1.95H2.75A.75.75 0 0 1 2 10Z" clipRule="evenodd" />
         </svg>
       </span>
-      <GameplayTooltip id={passToEndTooltipId} className="w-56">
-        {t("actionButton.passToEndTooltip")}
-      </GameplayTooltip>
+      {!showIdle && (
+        <GameplayTooltip id={passToEndTooltipId} className="w-56">
+          {t("actionButton.passToEndTooltip")}
+        </GameplayTooltip>
+      )}
     </button>
   );
   // While a Pass turn is held for a response the row stays an ordinary priority
@@ -413,7 +423,7 @@ export function ActionButton() {
   );
   const stackTurnControl = heldForResponse
     ? (cancelSeatCount ?? 0) > 0 ? stopPassingButton : null
-    : isEndingTurn ? null : passTurnButton;
+    : isEndingTurn ? null : passTurnButton();
   // The second line of the pass button names what a press does and its key. The
   // key is hidden where there is no keyboard to press it on, and a button that
   // already reads "Pass Priority" does not say it twice.
@@ -530,9 +540,9 @@ export function ActionButton() {
           </>
         )}
 
-        {showsStackResolve && (
+        {showStackPanel && (
           <>
-            {!isResolvingStack && canCompanionToHand && (
+            {!showIdle && !isResolvingStack && canCompanionToHand && (
               <button
                 disabled={actionBlocked}
                 onClick={() => dispatchAction({ type: "CompanionToHand" })}
@@ -544,7 +554,7 @@ export function ActionButton() {
             {/* CR 116.2c: pay a continuous effect's printed termination cost.
                 No timing gate — the engine offers this at any priority window
                 for as long as the effect lives and the cost is payable. */}
-            {!isResolvingStack && endContinuousEffectOffers.map((offer) => (
+            {!showIdle && !isResolvingStack && endContinuousEffectOffers.map((offer) => (
               <button
                 key={offer.data.group}
                 disabled={actionBlocked}
@@ -562,22 +572,22 @@ export function ActionButton() {
                 </span>
               </button>
             ))}
-            <div className={STACK_RESOLVE_GROUP}>
-              <div className={STACK_RESOLVE_ROW}>
+            <div className={`${STACK_RESOLVE_GROUP}${showIdle ? " relative" : ""}`}>
+              <div className={`${STACK_RESOLVE_ROW}${idleSizingClass}`} aria-hidden={showIdle || undefined}>
                 {stackTurnControl}
                 {isResolvingStack ? (showCancelButton && cancelAutoPassButton) : (
                   <button
-                    disabled={actionBlocked}
-                    onClick={() => {
-                      void dispatchResolveAll(playerId);
-                    }}
-                    aria-describedby={resolveAllTooltipId}
-                    className={cornerButtonClass("secondary", "secondary", actionBlocked)}
+                    disabled={showIdle || actionBlocked}
+                    onClick={showIdle ? undefined : () => void dispatchResolveAll(playerId)}
+                    aria-describedby={showIdle ? undefined : resolveAllTooltipId}
+                    className={cornerButtonClass("secondary", "secondary", showIdle || actionBlocked)}
                   >
                     {t("actionButton.resolveAll")}
-                    <GameplayTooltip id={resolveAllTooltipId}>
-                      {t("actionButton.resolveAllTooltip")}
-                    </GameplayTooltip>
+                    {!showIdle && (
+                      <GameplayTooltip id={resolveAllTooltipId}>
+                        {t("actionButton.resolveAllTooltip")}
+                      </GameplayTooltip>
+                    )}
                   </button>
                 )}
               </div>
@@ -585,22 +595,26 @@ export function ActionButton() {
                   engine offer as the empty-stack button: a withheld offer
                   (`pass_destination: null`) leaves nothing to send. */}
               <button
-                disabled={actionBlocked || passWithheld}
-                onClick={() => dispatchAction({ type: "PassPriority" })}
-                aria-describedby={resolveTooltipId}
-                className={cornerButtonClass("resolve", "primary", actionBlocked || passWithheld, `${STACK_RESOLVE_PRIMARY} ${attentionClass}`)}
+                disabled={showIdle || actionBlocked || passWithheld}
+                aria-hidden={showIdle || undefined}
+                onClick={showIdle ? undefined : () => dispatchAction({ type: "PassPriority" })}
+                aria-describedby={showIdle ? undefined : resolveTooltipId}
+                className={cornerButtonClass("resolve", "primary", showIdle || actionBlocked || passWithheld, `${STACK_RESOLVE_PRIMARY} ${attentionClass}${idleSizingClass}`)}
               >
                 {t("actionButton.resolve")}
                 {passHint(t("actionButton.resolve"), STACK_RESOLVE_HIDE_HINT)}
-                <GameplayTooltip id={resolveTooltipId}>
-                  {t("actionButton.resolveTooltip")}
-                </GameplayTooltip>
+                {!showIdle && (
+                  <GameplayTooltip id={resolveTooltipId}>
+                    {t("actionButton.resolveTooltip")}
+                  </GameplayTooltip>
+                )}
               </button>
+              {showIdle && passTurnButton(true)}
             </div>
           </>
         )}
 
-        {(mode === "priority-empty" || idle) && !isEndingTurn && !isResolvingStack && (
+        {((mode === "priority-empty" && !isEndingTurn && !isResolvingStack) || (showIdle && !showStackPanel)) && (
           <>
             {canCompanionToHand && !idle && (
               <button
@@ -635,33 +649,32 @@ export function ActionButton() {
                   </span>
                 </button>
               ))}
-            {/* In idle (no priority), the "who/why" narration lives in
-                TurnStatusLine — rendering a disabled "Waiting" button here too
-                would duplicate it (and an empty/relabeled disabled control is
-                worse for screen readers). So show the actionable button only
-                when the local player actually has the priority window. */}
-            {idle ? passTurnButton : (
-              <div className={CORNER_STACK}>
-                <div className={CORNER_ROW}>{passTurnButton}</div>
-                <button
-                  disabled={blocked || passWithheld}
-                  onClick={() => dispatchAction({ type: "PassPriority" })}
-                  aria-describedby={priorityTooltipId}
-                  className={cornerButtonClass(
-                    destination?.type === "NextTurn" ? "nextTurn" : "step",
-                    "primary",
-                    blocked || passWithheld,
-                    attentionClass,
-                  )}
-                >
-                  {passLabel}
-                  {passHint(passLabel)}
+            <div className={`${CORNER_STACK}${showIdle ? " relative" : ""}`}>
+              <div className={`${CORNER_ROW}${idleSizingClass}`} aria-hidden={showIdle || undefined}>
+                {passTurnButton()}
+              </div>
+              <button
+                disabled={blocked || passWithheld}
+                aria-hidden={showIdle || undefined}
+                onClick={showIdle ? undefined : () => dispatchAction({ type: "PassPriority" })}
+                aria-describedby={showIdle ? undefined : priorityTooltipId}
+                className={cornerButtonClass(
+                  destination?.type === "NextTurn" ? "nextTurn" : "step",
+                  "primary",
+                  blocked || passWithheld,
+                  `${attentionClass}${idleSizingClass}`,
+                )}
+              >
+                {passLabel}
+                {passHint(passLabel)}
+                {!showIdle && (
                   <GameplayTooltip id={priorityTooltipId}>
                     {t("actionButton.priorityTooltip")}
                   </GameplayTooltip>
-                </button>
-              </div>
-            )}
+                )}
+              </button>
+              {showIdle && passTurnButton(true)}
+            </div>
           </>
         )}
 
