@@ -471,10 +471,11 @@ function measureSeats(page: Page, sampleMs = 0, command?: TapCommand, touchPx = 
     return seatResults;
     };
     // command: press that item of the open card menu (a live tap or untap in the mounted board), sample every animation frame for
-    // sampleMs, then take the settled frame. The settled frame is judged as it is. A moving frame is judged too, with two bounded
+    // sampleMs, then take the settled frame. The settled frame is judged as it is. A moving frame is judged too, with three bounded
     // excuses, all for a card that is still on its way from its start place to its end place:
     //  - it may be outside its row, window or seat by no more than it still has to travel (plus 1px), while it is no more than
     //    SLACK_PX (the row's gap) beyond those two places;
+    //  - it may cross a card it changes places with (another line, or the other side of it);
     //  - it may touch a neighbour by touchPx or less (a quarter turn sweeps wider than either end while the neighbour moves off, so
     //    a classic tap passes the row's 8px gap here; its two springs have been seen 4 to 6.5px into each other for a few frames).
     if (!command) return snapshot();
@@ -506,9 +507,17 @@ function measureSeats(page: Page, sampleMs = 0, command?: TapCommand, touchPx = 
             return c[key] >= Math.min(a[key], b[key] + past) - slack && c[key] <= Math.max(a[key], b[key] + past) + slack;
           });
         };
+        const changePlaces = ([p, q]: string[]) => {
+          if (!from[p] || !from[q] || !to[p] || !to[q]) return false;
+          const side = (poses: typeof from) => {
+            const dx = poses[q].x - poses[p].x, dy = poses[q].y - poses[p].y;
+            return Math.abs(dy) > poses[p].h / 2 ? `line ${Math.sign(dy)}` : `beside ${Math.sign(dx)}`;
+          };
+          return side(from) !== side(to);
+        };
         for (const fault of now.faults) {
           const excused = fault.list === "overlaps"
-            ? fault.ids.some((id) => sliding(id, SLACK_PX)) && (fault.depth ?? Infinity) <= touchPx
+            ? fault.ids.some((id) => sliding(id, SLACK_PX)) && (changePlaces(fault.ids) || (fault.depth ?? Infinity) <= touchPx)
             : fault.ids.every((id) => {
               const b = to[id], c = now.poses[id];
               return sliding(id, SLACK_PX) && (fault.depth ?? 0) <= Math.abs(c.x - b.x) + Math.abs(c.y - b.y) + Math.abs(c.w - b.w) / 2 + 1;
@@ -712,24 +721,36 @@ for (const [seats, width, height] of sampled([...shrinkCases], (entry) => entry.
   });
 }
 
-// A crowded creature panel scrolls, but its first line is whole: it is never cut to fit a band shorter than one card.
+// A crowded creature row fits its band: every card is whole and nothing has to be scrolled into view.
 for (const [seats, layout, tapped] of sampled([[3, "focused", "none"], [4, "split", "none"], [4, "split", "alternate"], [8, "split", "none"]] as const, (entry) => entry.join(" "), ["3 focused none", "4 split none"])) {
-  test(`1366x768 ${seats} seats ${layout}, 13 creatures, ${tapped} tapped: every crowded panel shows its first line whole`, async ({ page }) => {
+  test(`1366x768 ${seats} seats ${layout}, 13 creatures, ${tapped} tapped: every crowded creature row shows its cards whole`, async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await loadBoard(page, { seats, layout, display: "art_crop", tapRotation: "mtga", creatures: 13, tapped });
-    const panels = await page.evaluate(() => Array.from(document.querySelectorAll("[data-card-swing-clip]"), (panel) => {
-      const view = panel.getBoundingClientRect();
-      const cards = Array.from(panel.querySelectorAll<HTMLElement>("[data-permanent-card]:not([data-tap-angle])"), (card) => card.getBoundingClientRect());
-      const first = Math.min(...cards.map((rect) => rect.top));
-      return { cards: cards.length, cut: Math.max(...cards.filter((rect) => rect.top < first + rect.height / 2).map((rect) => rect.bottom - view.bottom)) };
-    }));
-    expect(panels.length).toBeGreaterThan(1);
-    for (const panel of panels) {
-      expect(panel.cards).toBeGreaterThan(0);
-      expect(panel.cut, "first line below the panel").toBeLessThanOrEqual(0.5);
-    }
+    await expect.poll(() => page.evaluate(() => Array.from(document.querySelectorAll('[data-debug-label$="Creatures"]'), (band) => {
+      const view = band.getBoundingClientRect();
+      const cards = Array.from(band.querySelectorAll<HTMLElement>("[data-permanent-card]:not([data-tap-angle])"), (card) => card.getBoundingClientRect());
+      return {
+        cards: cards.length > 0,
+        cut: cards.filter((rect) => rect.top < view.top - 0.5 || rect.bottom > view.bottom + 0.5).length,
+        scrolling: Array.from(band.querySelectorAll("*")).filter((node) => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1).length,
+      };
+    }).filter((band) => !band.cards || band.cut > 0 || band.scrolling > 0))).toEqual([]);
+    expect(await page.locator('[data-debug-label$="Creatures"]').count()).toBeGreaterThan(1);
   });
 }
+
+// A narrow seat's pile is a tiny card: its total shrinks with the card instead of covering it.
+test("8 seats split 768x1024, 13 creatures: a pile's total is smaller than its card", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 13, tapped: "none" });
+  const totals = page.locator("[data-pile-total]");
+  await expect(totals.first()).toBeVisible();
+  const covers = () => totals.evaluateAll((badges) => badges.map((badge) => {
+    const card = badge.parentElement!.querySelector("[data-permanent-card]")!.getBoundingClientRect();
+    return badge.getBoundingClientRect().height / card.height;
+  }));
+  await expect.poll(async () => Math.max(...await covers())).toBeLessThanOrEqual(0.75);
+});
 
 // A split pane too short for its creature lines draws them smaller. It never scrolls a pile, and its badge, out of sight.
 for (const [seats, width, height] of sampled([[6, 1024, 768], [8, 1024, 768], [8, 1366, 768], [8, 1440, 900]] as const, (entry) => entry.join(" "), ["8 1024 768"])) {
@@ -798,6 +819,21 @@ for (const [width, height] of [[1920, 1080], [2560, 1440]] as const) {
     expect(Math.max(...covered), "px of a summary under a support card").toBeLessThanOrEqual(0.5);
   });
 }
+
+// A split seat zoomed to fit its cards keeps its buttons at full size.
+test("8 seats split 768x1024: a zoomed seat's pile badge keeps its size", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 4, tapped: "none", extras: { group: "staggered", commander: true } });
+  await page.waitForTimeout(3000);
+  const badges = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('[data-debug-label="Opp Creatures"] button[aria-label^="Expand "]'), (button) => {
+    let zoom = 1;
+    for (let node: Element | null = button; node; node = node.parentElement) zoom *= Number(getComputedStyle(node).zoom) || 1;
+    return { zoomedSeat: Number(button.parentElement?.closest<HTMLElement>('[style*="--seat-zoom:"]')?.style.zoom || 1), height: button.offsetHeight * zoom };
+  }));
+  expect(badges.length).toBeGreaterThan(0);
+  expect(badges.some((badge) => badge.zoomedSeat < 1), "a seat is zoomed on this board").toBe(true);
+  for (const badge of badges) expect(badge.height).toBeGreaterThanOrEqual(19.5);
+});
 
 // Hit areas are unchanged by the tilt reserve: a tapped (tilted) card is hit anywhere inside its rotated rectangle, by mouse and by
 // touch, and the point just outside a corner (inside the old bounding box) is not that card. The probe points are derived from the
@@ -906,7 +942,11 @@ for (const { name, viewport, seats, layout, display, tapped, maxLandLines } of s
     await loadBoard(page, setup);
     const measured = await measureSeats(page);
     expect(measured).toHaveLength(layout === "split" ? seats : 2);
-    for (const seat of measured) expectSeatClean(seat, 4, 0, maxLandLines);
+    // A seat too small for its creatures shows one of them and a counted pile.
+    for (const seat of measured) {
+      const piled = await page.getByTestId(seat.seat!).getByText("Creatures · 4", { exact: true }).count();
+      expectSeatClean(seat, piled ? 1 : 4, 0, maxLandLines);
+    }
   });
 }
 

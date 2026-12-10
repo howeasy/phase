@@ -14,7 +14,6 @@ import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { CASTABLE_AFFORDANCE_IDLE } from "../../viewmodel/castableAffordance.ts";
 import {
   isPlayOrCastAction,
   resolveSingleActionDispatch,
@@ -211,7 +210,7 @@ export function LibraryPile({ playerId, size, onView }: LibraryPileProps) {
         {...topHoverProps}
         className={`relative block h-full w-full overflow-hidden rounded-lg border shadow-md ${
           canPlay
-            ? `border-amber-400 ${CASTABLE_AFFORDANCE_IDLE} cursor-pointer`
+            ? "border-cyan-400 ring-1 ring-cyan-400/60 hover:ring-cyan-300 cursor-pointer"
             : isRevealed
               ? `border-amber-500 ${canView ? "cursor-pointer" : "cursor-default"}`
               : isPeeking

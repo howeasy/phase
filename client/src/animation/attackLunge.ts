@@ -22,11 +22,11 @@ export interface AttackLungeBand {
  * A `null` power (or a missing one) reads as the 2–3 band.
  */
 export const ATTACK_LUNGE_BANDS: readonly AttackLungeBand[] = [
-  { maxPower: 1, durationMs: 420, windUp: 0.21, thrust: 1.5, windUpScale: 0.985, peakScale: 1.05, hang: 0 },
-  // The approved drawing: 10 px back at 0.97, 52 px out at 1.09, over 520 ms.
-  { maxPower: 3, durationMs: 520, windUp: 1 / 3, thrust: 52 / 30, windUpScale: 0.97, peakScale: 1.09, hang: 0 },
-  { maxPower: 7, durationMs: 700, windUp: 0.45, thrust: 1.9, windUpScale: 0.962, peakScale: 1.11, hang: 0.25 },
-  { maxPower: null, durationMs: 840, windUp: 0.53, thrust: 2.05, windUpScale: 0.955, peakScale: 1.135, hang: 0.3 },
+  { maxPower: 1, durationMs: 357, windUp: 0.21, thrust: 1.5, windUpScale: 0.985, peakScale: 1.05, hang: 0 },
+  // Ten pixels back, 52 out, measured on a 30px resting advance.
+  { maxPower: 3, durationMs: 442, windUp: 1 / 3, thrust: 52 / 30, windUpScale: 0.97, peakScale: 1.09, hang: 0 },
+  { maxPower: 7, durationMs: 595, windUp: 0.45, thrust: 1.9, windUpScale: 0.962, peakScale: 1.11, hang: 0.25 },
+  { maxPower: null, durationMs: 714, windUp: 0.53, thrust: 2.05, windUpScale: 0.955, peakScale: 1.135, hang: 0.3 },
 ];
 
 /** Fractions of the drawn lunge at which the wind-up and the thrust are reached. */
