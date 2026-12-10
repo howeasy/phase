@@ -204,8 +204,9 @@ const contactState = {
 };
 
 /** Restores the board through the shipped Load Game State path and real WASM,
- *  casts Contact Other Plane, and resolves it into the six-dice roll. */
-async function rollSixDice(page: Page, log: "open" | "closed") {
+ *  casts Contact Other Plane, and resolves it into the six-dice roll. With
+ *  `rollAt`, the window takes that size before the roll, so the roll opens in it. */
+async function rollSixDice(page: Page, log: "open" | "closed", rollAt?: { width: number; height: number }) {
   await page.route("**/card-data.json", (route) => route.fulfill({ json: diceCards }));
   await page.addInitScript((logPanelLastChoice) => {
     localStorage.setItem("phase-preferences", JSON.stringify({
@@ -241,6 +242,10 @@ async function rollSixDice(page: Page, log: "open" | "closed") {
   // order rolls the same six dice.
   const confirmOrder = page.getByRole("button", { name: "Confirm Order", exact: true });
   await expect(confirmOrder).toBeVisible();
+  if (rollAt) {
+    await page.setViewportSize(rollAt);
+    await expect(confirmOrder).toBeVisible();
+  }
   // Each answer applies one and asks again for the rest (CR 616.1f); the
   // last one rolls the dice.
   const diceRow = page.getByTestId("dice-row");
@@ -249,6 +254,47 @@ async function rollSixDice(page: Page, log: "open" | "closed") {
     await expect(diceRow).toBeVisible({ timeout: 300 });
   }).toPass({ timeout: 30_000, intervals: [0] });
 }
+
+test("six in-game dice wrap onto more rows when the board is too narrow for one", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  // Six dice at their smallest (56 px) and five 40 px gaps take 536 px, so a
+  // 500 px window (476 px between the gutters) cannot hold them in one row.
+  const viewport = { width: 500, height: 900 };
+  await rollSixDice(page, "closed", viewport);
+  const row = page.getByTestId("dice-row");
+  await expect(row.locator("xpath=./*")).toHaveCount(6);
+
+  const layout = () => row.evaluate((element) => {
+    const board = document.querySelector("[data-game-board-column]")!.getBoundingClientRect();
+    const dice = Array.from(element.children) as HTMLElement[];
+    return {
+      room: element.parentElement!.clientWidth,
+      dieSizes: dice.map((die) => Array.from(die.querySelectorAll<HTMLElement>("*"))
+        .find((box) => box.style.width !== "")!.offsetWidth),
+      // A row's dice share a bottom edge; layout offsets ignore the landing pop.
+      rows: new Set(dice.map((die) => die.offsetTop + die.offsetHeight)).size,
+      board: { left: board.left, right: board.right },
+      pieces: [...dice, ...Array.from(element.querySelectorAll("span")).filter((span) => /^\d+$/.test(span.textContent ?? ""))]
+        .map((piece) => piece.getBoundingClientRect())
+        .map((box) => ({ left: box.left, right: box.right, top: box.top, bottom: box.bottom })),
+    };
+  });
+  const badges = row.locator("span").filter({ hasText: /^\d+$/ });
+  await expect(badges).toHaveCount(6);
+  for (let i = 0; i < 6; i++) await expect(badges.nth(i)).toBeVisible();
+  await expect.poll(async () => (await layout()).dieSizes).toEqual(Array(6).fill(56));
+  const { room, rows, board, pieces } = await layout();
+  expect(room).toBeLessThan(6 * 56 + 5 * 40);
+  expect(rows).toBeGreaterThan(1);
+  expect(pieces).toHaveLength(12);
+  for (const piece of pieces) {
+    expect(piece.left).toBeGreaterThanOrEqual(board.left);
+    expect(piece.right).toBeLessThanOrEqual(board.right);
+    expect(piece.top).toBeGreaterThanOrEqual(0);
+    expect(piece.bottom).toBeLessThanOrEqual(viewport.height);
+  }
+  await page.screenshot({ path: info.outputPath("six-dice-wrapped-500x900.png") });
+});
 
 for (const { width, height } of IN_GAME_SIZES) {
   for (const log of ["open", "closed"] as const) {
