@@ -7,6 +7,7 @@ vi.mock("../../../components/animation/ScreenShake.tsx", () => ({
 
 import { audioManager } from "../../../audio/AudioManager.ts";
 import { createClassicPresenter } from "../classic.ts";
+import { currentSnapshot } from "../../../hooks/useGameDispatch.ts";
 
 function presenter(reduceMotion: boolean | null = false, board?: DOMRect) {
   const container = document.createElement("div");
@@ -58,6 +59,7 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.replaceChildren();
+  currentSnapshot.clear();
   vi.restoreAllMocks();
 });
 
@@ -162,5 +164,27 @@ describe("the rendered stack's position", () => {
     const position = presenter().stackPosition(9);
 
     expect(position).toEqual({ x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 });
+  });
+});
+
+describe("combat damage anchors", () => {
+  it("aims at the advanced live surface rather than the pre-slide snapshot", () => {
+    currentSnapshot.set(9, new DOMRect(0, 0, 40, 60));
+    nodeAt("data-permanent-card", "9", 400, 170).setAttribute("data-object-id", "9");
+    const classic = presenter();
+    expect(classic.damageTargetPosition({ Object: 9 })).toEqual({ x: 20, y: 30 });
+    expect(classic.damageTargetPosition({ Object: 9 }, true)).toEqual({ x: 420, y: 200 });
+  });
+
+  it.each([0, 1, 2, 3, 7, 11])("uses seat %s's own HUD, including teammates sharing life", (seat) => {
+    nodeAt("data-player-hud", String(seat), seat * 80, 100);
+    nodeAt("data-player-hud", String(seat + 20), 0, 0);
+    expect(presenter().damageTargetPosition({ Player: seat }, true))
+      .toEqual({ x: seat * 80 + 20, y: 130 });
+  });
+
+  it("uses the counted battlefield launcher for a non-rendered member", () => {
+    nodeAt("data-grouped-ids", "3 9 12", 500, 170);
+    expect(presenter().damageTargetPosition({ Object: 9 }, true)).toEqual({ x: 520, y: 200 });
   });
 });

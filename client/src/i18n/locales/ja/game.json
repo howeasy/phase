@@ -293,9 +293,7 @@
       "open_other": "クリーチャードロワーを開く（{{count}}体）",
       "title_one": "クリーチャー（{{count}}）",
       "title_other": "クリーチャー（{{count}}）",
-      "totalPower": "パワーとタフネスの合計 {{power}}/{{toughness}}",
-      "viewAll": "クリックしてすべて表示",
-      "scrollHint": "スクロール"
+      "totalPower": "パワーとタフネスの合計 {{power}}/{{toughness}}"
     },
     "support": {
       "label": "サポート",

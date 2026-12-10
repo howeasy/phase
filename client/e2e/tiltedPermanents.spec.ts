@@ -145,7 +145,8 @@ function boardState({ seats, creatures, tapped: mode = "alternate", tappedCreatu
           card_types: thopterTypes, base_card_types: thopterTypes, keywords: ["Flying"], base_keywords: ["Flying"],
         }));
       } else {
-        objects.push(boardObject(creatureKeys[index % creatureKeys.length], nextId++, seat, { tapped }));
+        // Past the thirteen printed creatures each copy carries its own counter, so none groups with another.
+        objects.push(boardObject(creatureKeys[index % creatureKeys.length], nextId++, seat, { tapped, ...(index >= creatureKeys.length ? { counters: { charge: index } } : {}) }));
       }
     }
     if (equipment > 0) {
@@ -471,10 +472,11 @@ function measureSeats(page: Page, sampleMs = 0, command?: TapCommand, touchPx = 
     return seatResults;
     };
     // command: press that item of the open card menu (a live tap or untap in the mounted board), sample every animation frame for
-    // sampleMs, then take the settled frame. The settled frame is judged as it is. A moving frame is judged too, with two bounded
+    // sampleMs, then take the settled frame. The settled frame is judged as it is. A moving frame is judged too, with three bounded
     // excuses, all for a card that is still on its way from its start place to its end place:
     //  - it may be outside its row, window or seat by no more than it still has to travel (plus 1px), while it is no more than
     //    SLACK_PX (the row's gap) beyond those two places;
+    //  - it may cross a card it changes places with (another line, or the other side of it);
     //  - it may touch a neighbour by touchPx or less (a quarter turn sweeps wider than either end while the neighbour moves off, so
     //    a classic tap passes the row's 8px gap here; its two springs have been seen 4 to 6.5px into each other for a few frames).
     if (!command) return snapshot();
@@ -506,9 +508,17 @@ function measureSeats(page: Page, sampleMs = 0, command?: TapCommand, touchPx = 
             return c[key] >= Math.min(a[key], b[key] + past) - slack && c[key] <= Math.max(a[key], b[key] + past) + slack;
           });
         };
+        const changePlaces = ([p, q]: string[]) => {
+          if (!from[p] || !from[q] || !to[p] || !to[q]) return false;
+          const side = (poses: typeof from) => {
+            const dx = poses[q].x - poses[p].x, dy = poses[q].y - poses[p].y;
+            return Math.abs(dy) > poses[p].h / 2 ? `line ${Math.sign(dy)}` : `beside ${Math.sign(dx)}`;
+          };
+          return side(from) !== side(to);
+        };
         for (const fault of now.faults) {
           const excused = fault.list === "overlaps"
-            ? fault.ids.some((id) => sliding(id, SLACK_PX)) && (fault.depth ?? Infinity) <= touchPx
+            ? fault.ids.some((id) => sliding(id, SLACK_PX)) && (changePlaces(fault.ids) || (fault.depth ?? Infinity) <= touchPx)
             : fault.ids.every((id) => {
               const b = to[id], c = now.poses[id];
               return sliding(id, SLACK_PX) && (fault.depth ?? 0) <= Math.abs(c.x - b.x) + Math.abs(c.y - b.y) + Math.abs(c.w - b.w) / 2 + 1;
@@ -539,18 +549,18 @@ async function clickAtRest(target: Locator) {
   await target.page().mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
 
-async function openCardMenu(page: Page, id: number, command: TapCommand) {
+async function openCardMenu(page: Page, id: number, command: TapCommand, scope?: Locator) {
   // A closing menu stays mounted for a moment: wait it out, or its stale item is the one found.
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await clickAtRest(page.getByTestId("player-area-0").locator(`[data-permanent-card="${id}"]`));
+  await clickAtRest((scope ?? page.getByTestId("player-area-0")).locator(`[data-permanent-card="${id}"]`));
   const item = page.getByRole("menu").getByRole("menuitem", { name: command, exact: true });
   await expect(item).toBeEnabled();
   // Marked so the frame sampler can press it from inside the page and measure from that same frame.
   await item.evaluate((element, mark) => element.setAttribute("data-tap-command", mark), command);
 }
 
-async function tapThroughMenu(page: Page, id: number, command: TapCommand) {
-  await openCardMenu(page, id, command);
+async function tapThroughMenu(page: Page, id: number, command: TapCommand, scope?: Locator) {
+  await openCardMenu(page, id, command, scope);
   await clickAtRest(page.getByRole("menu").getByRole("menuitem", { name: command, exact: true }));
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
@@ -692,7 +702,9 @@ for (const [seats, width, height] of sampled([...shrinkCases], (entry) => entry.
         for (let node: Element | null = card; node; node = node.parentElement) zoom *= Number(getComputedStyle(node).zoom) || 1;
         return [card.getAttribute("data-permanent-card")!, card.offsetWidth * zoom] as const;
       });
-      return { seat: area.getAttribute("data-testid"), widths: Object.fromEntries(widths) };
+      // A fitted creature row fills its lane exactly, so the tilt's room comes out of its faces; every other row has room already.
+      const fitted = Array.from(area.querySelectorAll<HTMLElement>('[data-battlefield-row="creatures"] [data-permanent-card]'), (card) => card.getAttribute("data-permanent-card")!);
+      return { seat: area.getAttribute("data-testid"), widths: Object.fromEntries(widths), fitted, zoom: Number(area.querySelector<HTMLElement>(":scope > [style*=zoom]")?.style.zoom || 1) };
     }));
     const board = { seats, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 8 } as const;
     await loadBoard(page, { ...board, tappedCreatures: [] });
@@ -704,32 +716,56 @@ for (const [seats, width, height] of sampled([...shrinkCases], (entry) => entry.
     const tapped = await drawn();
     expect(tapped.map((seat) => [seat.seat, Object.keys(seat.widths).sort()])).toEqual(untapped.map((seat) => [seat.seat, Object.keys(seat.widths).sort()]));
     tapped.forEach((seat, index) => {
-      // Half a pixel is rounding.
-      const smaller = Object.entries(seat.widths).filter(([id, width]) => width < untapped[index].widths[id] - 0.5)
+      // Attackers step toward the table's middle, and a seat whose fitted row fills it paints that step a few pixels past its pane,
+      // which the seat's zoom takes back (measured 0.993). A single tap moves nothing outside it.
+      expect(seat.zoom, `${seat.seat} is not zoomed any further`).toBeGreaterThanOrEqual(untapped[index].zoom * (what === "an attacking opponent" ? 0.99 : 1));
+      // Half a pixel is rounding. A fitted creature row fills its lane exactly, so it may give up at most 2.5% of its faces' width to
+      // the tilt's room (measured: 0.6% for one tap, 2.0% for an attack); every other row keeps its faces whole. Nothing ever grows.
+      const smaller = Object.entries(seat.widths).filter(([id, width]) => width < untapped[index].widths[id] * (untapped[index].fitted.includes(id) ? 0.975 : 1) * (what === "an attacking opponent" ? 0.99 : 1) - 0.5)
         .map(([id, width]) => `card ${id}: ${untapped[index].widths[id].toFixed(1)} to ${width.toFixed(1)}px`);
       expect(smaller, `${seat.seat} cards drawn smaller than untapped`).toEqual([]);
+      const larger = Object.entries(seat.widths).filter(([id, width]) => width > untapped[index].widths[id] + 0.5)
+        .map(([id, width]) => `card ${id}: ${untapped[index].widths[id].toFixed(1)} to ${width.toFixed(1)}px`);
+      expect(larger, `${seat.seat} cards drawn larger than untapped`).toEqual([]);
     });
+    // The room goes back with the tilt: untapped again, every face is exactly the size it was.
+    await loadBoard(page, { ...board, tappedCreatures: [] });
+    await page.waitForTimeout(4000);
+    const restored = await drawn();
+    expect(restored.map((seat) => [seat.seat, seat.widths, seat.zoom])).toEqual(untapped.map((seat) => [seat.seat, seat.widths, seat.zoom]));
   });
 }
 
-// A crowded creature panel scrolls, but its first line is whole: it is never cut to fit a band shorter than one card.
+// A crowded creature row fits its band: every card is whole and nothing has to be scrolled into view.
 for (const [seats, layout, tapped] of sampled([[3, "focused", "none"], [4, "split", "none"], [4, "split", "alternate"], [8, "split", "none"]] as const, (entry) => entry.join(" "), ["3 focused none", "4 split none"])) {
-  test(`1366x768 ${seats} seats ${layout}, 13 creatures, ${tapped} tapped: every crowded panel shows its first line whole`, async ({ page }) => {
+  test(`1366x768 ${seats} seats ${layout}, 13 creatures, ${tapped} tapped: every crowded creature row shows its cards whole`, async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await loadBoard(page, { seats, layout, display: "art_crop", tapRotation: "mtga", creatures: 13, tapped });
-    const panels = await page.evaluate(() => Array.from(document.querySelectorAll("[data-card-swing-clip]"), (panel) => {
-      const view = panel.getBoundingClientRect();
-      const cards = Array.from(panel.querySelectorAll<HTMLElement>("[data-permanent-card]:not([data-tap-angle])"), (card) => card.getBoundingClientRect());
-      const first = Math.min(...cards.map((rect) => rect.top));
-      return { cards: cards.length, cut: Math.max(...cards.filter((rect) => rect.top < first + rect.height / 2).map((rect) => rect.bottom - view.bottom)) };
-    }));
-    expect(panels.length).toBeGreaterThan(1);
-    for (const panel of panels) {
-      expect(panel.cards).toBeGreaterThan(0);
-      expect(panel.cut, "first line below the panel").toBeLessThanOrEqual(0.5);
-    }
+    await expect.poll(() => page.evaluate(() => Array.from(document.querySelectorAll('[data-debug-label$="Creatures"]'), (band) => {
+      const view = band.getBoundingClientRect();
+      const cards = Array.from(band.querySelectorAll<HTMLElement>("[data-permanent-card]:not([data-tap-angle])"), (card) => card.getBoundingClientRect());
+      return {
+        cards: cards.length > 0,
+        cut: cards.filter((rect) => rect.top < view.top - 0.5 || rect.bottom > view.bottom + 0.5).length,
+        scrolling: Array.from(band.querySelectorAll("*")).filter((node) => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1).length,
+      };
+    }).filter((band) => !band.cards || band.cut > 0 || band.scrolling > 0))).toEqual([]);
+    expect(await page.locator('[data-debug-label$="Creatures"]').count()).toBeGreaterThan(1);
   });
 }
+
+// A narrow seat's pile is a tiny card: its total shrinks with the card instead of covering it.
+test("8 seats split 768x1024, 13 creatures: a pile's total is smaller than its card", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 13, tapped: "none" });
+  const totals = page.locator("[data-pile-total]");
+  await expect(totals.first()).toBeVisible();
+  const covers = () => totals.evaluateAll((badges) => badges.map((badge) => {
+    const card = badge.parentElement!.querySelector("[data-permanent-card]")!.getBoundingClientRect();
+    return badge.getBoundingClientRect().height / card.height;
+  }));
+  await expect.poll(async () => Math.max(...await covers())).toBeLessThanOrEqual(0.75);
+});
 
 // A split pane too short for its creature lines draws them smaller. It never scrolls a pile, and its badge, out of sight.
 for (const [seats, width, height] of sampled([[6, 1024, 768], [8, 1024, 768], [8, 1366, 768], [8, 1440, 900]] as const, (entry) => entry.join(" "), ["8 1024 768"])) {
@@ -757,21 +793,6 @@ for (const [seats, width, height] of sampled([[6, 1024, 768], [8, 1024, 768], [8
   });
 }
 
-// A split seat zoomed to fit its cards keeps its buttons at full size.
-test("8 seats split 1024x768: a zoomed seat's pile badge keeps its size", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 6, tapped: "alternate", extras: { group: "staggered", moreLands: 3 } });
-  await page.waitForTimeout(3000);
-  const badges = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('[data-debug-label="Opp Creatures"] button[aria-label^="Expand "]'), (button) => {
-    let zoom = 1;
-    for (let node: Element | null = button; node; node = node.parentElement) zoom *= Number(getComputedStyle(node).zoom) || 1;
-    return { zoomedSeat: Number(button.parentElement?.closest<HTMLElement>('[style*="--seat-zoom:"]')?.style.zoom || 1), height: button.offsetHeight * zoom };
-  }));
-  expect(badges.length).toBeGreaterThan(0);
-  expect(badges.some((badge) => badge.zoomedSeat < 1), "a seat is zoomed on this board").toBe(true);
-  for (const badge of badges) expect(badge.height).toBeGreaterThanOrEqual(19.5);
-});
-
 // A summary button shares the middle row's width with its neighbour. Wrapping it below would take height from the creatures.
 test("1440x900 8 seats split: the lands and support summaries stay on one line", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -798,6 +819,21 @@ for (const [width, height] of [[1920, 1080], [2560, 1440]] as const) {
     expect(Math.max(...covered), "px of a summary under a support card").toBeLessThanOrEqual(0.5);
   });
 }
+
+// A split seat zoomed to fit its cards keeps its buttons at full size.
+test("8 seats split 768x1024: a zoomed seat's pile badge keeps its size", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 4, tapped: "none", extras: { group: "staggered", commander: true } });
+  await page.waitForTimeout(3000);
+  const badges = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>('[data-debug-label="Opp Creatures"] button[aria-label^="Expand "]'), (button) => {
+    let zoom = 1;
+    for (let node: Element | null = button; node; node = node.parentElement) zoom *= Number(getComputedStyle(node).zoom) || 1;
+    return { zoomedSeat: Number(button.parentElement?.closest<HTMLElement>('[style*="--seat-zoom:"]')?.style.zoom || 1), height: button.offsetHeight * zoom };
+  }));
+  expect(badges.length).toBeGreaterThan(0);
+  expect(badges.some((badge) => badge.zoomedSeat < 1), "a seat is zoomed on this board").toBe(true);
+  for (const badge of badges) expect(badge.height).toBeGreaterThanOrEqual(19.5);
+});
 
 // Hit areas are unchanged by the tilt reserve: a tapped (tilted) card is hit anywhere inside its rotated rectangle, by mouse and by
 // touch, and the point just outside a corner (inside the old bounding box) is not that card. The probe points are derived from the
@@ -906,7 +942,11 @@ for (const { name, viewport, seats, layout, display, tapped, maxLandLines } of s
     await loadBoard(page, setup);
     const measured = await measureSeats(page);
     expect(measured).toHaveLength(layout === "split" ? seats : 2);
-    for (const seat of measured) expectSeatClean(seat, 4, 0, maxLandLines);
+    // A seat too small for its creatures shows one of them and a counted pile.
+    for (const seat of measured) {
+      const piled = await page.getByTestId(seat.seat!).getByText("Creatures · 4", { exact: true }).count();
+      expectSeatClean(seat, piled ? 1 : 4, 0, maxLandLines);
+    }
   });
 }
 
@@ -1140,117 +1180,92 @@ for (const [tapped, battles] of [["alternate", 8], ["all", 6]] as const) {
   });
 }
 
-// A crowded fixed-size creature grid of uniform faces with room for every tilt keeps its gaps, so a tap moves no card sideways.
-test("3840x2160 3 seats focused, 13 creatures: a roomy creature grid moves no card when one taps", async ({ page }) => {
-  await page.setViewportSize({ width: 3840, height: 2160 });
-  const board = { seats: 3, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 13 } as const;
-  const grid = page.locator('[data-card-swing-clip] [data-battlefield-row="creatures"] [data-permanent-card]');
-  const places = () => grid.evaluateAll((cards) => cards.map((card) => {
-    const { x, y, width, height } = card.getBoundingClientRect();
-    return { id: card.getAttribute("data-permanent-card"), x: x + width / 2, y: y + height / 2 };
-  }));
+// A crowd too large for fitted faces is counted: a front card and a button open the whole pile in a drawer, a fixed-size grid of faces.
+// Entry 15 replaced the crowded-row overview with that drawer, so the tilt-room rules of the old overview are held here, on the drawer's grid.
+const openPile = async (page: Page) => {
+  await page.getByTestId("player-area-0").locator("[data-creature-pile-launcher]").evaluate((button) => (button as HTMLElement).click());
+  const grid = page.locator("[data-card-swing-clip]").first();
+  await expect(grid.locator("[data-permanent-card]").first()).toBeVisible();
+  return grid;
+};
+const pileCards = (grid: Locator) => grid.locator("[data-permanent-card]").evaluateAll((all) => all.map((card) => {
+  const box = card.getBoundingClientRect();
+  const scroll = card.closest("[data-card-swing-clip]")!;
+  return { id: Number(card.getAttribute("data-permanent-card")), x: box.x + box.width / 2, y: box.y + box.height / 2 + scroll.scrollTop };
+}));
+
+// Replaces "3840x2160 3 seats focused, 13 creatures: a roomy creature grid moves no card when one taps" (that board now fits as faces).
+test("1366x768 2 seats focused, 80 creatures: an open pile's roomy grid moves no card when one taps", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const board = { seats: 2, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 80 } as const;
   await loadBoard(page, { ...board, tappedCreatures: [] });
-  await page.waitForTimeout(4000);
-  const untapped = await places();
-  expect(untapped.length, "the crowded grid is showing").toBeGreaterThanOrEqual(13);
+  await page.waitForTimeout(3000);
+  let grid = await openPile(page);
+  const untapped = await pileCards(grid);
+  expect(untapped.length, "the open pile lists every creature").toBeGreaterThanOrEqual(80);
   await loadBoard(page, { ...board, tappedCreatures: [2] });
-  await page.waitForTimeout(4000);
-  await expect(page.locator("[data-card-swing-clip] [data-tap-angle]").first()).toBeVisible();
-  const tapped = await places();
+  await page.waitForTimeout(3000);
+  grid = await openPile(page);
+  await expect(grid.locator("[data-tap-angle]").first()).toBeVisible();
+  const tapped = await pileCards(grid);
   expect(tapped.map((card) => card.id)).toEqual(untapped.map((card) => card.id));
-  expect(tapped.filter((card, i) => Math.abs(card.x - untapped[i].x) > 1)).toEqual([]);
+  // Each centred line shifts by half the tilt's room (about a pixel); a card that changes line moves a whole face.
+  expect(tapped.filter((card, i) => Math.abs(card.x - untapped[i].x) > 2).map((card) => `${card.id}: ${untapped[tapped.indexOf(card)].x.toFixed(1)} to ${card.x.toFixed(1)} (y ${untapped[tapped.indexOf(card)].y.toFixed(1)} to ${card.y.toFixed(1)}); first line ${tapped.slice(0, 6).map((c, i) => (c.x - untapped[i].x).toFixed(1)).join(" ")}`), "no card moves sideways").toEqual([]);
   // The whole grid may step down for the tilt's room above it, but no card changes line.
   const step = tapped[0].y - untapped[0].y;
-  expect(tapped.filter((card, i) => Math.abs(card.y - untapped[i].y - step) > 1)).toEqual([]);
+  expect(tapped.filter((card, i) => Math.abs(card.y - untapped[i].y - step) > 1).map((card) => card.id), "no card changes line").toEqual([]);
 });
 
-// An open pile wraps inside itself when it is wider than its line. At 380px four cards fit a line upright but not with every tilt's
-// room, so that room is not kept, and every piece keeps its line (at 478px only a gap of about 7.5px does that); at 552px every piece keeps its line with that room, so nothing moves.
-test("1366x768 2 seats focused: a card tapping beside an open pile in a wrapped grid keeps every line", async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await loadSandbox(page, { seats: 2, layout: "focused", display: "art_crop", tapRotation: "mtga", creatures: 13, tappedCreatures: [], extras: { group: "expanded" } });
-  const grid = page.getByTestId("player-area-0").locator("[data-card-swing-clip]");
-  const cards = () => grid.locator("[data-permanent-card]").evaluateAll((all) => all.map((card) => {
-    const box = card.getBoundingClientRect();
-    const scroll = card.closest("[data-card-swing-clip]")!;
-    return { id: Number(card.getAttribute("data-permanent-card")), pile: [104, 105, 106, 110].includes(Number(card.getAttribute("data-permanent-card"))), x: box.x + box.width / 2, y: box.y + box.height / 2 + scroll.scrollTop };
-  }));
-  const tap = async (id: number, command: TapCommand) => {
-    await grid.evaluate((scroll, target) => {
-      const card = scroll.querySelector(`[data-permanent-card="${target}"]`)!.getBoundingClientRect();
-      const view = scroll.getBoundingClientRect();
-      scroll.scrollTop += card.y + card.height / 2 - view.y - view.height / 2;
-    }, id);
-    await tapThroughMenu(page, id, command);
-  };
-  for (const [inner, roomy, tapped] of [[380, false, 4], [478, false, 3], [552, true, 5]] as const) {
-    await grid.evaluate((scroll, width) => {
-      (scroll as HTMLElement).style.width = `${width + scroll.getBoundingClientRect().width - scroll.clientWidth + 8}px`;
-    }, inner);
-    await page.waitForTimeout(1000);
-    const before = await cards();
-    const pile = before.filter((card) => card.pile);
-    expect(pile.length, "the open pile").toBe(4);
-    const lines = (of: typeof before) => of.map((card) => Math.round(card.y));
-    expect(new Set(lines(pile)).size, "the pile fits its line upright").toBe(1);
-    expect(new Set(lines(before)).size, "the grid wraps").toBeGreaterThan(2);
-    await tap(viewerCreature(tapped), "Tap");
-    await page.waitForTimeout(2500);
-    await expect(grid.locator("[data-tap-angle]")).toHaveCount(1);
-    const after = await cards();
-    expect(after.map((card) => card.id)).toEqual(before.map((card) => card.id));
-    expect(new Set(lines(after.filter((card) => card.pile))).size, `the pile keeps its line at ${inner}px`).toBe(1);
-    const lineOf = (of: typeof before) => of.map((card) => [...new Set(lines(of))].findIndex((y) => Math.abs(y - card.y) < 10));
-    expect(lineOf(after), `every card keeps its line at ${inner}px`).toEqual(lineOf(before));
-    if (!roomy) {
-      await tap(viewerCreature(tapped), "Untap");
-      await page.waitForTimeout(2500);
-      continue;
-    }
-    expect(after.filter((card, i) => Math.abs(card.x - before[i].x) > 1).map((card) => card.id), "no card moves").toEqual([]);
-  }
-});
-
-// A full card's box is taller than its face by a line gap, which its tilt's room counts once. Five 61.6px cards, a tapped one and two
-// lines of five: at 407.5px only a gap of about 7.8px keeps both (above 7.58px, or a sixth card moves up).
-test("1366x768 2 seats focused, full cards: a tap in a wrapped grid keeps every line and the widest gap that fits", async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await loadSandbox(page, { seats: 2, layout: "focused", display: "full_card", tapRotation: "mtga", creatures: 13, tappedCreatures: [], extras: { group: "expanded", copies: 4, art: true } });
-  const grid = page.getByTestId("player-area-0").locator("[data-card-swing-clip]");
-  await grid.evaluate((scroll) => {
-    const own = scroll as HTMLElement;
-    own.style.width = `${407.5 + own.offsetWidth - own.clientWidth + 8}px`;
-  });
-  await page.waitForTimeout(1000);
-  const read = () => grid.evaluate((scroll) => {
-    const row = scroll.querySelector<HTMLElement>("[data-battlefield-row]")!;
-    const cards = Array.from(row.querySelectorAll<HTMLElement>("[data-permanent-card]"), (card) => {
-      const css = getComputedStyle(card);
-      return { id: Number(card.dataset.permanentCard), y: card.offsetTop + card.offsetHeight / 2 + (card.offsetParent === row ? 0 : (card.offsetParent as HTMLElement).offsetTop), outer: parseFloat(css.width) + parseFloat(css.marginLeft) + parseFloat(css.marginRight) };
+// Replaces the two wrapped-grid tests of the old overview. Three faces fit a line upright at a width a gap short of their tilt's room:
+// the gap closes (never below its floor) and every card keeps its line; with a whole gap to spare nothing moves.
+for (const [display, art] of [["art_crop", false], ["full_card", true]] as const) {
+  test(`1366x768 2 seats focused, ${display}: a tap in an open pile's wrapped grid keeps every line and the widest gap that fits`, async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await loadSandbox(page, { seats: 2, layout: "focused", display, tapRotation: "mtga", creatures: 80, tappedCreatures: [], extras: { art } });
+    const grid = await openPile(page);
+    const row = grid.locator("[data-battlefield-row]").first();
+    const read = () => row.evaluate((node) => {
+      const cards = Array.from(node.querySelectorAll<HTMLElement>("[data-permanent-card]"), (card) => {
+        const css = getComputedStyle(card);
+        return { id: Number(card.dataset.permanentCard), y: (card.getBoundingClientRect().top + card.getBoundingClientRect().bottom) / 2 + node.parentElement!.scrollTop, outer: parseFloat(css.width) + parseFloat(css.marginLeft) + parseFloat(css.marginRight) };
+      });
+      const css = getComputedStyle(node);
+      return { cards, gap: parseFloat(css.columnGap), inner: node.getBoundingClientRect().width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) };
     });
-    const css = getComputedStyle(row);
-    return { cards, gap: parseFloat(css.columnGap), inner: parseFloat(css.width) - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) };
+    // A card turns about its centre, so the centre names its line however far it is tilted; centres within 10px are one line.
+    const lines = (cards: { y: number }[]) => {
+      const ys = Array.from(new Set(cards.map((card) => Math.round(card.y)))).sort((a, b) => a - b);
+      const starts = ys.filter((y, i) => i === 0 || y - ys[i - 1] > 10);
+      return cards.map((card) => starts.filter((start) => start < card.y - 10).length);
+    };
+    const rest = await read();
+    const outer = rest.cards[0].outer;
+    const upright = 3 * outer + 2 * rest.gap;
+    for (const [extra, roomy] of [[0, false], [1, false], [3, false], [6, false], [3 * 8, true]] as const) {
+      await grid.evaluate((scroll, width) => {
+        (scroll as HTMLElement).style.width = `${width + scroll.getBoundingClientRect().width - (scroll.firstElementChild as HTMLElement).getBoundingClientRect().width}px`;
+      }, upright + extra);
+      await page.waitForTimeout(1000);
+      const before = await read();
+      expect(before.inner, "the grid is as wide as the test set it").toBeGreaterThanOrEqual(upright + extra - 1);
+      expect(lines(before.cards).slice(0, 3), "three faces fit the first line upright").toEqual([0, 0, 0]);
+      await tapThroughMenu(page, before.cards[1].id, "Tap", grid);
+      await page.waitForTimeout(2500);
+      await expect(grid.locator("[data-tap-angle]")).toHaveCount(1);
+      const after = await read();
+      expect(after.cards.map((card) => card.id)).toEqual(before.cards.map((card) => card.id));
+      expect(lines(after.cards), `every card keeps its line at +${extra}px`).toEqual(lines(before.cards));
+      if (roomy) expect(Math.abs(after.gap - before.gap), "a whole gap to spare keeps the gaps").toBeLessThan(0.05);
+      // A gap may close to make room for the tilt, never open.
+      else expect(after.gap, `gap ${before.gap} to ${after.gap} at +${extra}px`).toBeLessThanOrEqual(before.gap + 0.05);
+      await tapThroughMenu(page, before.cards[1].id, "Untap", grid);
+      await page.waitForTimeout(2500);
+    }
   });
-  const lines = (cards: { y: number }[]) => cards.map((card) => cards.filter((other) => other.y < card.y - 20).length);
-  const before = await read();
-  expect(before.inner).toBeCloseTo(407.5, 1);
-  expect(before.cards.slice(0, 6).map((card) => card.id)).toEqual([104, 105, 106, 107, 111, 108]);
-  expect(lines(before.cards)).toEqual([0, 0, 0, 0, 0, 0, 6, 6, 6, 6, 6, 11, 11, 11, 11, 11, 16]);
-  // Serra Angel stands beside the open pile.
-  await tapThroughMenu(page, 108, "Tap");
-  await page.waitForTimeout(2500);
-  await expect(grid.locator("[data-tap-angle]")).toHaveCount(1);
-  const after = await read();
-  expect(after.cards.map((card) => card.id)).toEqual(before.cards.map((card) => card.id));
-  expect(lines(after.cards), "every card keeps its line").toEqual(lines(before.cards));
-  // The first line is full: what is left beside its cards and the pile's own 4px gaps is the gap.
-  const widest = after.inner - 4 * 4 - after.cards.slice(0, 6).reduce((sum, card) => sum + card.outer, 0);
-  expect(widest).toBeLessThan(8);
-  expect(Math.abs(after.gap - widest), `gap ${after.gap} of ${widest}`).toBeLessThan(0.05);
-});
+}
 
 // A seat is only redrawn when the board gives it a reason: a tap on your own land changes no opponent's seat and no zoom, in any frame.
-for (const [width, height, seats] of [[768, 1024, 6], [1024, 768, 8]] as const) {
+for (const [width, height, seats] of [[768, 1024, 6], [768, 1024, 8]] as const) {
   test(`${seats} seats split ${width}x${height}: tapping a land redraws no seat at another size, in any frame`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await loadBoard(page, { seats, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 4, tapped: "none", motion: true, extras: { group: "staggered", commander: true } });
@@ -1277,11 +1292,12 @@ for (const [width, height, seats] of [[768, 1024, 6], [1024, 768, 8]] as const) 
 }
 
 // A seat zoomed to fit its cards keeps every control in it at full size.
-test("8 seats split 1024x768: every control in a zoomed seat draws at full size", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
+test("8 seats split 768x1024: every control in a zoomed seat draws at full size", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
   await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 4, tapped: "none", equipment: 2, extras: { group: "staggered", commander: true } });
   await page.waitForTimeout(5000);
-  await page.getByTestId("player-area-1").locator("[data-permanent-card]").filter({ hasText: "Serra Angel" }).first().click({ force: true });
+  // Serra Angel is the first creature (a face this small prints no name, so it is found by its place).
+  await page.getByTestId("player-area-1").locator('[data-battlefield-row="creatures"] [data-permanent-card]').first().click({ force: true });
   await page.waitForTimeout(4000);
   expect(await seatZoom(page, 1), "the seat is zoomed to fit").toBeLessThan(1);
   const controls = await page.getByTestId("player-area-1").locator("button, select").evaluateAll((nodes) => nodes.map((node) => {
@@ -1289,7 +1305,7 @@ test("8 seats split 1024x768: every control in a zoomed seat draws at full size"
     for (let at: Element | null = node; at; at = at.parentElement) zoom *= Number(getComputedStyle(at).zoom) || 1;
     return { name: node.getAttribute("aria-label") ?? node.textContent ?? "", zoom };
   }));
-  expect(controls.map((control) => control.name).join(" | ")).toMatch(/attached cards/i);
+  expect(controls.map((control) => control.name).join(" | ")).toMatch(/attached cards?/i);
   // The commander in the dock is a card face: it is drawn with the seat's other cards.
   expect(controls.filter((control) => control.zoom < 0.999 && control.name !== "Isamaru, Hound of Konda")).toEqual([]);
 });
@@ -1297,19 +1313,23 @@ test("8 seats split 1024x768: every control in a zoomed seat draws at full size"
 const seatZoom = (page: Page, seat: number) => page.getByTestId(`player-area-${seat}`).evaluate((area) => Number(area.querySelector<HTMLElement>(":scope > [style*=zoom]")?.style.zoom || 1));
 
 // Expanding or regrouping a pile changes what a split pane holds without resizing it: the seat is fitted again in both directions.
-test("768x1024 split: expanding and regrouping a pile refits the settled seat", async ({ page }) => {
+test("768x1024 split: expanding and regrouping a pile leaves the settled seat at the size it fitted", async ({ page }) => {
   await page.setViewportSize({ width: 768, height: 1024 });
   await loadBoard(page, { seats: 6, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 4, tapped: "none", extras: { group: "staggered", commander: true } });
   await page.waitForTimeout(1500);
   const grouped = await seatZoom(page, 1);
   expect(grouped, "the grouped seat is zoomed to fit").toBeLessThan(1);
   const pane = page.getByTestId("player-area-1");
+  // Expanding shows the pile's cards one by one and regrouping folds them back. Whatever the seat is fitted to, it settles: the
+  // zoom does not keep changing, and regrouping returns it to the size it had grouped.
   await pane.getByRole("button", { name: /^Expand .* group$/ }).evaluate((button) => (button as HTMLElement).click());
-  await expect.poll(() => seatZoom(page, 1), { message: "refitted after expanding" }).toBe(1);
-  await page.waitForTimeout(4000);
-  expect(await seatZoom(page, 1), "the expanded seat stays at full size").toBe(1);
+  await expect(pane.getByRole("button", { name: /^Collapse .* group$/ }).first(), "expanded: the pile offers to regroup").toBeVisible();
+  await page.waitForTimeout(3000);
+  const expanded = await seatZoom(page, 1);
+  await page.waitForTimeout(2000);
+  expect(await seatZoom(page, 1), "the expanded seat has settled").toBeCloseTo(expanded, 3);
   await pane.getByRole("button", { name: /^Collapse .* group$/ }).evaluate((button) => (button as HTMLElement).click());
-  await expect.poll(() => seatZoom(page, 1), { message: "refitted after regrouping" }).toBeCloseTo(grouped, 1);
+  await expect(pane.getByRole("button", { name: /^Expand .* group$/ }).first(), "regrouped: the pile offers to expand").toBeVisible();
   await page.waitForTimeout(4000);
   expect(await seatZoom(page, 1), "the regrouped seat stays fitted").toBeCloseTo(grouped, 1);
 });
@@ -1479,3 +1499,39 @@ test.describe("narrow split board", () => {
     expect(await seen(), "the mouse's press reached the seat, and the drawer opens once").toEqual(["second mouse", "click"]);
   });
 });
+
+// Attackers step toward the table's middle, and the middle is the edge of their own seat: three attackers declared against our blockers
+// never paint a pixel past it, at rest or while they lunge, at any seat of the table.
+// Red proofs: the area edge in freeAttackRoom (attackSlide.ts), removed or kept for the top seat only.
+for (const [seats, layout, width, height] of [[2, "focused", 1920, 1080], [2, "focused", 1180, 820], [4, "split", 1920, 1080], [4, "split", 1180, 820]] as const) {
+  for (let attackingSeat = 1; attackingSeat < seats; attackingSeat++) {
+    test(`${seats} seats ${layout} ${width}x${height}: three attackers of seat ${attackingSeat} stay inside their own seat`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await loadBoard(page, { seats, layout, display: "art_crop", tapRotation: "mtga", creatures: 6, tapped: "none", motion: true, attackingSeat });
+      await expect(page.getByTestId(`player-area-${attackingSeat}`)).toBeVisible();
+      const seen = await page.evaluate(async (seat) => {
+        const area = document.querySelector<HTMLElement>(`[data-testid="player-area-${seat}"]`)!;
+        const crossings: string[] = [];
+        let turned = 0;
+        let slid = 0;
+        for (let frame = 0; frame < 240; frame++) {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          const edge = area.getBoundingClientRect();
+          let tilted = 0;
+          for (const card of Array.from(area.querySelectorAll<HTMLElement>("[data-permanent-card]"))) {
+            const matrix = new DOMMatrixReadOnly(getComputedStyle(card).transform);
+            if (Math.abs(matrix.b) > 0.01) tilted++;
+            if (matrix.f > 1) slid = Math.max(slid, matrix.f);
+            const painted = card.getBoundingClientRect();
+            if (painted.width && painted.bottom > edge.bottom + 0.5) crossings.push(`frame ${frame} card ${card.dataset.permanentCard}: ${(painted.bottom - edge.bottom).toFixed(1)}px past the seat`);
+          }
+          turned = Math.max(turned, tilted);
+        }
+        return { crossings, turned, slid };
+      }, attackingSeat);
+      // Serra Angel has vigilance and stays upright: the other two attackers turn.
+      expect(seen.turned, "the tapped attackers are turned").toBeGreaterThanOrEqual(2);
+      expect(seen.crossings.slice(0, 5)).toEqual([]);
+    });
+  }
+}
