@@ -1341,3 +1341,25 @@ test.describe("narrow split board", () => {
     await expect(area.locator(":scope > [data-seat-hold]")).toHaveCount(0);
   });
 });
+
+for (const [seats, width, height] of [[4, 2560, 1440]] as const) {
+  test(`PROBE ${seats} ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const board = { seats, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 8 } as const;
+    const look = () => page.evaluate(() => {
+      const area = document.querySelector<HTMLElement>('[data-testid="player-area-1"]')!;
+      const z = area.querySelector<HTMLElement>(":scope > [style*=zoom]");
+      const row = area.querySelector<HTMLElement>('[data-battlefield-row="creatures"]');
+      const rect = (e: Element | null) => e ? (({ x, y, width, height }) => [x, y, width, height].map((n) => Math.round(n * 10) / 10))(e.getBoundingClientRect()) : null;
+      const card = area.querySelector<HTMLElement>("[data-permanent-card]");
+      return { zoom: z?.style.zoom, area: rect(area), content: rect(z), row: rect(row), rowStyle: row?.getAttribute("style"), rowClass: row?.className, parentStyle: row?.parentElement?.getAttribute("style"), card: rect(card), cardW: card?.offsetWidth, labels: Array.from(area.querySelectorAll("[data-debug-label]"), (e) => `${e.getAttribute("data-debug-label")}:${rect(e)}`) };
+    });
+    await loadBoard(page, { ...board, tappedCreatures: [] });
+    await page.waitForTimeout(4000);
+    const a = await look();
+    await loadBoard(page, { ...board, tappedCreatures: [2] });
+    await page.waitForTimeout(4000);
+    const b = await look();
+    throw new Error("PROBEDATA " + JSON.stringify({ a, b }));
+  });
+}
