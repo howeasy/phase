@@ -44,6 +44,20 @@
   flex: none;
   padding: var(--corner-pad) 6px;
 
+  /* Supplemental actions add rows above the docked primary. */
+  &:has(> .corner-action-secondary > :nth-child(3)) {
+    height: auto;
+
+    @media (pointer: coarse) {
+      --corner-target-width: 44px;
+    }
+
+    > .corner-action-primary {
+      margin-block-start: auto;
+      min-height: var(--corner-target-width);
+    }
+  }
+
   /* Main has 44px buttons on the tight desktop rail and on tablet touch. */
   @variant tight-rail {
     --corner-primary-height: 44px;
@@ -141,15 +155,18 @@
     min-width: calc(2 * var(--corner-target-width) + var(--corner-gap));
     flex-grow: 2;
   }
-  /* Extra engine offers share this lane; they cannot add a row, push out
-     the primary or shrink the other controls below a readable target. */
   &:has(> :nth-child(3)) {
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    height: auto;
+    /* A narrow dock can fall back to one target per row beside the primary. */
+    min-width: min(
+      calc(2 * var(--corner-target-width) + var(--corner-gap)),
+      calc(100% - var(--corner-target-width) - var(--corner-gap))
+    );
 
     > .corner-action-secondary-button {
-      flex-basis: max(68px, (100% - var(--corner-gap)) / 2);
-      flex-shrink: 0;
+      flex-basis: calc((100% - var(--corner-gap)) / 2);
+      min-height: max(var(--corner-secondary-height), var(--corner-target-width));
     }
   }
 }
