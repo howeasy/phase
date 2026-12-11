@@ -265,7 +265,7 @@ export function PeekRestoreTab({
   // (especially with non-zero safe-area insets).
   const positionClass =
     direction === "right"
-      ? "right-3 top-1/2 -translate-y-1/2 h-24 w-9 rounded-2xl"
+      ? "right-3 top-1/2 -translate-y-1/2 h-24 w-9 rounded-2xl touch-tablet:before:absolute touch-tablet:before:-left-px touch-tablet:before:inset-y-[-1px] touch-tablet:before:-right-[9px] touch-tablet:before:content-['']"
       : "left-3 top-[63%] -translate-y-1/2 h-9 w-9 rounded-2xl";
 
   const iconRotate = direction === "right" ? "rotate-180" : "-rotate-90";

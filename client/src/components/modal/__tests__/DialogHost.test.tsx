@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DialogHost, isClickThroughWaitingFor } from "../DialogHost.tsx";
+import { DialogHost, isClickThroughWaitingFor, PeekRestoreTab } from "../DialogHost.tsx";
 import { DialogShell } from "../DialogShell.tsx";
 import { GAME_Z_LAYER } from "../../../constants/ui.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -55,6 +55,15 @@ describe("DialogHost", () => {
     setWaitingFor(null);
     useGameStore.setState({ gameState: null });
     useUiStore.setState({ pendingAbilityChoice: null, enchantmentsDialogPlayer: null });
+  });
+
+  it("extends the right restore tab's hit area to 44px on a coarse tablet without resizing it", () => {
+    render(<PeekRestoreTab direction="right" onClick={vi.fn()} />);
+    const tab = screen.getByLabelText("Restore dialog");
+    // The visible tab stays 36px wide; the pseudo-element reaches 8px further out, into the empty gutter.
+    expect(tab).toHaveClass("w-9");
+    expect(tab).not.toHaveClass("touch-tablet:w-11");
+    expect(tab).toHaveClass("touch-tablet:before:absolute", "touch-tablet:before:-right-[9px]", "touch-tablet:before:-left-px");
   });
 
   it("hides the peek-restore tab while the dialog is visible (un-peeked)", () => {
