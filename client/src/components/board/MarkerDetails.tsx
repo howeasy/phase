@@ -8,11 +8,20 @@ import { useLiveElementRects } from "../../hooks/useLiveElementRects";
 
 /** Honors the table's input gate (`--tap-through-events`) like the board it sits on.
  * On a coarse pointer the hit area grows to 44px around the drawn marker. */
-const TRIGGER_CLASS = "[pointer-events:var(--tap-through-events,auto)] cursor-help border-0 bg-transparent p-0 text-inherit focus-visible:outline-2 focus-visible:outline-cyan-300 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[max(100%,44px)] [@media(pointer:coarse)]:before:w-11 [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2 [@media(pointer:coarse)]:before:content-['']";
+const TRIGGER_CLASS = "[pointer-events:var(--tap-through-events,auto)] cursor-help border-0 bg-transparent p-0 text-inherit focus-visible:outline-2 focus-visible:outline-cyan-300 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:content-['']";
+/** Where the coarse-pointer slop grows. The keyword column sits on the card edge, so it
+ * grows both ways around its centre; the status row hangs below the card, so its slop
+ * grows only downward and never covers the card above it. */
+const SLOP_CLASS = {
+  center: "[@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[max(100%,44px)] [@media(pointer:coarse)]:before:w-11 [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2",
+  down: "[@media(pointer:coarse)]:before:inset-x-0 [@media(pointer:coarse)]:before:top-0 [@media(pointer:coarse)]:before:h-11",
+} as const;
 
 interface MarkerDetailsProps {
   /** Which board marker this is; keyword and status triggers carry their own attribute. */
   kind: "keywords" | "statuses";
+  /** Coarse-pointer hit-area growth; see `SLOP_CLASS`. */
+  slop?: keyof typeof SLOP_CLASS;
   label: string;
   children: ReactNode;
   details: ReactNode;
@@ -24,7 +33,7 @@ interface MarkerDetailsProps {
  * Tap/hold pin it; hover/focus expose the same list. Marker input never selects,
  * activates, drags or opens the preview of the enclosing permanent.
  */
-export function MarkerDetails({ kind, label, children, details, className, style }: MarkerDetailsProps) {
+export function MarkerDetails({ kind, slop = "center", label, children, details, className, style }: MarkerDetailsProps) {
   const { t } = useTranslation("game");
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -126,7 +135,7 @@ export function MarkerDetails({ kind, label, children, details, className, style
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? id : undefined}
-        className={`${TRIGGER_CLASS} ${className ?? ""}`}
+        className={`${TRIGGER_CLASS} ${SLOP_CLASS[slop]} ${className ?? ""}`}
         style={style}
         onPointerEnter={(event) => { if (event.pointerType !== "touch") { cancelClose(); setHover(true); } }}
         onPointerDown={(event) => { event.stopPropagation(); handlers.onPointerDown(event); }}
@@ -141,8 +150,11 @@ export function MarkerDetails({ kind, label, children, details, className, style
           if (!(event.relatedTarget instanceof Node) || !panel.current?.contains(event.relatedTarget)) dismiss();
         }}
         onKeyDown={(event) => {
-          event.stopPropagation();
-          if (event.key === "Enter" || event.key === " ") firedRef.current = false;
+          // Activation keys belong to this control. Every other key reaches the
+          // game's shortcuts unless the list is open (then Escape closes it first).
+          const activation = event.key === "Enter" || event.key === " ";
+          if (activation || open) event.stopPropagation();
+          if (activation) firedRef.current = false;
         }}
         onClick={(event) => {
           event.stopPropagation();

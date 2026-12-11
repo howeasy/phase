@@ -57,6 +57,7 @@ export function PermanentStatuses({ object, ringBearer, cantBeBlocked }: Permane
   return (
     <MarkerDetails
       kind="statuses"
+      slop="down"
       label={t("markers.statuses")}
       className="game-scaled-chrome absolute inset-x-0 top-full z-40 mt-0.5 flex min-w-0 items-center justify-center gap-0.5 text-[clamp(9px,0.65em,11px)]"
       details={<ul className="m-0 grid list-none gap-2 p-0">{statuses.map((status) => <li key={status.key} className="flex items-start gap-2">{icon(status.key)}<span className="min-w-0 break-words">{status.name}{status.detail && <span className="block text-slate-300">{status.detail}</span>}</span></li>)}</ul>}

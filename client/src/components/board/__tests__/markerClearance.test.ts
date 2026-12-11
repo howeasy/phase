@@ -9,9 +9,9 @@ import { KEYWORD_STRIP_GEOMETRY, permanentKeywordStrip, permanentPaintEnvelope, 
  * the face's left edge and the status pills hang below it, so the paint
  * envelope must reserve each one exactly when it is drawn.
  */
-function envelope(object: GameObject, derived: Partial<DerivedViews> = {}, ringBearers?: Record<string, number | null>) {
+function envelope(object: GameObject, derived: Partial<DerivedViews> = {}, ringBearers?: Record<string, number | null>, tapAngle = 8) {
   return permanentPaintEnvelope(
-    object.id, { [object.id]: object }, derived as DerivedViews, "full_card", true, 1, 8, ringBearers,
+    object.id, { [object.id]: object }, derived as DerivedViews, "full_card", true, 1, tapAngle, ringBearers,
   );
 }
 
@@ -53,7 +53,17 @@ describe("paint envelope for markers", () => {
   it("reserves the status pills' row for a goaded creature, and not for an unmarked one", () => {
     const goaded = bears().params({ goaded_by: [0] }).build();
     expect(envelope(goaded).blockEnd).toContain(STATUS_PILL_OUTSET);
+    // The pills hang below the face only: nothing is reserved above or beside it.
+    expect(envelope(goaded).blockStart).not.toContain(STATUS_PILL_OUTSET);
+    expect(envelope(goaded).inline).not.toContain(STATUS_PILL_OUTSET);
     expect(envelope(bears().build()).blockEnd).not.toContain(STATUS_PILL_OUTSET);
+  });
+
+  it("reserves it on every side when a quarter turn swings the pills to the card's side", () => {
+    const goaded = bears().params({ goaded_by: [0] }).build();
+    const turned = envelope(goaded, {}, undefined, 90);
+    expect(turned.blockStart).toContain(STATUS_PILL_OUTSET);
+    expect(turned.inline).toContain(STATUS_PILL_OUTSET);
   });
 
   it("reserves it for the derived statuses too: the Ring-bearer and a can't-be-blocked creature", () => {

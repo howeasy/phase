@@ -2,7 +2,8 @@ import { memo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Keyword } from "../../adapter/types";
-import { getKeywordDisplayText, getGrantedKeywordFlags, keywordIdentity } from "../../viewmodel/keywordProps";
+import { lookupKeywordSource } from "../../viewmodel/attribution";
+import { getKeywordDisplayText, getGrantedKeywordFlags } from "../../viewmodel/keywordProps";
 import { KeywordMarker } from "./KeywordMarker";
 import { MarkerDetails } from "./MarkerDetails";
 import { KEYWORD_STRIP_GEOMETRY } from "./tapGeometry.ts";
@@ -12,8 +13,8 @@ interface KeywordStripProps {
   keywords: Keyword[];
   baseKeywords: Keyword[];
   /**
-   * Exact serialized keyword identity (`keywordIdentity`) → granting source's
-   * display name, built by `buildGrantedKeywordSources` from
+   * Granting source's display name per keyword (see `lookupKeywordSource`), built
+   * by `buildGrantedKeywordSources` from
    * `state.attribution`. Absent for legacy state or an empty side-table: the
    * granted/printed distinction then stands without a source line.
    */
@@ -36,7 +37,7 @@ export const KeywordStrip = memo(function KeywordStrip({
     keyword,
     text: getKeywordDisplayText(keyword),
     granted: granted[index],
-    source: granted[index] ? sourceByKeyword?.get(keywordIdentity(keyword)) : undefined,
+    source: granted[index] ? lookupKeywordSource(sourceByKeyword, keyword, keywords) : undefined,
   }));
   // Design A's three-cell budget includes overflow: 2 glyphs + N, or 3 glyphs.
   const { top, leftOverlap, gapPx, maxCells, maxHeight } = KEYWORD_STRIP_GEOMETRY;

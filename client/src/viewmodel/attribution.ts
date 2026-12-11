@@ -8,7 +8,7 @@ import type {
   ObjectId,
   TransientContinuousEffect,
 } from "../adapter/types";
-import { keywordIdentity } from "./keywordProps";
+import { getKeywordName, keywordIdentity } from "./keywordProps";
 
 /**
  * Resolves an `EffectRef` to the granted `ContinuousModification` plus the
@@ -133,6 +133,7 @@ export function buildGrantedKeywordSources(
   deref: AttributionDeref,
 ): Map<string, string> {
   const result = new Map<string, string>();
+  const grantsByName = new Map<string, { count: number; source: string }>();
   for (const r of resolveLayerAttributions(
     attribution,
     "Ability",
@@ -142,12 +143,41 @@ export function buildGrantedKeywordSources(
     const mod = r.modification;
     if (mod.type !== "AddKeyword") continue;
     const keyword = (mod as { type: "AddKeyword"; keyword: Keyword }).keyword;
-    const name = keywordIdentity(keyword);
-    if (!result.has(name)) {
-      result.set(name, r.sourceName);
+    const identity = keywordIdentity(keyword);
+    if (!result.has(identity)) {
+      result.set(identity, r.sourceName);
     }
+    const name = getKeywordName(keyword);
+    const previous = grantsByName.get(name);
+    grantsByName.set(name, { count: (previous?.count ?? 0) + 1, source: previous?.source ?? r.sourceName });
+  }
+  // The engine bakes a printed "chosen" parameter (a chosen color) into the keyword
+  // it puts on the object, so the object's keyword can differ from the grant's
+  // payload. When a name has exactly one grant, that grant is unambiguous for it.
+  for (const [name, { count, source }] of grantsByName) {
+    if (count === 1) result.set(nameFallbackKey(name), source);
   }
   return result;
+}
+
+const nameFallbackKey = (name: string) => `name:${name}`;
+
+/**
+ * The granting source for one keyword on an object: the exact serialized keyword
+ * first, then the lone grant of that keyword name when the object holds only one
+ * keyword of that name. Never crosses two different keywords of the same name.
+ */
+export function lookupKeywordSource(
+  sources: ReadonlyMap<string, string> | undefined,
+  keyword: Keyword,
+  objectKeywords: readonly Keyword[],
+): string | undefined {
+  if (!sources) return undefined;
+  const exact = sources.get(keywordIdentity(keyword));
+  if (exact !== undefined) return exact;
+  const name = getKeywordName(keyword);
+  const sameName = objectKeywords.filter((other) => getKeywordName(other) === name).length;
+  return sameName === 1 ? sources.get(nameFallbackKey(name)) : undefined;
 }
 
 /**

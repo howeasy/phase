@@ -744,8 +744,15 @@ for (const display of ["art_crop", "full_card"] as const) {
           await expect(aura).not.toHaveAttribute("data-tap-angle");
           await expect(aura.locator("[data-keyword-badge]")).toHaveCount(1);
           await expect(aura.locator("[data-keyword-badge] [role='img']").first()).toHaveAttribute("aria-label", /^Enchant/);
+          // Marker size: a share of the card's own width, capped at 22px (art crop) or 24px (full card)
+          // times the screen scale, which is 2 at 4K.
+          const markerLimit = await aura.evaluate((element, artCrop) => {
+            if (!(element instanceof HTMLElement)) throw new Error("Not a permanent");
+            const screenScale = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--screen-scale")) || 1;
+            return Math.max(11, Math.min(element.offsetWidth * (artCrop ? 0.22 : 0.2), (artCrop ? 22 : 24) * screenScale));
+          }, display === "art_crop");
           expect(await aura.locator("[data-keyword-badge]").evaluate((element) => element.getBoundingClientRect().width) / paintedScale)
-            .toBeCloseTo(display === "art_crop" ? 22 : 24, 0);
+            .toBeCloseTo(markerLimit, 0);
           const hostBox = (await land.boundingBox())!;
           const auraBox = (await aura.boundingBox())!;
           expect(auraBox.width).toBeCloseTo(hostBox.width, 0);

@@ -121,12 +121,18 @@ export function permanentPaintEnvelope(
   const cantBeBlocked = (derived?.cant_be_blocked?.includes(objectId) ?? false)
     || derived?.temporary_cant_be_blocked?.[String(objectId)] !== undefined;
   const ringBearer = ringBearers?.[String(object.controller)] === objectId;
-  if (permanentStatusKeys(object, { ringBearer, cantBeBlocked }).length > 0) outsets.push(STATUS_PILL_OUTSET);
+  // The pills hang below the face. They reserve room at the end of the block axis only; a quarter
+  // turn swings them to the side, so then they reserve on every side like the other decorations.
+  let statusEnd = "0px";
+  if (permanentStatusKeys(object, { ringBearer, cantBeBlocked }).length > 0) {
+    if (reservesBlock(tapAngle)) outsets.push(STATUS_PILL_OUTSET);
+    else statusEnd = STATUS_PILL_OUTSET;
+  }
   path.delete(objectId);
   const ownOutset = `max(${outsets.join(", ")})`;
   return {
     blockStart: `max(${[ownOutset, ...starts].join(", ")})`,
-    blockEnd: `max(${[ownOutset, ...ends].join(", ")})`,
+    blockEnd: `max(${[ownOutset, statusEnd, ...ends].join(", ")})`,
     inline: `max(${[ownOutset, ...inlines].join(", ")})`,
     rotations,
     hasAttachments: object.attachments.length > 0,

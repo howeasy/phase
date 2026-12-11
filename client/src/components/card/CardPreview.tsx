@@ -49,13 +49,13 @@ import {
   getKeywordDisplayText,
   getGrantedKeywordFlags,
   getKeywordReminderText,
-  keywordIdentity,
   sortKeywords,
 } from "../../viewmodel/keywordProps.ts";
 import {
   buildGrantedKeywordSources,
   buildPTSources,
   formatPTDelta,
+  lookupKeywordSource,
 } from "../../viewmodel/attribution.ts";
 
 type CardPreviewArt =
@@ -1956,7 +1956,7 @@ function CardInfoPanel({
         <div className="pointer-events-auto mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
           {keywords.map((kw, i) => {
             const granted = grantedKeywordFlags[i];
-            const source = granted ? keywordSources.get(keywordIdentity(kw)) : undefined;
+            const source = granted ? lookupKeywordSource(keywordSources, kw, keywords) : undefined;
             const reminder = getKeywordReminderText(kw);
             const tooltipId = reminder ? `card-preview-keyword-${obj.id}-${i}` : undefined;
             return (

@@ -82,6 +82,26 @@ describe("KeywordStrip", () => {
     expect(rows[1]).toHaveTextContent("Ward {3}Granted");
   });
 
+  it("names the granting source of a granted keyword, and only for granted ones", () => {
+    const sources = new Map([["Flying", "Akroma's Memorial"], ["Haste", "Akroma's Memorial"]]);
+    render(<KeywordStrip keywords={["Flying", "Haste"]} baseKeywords={["Flying"]} sourceByKeyword={sources} badgeSize="24px" />);
+    fireEvent.click(screen.getByRole("button", { name: "Keywords" }));
+    const rows = within(screen.getByRole("dialog")).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("FlyingPrinted");
+    expect(rows[0]).not.toHaveTextContent("Akroma");
+    expect(rows[1]).toHaveTextContent("HasteGranted(from Akroma's Memorial)");
+  });
+
+  it("leaves game shortcuts working while the trigger is focused, and keeps activation keys to itself", () => {
+    const onKey = vi.fn();
+    render(<div onKeyDown={onKey}><KeywordStrip keywords={["Flying"]} baseKeywords={[]} badgeSize="16px" /></div>);
+    const trigger = screen.getByRole("button", { name: "Keywords" });
+    fireEvent.keyDown(trigger, { key: "f" });
+    expect(onKey).toHaveBeenCalledOnce();
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(onKey).toHaveBeenCalledOnce();
+  });
+
   it("pins the named list on long press without activating the card or closing on release", () => {
     vi.useFakeTimers();
     const selectCard = vi.fn();

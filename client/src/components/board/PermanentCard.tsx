@@ -1535,7 +1535,6 @@ export const PermanentCard = memo(function PermanentCard({
             </div>
           )}
 
-
           <BlockedAbilitiesBadge obj={obj} />
 
           {/* Top-right overlay stack: counter badges kept clear of the
