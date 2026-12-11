@@ -671,7 +671,9 @@ pub(crate) fn admitted_shorten_breakpoints(
         .copied()
         .filter(|&breakpoint_id| {
             issued_breakpoint(offer, player, breakpoint_id).is_some_and(|breakpoint| {
-                names_a_different_choice(state, offer, breakpoint).unwrap_or(false)
+                shortened_boundary(state, offer, breakpoint, &mut Vec::new()).is_ok_and(|b| {
+                    crate::ai_support::has_different_priority_choice(&b, breakpoint.owner)
+                })
             })
         })
         .collect()
