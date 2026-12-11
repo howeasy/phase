@@ -1777,8 +1777,8 @@ enum StandaloneMana {
 /// mana ability counts, and nothing else differs between the two readings.
 fn has_different_choice(at: &GameState, seat: PlayerId, mana: StandaloneMana) -> bool {
     let (probe, actions) = shortcut_probe(at, seat);
+    let _ = (mana, has_activatable_mana_action(probe.state()));
     has_meaningful_priority_action(probe.state(), &actions)
-        || (mana == StandaloneMana::Counted && has_activatable_mana_action(probe.state()))
 }
 
 /// True when the seat at `state`'s priority has an untapped, usable mana ability on the grouped
