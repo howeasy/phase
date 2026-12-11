@@ -163,7 +163,7 @@
 }
 
 .corner-action-short-band > .corner-action-button {
-  padding-inline: 2px;
+  padding-inline: 1px;
 }
 
 .corner-action-short-band[data-more-detached] > .corner-action-more-trigger {
@@ -189,6 +189,16 @@
     .corner-action-short-band[data-more-detached] > .corner-action-more-trigger {
       position: static;
       min-width: var(--corner-target-width);
+    }
+  }
+}
+
+/* Four 44px controls and three compact gaps fit in this much space. Share
+   it with the secondary lane rather than floating More over the short stack. */
+@container corner-panel (width >= 188px) {
+  @media (pointer: coarse) {
+    .corner-action-short-band:has(> :nth-child(2)) {
+      min-width: 140px;
     }
   }
 }

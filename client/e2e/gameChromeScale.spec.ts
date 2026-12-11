@@ -1848,9 +1848,17 @@ for (const { viewport, touch, size, capacity } of [
           expect(await panelSize()).toEqual(size);
         }
         if (touch && counts.length === 2) {
-          await page.setViewportSize({ width: 320, height: 568 });
           const panel = page.locator("[data-action-button-panel]");
           const more = panel.getByRole("button", { name: "More (2)", exact: true });
+          await page.setViewportSize({ width: 667, height: 375 });
+          for (const control of await panel.getByRole("button").all()) await expectCornerHit(control, true);
+          await more.tap();
+          await expect(page.getByRole("menu", { name: "More (2)", exact: true })).toBeVisible();
+          const landscape = (await panel.boundingBox())!;
+          expect([landscape.width, landscape.height]).toEqual([240, 38]);
+          await page.keyboard.press("Escape");
+
+          await page.setViewportSize({ width: 320, height: 568 });
           await expect(more).toBeVisible();
           const status = page.locator('[data-testid="turn-status-line"]:visible');
           const statusBox = (await status.boundingBox())!;
