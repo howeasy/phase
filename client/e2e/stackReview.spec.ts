@@ -1118,6 +1118,7 @@ async function castOnBoard(page: Page, { viewport, ...options }: CastOptions, st
   await page.setViewportSize({ width: 1920, height: 1080 });
   await loadBoard(page, { ...options, custom: { state, count: 0 } });
   await cast(options.language ?? "en");
+  await recordBoardScroll(page, "after cast");
   await expect(page.locator("[data-stack-entry]")).toHaveCount(count);
   // Leave no hovered card inspected: at a phone size an inspected card opens as a modal preview.
   const preview = page.locator("[data-card-preview]");
@@ -1129,11 +1130,18 @@ async function castOnBoard(page: Page, { viewport, ...options }: CastOptions, st
   await waitForStill(page.locator("[data-stack-entry]").first());
 }
 
+/** MEASUREMENT ONLY: where the paint-contained board is scrolled, kept as a test annotation. */
+async function recordBoardScroll(page: Page, label: string) {
+  const at = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>(".contain-paint"), (board) => `${board.scrollLeft},${board.scrollTop}`).join(";"));
+  test.info().annotations.push({ type: "board-scroll", description: `${label}: ${at}` });
+}
+
 async function playFromHand(page: Page, objectId: number) {
   const card = page.locator(`[data-hand-card][data-object-id="${objectId}"]`);
   await expect(card).toBeVisible();
   // A desktop click selects a hand card; a double click plays it.
   await card.dblclick();
+  await recordBoardScroll(page, "after hand double click");
 }
 
 // Shock cast in response to a landfall Imago trigger: the spell row follows an ability row.
