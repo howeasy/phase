@@ -2985,7 +2985,7 @@ fn reserved_alternative_verdict_with_budget(
         &|id| !mana_sources.contains(&id),
         &mut held,
         &mut explored,
-        budget,
+        RESERVATION_PROBE_BUDGET,
         &payable,
     ) {
         Some(true) => ReservationVerdict::Witness,
