@@ -202,7 +202,10 @@ pub(crate) fn handle_priority_pass_with_limit(
     // player on it wishes to act — so the tracked pass is the INDIVIDUAL
     // seat, and the team advances only when every living member has passed.
     state.priority_passes.insert(current_seat);
-    note_pass(state, current_seat);
+    note_pass(
+        state,
+        super::turn_control::authorized_submitter_for_player(state, current_seat),
+    );
 
     // Also maintain legacy counter for transition period. Saturating: under
     // unanimous team pass a window legitimately accumulates one pass per
