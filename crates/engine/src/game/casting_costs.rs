@@ -2907,15 +2907,7 @@ fn reserved_alternative_verdict(
     pricing: &super::casting::CastPricing<'_>,
     legs: &[super::cost_payability::ReservableLeg],
 ) -> ReservationVerdict {
-    reserved_alternative_verdict_with_budget(
-        state,
-        player,
-        object_id,
-        base,
-        pricing,
-        legs,
-        64,
-    )
+    reserved_alternative_verdict_with_budget(state, player, object_id, base, pricing, legs, 64)
 }
 
 /// CR 118.3 + CR 601.2g-h: search the assignments of `legs`' objects for one
