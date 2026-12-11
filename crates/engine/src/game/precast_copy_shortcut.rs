@@ -723,7 +723,7 @@ pub(crate) fn admits_shorten(
     }
     #[cfg(feature = "test-support")]
     super::perf_counters::record_precast_admission_computation();
-    let verdict = names_a_different_choice(state, offer, breakpoint)?;
+    let verdict = names_a_different_choice(state, offer, breakpoint).unwrap_or(false);
     if let Some(live) = live {
         live.admission.remember(revision, verdict);
     }
