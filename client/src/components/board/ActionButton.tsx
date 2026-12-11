@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AttackTarget, ObjectId, WaitingFor } from "../../adapter/types.ts";
@@ -15,6 +15,7 @@ import { buildAttacks, hasMultipleAttackTargets, getValidAttackTargets, getValid
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { AttackTargetPicker } from "../controls/AttackTargetPicker.tsx";
 import { ManaCostSymbols } from "../mana/ManaCostSymbols.tsx";
+import { CornerActionMore, type CornerActionOffer } from "./CornerActionMore.tsx";
 
 type ActionButtonMode =
   | "combat-attackers"
@@ -68,6 +69,31 @@ function cornerButtonClass(
   return `corner-action-button group relative inline-flex min-w-0 cursor-pointer items-center justify-center rounded-lg border border-solid border-(--corner-edge) px-1.5 py-0.5 text-center font-semibold leading-tight wrap-anywhere transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-inset ${CORNER_TONE[tone]} ${CORNER_SIZE[size]}${disabled ? " pointer-events-none" : ""}${className ? ` ${className}` : ""}`;
 }
 
+interface ShortCornerOffer extends CornerActionOffer {
+  short?: { name: string; source: string };
+}
+
+function ShortOfferButton({ offer, disabled }: { offer: ShortCornerOffer; disabled: boolean }) {
+  const tooltip = useId();
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={offer.select}
+      aria-label={offer.short?.name}
+      aria-describedby={offer.short ? tooltip : undefined}
+      className={cornerButtonClass("nextTurn", "secondary", disabled)}
+    >
+      {offer.short ? (
+        <>
+          <span className="truncate">{offer.short.source}</span>
+          <GameplayTooltip id={tooltip}>{offer.label}</GameplayTooltip>
+        </>
+      ) : <span>{offer.label}</span>}
+    </button>
+  );
+}
+
 // Confirm Attackers ignores a press this soon after the selection appeared.
 const CONFIRM_AFTER_SELECT_MS = 350;
 
@@ -77,6 +103,9 @@ export function ActionButton() {
   const resolveTooltipId = useId();
   const resolveAllTooltipId = useId();
   const passToEndTooltipId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const laneRef = useRef<HTMLDivElement>(null);
+  const [laneCapacity, setLaneCapacity] = useState(2);
   const playerId = usePlayerId();
   const stateDisplay = useStateDisplay();
   const canActForWaitingState = useCanActForWaitingState();
@@ -441,10 +470,53 @@ export function ActionButton() {
       {t("actionButton.autoPassing")}
     </div>
   );
+  const resolveAll = showStackPanel && !isResolvingStack;
+  const coreCount = Number(turnControl !== null) + Number(resolveAll) + Number(showCancelButton) + Number(showAutoPassNote);
+  const offers: ShortCornerOffer[] = [];
+  if (showPriorityPanel && !idle && !isResolvingStack) {
+    if (canCompanionToHand) offers.push({
+      id: "companion",
+      label: t("actionButton.companionToHand"),
+      select: () => dispatchAction({ type: "CompanionToHand" }),
+    });
+    for (const offer of endContinuousEffectOffers) {
+      const source = offer.data.source_name;
+      const name = t("actionButton.endContinuousEffect", { source });
+      offers.push({
+        id: offer.data.group,
+        label: <>
+          {name} <span aria-hidden>—</span>{" "}
+          <ManaCostSymbols cost={offer.data.cost} size="xs" />
+        </>,
+        short: { name, source },
+        select: () => dispatchAction(offer),
+      });
+    }
+  }
+  const hasOffers = offers.length > 0;
+  useLayoutEffect(() => {
+    const lane = laneRef.current;
+    if (!hasOffers || !lane) return;
+    const measure = () => {
+      const style = getComputedStyle(lane);
+      const gap = parseFloat(style.columnGap);
+      // A floating row on the smallest phones holds the standard pair and More.
+      const capacity = style.position === "absolute" ? 2
+        : Math.min(4, Math.floor((lane.clientWidth + gap) / (44 + gap)));
+      setLaneCapacity(capacity);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(lane);
+    return () => observer.disconnect();
+  }, [hasOffers]);
+
+  const hasMore = hasOffers && coreCount + offers.length > laneCapacity;
+  const inlineCount = hasMore ? Math.max(0, laneCapacity - coreCount - 1) : offers.length;
 
   return (
     <>
-      <div className="corner-action-panel rounded-[9px] border border-white/10 bg-slate-950/92 shadow-[0_12px_32px_rgba(15,23,42,0.45)]" data-action-button-panel>
+      <div ref={panelRef} className="corner-action-panel rounded-[9px] border border-white/10 bg-slate-950/92 shadow-[0_12px_32px_rgba(15,23,42,0.45)]" data-action-button-panel>
         {mode === "combat-attackers" && (
           <>
             <div className="corner-action-secondary">
@@ -533,9 +605,13 @@ export function ActionButton() {
 
         {showPriorityPanel && (
           <>
-            <div className="corner-action-secondary">
+            <div
+              ref={laneRef}
+              className={`corner-action-secondary corner-action-priority-band${hasOffers ? " corner-action-short-band" : ""}`}
+              data-more-detached={hasMore && laneCapacity <= coreCount ? "" : undefined}
+            >
               {turnControl}
-              {showStackPanel && !isResolvingStack && (
+              {resolveAll && (
                 <button
                   disabled={showIdle || actionBlocked}
                   onClick={showIdle ? undefined : () => void dispatchResolveAll(playerId)}
@@ -552,31 +628,17 @@ export function ActionButton() {
               )}
               {showCancelButton && cancelAutoPassButton}
               {showAutoPassNote && autoPassNote}
-              {!idle && !isResolvingStack && canCompanionToHand && (
-                <button
-                  disabled={actionBlocked}
-                  onClick={() => dispatchAction({ type: "CompanionToHand" })}
-                  className={cornerButtonClass("nextTurn", "secondary", actionBlocked)}
-                >
-                  {t("actionButton.companionToHand")}
-                </button>
-              )}
-              {/* CR 116.2c: pay a continuous effect's printed termination cost.
-                  No timing gate — the engine offers this at any priority window
-                  for as long as the effect lives and the cost is payable. */}
-              {!idle && !isResolvingStack && endContinuousEffectOffers.map((offer) => (
-                <button
-                  key={offer.data.group}
-                  disabled={actionBlocked}
-                  onClick={() => dispatchAction(offer)}
-                  className={cornerButtonClass("nextTurn", "secondary", actionBlocked)}
-                >
-                  <span>
-                    {t("actionButton.endContinuousEffect", { source: offer.data.source_name })}{" "}
-                    <ManaCostSymbols cost={offer.data.cost} size="xs" />
-                  </span>
-                </button>
+              {offers.slice(0, inlineCount).map((offer) => (
+                <ShortOfferButton key={offer.id} offer={offer} disabled={actionBlocked} />
               ))}
+              {hasMore && (
+                <CornerActionMore
+                  panel={panelRef}
+                  offers={offers.slice(inlineCount)}
+                  disabled={actionBlocked}
+                  className={cornerButtonClass("secondary", "secondary", actionBlocked, "corner-action-more-trigger")}
+                />
+              )}
             </div>
             <button
               disabled={primaryBlocked}

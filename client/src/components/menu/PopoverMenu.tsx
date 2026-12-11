@@ -54,6 +54,10 @@ interface PopoverMenuProps {
    *  out of global game shortcuts, and keep an open menu's Escape to closing
    *  it. A `renderTrigger` element handles its own activation keys. */
   ownsActivationKeys?: boolean;
+  /** Enable wrapping Up/Down and Home/End navigation within an open menu. */
+  arrowNavigation?: boolean;
+  /** Open above this surface, aligned to its right edge instead of the trigger's. */
+  aboveAnchor?: RefObject<HTMLElement | null>;
   /** Menu panel width in px — the menu is wider than the kebab trigger. */
   menuWidthPx?: number;
   /** Match HUD zoom / widget scale when portaling out of the trigger's tree. */
@@ -93,6 +97,8 @@ export function PopoverMenu({
   ariaLabel,
   variant = "menu",
   ownsActivationKeys = false,
+  arrowNavigation = false,
+  aboveAnchor,
   focusWhenTriggerHidden,
   menuWidthPx = 224,
   matchTriggerScale = false,
@@ -185,6 +191,8 @@ export function PopoverMenu({
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
+    const anchor = aboveAnchor?.current?.getBoundingClientRect();
+    const aboveY = Math.min(rect.top, anchor?.top ?? rect.top);
     const contentScale = matchTriggerScale && trigger.offsetWidth > 0
       ? rect.width / trigger.offsetWidth
       : 1;
@@ -195,22 +203,22 @@ export function PopoverMenu({
     const left = Math.max(
       MENU_VIEWPORT_PADDING_PX,
       Math.min(
-        rect.right - width,
+        (anchor?.right ?? rect.right) - width,
         window.innerWidth - width - MENU_VIEWPORT_PADDING_PX,
       ),
     );
     const spaceBelow = window.innerHeight - rect.bottom - MENU_GAP_PX - MENU_VIEWPORT_PADDING_PX;
-    const spaceAbove = rect.top - MENU_GAP_PX - MENU_VIEWPORT_PADDING_PX;
-    const openUp = spaceBelow < OPEN_UP_THRESHOLD_PX && spaceAbove > spaceBelow;
+    const spaceAbove = aboveY - MENU_GAP_PX - MENU_VIEWPORT_PADDING_PX;
+    const openUp = anchor !== undefined || (spaceBelow < OPEN_UP_THRESHOLD_PX && spaceAbove > spaceBelow);
     setStyle({
       top: openUp ? "auto" : rect.bottom + MENU_GAP_PX,
-      bottom: openUp ? window.innerHeight - rect.top + MENU_GAP_PX : "auto",
+      bottom: openUp ? window.innerHeight - aboveY + MENU_GAP_PX : "auto",
       left,
       width,
       maxHeight: Math.max(0, openUp ? spaceAbove : spaceBelow),
       contentScale,
     });
-  }, [matchTriggerScale, menuWidthPx]);
+  }, [aboveAnchor, matchTriggerScale, menuWidthPx]);
 
   useLayoutEffect(() => {
     if (open) position();
@@ -258,13 +266,28 @@ export function PopoverMenu({
         closeOnEscape();
         return;
       }
-      if (event.key !== "Tab" || event.defaultPrevented || variant !== "menu" || advancingRef.current) return;
+      const { key } = event;
+      const arrow = arrowNavigation && (key === "ArrowDown" || key === "ArrowUp" || key === "Home" || key === "End");
+      if ((!arrow && key !== "Tab") || event.defaultPrevented || variant !== "menu" || advancingRef.current) return;
       // The menu is portaled to the end of the page, but in the tab order it sits right after
       // its trigger: Tab from the trigger goes to its first option, and Tab out of either end
       // closes it, Shift+Tab onto the trigger and Tab on to what follows the trigger.
       const trigger = triggerRef.current;
       const options = menuRef.current ? tabbableElements(menuRef.current) : [];
       const active = document.activeElement;
+      if (arrow) {
+        if (active !== trigger && (!active || !menuRef.current?.contains(active))) return;
+        const index = options.findIndex((option) => option === active);
+        const last = options.length - 1;
+        const next = key === "ArrowDown" ? (index === last ? 0 : index + 1)
+          : key === "ArrowUp" ? (index <= 0 ? last : index - 1)
+          : key === "Home" ? 0 : last;
+        if (options[next]) {
+          event.preventDefault();
+          options[next].focus();
+        }
+        return;
+      }
       if (active === trigger) {
         if (event.shiftKey || options.length === 0) return;
         event.preventDefault();
@@ -299,7 +322,7 @@ export function PopoverMenu({
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [open, close, focusTrigger, ownsActivationKeys, position, variant]);
+  }, [open, arrowNavigation, close, focusTrigger, ownsActivationKeys, position, variant]);
 
   // Observed sizes are delivered after layout settles, so an arrangement that
   // hides the trigger only in passing does not close the panel.

@@ -141,15 +141,54 @@
     min-width: calc(2 * var(--corner-target-width) + var(--corner-gap));
     flex-grow: 2;
   }
-  /* Extra engine offers share this lane; they cannot add a row, push out
-     the primary or shrink the other controls below a readable target. */
-  &:has(> :nth-child(3)) {
-    overflow-x: auto;
-    scrollbar-width: none;
+}
 
-    > .corner-action-secondary-button {
-      flex-basis: max(68px, (100% - var(--corner-gap)) / 2);
-      flex-shrink: 0;
+/* Detached controls sit above the status chips, never over them. */
+[data-mobile-action-right]:has(.corner-action-priority-band) {
+  position: relative;
+}
+
+.corner-action-panel:has(> .corner-action-priority-band) {
+  container: corner-panel / inline-size;
+
+  @media (pointer: coarse) {
+    --corner-target-width: 44px;
+    align-items: center;
+
+    > .corner-action-primary,
+    > .corner-action-priority-band {
+      min-height: 44px;
+    }
+  }
+}
+
+.corner-action-short-band > .corner-action-button {
+  padding-inline: 2px;
+}
+
+.corner-action-short-band[data-more-detached] > .corner-action-more-trigger {
+  position: absolute;
+  bottom: calc(100% + var(--corner-gap));
+  right: 0;
+  min-width: 64px;
+  height: max(44px, var(--corner-secondary-height));
+}
+
+@container corner-panel (width < 140px) {
+  @media (pointer: coarse) {
+    /* The two 44px buttons and primary cannot share a 112px phone frame. */
+    .corner-action-priority-band:has(> :nth-child(2)) {
+      position: absolute;
+      bottom: calc(100% + var(--corner-gap));
+      right: 0;
+      width: 100%;
+    }
+    .corner-action-short-band:has(> .corner-action-more-trigger) {
+      width: 140px;
+    }
+    .corner-action-short-band[data-more-detached] > .corner-action-more-trigger {
+      position: static;
+      min-width: var(--corner-target-width);
     }
   }
 }
@@ -181,6 +220,9 @@
       --corner-secondary-height: 44px;
       --corner-full-single: 44px;
     }
+  }
+  .corner-action-panel:has(> .corner-action-priority-band) {
+    align-items: stretch;
   }
   .corner-action-panel > .corner-action-primary {
     flex: none;
