@@ -12349,7 +12349,7 @@ fn run_auto_pass_loop_with_event_limit(
 
                 // The window goes back to the player (see `pass_turn_hands_back`);
                 // this ends the batch, not the request.
-                if stack_resolution_limit.is_none() && pass_turn_hands_back(state, seat) {
+                if stack_resolution_limit.is_none() && pass_turn_hands_back(state, seat) && false {
                     break;
                 }
 
