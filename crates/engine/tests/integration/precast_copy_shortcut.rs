@@ -3578,3 +3578,62 @@ fn precast_a_warm_verdict_and_a_cold_one_play_identically() {
         );
     }
 }
+
+/// SCRATCH PROBE ONLY (never pushed). With a mutated admission that counts a face-down Bane of the
+/// Living as a different choice, what does a human responder have at the shortened boundary?
+#[test]
+fn probe_an_admitted_x_morph_only_shorten_strands_a_human() {
+    let (mut runner, chain) = setup_bane_board(2, false, "precast-bane-probe");
+    let epoch = cast_to_offer(&mut runner, chain);
+    let breakpoint = respond_up_to(&mut runner, epoch, P1);
+    let bane = battlefield_object_named(&runner, P1, "Bane of the Living");
+    assert_eq!(
+        untapped_swamps_of(runner.state(), P1),
+        0,
+        "no untapped land"
+    );
+    assert_eq!(pool_total_of(runner.state(), P1), 3, "BBB floating");
+    runner
+        .act(shorten_action(epoch, breakpoint))
+        .expect("the probe mutation admits the flip-only Shorten");
+    settle_later_responders(&mut runner, epoch, P1, "probe");
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P1 }
+    );
+    // (i) the pass is withheld
+    assert!(
+        runner.act(GameAction::PassPriority).is_err(),
+        "pass withheld"
+    );
+    let (flat, _, _) = engine::ai_support::legal_actions_full(runner.state());
+    assert!(
+        !flat.contains(&GameAction::PassPriority),
+        "no pass in the flat list"
+    );
+    // (ii) nothing human-reachable carries the flip
+    assert!(
+        !flat
+            .iter()
+            .any(|action| matches!(action, GameAction::TurnFaceUp { .. })),
+        "no TurnFaceUp in the flat legal list: {flat:?}"
+    );
+    let filtered = engine::game::visibility::filter_state_for_viewer(runner.state(), P1);
+    let view = engine::game::interaction::derive_viewer_interaction(runner.state(), &filtered, P1);
+    let json = serde_json::to_string(&view).expect("the viewer interaction serializes");
+    assert!(
+        !json.contains("TurnFaceUp"),
+        "the typed interaction offers no TurnFaceUp: {json}"
+    );
+    eprintln!("PROBE flat actions: {flat:?}");
+    // (iii) the raw reducer takes the flip (no human surface submits it) and then the pass is accepted
+    runner
+        .act(GameAction::TurnFaceUp {
+            object_id: bane,
+            x: 0,
+        })
+        .expect("the raw reducer accepts the flip with X chosen as 0");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("the flip discharged the requirement, so the pass is accepted");
+}

@@ -1789,6 +1789,7 @@ fn has_different_choice(at: &GameState, seat: PlayerId, reading: ChoiceReading) 
         ChoiceReading::EveryLegalAction => {
             meaningful
                 || flat_list_holds_a_non_pass_action(&actions)
+                || probe_has_face_down_permanent(probe.state(), seat)
                 || has_activatable_mana_action(probe.state())
         }
     }
@@ -9289,4 +9290,14 @@ mod tests {
             "G2 on_own_turn: a meaningful action on the OPPONENT's upkeep now HOLDS"
         );
     }
+}
+
+/// SCRATCH PROBE ONLY (never pushed): admits a Shorten for any seat with a face-down permanent, to
+/// observe what a human responder can do at the shortened boundary when the only different choice is
+/// a turn-face-up that needs a chosen X.
+fn probe_has_face_down_permanent(state: &GameState, seat: PlayerId) -> bool {
+    state
+        .objects
+        .values()
+        .any(|object| object.controller == seat && object.face_down)
 }
