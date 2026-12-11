@@ -348,7 +348,7 @@
     "printed": "Impressa",
     "granted": "Concedida",
     "goaded": "Atiçada",
-    "goadedBy": "Atiçada pelos jogadores {{players}}",
+    "goadedBy": "Atiçada por {{players}}",
     "suspected": "Suspeita",
     "solved": "Caso resolvido",
     "unsolved": "Caso não resolvido",

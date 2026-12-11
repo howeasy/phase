@@ -2288,7 +2288,7 @@
     "printed": "印刷异能",
     "granted": "获得的异能",
     "goaded": "已煽惑",
-    "goadedBy": "被玩家{{players}}煽惑",
+    "goadedBy": "被{{players}}煽惑",
     "suspected": "已遭疑",
     "solved": "案件已侦破",
     "unsolved": "案件未侦破",

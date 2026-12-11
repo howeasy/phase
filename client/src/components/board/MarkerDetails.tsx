@@ -7,14 +7,15 @@ import { useLongPress } from "../../hooks/useLongPress";
 import { useLiveElementRects } from "../../hooks/useLiveElementRects";
 
 /** Honors the table's input gate (`--tap-through-events`) like the board it sits on.
- * On a coarse pointer the hit area grows to 44px around the drawn marker. */
+ * On a coarse pointer the hit area grows to 44px around the drawn marker; a seat or row that is
+ * zoomed to fit scales the 44px back up, as `KEEP_TAP_SIZE` does for the controls beside it. */
 const TRIGGER_CLASS = "[pointer-events:var(--tap-through-events,auto)] cursor-help border-0 bg-transparent p-0 text-inherit focus-visible:outline-2 focus-visible:outline-cyan-300 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:content-['']";
 /** Where the coarse-pointer slop grows. The keyword column sits on the card edge, so it
  * grows both ways around its centre; the status row hangs below the card, so its slop
  * grows only downward and never covers the card above it. */
 const SLOP_CLASS = {
-  center: "[@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[max(100%,44px)] [@media(pointer:coarse)]:before:w-11 [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2",
-  down: "[@media(pointer:coarse)]:before:inset-x-0 [@media(pointer:coarse)]:before:top-0 [@media(pointer:coarse)]:before:h-11",
+  center: "[@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[max(100%,calc(44px/(var(--seat-zoom,1)*var(--row-zoom,1))))] [@media(pointer:coarse)]:before:w-[calc(44px/(var(--seat-zoom,1)*var(--row-zoom,1)))] [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2",
+  down: "[@media(pointer:coarse)]:before:inset-x-0 [@media(pointer:coarse)]:before:top-0 [@media(pointer:coarse)]:before:h-[calc(44px/(var(--seat-zoom,1)*var(--row-zoom,1)))]",
 } as const;
 
 interface MarkerDetailsProps {

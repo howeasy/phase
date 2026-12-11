@@ -348,7 +348,7 @@
     "printed": "Printed",
     "granted": "Granted",
     "goaded": "Goaded",
-    "goadedBy": "Goaded by players {{players}}",
+    "goadedBy": "Goaded by {{players}}",
     "suspected": "Suspected",
     "solved": "Case solved",
     "unsolved": "Case unsolved",

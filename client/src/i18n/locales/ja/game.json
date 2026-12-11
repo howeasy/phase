@@ -348,7 +348,7 @@
     "printed": "印刷された能力",
     "granted": "付与された能力",
     "goaded": "使嗾されている",
-    "goadedBy": "プレイヤー{{players}}に使嗾されている",
+    "goadedBy": "{{players}}に使嗾されている",
     "suspected": "容疑をかけられている",
     "solved": "解明済みの事件",
     "unsolved": "未解明の事件",

@@ -348,7 +348,7 @@
     "printed": "Wydrukowane",
     "granted": "Przyznane",
     "goaded": "Podjudzony",
-    "goadedBy": "Podjudzony przez graczy {{players}}",
+    "goadedBy": "Podjudzony przez {{players}}",
     "suspected": "Podejrzany",
     "solved": "Sprawa rozwiązana",
     "unsolved": "Sprawa nierozwiązana",

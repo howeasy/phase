@@ -2,8 +2,10 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it } from "vitest";
 
 import "../../../i18n";
+import { useGameStore } from "../../../stores/gameStore";
 import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory";
+import { buildGameState } from "../../../test/factories/gameStateFactory";
 import { PermanentStatuses } from "../PermanentStatuses";
 
 afterEach(async () => {
@@ -22,7 +24,8 @@ describe("PermanentStatuses", () => {
     const trigger = screen.getByRole("button", { name: "Statuses" });
     expect(trigger).toHaveTextContent("GoadedSuspectedCase solved");
     fireEvent.click(trigger);
-    expect(within(screen.getByRole("dialog")).getByText("Goaded by players 0, 2, 4")).toBeVisible();
+    // Seats are named like every other surface names them (the viewer is "You"), never by engine id.
+    expect(within(screen.getByRole("dialog")).getByText("Goaded by You, Opp 3, Opp 5")).toBeVisible();
     expect(within(screen.getByRole("dialog")).getByText("Case solved")).toBeVisible();
   });
 
@@ -47,6 +50,29 @@ describe("PermanentStatuses", () => {
     const list = within(screen.getByRole("dialog"));
     for (const name of ["Phased out", "Ring-bearer", "Can't be blocked", "Paired", "Class level 3"]) expect(list.getByText(name)).toBeVisible();
     for (const shownByTheCard of ["Summoning sickness", "Tapped", "Copy"]) expect(list.queryByText(shownByTheCard)).not.toBeInTheDocument();
+  });
+
+  it("names the partner of a paired permanent and never prints its object id", () => {
+    const partner = gameObjectFactory.creature(2, 2).onBattlefield().named("Grizzly Bears").params({ id: 42 }).build();
+    const object = gameObjectFactory.creature().onBattlefield().params({ id: 7, paired_with: 42 }).build();
+    const gameState = buildGameState({ objects: { 7: object, 42: partner } });
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+    try {
+      const { rerender } = render(<PermanentStatuses object={object} />);
+      fireEvent.click(screen.getByRole("button", { name: "Statuses" }));
+      const list = within(screen.getByRole("dialog"));
+      expect(list.getByText("Grizzly Bears")).toBeVisible();
+      expect(screen.getByRole("dialog")).not.toHaveTextContent("42");
+      // A partner the state no longer holds is left unnamed rather than shown as a number.
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      act(() => { useGameStore.setState({ gameState: buildGameState({ objects: { 7: object } }) }); });
+      rerender(<PermanentStatuses object={{ ...object }} />);
+      fireEvent.click(screen.getByRole("button", { name: "Statuses" }));
+      expect(screen.getByRole("dialog")).toHaveTextContent("Paired");
+      expect(screen.getByRole("dialog")).not.toHaveTextContent("42");
+    } finally {
+      useGameStore.setState({ gameState: null });
+    }
   });
 
   it("hides the Case and Class state of a face-down permanent and keeps its public statuses (CR 708.2)", () => {

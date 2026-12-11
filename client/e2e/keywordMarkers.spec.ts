@@ -274,7 +274,9 @@ for (const size of SIZES) {
       await expect(trigger).toContainText("Goaded");
       await trigger.click();
       const dialog = page.getByRole("dialog", { name: "Statuses" });
-      await expect(dialog).toContainText("Goaded by players 0");
+      // Seat 0 is the viewer: named "You", not by its engine id.
+      await expect(dialog).toContainText("Goaded by You");
+      await expect(dialog).not.toContainText("players 0");
       const pill = (await trigger.boundingBox())!;
       const face = (await card(page, bearOf(1)).boundingBox())!;
       expect(pill.y).toBeGreaterThanOrEqual(face.y + face.height - 1);
@@ -394,6 +396,12 @@ test.describe("coarse pointer", () => {
         .map(([x, y]) => document.elementFromPoint(x, y)?.closest("[data-keyword-badge]") === element);
     });
     expect(reached).toEqual([true, true, true, true]);
+    // A seat or row zoomed to fit must not shrink the target: record the zoom this run covered.
+    const zoom = await trigger.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { seat: style.getPropertyValue("--seat-zoom").trim() || "1", row: style.getPropertyValue("--row-zoom").trim() || "1" };
+    });
+    test.info().annotations.push({ type: "fit zoom", description: `seat ${zoom.seat}, row ${zoom.row}` });
     // And the Close button of the pinned list is a 44px target too.
     await trigger.tap();
     const close = page.getByRole("dialog", { name: "Keywords" }).getByRole("button", { name: "Close" });

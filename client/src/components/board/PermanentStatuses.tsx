@@ -1,6 +1,9 @@
 import { useTranslation } from "react-i18next";
 
 import type { GameObject } from "../../adapter/types";
+import { usePlayerId } from "../../hooks/usePlayerId";
+import { useGameStore } from "../../stores/gameStore";
+import { getPlayerDisplayName } from "../../stores/multiplayerStore";
 import { MARKER_ART, type MarkerArt } from "../icons/markerArt";
 import { permanentStatusKeys, type PermanentStatusKey } from "../../viewmodel/permanentStatuses";
 import { MarkerDetails } from "./MarkerDetails";
@@ -32,15 +35,18 @@ type StatusKey = PermanentStatusKey;
 /** Engine fields only; see `permanentStatusKeys` for what is deliberately not marked. */
 export function PermanentStatuses({ object, ringBearer, cantBeBlocked }: PermanentStatusesProps) {
   const { t } = useTranslation("game");
+  const viewerId = usePlayerId();
+  // Seats and partners are named the way every other surface names them, never by engine id.
+  const partnerName = useGameStore((s) => (object.paired_with == null ? undefined : s.gameState?.objects[String(object.paired_with)]?.name));
   const names: Record<StatusKey, { name: string; detail?: string }> = {
-    goaded: { name: t("markers.goaded"), detail: t("markers.goadedBy", { players: object.goaded_by?.join(", ") ?? "" }) },
+    goaded: { name: t("markers.goaded"), detail: t("markers.goadedBy", { players: object.goaded_by?.map((seat) => getPlayerDisplayName(seat, viewerId)).join(", ") ?? "" }) },
     suspected: { name: t("markers.suspected") },
     solved: { name: t("markers.solved") },
     case: { name: t("markers.unsolved") },
     phased: { name: t("markers.phasedOut") },
     ring: { name: t("markers.ringBearer") },
     unblockable: { name: t("markers.unblockable") },
-    paired: { name: t("markers.paired"), detail: String(object.paired_with) },
+    paired: { name: t("markers.paired"), detail: partnerName },
     level: { name: t("markers.classLevel", { level: object.class_level }) },
   };
   const statuses = permanentStatusKeys(object, { ringBearer, cantBeBlocked }).map((key) => ({ key, ...names[key] }));
