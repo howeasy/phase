@@ -47187,7 +47187,7 @@ impl GameState {
         // itself (including CR 723.9 self-control and a Two-Headed Giant
         // teammate controller, CR 805.8), so even a pre-translated seat would
         // read the same yields.
-        let owner = crate::game::turn_control::authorized_submitter_for_player(self, player);
+        let owner = player;
         match &entry.kind {
             StackEntryKind::TriggeredAbility {
                 source_id,
