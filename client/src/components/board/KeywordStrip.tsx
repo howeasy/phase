@@ -45,6 +45,7 @@ export const KeywordStrip = memo(function KeywordStrip({
   const cells = shown.length + (hidden > 0 ? 1 : 0);
   return (
     <MarkerDetails
+      kind="keywords"
       label={t("markers.keywords")}
       className="absolute left-0 z-30 grid justify-items-center"
       style={{

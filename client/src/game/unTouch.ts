@@ -29,6 +29,9 @@ export const ATTACHMENT_CONTROL_ATTRIBUTE = "data-attachment-control";
  */
 export const KEYWORD_BADGE_ATTRIBUTE = "data-keyword-badge";
 
+/** Carried by the status-pill trigger that hangs below the card, outside its face. */
+export const STATUS_BADGE_ATTRIBUTE = "data-status-badge";
+
 /** Carried by every rendered permanent, touchable or not. */
 const PERMANENT_CARD_ATTRIBUTE = "data-permanent-card";
 
@@ -132,7 +135,7 @@ function touchableAt(
     if (card instanceof HTMLElement && !cardFaceContainsPoint(card, clientX, clientY)) {
       return null;
     }
-  } else if (element?.closest(`[${KEYWORD_BADGE_ATTRIBUTE}]`)) {
+  } else if (element?.closest(`[${KEYWORD_BADGE_ATTRIBUTE}], [${STATUS_BADGE_ATTRIBUTE}]`)) {
     return null;
   }
   const marked = card?.getAttribute(UN_TOUCH_ATTRIBUTE);

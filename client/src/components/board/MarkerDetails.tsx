@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
+import { KEYWORD_BADGE_ATTRIBUTE, STATUS_BADGE_ATTRIBUTE } from "../../game/unTouch";
 import { useLongPress } from "../../hooks/useLongPress";
 import { useLiveElementRects } from "../../hooks/useLiveElementRects";
 
@@ -10,6 +11,8 @@ import { useLiveElementRects } from "../../hooks/useLiveElementRects";
 const TRIGGER_CLASS = "[pointer-events:var(--tap-through-events,auto)] cursor-help border-0 bg-transparent p-0 text-inherit focus-visible:outline-2 focus-visible:outline-cyan-300 [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:left-1/2 [@media(pointer:coarse)]:before:top-1/2 [@media(pointer:coarse)]:before:h-[max(100%,44px)] [@media(pointer:coarse)]:before:w-11 [@media(pointer:coarse)]:before:-translate-x-1/2 [@media(pointer:coarse)]:before:-translate-y-1/2 [@media(pointer:coarse)]:before:content-['']";
 
 interface MarkerDetailsProps {
+  /** Which board marker this is; keyword and status triggers carry their own attribute. */
+  kind: "keywords" | "statuses";
   label: string;
   children: ReactNode;
   details: ReactNode;
@@ -21,7 +24,7 @@ interface MarkerDetailsProps {
  * Tap/hold pin it; hover/focus expose the same list. Marker input never selects,
  * activates, drags or opens the preview of the enclosing permanent.
  */
-export function MarkerDetails({ label, children, details, className, style }: MarkerDetailsProps) {
+export function MarkerDetails({ kind, label, children, details, className, style }: MarkerDetailsProps) {
   const { t } = useTranslation("game");
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -118,7 +121,7 @@ export function MarkerDetails({ label, children, details, className, style }: Ma
         ref={trigger}
         type="button"
         data-owns-tap=""
-        data-keyword-badge=""
+        {...{ [kind === "keywords" ? KEYWORD_BADGE_ATTRIBUTE : STATUS_BADGE_ATTRIBUTE]: "" }}
         aria-label={label}
         aria-expanded={open}
         aria-haspopup="dialog"

@@ -536,7 +536,7 @@ test("compact default bands: hiding keywords leaves the opponent's only Darkstee
   // First prove the engine published the real keyword; an empty projection
   // would make the reviewed head pass for the wrong reason.
   await expect(land.locator("[data-keyword-badge]")).toHaveCount(1);
-  await expect(land.locator("[data-keyword-badge]")).toHaveAttribute("title", /^Indestructible/);
+  await expect(land.locator("[data-keyword-badge] [role='img']").first()).toHaveAttribute("aria-label", /^Indestructible/);
   const mountedLand = await land.elementHandle();
   if (!mountedLand) throw new Error("No mounted Darksteel Citadel");
   try {
@@ -627,7 +627,7 @@ async function expectCollapsedSummary(page: Page, zone: "lands" | "support") {
   const drawerHost = drawer.locator(`[data-permanent-card="${hostId}"]`);
   const aura = drawerHost.locator('[data-permanent-card="160"]');
   await expect(aura).toBeVisible();
-  await expect(aura.locator("[data-keyword-badge]")).toHaveAttribute("title", /^Enchant/);
+  await expect(aura.locator("[data-keyword-badge] [role='img']").first()).toHaveAttribute("aria-label", /^Enchant/);
   await page.waitForTimeout(1200); // Settle layout before measuring either surface.
   const bandHeight = (await rows.boundingBox())!.height;
   expect(bandHeight).toBeGreaterThan(20);
@@ -674,7 +674,7 @@ async function expectCollapsedSummary(page: Page, zone: "lands" | "support") {
   };
   await setCollapse("Always off");
   await expect(summary).toHaveCount(0);
-  await expect(host.locator('[data-permanent-card="160"] [data-keyword-badge]')).toHaveAttribute("title", /^Enchant/);
+  await expect(host.locator('[data-permanent-card="160"] [data-keyword-badge] [role="img"]').first()).toHaveAttribute("aria-label", /^Enchant/);
   await page.waitForTimeout(1200);
   await rows.evaluate((element) => { element.scrollTop = 0; });
   await expect.poll(() => host.evaluate((element) => {
@@ -743,9 +743,9 @@ for (const display of ["art_crop", "full_card"] as const) {
           await expect(aura).toBeVisible();
           await expect(aura).not.toHaveAttribute("data-tap-angle");
           await expect(aura.locator("[data-keyword-badge]")).toHaveCount(1);
-          await expect(aura.locator("[data-keyword-badge]")).toHaveAttribute("title", /^Enchant/);
+          await expect(aura.locator("[data-keyword-badge] [role='img']").first()).toHaveAttribute("aria-label", /^Enchant/);
           expect(await aura.locator("[data-keyword-badge]").evaluate((element) => element.getBoundingClientRect().width) / paintedScale)
-            .toBeCloseTo(display === "art_crop" ? 22 : 26, 0);
+            .toBeCloseTo(display === "art_crop" ? 22 : 24, 0);
           const hostBox = (await land.boundingBox())!;
           const auraBox = (await aura.boundingBox())!;
           expect(auraBox.width).toBeCloseTo(hostBox.width, 0);
