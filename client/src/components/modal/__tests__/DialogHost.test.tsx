@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DialogHost, isClickThroughWaitingFor } from "../DialogHost.tsx";
+import { DialogHost, isClickThroughWaitingFor, PeekRestoreTab } from "../DialogHost.tsx";
 import { DialogShell } from "../DialogShell.tsx";
 import { GAME_Z_LAYER } from "../../../constants/ui.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -68,6 +68,16 @@ describe("DialogHost", () => {
     );
     expect(screen.queryByLabelText("Restore dialog")).not.toBeInTheDocument();
   });
+
+  it.each(["right", "bottom"] as const)(
+    "grows the %s restore tab to 44px wide on a coarse tablet and keeps its desktop size",
+    (direction) => {
+      render(<PeekRestoreTab direction={direction} onClick={vi.fn()} />);
+      const tab = screen.getByLabelText("Restore dialog");
+      expect(tab).toHaveClass("w-9", "touch-tablet:w-11");
+      if (direction === "bottom") expect(tab).toHaveClass("h-9", "touch-tablet:h-11");
+    },
+  );
 
   it("toggles peek when the shell's peek button is clicked", () => {
     setWaitingFor({ type: "ModeChoice", data: { player: 0 } } as never);
