@@ -4058,7 +4058,7 @@ pub fn validate_blockers_for_player(
     validate_blockers_core(state, player, assignments)?;
     let required = constraints.max_free_score(state);
     let score = constraints.score_with_state(state, assignments);
-    if score < required {
+    if score < required && !assignments.is_empty() {
         return Err(format!(
             "Declaration obeys {score} block requirement(s) but {required} are obtainable without paying a cost (CR 509.1c)"
         ));
