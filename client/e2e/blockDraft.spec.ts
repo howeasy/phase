@@ -162,7 +162,6 @@ async function loadPrompt(page: Page, seats: number, scenario: "mixed" | "pile" 
 }
 
 const card = (page: Page, id: number) => page.locator(`[data-permanent-card="${id}"]`).first();
-const confirm = (page: Page, count: number) => page.getByRole("button", { name: `Confirm Blockers (${count})`, exact: true });
 // Settled: the click lands on the card the player sees, not a card still sliding into its row.
 const click = async (page: Page, id: number) => { await card(page, id).click(); };
 
@@ -228,7 +227,6 @@ for (const { name, viewport } of SETUPS) {
         await page.screenshot({ path: testInfo.outputPath(`${viewport.width}x${viewport.height}-${seats}p-pile-${stage}.png`) });
       };
       // Cards painted for the three Savannah Lions: one when the pile is stacked, three when it has opened.
-      const lionCards = () => page.locator(PILE.map((id) => `[data-permanent-card="${id}"]`).join(", ")).count();
       await expect(page.getByRole("button", { name: "Block with None", exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: /^Confirm Blockers/ })).toHaveCount(0);
 
