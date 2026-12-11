@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DialogShell } from "../DialogShell.tsx";
+import { DialogShell, PeekTab } from "../DialogShell.tsx";
 import { DialogHost } from "../DialogHost.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
 
@@ -213,6 +213,28 @@ describe("DialogShell", () => {
       expect(wrapper).toHaveClass("m-auto");
       // `items-center` centres an oversized card past both edges of the screen.
       expect(overlay).not.toHaveClass("items-center");
+    });
+  });
+
+  // Tablets with a coarse pointer get 44px targets; the mouse sizes are unchanged
+  // (Tailwind's `touch-tablet` variant is a coarse pointer on a 700px+ screen).
+  describe("touch targets", () => {
+    it("grows the close button to 44px on a coarse tablet and leaves its 32px desktop size", () => {
+      render(
+        <DialogShell title="t" onClose={vi.fn()}>
+          <div />
+        </DialogShell>,
+      );
+      const close = screen.getByRole("button", { name: "Close" });
+      expect(close).toHaveClass("h-8", "w-8", "touch-tablet:h-11", "touch-tablet:w-11");
+    });
+
+    it.each(["right", "bottom"] as const)("grows the %s peek tab to 44px wide on a coarse tablet", (direction) => {
+      render(<PeekTab onClick={vi.fn()} direction={direction} />);
+      const tab = screen.getByRole("button", { name: "Move dialog out of the way" });
+      expect(tab).toHaveClass("w-9", "touch-tablet:w-11");
+      // The bottom tab is square, so it grows in height too; the side tab is 96px tall already.
+      if (direction === "bottom") expect(tab).toHaveClass("h-9", "touch-tablet:h-11");
     });
   });
 });

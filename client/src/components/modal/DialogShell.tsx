@@ -362,8 +362,8 @@ export function PeekTab({
 
   const positionClass =
     direction === "right"
-      ? "right-0 top-1/2 h-24 w-9 -translate-y-1/2 translate-x-1/3"
-      : "right-3 top-1 h-9 w-9 -translate-y-1/3";
+      ? "right-0 top-1/2 h-24 w-9 touch-tablet:w-11 -translate-y-1/2 translate-x-1/3"
+      : "right-3 top-1 h-9 w-9 touch-tablet:h-11 touch-tablet:w-11 -translate-y-1/3";
 
   // The chevron points the way the modal exits: right as-is, down when rotated.
   const iconClass =
@@ -423,7 +423,7 @@ function CloseButton({ onClose }: { onClose: () => void }) {
       onClick={onClose}
       aria-label={t("dialogShell.close")}
       title={t("dialogShell.closeTitle")}
-      className="absolute right-2 top-2 z-20 flex h-8 w-8 items-center justify-center rounded-full text-slate-400 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 lg:right-3 lg:top-3"
+      className="absolute right-2 top-2 z-20 flex h-8 w-8 touch-tablet:h-11 touch-tablet:w-11 items-center justify-center rounded-full text-slate-400 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 lg:right-3 lg:top-3"
     >
       <svg
         xmlns="http://www.w3.org/2000/svg"

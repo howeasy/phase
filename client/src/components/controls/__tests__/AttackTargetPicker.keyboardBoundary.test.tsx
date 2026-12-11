@@ -117,6 +117,12 @@ describe("AttackTargetPicker global activation boundary", () => {
     expectNoDispatch(handlers);
   });
 
+  it("grows the restore tab to 44px wide on a coarse tablet and keeps its 36px desktop width", () => {
+    mountPicker();
+    fireEvent.click(screen.getByRole("button", { name: PEEK }));
+    expect(screen.getByRole("button", { name: RESTORE })).toHaveClass("w-9", "touch-tablet:w-11");
+  });
+
   it("leaves Escape on the restore tab to the global auto-pass cancel", () => {
     mountPicker(true);
     fireEvent.click(screen.getByRole("button", { name: PEEK }));
