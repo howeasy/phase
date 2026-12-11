@@ -23,6 +23,8 @@ import type {
   ObjectId,
   PlayerId,
   PersistedGameState,
+  PriorityPassingMode,
+  StandingPriorityMode,
   RewindOption,
   RestoredStackAutomationPresentation,
   StuckDecisionDiagnostic,
@@ -38,7 +40,6 @@ import { reportStructuredActionRejection } from "../game/actionRejectionReporter
 import { getPlayerId } from "../hooks/usePlayerId";
 import i18n from "../i18n";
 import { loadCheckpoints, loadGame, saveAuthoritativeGame, saveAuthoritativeGameStrict, saveCheckpoints, saveOwnedLocalGame } from "../services/gamePersistence";
-import { effectivePriorityPassingMode } from "./effectivePriorityPassingMode";
 import { claimEngine, currentEngineClaim, isEngineRecovering, isStateLostError, recoverIfStateLost } from "./engineRecoveryGate";
 import { resetStackThroughput } from "../utils/stackThroughput";
 import { useAppNotificationStore } from "./appToastStore";
@@ -226,6 +227,31 @@ export interface UndoCheckpoint extends LocalCheckpoint {
   logSeq: number;
 }
 
+/** A priority mode the player just picked that the engine is to be told. */
+export interface PriorityModeRequest {
+  mode: PriorityPassingMode;
+  /** The `gameSessionGeneration` it was picked in; another session drops it. */
+  generation: number;
+  /** Set when the send is handed off. A handed-off request is never sent again. */
+  sent: boolean;
+  /**
+   * The `turn_number` of the board the pick was made on. An Auto-pass pick lasts
+   * until its owner's next turn begins, so one that is still unsent when the
+   * board's turn is another (the last pass of the turn it was picked in was in
+   * flight) has outlived the boundary it was made for and is dropped, never
+   * installed after that turn's expiry.
+   */
+  turn?: number;
+  /**
+   * An Auto-pass pick: the base mode that was saved when it was picked. The
+   * engine is given it first, so a base mode chosen just before the pick is the
+   * one it returns to even when the preference sync was still holding that write.
+   */
+  base?: StandingPriorityMode;
+  /** Set on a base pick an Undo took off the queue and the sync put back: it is put back once. */
+  putBack?: true;
+}
+
 interface GameStoreState {
   gameId: string | null;
   gameMode: GameMode | null;
@@ -308,6 +334,10 @@ interface GameStoreState {
    * takeback), so a presentation still waiting on an earlier play can drop it.
    * Transient. */
   rewindCount: number;
+  /** The one-shot priority-mode pick the preference sync still has to send, or
+   * has in flight (see `effectivePriorityPassingMode.ts`). Transient: `reset`
+   * clears it. */
+  priorityModeRequest: PriorityModeRequest | null;
   /** Debug rewind targets: trusted envelopes for the same reason. */
   turnCheckpoints: LocalCheckpoint[];
   localPosition?: LocalGamePosition;
@@ -1353,10 +1383,8 @@ export type LocalGameRecovery =
   | { kind: "superseded" | "failed" | "refused" };
 
 function readLocalResumePreferences(): LocalResumePreferences {
-  return {
-    priorityPassingMode: effectivePriorityPassingMode(),
-    phaseStops: usePreferencesStore.getState().phaseStops,
-  };
+  const { priorityPassingMode, phaseStops } = usePreferencesStore.getState();
+  return { priorityPassingMode, phaseStops };
 }
 
 interface LocalRecoveryAdmission {
@@ -1748,12 +1776,12 @@ export async function resumeWithGameplayPreferences(
   try {
     for (;;) {
       if (!stillOwnsEngine()) return null;
-      // The engine's mode is the effective one: Full Control wins over the
-      // saved preference, or a restored Resolve All session would pass for a
-      // player who holds priority on purpose.
-      const priorityPassingMode = effectivePriorityPassingMode();
-      const { phaseStops } = usePreferencesStore.getState();
-      if (installedMode !== priorityPassingMode) {
+      // The saved base mode goes in first: with a saved Full Control, a restored
+      // Resolve All session must not pass for a player who holds priority on
+      // purpose. A live Auto-pass the game holds stays; the preference is only
+      // the base mode it gives way to.
+      const { priorityPassingMode, phaseStops } = usePreferencesStore.getState();
+      if (installedMode !== "AutoPass" && installedMode !== priorityPassingMode) {
         await adapter.submitAction({ type: "SetPriorityPassingMode", data: { mode: priorityPassingMode } }, actor);
         installedMode = priorityPassingMode;
       } else if (installedStops.length !== phaseStops.length || installedStops.some((s, i) =>
@@ -1839,6 +1867,7 @@ const initialState: GameStoreState = {
   engineRecoverySession: null,
   engineRecoveryClaim: null,
   rewindCount: 0,
+  priorityModeRequest: null,
   turnCheckpoints: [],
   localPosition: undefined,
   rewindTargets: [],
