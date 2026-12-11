@@ -10059,7 +10059,7 @@ pub fn derive_viewer_interaction(
                 .collect(),
             can_submit: true,
             auto_pass_recommended,
-            pass_turn_response_to: pass_turn_response_to.map(|id| id.0),
+            pass_turn_response_to: None,
             pass_turn_cancel_seats,
             opportunities,
             attachment_fans,
