@@ -8790,7 +8790,7 @@ pub fn build_declare_blockers_waiting_for(
     let must_be_blocked_targets =
         must_be_blocked_targets_for_player(state, player, &valid_block_targets);
     let block_capacities = block_capacities(state, &valid_block_targets);
-    let block_draft_rooms = block_draft_room_rows(&block_capacities, &valid_block_targets);
+    let block_draft_rooms = HashMap::new();
     crate::types::game_state::WaitingFor::DeclareBlockers {
         player,
         valid_blocker_ids,
