@@ -15,6 +15,7 @@ import { buildAttacks, hasMultipleAttackTargets, getValidAttackTargets, getValid
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { AttackTargetPicker } from "../controls/AttackTargetPicker.tsx";
 import { ManaCostSymbols } from "../mana/ManaCostSymbols.tsx";
+import { CornerActionMore, type CornerActionOffer } from "./CornerActionMore.tsx";
 
 type ActionButtonMode =
   | "combat-attackers"
@@ -77,6 +78,7 @@ export function ActionButton() {
   const resolveTooltipId = useId();
   const resolveAllTooltipId = useId();
   const passToEndTooltipId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
   const playerId = usePlayerId();
   const stateDisplay = useStateDisplay();
   const canActForWaitingState = useCanActForWaitingState();
@@ -441,10 +443,51 @@ export function ActionButton() {
       {t("actionButton.autoPassing")}
     </div>
   );
+  const resolveAll = showStackPanel && !isResolvingStack;
+  const coreCount = Number(turnControl !== null) + Number(resolveAll) + Number(showCancelButton) + Number(showAutoPassNote);
+  const offers: CornerActionOffer[] = [];
+  if (showPriorityPanel && !idle && !isResolvingStack) {
+    if (canCompanionToHand) offers.push({
+      id: "companion",
+      label: t("actionButton.companionToHand"),
+      select: () => dispatchAction({ type: "CompanionToHand" }),
+    });
+    for (const offer of endContinuousEffectOffers) offers.push({
+      id: offer.data.group,
+      label: <>
+        {t("actionButton.endContinuousEffect", { source: offer.data.source_name })}{" "}
+        <ManaCostSymbols cost={offer.data.cost} size="xs" />
+      </>,
+      select: () => dispatchAction(offer),
+    });
+  }
+  const hasMore = offers.length > 0 && coreCount + offers.length > 2;
+  const prioritySecondaries = (
+    <>
+      {turnControl}
+      {resolveAll && (
+        <button
+          disabled={showIdle || actionBlocked}
+          onClick={showIdle ? undefined : () => void dispatchResolveAll(playerId)}
+          aria-describedby={showIdle ? undefined : resolveAllTooltipId}
+          className={cornerButtonClass("secondary", "secondary", showIdle || actionBlocked)}
+        >
+          {t("actionButton.resolveAll")}
+          {!showIdle && (
+            <GameplayTooltip id={resolveAllTooltipId}>
+              {t("actionButton.resolveAllTooltip")}
+            </GameplayTooltip>
+          )}
+        </button>
+      )}
+      {showCancelButton && cancelAutoPassButton}
+      {showAutoPassNote && autoPassNote}
+    </>
+  );
 
   return (
     <>
-      <div className="corner-action-panel rounded-[9px] border border-white/10 bg-slate-950/92 shadow-[0_12px_32px_rgba(15,23,42,0.45)]" data-action-button-panel>
+      <div ref={panelRef} className="corner-action-panel rounded-[9px] border border-white/10 bg-slate-950/92 shadow-[0_12px_32px_rgba(15,23,42,0.45)]" data-action-button-panel>
         {mode === "combat-attackers" && (
           <>
             <div className="corner-action-secondary">
@@ -533,50 +576,32 @@ export function ActionButton() {
 
         {showPriorityPanel && (
           <>
-            <div className="corner-action-secondary">
-              {turnControl}
-              {showStackPanel && !isResolvingStack && (
-                <button
-                  disabled={showIdle || actionBlocked}
-                  onClick={showIdle ? undefined : () => void dispatchResolveAll(playerId)}
-                  aria-describedby={showIdle ? undefined : resolveAllTooltipId}
-                  className={cornerButtonClass("secondary", "secondary", showIdle || actionBlocked)}
-                >
-                  {t("actionButton.resolveAll")}
-                  {!showIdle && (
-                    <GameplayTooltip id={resolveAllTooltipId}>
-                      {t("actionButton.resolveAllTooltip")}
-                    </GameplayTooltip>
-                  )}
-                </button>
+            <div className={`corner-action-secondary corner-action-priority-band${hasMore ? " corner-action-more-band" : ""}`}>
+              {hasMore ? (
+                <>
+                  {coreCount > 0 && <div className="corner-action-core">{prioritySecondaries}</div>}
+                  <CornerActionMore
+                    panel={panelRef}
+                    offers={offers}
+                    disabled={actionBlocked}
+                    className={cornerButtonClass("secondary", "secondary", actionBlocked, "corner-action-more-trigger")}
+                  />
+                </>
+              ) : (
+                <>
+                  {prioritySecondaries}
+                  {offers.map(({ id, label, select }) => (
+                    <button
+                      key={id}
+                      disabled={actionBlocked}
+                      onClick={select}
+                      className={cornerButtonClass("nextTurn", "secondary", actionBlocked)}
+                    >
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </>
               )}
-              {showCancelButton && cancelAutoPassButton}
-              {showAutoPassNote && autoPassNote}
-              {!idle && !isResolvingStack && canCompanionToHand && (
-                <button
-                  disabled={actionBlocked}
-                  onClick={() => dispatchAction({ type: "CompanionToHand" })}
-                  className={cornerButtonClass("nextTurn", "secondary", actionBlocked)}
-                >
-                  {t("actionButton.companionToHand")}
-                </button>
-              )}
-              {/* CR 116.2c: pay a continuous effect's printed termination cost.
-                  No timing gate — the engine offers this at any priority window
-                  for as long as the effect lives and the cost is payable. */}
-              {!idle && !isResolvingStack && endContinuousEffectOffers.map((offer) => (
-                <button
-                  key={offer.data.group}
-                  disabled={actionBlocked}
-                  onClick={() => dispatchAction(offer)}
-                  className={cornerButtonClass("nextTurn", "secondary", actionBlocked)}
-                >
-                  <span>
-                    {t("actionButton.endContinuousEffect", { source: offer.data.source_name })}{" "}
-                    <ManaCostSymbols cost={offer.data.cost} size="xs" />
-                  </span>
-                </button>
-              ))}
             </div>
             <button
               disabled={primaryBlocked}

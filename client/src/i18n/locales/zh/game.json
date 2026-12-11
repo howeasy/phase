@@ -23,6 +23,7 @@
     "confirmAttackers": "确认攻击者（{{count}}）",
     "confirmBlockers": "确认阻挡者（{{count}}）",
     "endContinuousEffect": "结束{{source}}的效应 ——",
+    "more": "更多（{{count}}）",
     "pass": "让过本回合",
     "stopPassing": "停止自动让过",
     "passHint": "让过优先权",

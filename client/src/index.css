@@ -141,16 +141,71 @@
     min-width: calc(2 * var(--corner-target-width) + var(--corner-gap));
     flex-grow: 2;
   }
-  /* Extra engine offers share this lane; they cannot add a row, push out
-     the primary or shrink the other controls below a readable target. */
-  &:has(> :nth-child(3)) {
-    overflow-x: auto;
-    scrollbar-width: none;
+}
 
-    > .corner-action-secondary-button {
-      flex-basis: max(68px, (100% - var(--corner-gap)) / 2);
-      flex-shrink: 0;
+/* Detached controls sit above the status chips, never over them. */
+[data-mobile-action-right]:has(.corner-action-priority-band) {
+  position: relative;
+}
+
+.corner-action-panel:has(> .corner-action-priority-band) {
+  container: corner-panel / inline-size;
+
+  @media (pointer: coarse) {
+    --corner-target-width: 44px;
+    align-items: center;
+
+    > .corner-action-primary,
+    > .corner-action-priority-band {
+      min-height: 44px;
     }
+  }
+}
+
+@container corner-panel (width < 140px) {
+  @media (pointer: coarse) {
+    /* The frame can't fit the two secondaries and the primary at 44px. */
+    .corner-action-priority-band:has(> :nth-child(2)) {
+      position: absolute;
+      bottom: calc(100% + var(--corner-gap));
+      right: 0;
+      width: 100%;
+    }
+    .corner-action-more-band:has(> .corner-action-core) {
+      width: 140px;
+    }
+  }
+}
+
+.corner-action-more-band {
+  container: corner-secondary / inline-size;
+
+  & .corner-action-button {
+    padding-inline: 2px;
+  }
+}
+
+.corner-action-core {
+  display: flex;
+  flex: 2 1 0px;
+  gap: var(--corner-gap);
+  min-width: 0;
+
+  @media (pointer: coarse) {
+    &:has(> :nth-child(2)) {
+      min-width: calc(88px + var(--corner-gap));
+    }
+  }
+}
+
+.corner-action-more-trigger {
+  /* Two 44px buttons, More, and two 4px gaps need 140px. */
+  @container corner-secondary (width < 140px) {
+    position: absolute;
+    bottom: calc(100% + var(--corner-gap));
+    right: 0;
+    min-width: 64px;
+    height: max(44px, var(--corner-secondary-height));
   }
 }
 
@@ -181,6 +236,9 @@
       --corner-secondary-height: 44px;
       --corner-full-single: 44px;
     }
+  }
+  .corner-action-panel:has(> .corner-action-priority-band) {
+    align-items: stretch;
   }
   .corner-action-panel > .corner-action-primary {
     flex: none;
