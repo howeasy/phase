@@ -2778,8 +2778,8 @@ for (const size of offerRowSizes) {
           if (size.log === "open") await expect(log).toBeVisible();
           else await expect(log).toBeHidden();
         }
-        const offer = lane.locator(".corner-action-offer");
         const pass = lane.getByRole("button").first();
+        const offer = lane.getByRole("button").last();
         const primary = panel.locator(".corner-action-primary");
         const panelBox = (await panel.boundingBox())!;
         expect([panelBox.width, panelBox.height], "panel size is the approved one").toEqual(size.panel);
@@ -2831,7 +2831,7 @@ test.describe("1920x1080: the full rail keeps the whole offer label and an equal
       const panel = page.locator("[data-action-button-panel]");
       const lane = panel.locator(".corner-action-secondary");
       const pass = lane.getByRole("button").first();
-      const offer = lane.locator(".corner-action-offer");
+      const offer = lane.getByRole("button").last();
       const panelBox = (await panel.boundingBox())!;
       expect([panelBox.width, panelBox.height]).toEqual([270, 88.5]);
       const [passBox, offerBox] = [(await pass.boundingBox())!, (await offer.boundingBox())!];
