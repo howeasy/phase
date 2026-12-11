@@ -9269,7 +9269,8 @@ fn extend_shorten_run(
         if at.precast_shortcut_runtime.must_diverge != Some(seat) {
             return false;
         }
-        !crate::ai_support::has_different_priority_choice(&at, seat)
+        let (probe, actions) = crate::ai_support::shortcut_probe(&at, seat);
+        !crate::ai_support::has_meaningful_priority_action(probe.state(), &actions)
     };
     let (mut work, related) = match std::mem::replace(&mut run.next, RunNext::Stopped) {
         RunNext::Stopped => return,
