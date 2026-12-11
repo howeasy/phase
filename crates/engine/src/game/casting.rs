@@ -14687,6 +14687,12 @@ impl PaymentReservation<'_> {
 /// being sacrificed as a cost (a Yasharn-class prohibition, read by every
 /// sacrifice gate) and, for a tap leg, tapped. `None` when nothing is reserved.
 /// The scratch never reaches a real payment.
+pub static PROF: [std::sync::atomic::AtomicU64; 30] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 30];
+// 0 build_ns 1 bare_clone_ns 2 feas_ns 3 probes 4 auto_tap_ns 5 residual_ns 6 manual_ns 7 manual_calls 8 auto_true 9 unused
+pub(super) fn prof_add(i: usize, ns: u128) {
+    PROF[i].fetch_add(ns as u64, std::sync::atomic::Ordering::Relaxed);
+}
 pub(super) fn reserved_payment_state(
     state: &GameState,
     player: PlayerId,
@@ -14802,8 +14808,14 @@ pub(super) fn reserved_assignment_payable(
     cost: &ManaCost,
     reserved: &PaymentReservation<'_>,
 ) -> bool {
+    let t0 = std::time::Instant::now();
+    let c0 = std::time::Instant::now();
+    let _ = std::hint::black_box(state.clone());
+    prof_add(1, c0.elapsed().as_nanos());
     let scratch = reserved_payment_state(state, player, reserved);
-    can_feasibly_pay_mana_cost_with_options(
+    prof_add(0, t0.elapsed().as_nanos());
+    let t2 = std::time::Instant::now();
+    let answer = can_feasibly_pay_mana_cost_with_options(
         scratch.as_ref().unwrap_or(state),
         player,
         Some(object_id),
@@ -14814,7 +14826,10 @@ pub(super) fn reserved_assignment_payable(
             PausedManaPayment::Unresumable
         },
         super::mana_sources::CapacityUse::ReservedOffer,
-    )
+    );
+    prof_add(2, t2.elapsed().as_nanos());
+    prof_add(3, 1);
+    answer
 }
 
 /// CR 601.2f + CR 118.9d: how a mana base is priced. `variant` and
@@ -27089,6 +27104,7 @@ fn can_pay_mana_cost_after_auto_tap_with_context_and_cache(
         ),
     };
     let mut tap_events: Vec<crate::types::events::GameEvent> = Vec::new();
+    let w0 = std::time::Instant::now();
     super::casting_costs::auto_tap_mana_sources_with_context_excluding_cached(
         simulated,
         player,
@@ -27099,6 +27115,7 @@ fn can_pay_mana_cost_after_auto_tap_with_context_and_cache(
         excluded_sources,
         options.source_cache,
     );
+    prof_add(12 + 10, w0.elapsed().as_nanos());
 
     // CR 601.2g + CR 605.3b + CR 616.1: A costed mana source may stop the
     // preview at a replacement choice. That is an in-progress, payable mana
@@ -27117,7 +27134,10 @@ fn can_pay_mana_cost_after_auto_tap_with_context_and_cache(
     // `resolve_tap_mana_triggers_inline` as the single authority so they cannot
     // diverge (a divergence was the original bug — the preview said a spell was
     // castable while the real cast failed "Cannot pay mana cost").
+    let w1 = std::time::Instant::now();
     super::triggers::resolve_tap_mana_triggers_inline(simulated, &mut tap_events, 0);
+    prof_add(13 + 10, w1.elapsed().as_nanos());
+    let w2 = std::time::Instant::now();
 
     let mana_spend_permission =
         player_mana_spend_permission_for_payment(simulated, player, source_id, ctx);
@@ -27159,7 +27179,9 @@ fn can_pay_mana_cost_after_auto_tap_with_context_and_cache(
                     })
             })
     };
-    if payable_from_state(simulated) {
+    let first_payable = payable_from_state(simulated);
+    prof_add(14 + 10, w2.elapsed().as_nanos());
+    if first_payable {
         return true;
     }
     // CR 605.4a + CR 608.2d: the pre-spend settlement resolves deterministic
@@ -27864,15 +27886,21 @@ fn auto_tap_probe(
     paused: PausedManaPayment,
 ) -> bool {
     crate::game::perf_counters::record_auto_payment_borrowed_wrapper();
+    let q0 = std::time::Instant::now();
     let mut simulated = state.clone();
+    prof_add(9 + 10, q0.elapsed().as_nanos());
     let probe_matches =
         probe.is_some_and(|probe| probe.player() == player && probe.is_for_state(state));
     let source_cache =
         probe.and_then(|probe| probe.source_cache_for(state, player, Some(source_id)));
     if !probe_matches {
+        let q1 = std::time::Instant::now();
         super::layers::flush_layers(&mut simulated);
+        prof_add(10 + 10, q1.elapsed().as_nanos());
     }
+    let q2 = std::time::Instant::now();
     let spell_meta = build_spell_meta(&simulated, player, source_id);
+    prof_add(11 + 10, q2.elapsed().as_nanos());
 
     let spell_ctx = spell_meta.as_ref().map(PaymentContext::Spell);
     can_pay_mana_cost_after_auto_tap_with_context_and_cache(
@@ -28774,7 +28802,11 @@ fn feasibly_payable_without_x(
     // paid with only `{T}` activations was castable before this predicate
     // existed and must continue to be castable now.
     if let Some(sid) = source_id {
-        if auto_tap_probe(state, player, sid, cost, probe, paused) {
+        let a0 = std::time::Instant::now();
+        let hit = auto_tap_probe(state, player, sid, cost, probe, paused);
+        prof_add(4, a0.elapsed().as_nanos());
+        if hit {
+            prof_add(8, 1);
             return true;
         }
     }
@@ -28787,9 +28819,13 @@ fn feasibly_payable_without_x(
         return true;
     };
 
+    let r0 = std::time::Instant::now();
     let spell_meta = source_id.and_then(|sid| build_spell_meta(state, player, sid));
     let spell_ctx = spell_meta.as_ref().map(PaymentContext::Spell);
-    match spell_cost_residual_after_pool(state, player, source_id, cost, spell_ctx.as_ref()) {
+    let residual =
+        spell_cost_residual_after_pool(state, player, source_id, cost, spell_ctx.as_ref());
+    prof_add(5, r0.elapsed().as_nanos());
+    match residual {
         None => return false,
         Some(crate::types::mana::ManaCost::Cost { .. }) => {}
         Some(
@@ -28800,8 +28836,11 @@ fn feasibly_payable_without_x(
         ) => return true,
     }
 
-    manual_mana_payment_route(state, player, source_id, cost, probe, capacity_use)
-        == ManualPaymentRoute::Feasible
+    let m0 = std::time::Instant::now();
+    let route = manual_mana_payment_route(state, player, source_id, cost, probe, capacity_use);
+    prof_add(6, m0.elapsed().as_nanos());
+    prof_add(7, 1);
+    route == ManualPaymentRoute::Feasible
 }
 
 /// CR 601.2h: The unpaid part of `cost` once the caster's floating mana is

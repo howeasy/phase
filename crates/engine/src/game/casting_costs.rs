@@ -2906,6 +2906,26 @@ const CARD_HOLD_PROBE_BUDGET: usize = 64;
 /// mana-source selection), no other mana ability or tap-payment mode can use
 /// it, and no production reads the board: holding any of them changes no probe,
 /// so a leg takes inert candidates first and enumerates only the rest.
+pub fn prof_report(label: &str) -> String {
+    let g = |i: usize| super::casting::PROF[i].load(std::sync::atomic::Ordering::Relaxed);
+    let n = g(3).max(1);
+    format!(
+        "[{label}] verdict_calls={} probes={} | per-probe us: build={} (bare_clone={}) feas={} [auto_tap={} residual={} manual={} manual_calls={} auto_hits={}] | totals ms: build={} feas={}",
+        super::casting::PROF[9].load(std::sync::atomic::Ordering::Relaxed),
+        g(3),
+        g(0) / n / 1000,
+        g(1) / n / 1000,
+        g(2) / n / 1000,
+        g(4) / n / 1000,
+        g(5) / n / 1000,
+        g(6) / n / 1000,
+        g(7),
+        g(8),
+        g(0) / 1_000_000,
+        g(2) / 1_000_000,
+    ) + &format!(" | auto_tap_probe inner us/probe: clone={} flush={} meta={} tap_sources={} tap_triggers={} permissions_and_first_can_pay={}", g(19) / n / 1000, g(20) / n / 1000, g(21) / n / 1000, g(22) / n / 1000, g(23) / n / 1000, g(24) / n / 1000)
+}
+
 fn reserved_alternative_verdict(
     state: &GameState,
     player: PlayerId,
@@ -2914,6 +2934,7 @@ fn reserved_alternative_verdict(
     pricing: &super::casting::CastPricing<'_>,
     legs: &[super::cost_payability::ReservableLeg],
 ) -> ReservationVerdict {
+    super::casting::PROF[9].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let totals = super::casting::cast_mana_totals(
         state,
         player,

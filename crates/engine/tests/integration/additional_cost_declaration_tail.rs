@@ -3780,6 +3780,27 @@ fn reservation_search_past_its_budget_keeps_the_offer() {
     assert_eq!(runner.waiting_for_kind(), "OptionalCostChoice");
 }
 
+#[test]
+fn zz_prof_reservation_steps() {
+    let mut report = String::new();
+    let (mut runner, sephara, _) = sephara_with_birds(20, false, 19, &[]);
+    let _ = verdict(&runner, sephara);
+    report += &engine::game::prof_report("after verdict");
+    report += "\n";
+    let first = cast_action(&runner, sephara);
+    report += &engine::game::prof_report("after cast_action");
+    report += "\n";
+    let _ = engine::ai_support::legal_actions(runner.state());
+    report += &engine::game::prof_report("after legal_actions");
+    report += "\n";
+    runner.act(first).expect("the cast starts");
+    report += &engine::game::prof_report("after act");
+    report += "\n";
+    let _ = engine::ai_support::legal_actions(runner.state());
+    report += &engine::game::prof_report("after legal_actions 2");
+    panic!("PROFILE\n{report}");
+}
+
 /// CR 118.9a: Bringer's own {W}{U}{B}{R}{G} and Fist of Suns' grant are one
 /// election, offered once; with As Foretold first in scan order, its {0}
 /// follows instead. Each Choice survives a save and reload; declining every

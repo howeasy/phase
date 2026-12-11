@@ -275,7 +275,7 @@ pub use bracket_explanation::{
 #[cfg(feature = "test-support")]
 pub use casting_costs::{
     alternative_mana_payable_with_nothing_held, oracle_alternative_reservation_verdict,
-    ReservationVerdict, RESERVATION_PROBE_BUDGET,
+    prof_report, ReservationVerdict, RESERVATION_PROBE_BUDGET,
 };
 pub use casting_costs::{extract_mana_leg, extract_x_mana_cost, max_x_value};
 pub use deck_loading::{
