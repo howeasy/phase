@@ -51,6 +51,7 @@ import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { LoyaltyBadge } from "../ui/LoyaltyBadge.tsx";
 import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { KeywordStrip } from "./KeywordStrip.tsx";
+import { PermanentStatuses } from "./PermanentStatuses.tsx";
 import {
   boardChoiceMaxSelection,
   buildBoardChoiceAction,
@@ -1464,14 +1465,6 @@ export const PermanentCard = memo(function PermanentCard({
               className="absolute inset-0 z-20 bg-sky-500/25 mix-blend-screen pointer-events-none rounded-lg"
             />
           )}
-          {isRingBearer && (
-            <div
-              className="absolute bottom-1 left-1 z-20 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-amber-950 shadow ring-1 ring-amber-100/70"
-              title={t("permanent.ringBearerTooltip")}
-            >
-              {t("permanent.ringBearer")}
-            </div>
-          )}
           <BlockedAbilitiesBadge obj={obj} />
         </div>
       ) : (
@@ -1542,14 +1535,6 @@ export const PermanentCard = memo(function PermanentCard({
             </div>
           )}
 
-          {isRingBearer && (
-            <div
-              className="absolute bottom-1 left-1 z-20 rounded bg-amber-500/90 px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-amber-950 shadow ring-1 ring-amber-100/70"
-              title={t("permanent.ringBearerTooltip")}
-            >
-              {t("permanent.ringBearer")}
-            </div>
-          )}
 
           <BlockedAbilitiesBadge obj={obj} />
 
@@ -1589,12 +1574,13 @@ export const PermanentCard = memo(function PermanentCard({
         </>
       )}
 
-      {/* Keyword badges: a vertical column of square glyph badges straddling
-          the card's top-left edge. Rendered at the SHARED motion.div level
-          (after the art-crop/full-card ternary) so it appears in BOTH display
-          modes, and — being at the overflow-visible level, outside the rounded
-          overflow-hidden art wrapper — the half-off-card portion isn't clipped.
-          Badge size scales off the active card width var.
+      {/* Keyword markers straddle the card's top-left edge; status pills hang
+          below it. Both are rendered at the SHARED motion.div level (after the
+          art-crop/full-card ternary) so they appear in BOTH display modes, and
+          — being at the overflow-visible level, outside the rounded
+          overflow-hidden art wrapper — the off-card parts aren't clipped. They
+          sit on the card and turn with it when it taps.
+          Marker size scales off the active card width var.
 
           Face-down permanents render the strip too. CR 708.2 + CR 708.2a: a
           face-down permanent has "no characteristics other than those listed by
@@ -1617,9 +1603,13 @@ export const PermanentCard = memo(function PermanentCard({
           baseKeywords={obj.base_keywords}
           sourceByKeyword={keywordSourceMap}
           badgeSize={keywordStrip.badgeSize}
-          maxVisible={keywordStrip.maxVisible}
         />
       )}
+      <PermanentStatuses
+        object={obj}
+        ringBearer={isRingBearer}
+        cantBeBlocked={cantBeBlocked || temporaryCantBeBlockedSourceId !== undefined}
+      />
 
       {hasSummoningSickness && (
         <SummoningSicknessOverlay variant={useArtCrop ? "artCrop" : "fullCard"} />

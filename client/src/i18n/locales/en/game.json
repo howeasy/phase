@@ -341,6 +341,23 @@
       "off": "Always off"
     }
   },
+  "markers": {
+    "keywords": "Keywords",
+    "statuses": "Statuses",
+    "close": "Close",
+    "printed": "Printed",
+    "granted": "Granted",
+    "goaded": "Goaded",
+    "goadedBy": "Goaded by players {{players}}",
+    "suspected": "Suspected",
+    "solved": "Case solved",
+    "unsolved": "Case unsolved",
+    "phasedOut": "Phased out",
+    "ringBearer": "Ring-bearer",
+    "unblockable": "Can't be blocked",
+    "paired": "Paired",
+    "classLevel": "Class level {{level}}"
+  },
   "permanent": {
     "expandGroup": "Expand {{name}} group",
     "collapseGroup": "Collapse {{name}} group",

@@ -11,7 +11,8 @@ import {
   getKeywordDisplayText,
   getKeywordName,
   getKeywordReminderText,
-  isGrantedKeyword,
+  getGrantedKeywordFlags,
+  keywordIdentity,
   sortKeywords,
 } from "../keywordProps";
 
@@ -344,6 +345,29 @@ describe("getKeywordDetail", () => {
   });
 });
 
+describe("getKeywordDetail for object-shaped numeric keywords", () => {
+  it("prints the number for Bloodthirst and the quality for Devour, never an object", () => {
+    expect(getKeywordDetail({ Bloodthirst: { type: "Fixed", data: 2 } })).toBe("2");
+    expect(getKeywordDetail({ Bloodthirst: { type: "X" } })).toBe("X");
+    expect(getKeywordDetail({ Devour: { n: 2, quality: "Creature" } })).toBe("2 Creature");
+    expect(getKeywordDetail({ Devour: { n: 1, quality: { Subtype: "Goblin" } } })).toBe("1");
+  });
+
+  it("prints the number for the later u32 keywords", () => {
+    for (const name of ["Afflict", "StartingIntensity", "Frenzy", "Ripple", "Teamwork", "Casualty", "Discover"]) {
+      expect(getKeywordDetail({ [name]: 3 })).toBe("3");
+    }
+  });
+
+  it("renders Hexproof from through the protection wording and string payloads as text", () => {
+    expect(getKeywordDetail({ HexproofFrom: { type: "Color", data: "Blue" } })).toBe("from blue");
+    expect(getKeywordDetail({ HexproofFrom: { type: "ChosenColor" } })).toBe("from chosen color");
+    expect(getKeywordDetail({ Offering: "Goblin" })).toBe("Goblin");
+    expect(getKeywordDetail({ Champion: "Elf" })).toBe("Elf");
+    expect(getKeywordDetail({ BandsWithOther: "Legend" })).toBe("Legend");
+  });
+});
+
 describe("getKeywordDisplayText", () => {
   it("combines name and detail", () => {
     expect(getKeywordDisplayText({ Equip: { type: "Cost", shards: [], generic: 3 } })).toBe("Equip {3}");
@@ -382,19 +406,33 @@ describe("getKeywordReminderText", () => {
   });
 });
 
-describe("isGrantedKeyword", () => {
+describe("getGrantedKeywordFlags", () => {
   it("returns true when keyword is not in base", () => {
-    expect(isGrantedKeyword("Flying", ["Deathtouch"])).toBe(true);
+    expect(getGrantedKeywordFlags(["Flying"], ["Deathtouch"])).toEqual([true]);
   });
 
   it("returns false when keyword is in base", () => {
-    expect(isGrantedKeyword("Flying", ["Flying", "Deathtouch"])).toBe(false);
+    expect(getGrantedKeywordFlags(["Flying"], ["Flying", "Deathtouch"])).toEqual([false]);
   });
 
-  it("compares by name for parameterized keywords", () => {
+  it("distinguishes parameter values when marking granted keywords", () => {
     const current: Keyword = { Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } };
     const base: Keyword[] = [{ Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 1 } } }];
-    expect(isGrantedKeyword(current, base)).toBe(false);
+    expect(getGrantedKeywordFlags([current], base)).toEqual([true]);
+    // Key order in the serialized payload does not change identity.
+    expect(getGrantedKeywordFlags([{ Ward: { data: { generic: 1, shards: [], type: "Cost" }, type: "Mana" } }], base)).toEqual([false]);
+  });
+
+  it("marks an additional identical instance as granted without collapsing it", () => {
+    const ward = { Ward: { type: "Mana", data: { type: "Cost", shards: [], generic: 2 } } };
+    expect(getGrantedKeywordFlags([ward, ward, ward], [ward])).toEqual([false, true, true]);
+  });
+
+  it("keeps a printed Protection from blue separate from a granted Protection from red", () => {
+    const blue: Keyword = { Protection: { Color: "Blue" } };
+    const red: Keyword = { Protection: { Color: "Red" } };
+    expect(getGrantedKeywordFlags([blue, red], [blue])).toEqual([false, true]);
+    expect(keywordIdentity(blue)).not.toBe(keywordIdentity(red));
   });
 });
 

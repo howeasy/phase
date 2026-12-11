@@ -341,6 +341,23 @@
       "off": "Immer aus"
     }
   },
+  "markers": {
+    "keywords": "Schlüsselwörter",
+    "statuses": "Status",
+    "close": "Schließen",
+    "printed": "Aufgedruckt",
+    "granted": "Verliehen",
+    "goaded": "Angestachelt",
+    "goadedBy": "Angestachelt von Spielern {{players}}",
+    "suspected": "Verdächtigt",
+    "solved": "Fall gelöst",
+    "unsolved": "Fall ungelöst",
+    "phasedOut": "Destabilisiert",
+    "ringBearer": "Ringträger",
+    "unblockable": "Kann nicht geblockt werden",
+    "paired": "Gebunden",
+    "classLevel": "Klassenstufe {{level}}"
+  },
   "permanent": {
     "expandGroup": "{{name}}-Gruppe aufklappen",
     "collapseGroup": "{{name}}-Gruppe zuklappen",

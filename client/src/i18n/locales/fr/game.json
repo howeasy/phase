@@ -341,6 +341,23 @@
       "off": "Toujours désactivé"
     }
   },
+  "markers": {
+    "keywords": "Mots-clés",
+    "statuses": "États",
+    "close": "Fermer",
+    "printed": "Imprimé",
+    "granted": "Accordé",
+    "goaded": "Incité",
+    "goadedBy": "Incité par les joueurs {{players}}",
+    "suspected": "Suspecté",
+    "solved": "Affaire résolue",
+    "unsolved": "Affaire non résolue",
+    "phasedOut": "Hors phase",
+    "ringBearer": "Porteur de l'Anneau",
+    "unblockable": "Ne peut pas être bloqué",
+    "paired": "Associé",
+    "classLevel": "Niveau de classe {{level}}"
+  },
   "permanent": {
     "expandGroup": "Développer le groupe {{name}}",
     "collapseGroup": "Réduire le groupe {{name}}",

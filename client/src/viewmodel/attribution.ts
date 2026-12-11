@@ -8,7 +8,7 @@ import type {
   ObjectId,
   TransientContinuousEffect,
 } from "../adapter/types";
-import { getKeywordName } from "./keywordProps";
+import { keywordIdentity } from "./keywordProps";
 
 /**
  * Resolves an `EffectRef` to the granted `ContinuousModification` plus the
@@ -115,8 +115,11 @@ export function resolveLayerAttributions(
 }
 
 /**
- * Builds a `keyword_name → source_name` map for one object by dereferencing
- * every `EffectRef` in its `Layer::Ability` bucket that grants a keyword.
+ * Builds an exact `keyword_identity → source_name` map for one object by
+ * dereferencing every `EffectRef` in its `Layer::Ability` bucket that grants a
+ * keyword. The identity includes the keyword's parameters, so a granted
+ * "Protection from red" never takes the source of a printed "Protection from
+ * blue".
  *
  * Self-grants (source === objectId) are filtered out via
  * `resolveLayerAttributions`.
@@ -139,7 +142,7 @@ export function buildGrantedKeywordSources(
     const mod = r.modification;
     if (mod.type !== "AddKeyword") continue;
     const keyword = (mod as { type: "AddKeyword"; keyword: Keyword }).keyword;
-    const name = getKeywordName(keyword);
+    const name = keywordIdentity(keyword);
     if (!result.has(name)) {
       result.set(name, r.sourceName);
     }

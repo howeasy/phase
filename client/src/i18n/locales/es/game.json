@@ -341,6 +341,23 @@
       "off": "Siempre desactivado"
     }
   },
+  "markers": {
+    "keywords": "Palabras clave",
+    "statuses": "Estados",
+    "close": "Cerrar",
+    "printed": "Impresa",
+    "granted": "Otorgada",
+    "goaded": "Incitada",
+    "goadedBy": "Incitada por los jugadores {{players}}",
+    "suspected": "Sospechosa",
+    "solved": "Caso resuelto",
+    "unsolved": "Caso sin resolver",
+    "phasedOut": "Fuera de fase",
+    "ringBearer": "Portador del Anillo",
+    "unblockable": "No puede ser bloqueada",
+    "paired": "Emparejada",
+    "classLevel": "Nivel de clase {{level}}"
+  },
   "permanent": {
     "expandGroup": "Expandir el grupo de {{name}}",
     "collapseGroup": "Contraer el grupo de {{name}}",

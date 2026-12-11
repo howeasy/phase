@@ -341,6 +341,23 @@
       "off": "Sempre disattivato"
     }
   },
+  "markers": {
+    "keywords": "Parole chiave",
+    "statuses": "Stati",
+    "close": "Chiudi",
+    "printed": "Stampata",
+    "granted": "Conferita",
+    "goaded": "Spronata",
+    "goadedBy": "Spronata dai giocatori {{players}}",
+    "suspected": "Sospettata",
+    "solved": "Caso risolto",
+    "unsolved": "Caso irrisolto",
+    "phasedOut": "Fuori fase",
+    "ringBearer": "Portatore dell'Anello",
+    "unblockable": "Non può essere bloccata",
+    "paired": "Abbinata",
+    "classLevel": "Livello di classe {{level}}"
+  },
   "permanent": {
     "expandGroup": "Espandi gruppo {{name}}",
     "collapseGroup": "Comprimi gruppo {{name}}",

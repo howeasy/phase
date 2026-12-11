@@ -341,6 +341,23 @@
       "off": "常にオフ"
     }
   },
+  "markers": {
+    "keywords": "キーワード",
+    "statuses": "状態",
+    "close": "閉じる",
+    "printed": "印刷された能力",
+    "granted": "付与された能力",
+    "goaded": "使嗾されている",
+    "goadedBy": "プレイヤー{{players}}に使嗾されている",
+    "suspected": "容疑をかけられている",
+    "solved": "解明済みの事件",
+    "unsolved": "未解明の事件",
+    "phasedOut": "フェイズ・アウト",
+    "ringBearer": "指輪所持者",
+    "unblockable": "ブロックされない",
+    "paired": "組になっている",
+    "classLevel": "クラス・レベル{{level}}"
+  },
   "permanent": {
     "expandGroup": "{{name}}グループを展開",
     "collapseGroup": "{{name}}グループを折りたたむ",

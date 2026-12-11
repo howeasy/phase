@@ -1,5 +1,6 @@
 import type { DerivedViews, GameObject, ObjectId } from "../../adapter/types.ts";
 import type { BattlefieldCardDisplay, TapRotation } from "../../stores/preferencesStore.ts";
+import { permanentStatusKeys } from "../../viewmodel/permanentStatuses.ts";
 
 // Keep the renderer and its scrollport's swept bounds on the same spring.
 export const PERMANENT_SPRING = { type: "spring", stiffness: 300, damping: 20, mass: 1 } as const;
@@ -24,15 +25,23 @@ export function attachmentPeekPx(index: number): number {
   return ATTACHMENT_PEEK_PX + index * ATTACHMENT_STACK_STEP_PX;
 }
 
-// KeywordStrip's local geometry. Its column starts INSIDE the face; only the
-// protruding part needs clearance, not the column's entire height.
+// KeywordStrip's local geometry (design A). Its column starts INSIDE the face;
+// only the protruding part needs clearance, not the column's entire height.
+// The budget is three cells including the "+N" overflow cell, so the column
+// never runs below the card: top + height cap < 100% of the face.
 export const KEYWORD_STRIP_GEOMETRY = {
-  top: 0.26,
+  top: 0.17,
   leftOverlap: 0.15,
-  gap: 0.18,
-  detailFontScale: 0.4,
-  detailOffset: 0.12,
+  /** Fixed 2px between cells, not an em fraction: it stays a hairline at every size. */
+  gapPx: 2,
+  maxCells: 3,
+  /** Share of the face height the column may occupy. */
+  maxHeight: 0.76,
 } as const;
+
+/** Status pills hang below the face (`top-full`): a 2px gap plus one pill row at
+ * its 11px cap, each scaled by `--screen-scale` through `game-scaled-chrome`. */
+export const STATUS_PILL_OUTSET = "calc(18px * var(--screen-scale, 1))";
 
 export function permanentKeywordStrip(
   display: BattlefieldCardDisplay,
@@ -46,17 +55,16 @@ export function permanentKeywordStrip(
   const width = `calc(var(${face}-w) * ${faceScale})`;
   const height = `calc(var(${face}-h) * ${faceScale})`;
   const badgeSize = artCrop
-    ? `clamp(11px, calc(${width} * 0.22), 22px)`
-    : `clamp(13px, calc(${width} * 0.2), 26px)`;
-  const maxVisible = artCrop ? 4 : 5;
-  const cells = Math.min(keywordCount, maxVisible);
-  const { top, leftOverlap, gap, detailFontScale, detailOffset } = KEYWORD_STRIP_GEOMETRY;
-  // Include the 1px badge rings and the detail's bottom protrusion. Sum the
-  // orthogonal overhangs: their sum bounds their distance at every tap angle.
-  const bottom = `max(0px, calc(${height} * ${top} + ${badgeSize} * ${cells + (cells - 1) * gap + detailFontScale * detailOffset} + 1px - ${height}))`;
+    ? `clamp(11px, calc(${width} * 0.22), calc(22px * var(--screen-scale, 1)))`
+    : `clamp(11px, calc(${width} * 0.2), calc(24px * var(--screen-scale, 1)))`;
+  const { top, leftOverlap, gapPx, maxCells, maxHeight } = KEYWORD_STRIP_GEOMETRY;
+  const cells = Math.min(keywordCount, maxCells);
+  const column = `min(calc(${badgeSize} * ${cells} + ${(cells - 1) * gapPx}px), calc(${height} * ${maxHeight}))`;
+  // Include the 1px marker outline. Sum the orthogonal overhangs: their sum
+  // bounds their distance at every tap angle.
+  const bottom = `max(0px, calc(${height} * ${top} + ${column} + 1px - ${height}))`;
   return {
     badgeSize,
-    maxVisible,
     outset: `calc(${badgeSize} * ${leftOverlap} + 1px + ${bottom})`,
   };
 }
@@ -75,6 +83,7 @@ export function permanentPaintEnvelope(
   showKeywordStrip: boolean,
   faceScale: number,
   tapAngle: number,
+  ringBearers?: Record<string, ObjectId | null>,
   path = new Set<ObjectId>(),
 ): { blockStart: string; blockEnd: string; inline: string; rotations: number; hasAttachments: boolean; layoutBlock: number } {
   const object = objects[objectId];
@@ -90,7 +99,7 @@ export function permanentPaintEnvelope(
   const inlines: string[] = [];
   object.attachments.forEach((id, index) => {
     if (!objects[id] || path.has(id)) return;
-    const child = permanentPaintEnvelope(id, objects, derived, display, showKeywordStrip, faceScale, tapAngle, path);
+    const child = permanentPaintEnvelope(id, objects, derived, display, showKeywordStrip, faceScale, tapAngle, ringBearers, path);
     const peek = attachmentPeekPx(index);
     // This center offset rotates with its ancestors, not with the child itself.
     const offset = tapOffsetSweep(peek, tapAngle * path.size);
@@ -109,6 +118,10 @@ export function permanentPaintEnvelope(
     display, showKeywordStrip, derived?.battlefield_keyword_badges?.[objectId]?.length ?? 0, faceScale,
   );
   if (strip) outsets.push(strip.outset);
+  const cantBeBlocked = (derived?.cant_be_blocked?.includes(objectId) ?? false)
+    || derived?.temporary_cant_be_blocked?.[String(objectId)] !== undefined;
+  const ringBearer = ringBearers?.[String(object.controller)] === objectId;
+  if (permanentStatusKeys(object, { ringBearer, cantBeBlocked }).length > 0) outsets.push(STATUS_PILL_OUTSET);
   path.delete(objectId);
   const ownOutset = `max(${outsets.join(", ")})`;
   return {

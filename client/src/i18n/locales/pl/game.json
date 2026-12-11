@@ -341,6 +341,23 @@
       "off": "Zawsze wył."
     }
   },
+  "markers": {
+    "keywords": "Słowa kluczowe",
+    "statuses": "Stany",
+    "close": "Zamknij",
+    "printed": "Wydrukowane",
+    "granted": "Przyznane",
+    "goaded": "Podjudzony",
+    "goadedBy": "Podjudzony przez graczy {{players}}",
+    "suspected": "Podejrzany",
+    "solved": "Sprawa rozwiązana",
+    "unsolved": "Sprawa nierozwiązana",
+    "phasedOut": "Poza fazą",
+    "ringBearer": "Powiernik Pierścienia",
+    "unblockable": "Nie może być blokowany",
+    "paired": "Sparowany",
+    "classLevel": "Poziom klasy {{level}}"
+  },
   "permanent": {
     "expandGroup": "Rozwiń grupę {{name}}",
     "collapseGroup": "Zwiń grupę {{name}}",

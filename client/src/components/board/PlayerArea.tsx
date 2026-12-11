@@ -469,7 +469,7 @@ export function PlayerArea({
         inlines.push(badge);
       }
       for (const id of group.ids) {
-        const paint = permanentPaintEnvelope(id, gameState.objects, gameState.derived, battlefieldCardDisplay, showKeywordStrip, groupCardScale(group), tapAngle);
+        const paint = permanentPaintEnvelope(id, gameState.objects, gameState.derived, battlefieldCardDisplay, showKeywordStrip, groupCardScale(group), tapAngle, gameState.ring_bearer);
         starts.push(paint.blockStart);
         ends.push(paint.blockEnd);
         inlines.push(paint.inline);

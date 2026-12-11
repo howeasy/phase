@@ -47,9 +47,9 @@ import { CounterTooltip } from "../ui/CounterTooltip.tsx";
 import { computePTDisplay, formatCounterType, formatTypeLine, toRoman } from "../../viewmodel/cardProps.ts";
 import {
   getKeywordDisplayText,
-  getKeywordName,
+  getGrantedKeywordFlags,
   getKeywordReminderText,
-  isGrantedKeyword,
+  keywordIdentity,
   sortKeywords,
 } from "../../viewmodel/keywordProps.ts";
 import {
@@ -1767,6 +1767,7 @@ function CardInfoPanel({
   const { t } = useTranslation("game");
   const ptDisplay = computePTDisplay(obj);
   const keywords = sortKeywords(obj.keywords);
+  const grantedKeywordFlags = getGrantedKeywordFlags(keywords, obj.base_keywords);
   const colorsChanged =
     obj.color.length !== obj.base_color.length ||
     obj.color.some((c, i) => c !== obj.base_color[i]);
@@ -1954,8 +1955,8 @@ function CardInfoPanel({
       {keywords.length > 0 && (
         <div className="pointer-events-auto mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
           {keywords.map((kw, i) => {
-            const granted = isGrantedKeyword(kw, obj.base_keywords);
-            const source = keywordSources.get(getKeywordName(kw));
+            const granted = grantedKeywordFlags[i];
+            const source = granted ? keywordSources.get(keywordIdentity(kw)) : undefined;
             const reminder = getKeywordReminderText(kw);
             const tooltipId = reminder ? `card-preview-keyword-${obj.id}-${i}` : undefined;
             return (

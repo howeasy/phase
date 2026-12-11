@@ -427,7 +427,8 @@ const U32_KEYWORDS = new Set([
   "Dredge", "Modular", "Renown", "Fabricate", "Annihilator", "Bushido",
   "Tribute", "Afterlife", "Fading", "Vanishing", "Rampage", "Absorb",
   "Hideaway", "Poisonous", "Bloodthirst", "Amplify", "Graft",
-  "Devour", "Toxic", "Saddle", "Soulshift", "Backup",
+  "Devour", "Toxic", "Saddle", "Soulshift", "Backup", "Afflict", "StartingIntensity",
+  "Frenzy", "Ripple", "Teamwork", "Casualty", "Discover",
 ]);
 
 function formatQuantityKeywordDetail(val: unknown): string | null {
@@ -481,7 +482,17 @@ export function getKeywordDetail(kw: Keyword): string | null {
       ? `${cost} — ${val.power}/${val.toughness}`
       : cost;
   }
-  if (U32_KEYWORDS.has(key)) return String(val);
+  // Only a bare number prints as itself: Bloodthirst and Devour carry objects,
+  // which would otherwise render as "[object Object]" in the marker details.
+  if (U32_KEYWORDS.has(key) && typeof val === "number") return String(val);
+  if (key === "Devour") return formatDevour(val);
+  if (key === "HexproofFrom") return formatHexproofFrom(val);
+  if (key === "Bloodthirst" && val && typeof val === "object") {
+    return val.type === "Fixed" ? String(val.data) : "X";
+  }
+  if (key === "Offering" || key === "Champion" || key === "BandsWithOther") {
+    return typeof val === "string" ? val : null;
+  }
 
   // CR 702.122: Crew carries `{ power, once_per_turn }` — show the power.
   if (key === "Crew") {
@@ -512,6 +523,25 @@ export function getKeywordDetail(kw: Keyword): string | null {
   if (key === "Landwalk") return val;
   if (key === "Enchant" || key === "Companion") return null;
 
+  return null;
+}
+
+/** Devour N: the creature quality is a bare type name for the common shapes. */
+function formatDevour(val: unknown): string | null {
+  if (!val || typeof val !== "object") return null;
+  const { n, quality } = val as { n?: unknown; quality?: unknown };
+  if (typeof n !== "number") return null;
+  return typeof quality === "string" ? `${n} ${quality}` : String(n);
+}
+
+/** HexproofFrom carries the same qualities as protection, as a tagged value. */
+function formatHexproofFrom(val: unknown): string | null {
+  if (!val || typeof val !== "object") return null;
+  const { type, data } = val as { type?: unknown; data?: unknown };
+  if (type === "ChosenColor") return formatProtection("ChosenColor");
+  if ((type === "Color" || type === "CardType" || type === "Quality") && typeof data === "string") {
+    return formatProtection({ [type]: data });
+  }
   return null;
 }
 
@@ -702,10 +732,31 @@ export function getKeywordDisplayText(kw: Keyword): string {
   return `${name} ${detail}`;
 }
 
-/** True if the keyword is in current keywords but not in base_keywords. */
-export function isGrantedKeyword(kw: Keyword, baseKeywords: Keyword[]): boolean {
-  const name = getKeywordName(kw);
-  return !baseKeywords.some((bk) => getKeywordName(bk) === name);
+/** Stable display identity, including parameter values, independent of key order. */
+export function keywordIdentity(keyword: Keyword): string {
+  if (typeof keyword === "string") return keyword;
+  return JSON.stringify(keyword, (_key, value: unknown) =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : value,
+  );
+}
+
+/** Compare serialized instances, not names or rules. Printed duplicates are
+ * consumed in engine order; additional identical instances are granted too. */
+export function getGrantedKeywordFlags(keywords: readonly Keyword[], baseKeywords: readonly Keyword[]): boolean[] {
+  const printed = new Map<string, number>();
+  for (const keyword of baseKeywords) {
+    const identity = keywordIdentity(keyword);
+    printed.set(identity, (printed.get(identity) ?? 0) + 1);
+  }
+  return keywords.map((keyword) => {
+    const identity = keywordIdentity(keyword);
+    const remaining = printed.get(identity) ?? 0;
+    if (remaining === 0) return true;
+    printed.set(identity, remaining - 1);
+    return false;
+  });
 }
 
 /** Sort keywords by combat-relevance priority, then alphabetically. */
