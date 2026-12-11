@@ -131,6 +131,19 @@ describe("TurnStatusLine", () => {
     expect(screen.getByRole("status").textContent).not.toContain("Passing turn");
   });
 
+  it("does not say a controlled seat's delegated request is running while its controller decides", () => {
+    const envelope = passTurnEnvelopes.delegatedControlled;
+    setup({ seat: 1, waitingFor: waitingForFactory.priority(1).build(), state: { stack: ONE_STACK_ENTRY } });
+    useGameStore.setState({
+      gameState: { ...createGameState({ stack: ONE_STACK_ENTRY }), auto_pass: envelopeAutoPass(envelope) },
+      viewerInteraction: envelope.viewerInteraction,
+      autoPassRecommended: false,
+    });
+    render(<TurnStatusLine />);
+
+    expect(screen.getByRole("status").textContent).not.toContain("Passing turn");
+  });
+
   it("says a Pass turn is running at the viewer's own window while the engine recommends passing", () => {
     setup({ seat: 0, waitingFor: waitingForFactory.priority(0).build() });
     useGameStore.setState({

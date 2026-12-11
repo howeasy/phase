@@ -506,6 +506,36 @@ describe("ActionButton", () => {
     });
   });
 
+  it("ignores Confirm Attackers pressed right after Attack with All put it in the same place", () => {
+    const wf = attackerPrompt();
+    useGameStore.setState({
+      gameState: { ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {} },
+      waitingFor: wf,
+      legalActions: [],
+    });
+    useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
+    vi.mocked(dispatchAction).mockClear();
+    const now = vi.spyOn(performance, "now");
+    try {
+      now.mockReturnValue(10_000);
+      render(<ActionButton />);
+      fireEvent.click(screen.getByRole("button", { name: "Attack with All" }));
+      // A double click or a held key lands on the button that replaced it.
+      now.mockReturnValue(10_100);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (1)" }));
+      expect(vi.mocked(dispatchAction)).not.toHaveBeenCalled();
+      // A deliberate press after the pause confirms.
+      now.mockReturnValue(10_500);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (1)" }));
+      expect(vi.mocked(dispatchAction)).toHaveBeenCalledWith({
+        type: "DeclareAttackers",
+        data: { attacks: [[100, { type: "Player", data: 1 }]] },
+      });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("keeps a selected attacker with empty engine support unsubmitted", () => {
     const target = { type: "Player", data: 1 } as const;
     const wf: WaitingFor = {

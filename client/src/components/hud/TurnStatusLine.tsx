@@ -4,6 +4,7 @@ import { Trans, useTranslation } from "react-i18next";
 import type { WaitingReasonId } from "../../game/waitingForRegistry.ts";
 import { usePriorityAttentionClass } from "../../hooks/usePriorityAttention.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -40,8 +41,13 @@ export function TurnStatusLine({ compact = false, className = "" }: { compact?: 
   // passing; a stopped window (an opposing spell with a possible response) is
   // the viewer's own decision.
   const autoPassRecommended = useGameStore((s) => s.autoPassRecommended);
+  // Waiting on another seat while armed is passing; at a window that is the
+  // viewer's own seat's (a controller decides for it, or the engine stopped) it
+  // is passing only while the engine still recommends it for the viewer.
+  const viewerSeat = usePlayerId();
   const passingTurn = autoPass === "turnBoundary"
-    && (!canIActNow || (waitingFor?.type === "Priority" && autoPassRecommended));
+    && (waitingSeatId !== viewerSeat
+      || (canIActNow && waitingFor?.type === "Priority" && autoPassRecommended));
 
   // Nothing pending to narrate (between turns, mid-animation, game over).
   if (waitingSeatId == null) return null;

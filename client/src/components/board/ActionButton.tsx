@@ -68,6 +68,9 @@ function cornerButtonClass(
   return `corner-action-button group relative inline-flex min-w-0 cursor-pointer items-center justify-center rounded-lg border border-solid border-(--corner-edge) px-1.5 py-0.5 text-center font-semibold leading-tight wrap-anywhere transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-inset ${CORNER_TONE[tone]} ${CORNER_SIZE[size]}${disabled ? " pointer-events-none" : ""}${className ? ` ${className}` : ""}`;
 }
 
+// Confirm Attackers ignores a press this soon after the selection appeared.
+const CONFIRM_AFTER_SELECT_MS = 350;
+
 export function ActionButton() {
   const { t } = useTranslation("game");
   const priorityTooltipId = useId();
@@ -101,6 +104,8 @@ export function ActionButton() {
   );
 
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
+  // When Attack with All last selected every attacker.
+  const attackersChosenAtRef = useRef(Number.NEGATIVE_INFINITY);
   const selectAllAttackers = useUiStore((s) => s.selectAllAttackers);
   const blockerAssignments = useUiStore((s) => s.blockerAssignments);
   const assignBlocker = useUiStore((s) => s.assignBlocker);
@@ -280,6 +285,10 @@ export function ActionButton() {
   }
 
   function handleConfirmAttackers() {
+    // Attack with All turns into Confirm Attackers in the same place; a double
+    // activation or a held key must not answer the declaration the player has
+    // not yet seen.
+    if (performance.now() - attackersChosenAtRef.current < CONFIRM_AFTER_SELECT_MS) return;
     if (isMultiTarget) {
       setShowTargetPicker(true);
       return;
@@ -470,7 +479,10 @@ export function ActionButton() {
             ) : (
               <button
                 disabled={actionBlocked}
-                onClick={() => selectAllAttackers(validAttackerIds)}
+                onClick={() => {
+                  attackersChosenAtRef.current = performance.now();
+                  selectAllAttackers(validAttackerIds);
+                }}
                 className={cornerButtonClass("resolve", "primary", actionBlocked)}
               >
                 {t("actionButton.attackWithAll")}
