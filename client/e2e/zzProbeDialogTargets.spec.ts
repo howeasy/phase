@@ -3,7 +3,7 @@
 // (by hit-testing) of the shared dialog's close button, peek tab and restore tab on a
 // coarse tablet and on a mouse desktop, the controls those boxes overlap, and saves
 // frames. It fails on purpose so the lane keeps its output and prints the numbers.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 const checkpoint = readFileSync(new URL("./auraCopyChoiceControl.state.json", import.meta.url), "utf8");
@@ -11,6 +11,7 @@ const database: unknown = JSON.parse(readFileSync(new URL("./auraCopyChoiceContr
 
 const CASES = [
   { width: 744, height: 1133, touch: true },
+  { width: 760, height: 1133, touch: true },
   { width: 820, height: 1180, touch: true },
   { width: 1366, height: 1024, touch: true },
   { width: 1920, height: 1080, touch: false },
@@ -74,18 +75,54 @@ for (const { width, height, touch } of CASES) {
         await page.screenshot({ path: testInfo.outputPath(`${width}x${height}-${name}.png`) });
       };
 
+      // Hit map + crop around a control: what a pointer reaches on a grid around its box
+      // (the closest interactive element, or "-"), and a pixel crop with animations frozen.
+      const PAD = 24;
+      const snap = async (name: string, key: string) => {
+        const info = await page.evaluate(({ name: n, pad }) => {
+          const target = document.querySelector(`[aria-label="${n}"]`);
+          if (!target) return null;
+          const t = target.getBoundingClientRect();
+          const x0 = Math.floor(t.left) - pad, y0 = Math.floor(t.top) - pad;
+          const w = Math.ceil(t.width) + 2 * pad, h = Math.ceil(t.height) + 2 * pad;
+          const labels: string[] = ["-"];
+          const rows: number[][] = [];
+          for (let y = 0; y < h; y += 1) {
+            const row: number[] = [];
+            for (let x = 0; x < w; x += 1) {
+              const hit = document.elementFromPoint(x0 + x + 0.5, y0 + y + 0.5);
+              const ctl = hit?.closest("button, [role=button], a, input, select, textarea, [role=slider], [role=dialog], [data-peek-restore]");
+              let label = "-";
+              if (ctl) label = (ctl === target || target.contains(ctl)) ? "TARGET" : `${ctl.tagName.toLowerCase()}:${ctl.getAttribute("aria-label") ?? ctl.getAttribute("role") ?? ctl.textContent?.trim().slice(0, 24) ?? ""}`;
+              let i = labels.indexOf(label);
+              if (i < 0) { labels.push(label); i = labels.length - 1; }
+              row.push(i);
+            }
+            rows.push(row);
+          }
+          return { x0, y0, w, h, labels, rows };
+        }, { name, pad: PAD });
+        if (!info) return;
+        writeFileSync(testInfo.outputPath(`${width}x${height}-${key}-hitmap.json`), JSON.stringify(info));
+        const clip = { x: Math.max(info.x0, 0), y: Math.max(info.y0, 0), width: Math.min(info.w, width - Math.max(info.x0, 0)), height: Math.min(info.h, height - Math.max(info.y0, 0)) };
+        await page.screenshot({ path: testInfo.outputPath(`${width}x${height}-${key}-crop.png`), clip, animations: "disabled" });
+      };
+
       const out: unknown[] = [];
       await page.getByRole("button", { name: "1 enchantment on this player", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "You", exact: true })).toBeVisible();
       await page.waitForTimeout(400);
       out.push(await measure("Close"));
       out.push(await measure("Move dialog out of the way"));
+      await snap("Close", "close");
+      await snap("Move dialog out of the way", "peek");
       await shot("1-dialog-open");
       const peek = page.getByLabel("Move dialog out of the way");
       if (await peek.count()) {
         await peek.click();
         await page.waitForTimeout(500);
         out.push(await measure("Restore dialog"));
+        await snap("Restore dialog", "restore");
         await shot("2-dialog-peeked");
       }
       const line = `PROBE ${JSON.stringify({ viewport: `${width}x${height}`, touch, out })}`;
