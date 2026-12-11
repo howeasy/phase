@@ -2867,7 +2867,7 @@ pub(crate) fn finalize_persisted_restore(
         ..
     } = &state.waiting_for
     {
-        if block_capacities.is_empty() && !valid_block_targets.is_empty() {
+        if block_capacities.is_empty() && valid_block_targets.is_empty() {
             let reissued = super::combat::block_capacities(state, valid_block_targets);
             if let WaitingFor::DeclareBlockers {
                 block_capacities, ..
