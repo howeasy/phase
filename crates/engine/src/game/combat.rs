@@ -9096,7 +9096,7 @@ fn block_capacity(state: &GameState, blocker: &GameObject) -> Option<u32> {
 /// declaration by the blocker, so only direct edges count as `retained`.
 fn block_draft_slots(capacity: Option<u32>, retained: u32, candidates: u32) -> u32 {
     capacity
-        .unwrap_or(candidates)
+        .unwrap_or(1)
         .min(candidates)
         .saturating_sub(retained)
 }
