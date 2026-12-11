@@ -108,6 +108,7 @@ beforeEach(() => {
     isDragging: false,
     cardGestureHoldOwners: new Set(),
     draggingGestureOwners: new Set(),
+    cardCarrySettleOwners: new Set(),
     cardReturnPreviewOwners: new Set(),
     boardChoiceLayerActive: false,
   });

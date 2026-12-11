@@ -22,6 +22,7 @@ import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, 
 import { useAnimate, useDragControls, useIsPresent, useReducedMotion } from "framer-motion";
 import type { DragControls, PanInfo, Transition } from "framer-motion";
 
+import type { CardCarry } from "../animation/cardCarry.ts";
 import {
   playUnplayableShake,
   UNPLAYABLE_GLIDE_EASE,
@@ -72,6 +73,7 @@ export interface CardGestureOptions {
   readonly disabled?: boolean;
   /** Engine-offered action; decoration only, never a dispatch gate. */
   readonly playable?: boolean;
+  readonly carry?: Pick<CardCarry, "begin" | "sample" | "holdForReturn" | "release">;
   /** The card's resting transform y, read at release for the return. */
   readonly restY: () => number;
   /** The surface's once-per-release decision. */
@@ -287,6 +289,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
   const returnToRest = useCallback((gesture: CardGesture) => {
     endHold(gesture.owner);
     if (gestureRef.current !== gesture) return;
+    optionsRef.current.carry?.release();
     apply({ type: "cancel" });
     const element = scope.current;
     if (element === null) {
@@ -297,13 +300,17 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
       holdStaticRefusal(gesture, element);
       return;
     }
-    const animation = animate(element, { x: 0, y: optionsRef.current.restY() }, CARD_RETURN_TRANSITION);
+    const animation = animate(
+      element,
+      { x: 0, y: optionsRef.current.restY() },
+      motionOff() ? { duration: 0 } : CARD_RETURN_TRANSITION,
+    );
     gesture.returnAnimation = animation as unknown as { stop?: () => void };
     const settle = () => {
       if (gesture.returnAnimation === animation) finish(gesture);
     };
     settleWhenDone(animation, settle, RETURN_SETTLE_FALLBACK_MS);
-  }, [animate, apply, endHold, finish, holdStaticRefusal, scope]);
+  }, [animate, apply, endHold, finish, holdStaticRefusal, motionOff, scope]);
 
   /**
    * The refusal: shake the card where it was let go, then glide it home. A
@@ -327,11 +334,13 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     });
     endHold(gesture.owner);
     setRefusing(true);
+    optionsRef.current.carry?.holdForReturn();
     const still = motionOff();
     const shake = playUnplayableShake(element, still);
     gesture.returnAnimation = shake;
     void shake.promise.then(() => {
       if (gestureRef.current !== gesture || gesture.returnAnimation !== shake) return;
+      optionsRef.current.carry?.release();
       apply({ type: "cancel" });
       if (still) {
         holdStaticRefusal(gesture, element);
@@ -451,9 +460,10 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
         optionsRef.current.onCancel?.();
       }
       apply({ type: "lift" });
+      optionsRef.current.carry?.begin(scope.current);
       optionsRef.current.onLift?.();
     },
-    [acquireHold, apply, endHold],
+    [acquireHold, apply, endHold, scope],
   );
 
   const onDrag = useCallback(
@@ -475,6 +485,10 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
         info.point,
         optionsRef.current.playable === true && stateRef.current.armed,
       );
+      optionsRef.current.carry?.sample(info.offset, {
+        x: info.point.x - window.scrollX,
+        y: info.point.y - window.scrollY,
+      });
       optionsRef.current.onSample?.(info);
     },
     [apply, cancelGesture, scope],
@@ -523,6 +537,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
           refuseToRest(gesture);
           break;
         case "play":
+          optionsRef.current.carry?.release();
           void settlePlay(gesture);
           break;
       }
