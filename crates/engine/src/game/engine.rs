@@ -2882,7 +2882,8 @@ pub(crate) fn finalize_persisted_restore(
             } = &mut state.waiting_for
             {
                 *block_capacities = reissued_capacities;
-                *block_draft_rooms = reissued_rooms;
+                *block_draft_rooms = Default::default();
+                drop(reissued_rooms);
             }
         }
     }
