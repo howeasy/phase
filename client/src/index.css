@@ -97,6 +97,29 @@
     /* Let Pass fit as a word when three controls share a phone row. */
     padding-inline: 1px;
   }
+
+  &:disabled {
+    isolation: isolate;
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--corner-idle-ink);
+
+    /* Keep the original dimmed fill and edge, without also fading the label. */
+    &::before {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      z-index: -1;
+      border: 1px solid var(--corner-edge);
+      border-radius: inherit;
+      background-color: var(--corner-idle-fill);
+      opacity: 0.4;
+    }
+
+    &::after {
+      opacity: 0.4;
+    }
+  }
 }
 
 .corner-action-primary {
