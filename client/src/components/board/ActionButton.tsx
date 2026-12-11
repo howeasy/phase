@@ -71,6 +71,10 @@ function cornerButtonClass(
 // Confirm Attackers ignores a press this soon after the selection appeared.
 const CONFIRM_AFTER_SELECT_MS = 350;
 
+function attackerSelectionKey(ids: readonly (number | string)[]): string {
+  return [...ids].map(String).sort().join(",");
+}
+
 export function ActionButton() {
   const { t } = useTranslation("game");
   const priorityTooltipId = useId();
@@ -104,8 +108,8 @@ export function ActionButton() {
   );
 
   const selectedAttackers = useUiStore((s) => s.selectedAttackers);
-  // When Attack with All last selected every attacker.
-  const attackersChosenAtRef = useRef(Number.NEGATIVE_INFINITY);
+  // When, and which selection, Attack with All last made.
+  const attackersChosenRef = useRef({ at: Number.NEGATIVE_INFINITY, key: "" });
   const selectAllAttackers = useUiStore((s) => s.selectAllAttackers);
   const blockerAssignments = useUiStore((s) => s.blockerAssignments);
   const assignBlocker = useUiStore((s) => s.assignBlocker);
@@ -288,7 +292,12 @@ export function ActionButton() {
     // Attack with All turns into Confirm Attackers in the same place; a double
     // activation or a held key must not answer the declaration the player has
     // not yet seen.
-    if (performance.now() - attackersChosenAtRef.current < CONFIRM_AFTER_SELECT_MS) return;
+    // Only the selection Attack with All just made is guarded; a selection the
+    // player changed since (Clear Attackers, board clicks) is a fresh decision.
+    if (
+      attackerSelectionKey(selectedAttackers) === attackersChosenRef.current.key
+      && performance.now() - attackersChosenRef.current.at < CONFIRM_AFTER_SELECT_MS
+    ) return;
     if (isMultiTarget) {
       setShowTargetPicker(true);
       return;
@@ -480,7 +489,7 @@ export function ActionButton() {
               <button
                 disabled={actionBlocked}
                 onClick={() => {
-                  attackersChosenAtRef.current = performance.now();
+                  attackersChosenRef.current = { at: performance.now(), key: attackerSelectionKey(validAttackerIds) };
                   selectAllAttackers(validAttackerIds);
                 }}
                 className={cornerButtonClass("resolve", "primary", actionBlocked)}

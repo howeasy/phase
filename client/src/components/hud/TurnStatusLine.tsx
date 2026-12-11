@@ -41,13 +41,15 @@ export function TurnStatusLine({ compact = false, className = "" }: { compact?: 
   // passing; a stopped window (an opposing spell with a possible response) is
   // the viewer's own decision.
   const autoPassRecommended = useGameStore((s) => s.autoPassRecommended);
-  // Waiting on another seat while armed is passing; at a window that is the
-  // viewer's own seat's (a controller decides for it, or the engine stopped) it
-  // is passing only while the engine still recommends it for the viewer.
+  // While the viewer can act (their own window, a teammate's, a controlled
+  // seat's) a request is running only if the engine still recommends passing
+  // there. While they cannot act it is running when someone else holds the
+  // turn; a controlled seat waiting on its controller is not passing.
   const viewerSeat = usePlayerId();
   const passingTurn = autoPass === "turnBoundary"
-    && (waitingSeatId !== viewerSeat
-      || (canIActNow && waitingFor?.type === "Priority" && autoPassRecommended));
+    && (canIActNow
+      ? waitingFor?.type === "Priority" && autoPassRecommended
+      : waitingSeatId !== viewerSeat);
 
   // Nothing pending to narrate (between turns, mid-animation, game over).
   if (waitingSeatId == null) return null;

@@ -536,6 +536,41 @@ describe("ActionButton", () => {
     }
   });
 
+  it("does not delay Confirm Attackers for a selection the player changed after Attack with All", () => {
+    const target = { type: "Player", data: 1 } as const;
+    const wf: WaitingFor = {
+      type: "DeclareAttackers",
+      data: {
+        player: 0,
+        valid_attacker_ids: [100, 101],
+        valid_attack_targets: [target],
+        valid_attack_targets_by_attacker: { "100": [target], "101": [target] },
+      },
+    };
+    useGameStore.setState({
+      gameState: { ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {} },
+      waitingFor: wf,
+      legalActions: [],
+    });
+    useUiStore.setState({ selectedAttackers: [], blockerAssignments: new Map() });
+    vi.mocked(dispatchAction).mockClear();
+    const now = vi.spyOn(performance, "now");
+    try {
+      now.mockReturnValue(20_000);
+      render(<ActionButton />);
+      fireEvent.click(screen.getByRole("button", { name: "Attack with All" }));
+      // The player then picks a different set on the board and confirms at once.
+      act(() => {
+        useUiStore.setState({ selectedAttackers: [100] });
+      });
+      now.mockReturnValue(20_050);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (1)" }));
+      expect(vi.mocked(dispatchAction)).toHaveBeenCalledTimes(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("keeps a selected attacker with empty engine support unsubmitted", () => {
     const target = { type: "Player", data: 1 } as const;
     const wf: WaitingFor = {

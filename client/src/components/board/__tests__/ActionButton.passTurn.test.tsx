@@ -227,6 +227,7 @@ describe("ActionButton while Pass turn is held for a response (the engine's real
     mountEnvelope(heldOwnSeat);
     render(<ActionButton />);
     expect(screen.getAllByRole("button", { name: CANCEL })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: NOTE })).not.toBeInTheDocument();
 
     act(() => publish(plainOwnRequest));
 
@@ -259,6 +260,7 @@ describe("ActionButton while Pass turn is held for a response (the engine's real
 
     expect(screen.getByRole("button", { name: "Resolve" })).toBeEnabled();
     expect(screen.getAllByRole("button", { name: CANCEL })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: NOTE })).not.toBeInTheDocument();
   });
 
   it("the controlled seat gets no cancel button: the engine would withdraw nothing, so the status is a plain note", () => {
@@ -364,6 +366,7 @@ describe("ActionButton while Pass turn is held for a response (the engine's real
       const { unmount } = render(<ActionButton />);
       expect(screen.getByRole("button", { name: "Resolve" })).toBeInTheDocument();
       expect(screen.getAllByRole("button", { name: CANCEL })).toHaveLength(1);
+      expect(screen.queryByRole("button", { name: NOTE })).not.toBeInTheDocument();
       unmount();
 
       mountEnvelope(plainOwnRequest);
@@ -381,6 +384,7 @@ describe("ActionButton while Pass turn is held for a response (the engine's real
     const first = render(<ActionButton />);
     expect(screen.getByRole("button", { name: "Resolve" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: CANCEL })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: NOTE })).not.toBeInTheDocument();
     first.unmount();
 
     mountEnvelope(plainOwnRequest, {
