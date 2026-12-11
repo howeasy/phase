@@ -4387,7 +4387,7 @@ fn validate_blockers_core(
                 .get(&blocker_id)
                 .ok_or_else(|| format!("Blocker {:?} not found during limit check", blocker_id))?;
             let capacity = block_capacity(state, blocker);
-            if block_draft_slots(capacity, 0, num_blocked) < num_blocked {
+            if capacity.is_none() && block_draft_slots(capacity, 0, num_blocked) < num_blocked {
                 return Err(format!(
                     "{:?} is blocking {} attackers but can only block {}",
                     blocker_id,
