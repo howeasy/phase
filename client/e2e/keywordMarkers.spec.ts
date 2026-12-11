@@ -283,10 +283,67 @@ for (const size of SIZES) {
 
     test("the Ring-bearer is a status pill, not a second badge on the card face", async ({ page }) => {
       await expect(statusTrigger(page, SERRA)).toContainText("Ring-bearer");
-      await expect(card(page, SERRA).getByText("Ring", { exact: true })).toHaveCount(0);
+      // One element on the card names the Ring at all: the pill. The old corner
+      // badge (text "Ring", title = its tooltip) would make it two.
+      await expect(card(page, SERRA).getByText(/ring/i)).toHaveCount(1);
+      await expect(card(page, SERRA).locator("[title]").filter({ hasText: /ring/i })).toHaveCount(0);
+    });
+
+    // Real hit-testing, not bounding boxes: a row that clips a pill, a card or
+    // sibling painted over a marker, or a trigger switched to pointer-events:none
+    // all show up as another element answering at the pill's own points.
+    test("every marker and pill answers a pointer at its centre and edges, not the row or a neighbour", async ({ page }) => {
+      const pairs = [
+        { trigger: keywordTrigger(page, SERRA), attribute: "data-keyword-badge" },
+        { trigger: keywordTrigger(page, WALL), attribute: "data-keyword-badge" },
+        { trigger: statusTrigger(page, SERRA), attribute: "data-status-badge" },
+        { trigger: statusTrigger(page, bearOf(1)), attribute: "data-status-badge" },
+      ];
+      for (const { trigger, attribute } of pairs) {
+        await expect(trigger).toBeVisible();
+        const answers = await trigger.evaluate((element, attr) => {
+          const box = element.getBoundingClientRect();
+          const inset = 2;
+          const cx = box.left + box.width / 2;
+          const cy = box.top + box.height / 2;
+          // Centre and the middle of each edge: pills are rounded, so their corners are not theirs.
+          const points = [
+            [cx, cy], [box.left + inset, cy], [box.right - inset, cy], [cx, box.top + inset], [cx, box.bottom - inset],
+          ];
+          return points.map(([x, y]) => document.elementFromPoint(x, y)?.closest(`[${attr}]`) === element);
+        }, attribute);
+        expect(answers).toEqual([true, true, true, true, true]);
+      }
     });
   });
 }
+
+// The reconnect gate (GamePage) sets --tap-through-events:none on the board grid so
+// nothing the tap-through rule re-enables takes input while the page is not live.
+test("while the board is gated, markers and pills take nothing; they work again after", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await loadBoard(page, 2);
+  const grid = page.locator("[data-board-grid]");
+  const centres = async () => {
+    const result: Record<string, boolean> = {};
+    for (const [name, trigger, attribute] of [
+      ["keywords", keywordTrigger(page, SERRA), "data-keyword-badge"],
+      ["statuses", statusTrigger(page, bearOf(1)), "data-status-badge"],
+    ] as const) {
+      result[name] = await trigger.evaluate((element, attr) => {
+        const box = element.getBoundingClientRect();
+        return Boolean(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest(`[${attr}]`));
+      }, attribute);
+    }
+    return result;
+  };
+  // Precondition: both take input before the gate goes up.
+  expect(await centres()).toEqual({ keywords: true, statuses: true });
+  await grid.evaluate((element) => element.classList.add("pointer-events-none", "[--tap-through-events:none]"));
+  expect(await centres()).toEqual({ keywords: false, statuses: false });
+  await grid.evaluate((element) => element.classList.remove("pointer-events-none", "[--tap-through-events:none]"));
+  expect(await centres()).toEqual({ keywords: true, statuses: true });
+});
 
 test("a tapped card keeps its markers on the card and inside the viewport", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
@@ -294,9 +351,15 @@ test("a tapped card keeps its markers on the card and inside the viewport", asyn
   const trigger = keywordTrigger(page, SERRA);
   await expect(card(page, SERRA)).toHaveAttribute("data-tap-angle", "90");
   await expect(trigger).toBeVisible();
+  // The card's own box is the turned face: the column still straddles that
+  // face's left edge and stays inside its height, as it does upright.
   const box = (await trigger.boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.y).toBeGreaterThanOrEqual(0);
+  const face = (await card(page, SERRA).boundingBox())!;
+  expect(face.width).toBeGreaterThan(face.height);
+  expect(box.x).toBeLessThan(face.x);
+  expect(box.x + box.width).toBeGreaterThan(face.x);
+  expect(box.y).toBeGreaterThanOrEqual(face.y);
+  expect(box.y + box.height).toBeLessThanOrEqual(face.y + face.height);
   await trigger.hover();
   await expect(page.getByRole("tooltip", { name: "Keywords" })).toBeVisible();
 });
@@ -317,5 +380,22 @@ test.describe("coarse pointer", () => {
     expect(hit.height).toBeGreaterThanOrEqual(44);
     const drawn = (await trigger.boundingBox())!;
     expect(drawn.width).toBeLessThan(44);
+    // The pseudo-element is only half the claim: a finger 21px either side of the
+    // drawn centre, and above and below it, must land on the trigger.
+    const reached = await trigger.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const cx = box.left + box.width / 2;
+      const cy = box.top + box.height / 2;
+      return [[cx - 21, cy], [cx + 21, cy], [cx, cy - 21], [cx, cy + 21]]
+        .map(([x, y]) => document.elementFromPoint(x, y)?.closest("[data-keyword-badge]") === element);
+    });
+    expect(reached).toEqual([true, true, true, true]);
+    // And the Close button of the pinned list is a 44px target too.
+    await trigger.tap();
+    const close = page.getByRole("dialog", { name: "Keywords" }).getByRole("button", { name: "Close" });
+    await expect(close).toBeVisible();
+    const closeBox = (await close.boundingBox())!;
+    expect(closeBox.width).toBeGreaterThanOrEqual(44);
+    expect(closeBox.height).toBeGreaterThanOrEqual(44);
   });
 });

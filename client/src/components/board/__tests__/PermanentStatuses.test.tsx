@@ -49,6 +49,18 @@ describe("PermanentStatuses", () => {
     for (const shownByTheCard of ["Summoning sickness", "Tapped", "Copy"]) expect(list.queryByText(shownByTheCard)).not.toBeInTheDocument();
   });
 
+  it("hides the Case and Class state of a face-down permanent and keeps its public statuses (CR 708.2)", () => {
+    const state = { case_state: { is_solved: true, solve_condition: null }, class_level: 2, goaded_by: [1] };
+    const faceUp = gameObjectFactory.creature().onBattlefield().params(state).build();
+    const { rerender } = render(<PermanentStatuses object={faceUp} />);
+    // Precondition: face up, the same object names all three.
+    expect(screen.getByRole("button", { name: "Statuses" })).toHaveTextContent("GoadedCase solvedClass level 2");
+    rerender(<PermanentStatuses object={{ ...faceUp, face_down: true }} />);
+    expect(screen.getByRole("button", { name: "Statuses" })).toHaveTextContent("Goaded");
+    expect(screen.getByRole("button", { name: "Statuses" })).not.toHaveTextContent("Case");
+    expect(screen.getByRole("button", { name: "Statuses" })).not.toHaveTextContent("Class");
+  });
+
   it("updates status names when the locale changes without changing engine data", async () => {
     const object = gameObjectFactory.creature().onBattlefield().params({ is_suspected: true, goaded_by: [3] }).build();
     render(<PermanentStatuses object={object} />);
