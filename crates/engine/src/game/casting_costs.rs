@@ -2923,7 +2923,7 @@ pub fn prof_report(label: &str) -> String {
         g(8),
         g(0) / 1_000_000,
         g(2) / 1_000_000,
-    ) + &format!(" | auto_tap_probe inner us/probe: clone={} flush={} meta={} tap_sources={} tap_triggers={} permissions_and_first_can_pay={}", g(19) / n / 1000, g(20) / n / 1000, g(21) / n / 1000, g(22) / n / 1000, g(23) / n / 1000, g(24) / n / 1000)
+    ) + &format!(" | auto_tap_probe inner us/probe: clone={} flush={} meta={} tap_sources={} tap_triggers={} permissions_and_first_can_pay={} | inner: collect={} plan_final={} pre_activation_total={} tapped_sources_total={}", g(19) / n / 1000, g(20) / n / 1000, g(21) / n / 1000, g(22) / n / 1000, g(23) / n / 1000, g(24) / n / 1000, g(25) / n / 1000, g(26) / n / 1000, g(27) / n / 1000, g(28) / n)
 }
 
 fn reserved_alternative_verdict(
@@ -20799,6 +20799,7 @@ fn auto_tap_mana_sources_inner(
     row_policy: AutoTapRowPolicy,
 ) {
     use crate::types::mana::ManaCost;
+    let entry_t = std::time::Instant::now();
 
     #[cfg(test)]
     let invocation = PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
@@ -20883,6 +20884,7 @@ fn auto_tap_mana_sources_inner(
         cached
     } else {
         crate::game::perf_counters::record_post_apply_uncached_source_collection();
+        let pc0 = std::time::Instant::now();
         available_buf = collect_sorted_auto_tap_source_options(
             state,
             player,
@@ -20890,6 +20892,7 @@ fn auto_tap_mana_sources_inner(
             excluded_sources,
             excluded_penalty,
         );
+        super::casting::prof_add(25, pc0.elapsed().as_nanos());
         &available_buf
     };
     // CR 304.5 + CR 605.3a: Do not auto-activate instant-only mana while paying a cost.
@@ -21044,6 +21047,7 @@ fn auto_tap_mana_sources_inner(
             plan
         })
         .unwrap_or_else(|| {
+            let pp0 = std::time::Instant::now();
             let plan = choose_auto_tap_plan(
                 state,
                 available,
@@ -21054,6 +21058,7 @@ fn auto_tap_mana_sources_inner(
                 floating_mana,
                 output_projection,
             );
+            super::casting::prof_add(26, pp0.elapsed().as_nanos());
             #[cfg(test)]
             PHASE_ONE_RESIDUAL_PLAN_WORK.with_borrow_mut(|counts| {
                 if let (Some(counts), Some(invocation)) = (counts, invocation) {
@@ -21097,6 +21102,8 @@ fn auto_tap_mana_sources_inner(
     // with `Choose`, and must not decide independently of its siblings. Every
     // exit below restores the enclosing value.
     let enclosing_row_policy = state.active_auto_tap_row_policy.replace(nested_row_policy);
+    super::casting::prof_add(27, entry_t.elapsed().as_nanos());
+    super::casting::prof_add(28, to_tap.len() as u128);
 
     // Sources with an explicit ability delegate to resolve_mana_ability (the single
     // authority for cost payment — handles tap, sacrifice, and future cost types).
