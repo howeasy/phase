@@ -1151,6 +1151,12 @@ async function playFromHand(page: Page, objectId: number) {
   await expect(card).toBeVisible();
   // A desktop click selects a hand card; a double click plays it.
   await card.dblclick();
+  // MEASUREMENT ONLY: what Playwright's scroll into view did in the failed runs.
+  await page.evaluate(() => {
+    const board = document.querySelector<HTMLElement>(".contain-paint")!;
+    board.scrollTo(192, 84);
+    if (board.scrollLeft === 0 && board.scrollTop === 0) throw new Error("injection ineffective: the board cannot scroll");
+  });
 }
 
 // Shock cast in response to a landfall Imago trigger: the spell row follows an ability row.
