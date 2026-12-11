@@ -351,15 +351,19 @@ test("a tapped card keeps its markers on the card and inside the viewport", asyn
   const trigger = keywordTrigger(page, SERRA);
   await expect(card(page, SERRA)).toHaveAttribute("data-tap-angle", "90");
   await expect(trigger).toBeVisible();
-  // The card's own box is the turned face: the column still straddles that
-  // face's left edge and stays inside its height, as it does upright.
+  // The column is a child of the turned card, so it turns with it: the left-edge
+  // column lies along a long edge of the landscape face as a row, straddling that
+  // edge, and never leaves the face's span.
   const box = (await trigger.boundingBox())!;
   const face = (await card(page, SERRA).boundingBox())!;
   expect(face.width).toBeGreaterThan(face.height);
-  expect(box.x).toBeLessThan(face.x);
-  expect(box.x + box.width).toBeGreaterThan(face.x);
-  expect(box.y).toBeGreaterThanOrEqual(face.y);
-  expect(box.y + box.height).toBeLessThanOrEqual(face.y + face.height);
+  expect(box.width).toBeGreaterThan(box.height);
+  expect(box.x).toBeGreaterThanOrEqual(face.x);
+  expect(box.x + box.width).toBeLessThanOrEqual(face.x + face.width);
+  const straddlesTop = box.y < face.y && box.y + box.height > face.y;
+  const straddlesBottom = box.y < face.y + face.height && box.y + box.height > face.y + face.height;
+  expect(straddlesTop !== straddlesBottom).toBe(true);
+  expect(box.y).toBeGreaterThanOrEqual(0);
   await trigger.hover();
   await expect(page.getByRole("tooltip", { name: "Keywords" })).toBeVisible();
 });
