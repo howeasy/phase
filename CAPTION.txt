@@ -1,0 +1,6 @@
+Entry 34, block draft. Frames: <size>-<2p|4p>-[pile-]stage<N>-<main|new>.png at 1920x1080 and iPad landscape 1180x820; 2 and 4 seats.
+1. Full blocker, second attacker (stage2, stage3): clicking another attacker for a blocker that cannot block more now does nothing; main staged it and the engine refused the whole declaration at Confirm.
+2. Piles (pile-stage1 to 3): a pile of 2-4 identical attackers opens into separate cards only while the picked blocker can still be added to it; with Grizzly Bears already full it stays stacked (main opened it for any blocker).
+3. Held click (no frame; the spec clicks at t=0 and times it): a click made in the first moment after the prompt appears is kept and applied in order once the engine answers, instead of being lost.
+4. Stepper (no frame): the group stepper's maximum now comes from the engine, and is 0 for a blocker the engine published no capacity for.
+Not changed: drag paths, settlement, the wire protocol. The -main frames are the same clicks on upstream main 5c2d462413.
