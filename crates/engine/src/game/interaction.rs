@@ -9917,7 +9917,13 @@ pub fn derive_viewer_interaction(
                     .into_iter()
                     .map(|player| player.0)
                     .collect(),
-                can_submit: false,
+                can_submit: matches!(
+                    &authoritative_state.waiting_for,
+                    WaitingFor::RespondToPrecastCopyShortcut { player, epoch, breakpoint_ids, .. }
+                        if !super::precast_copy_shortcut::admitted_shorten_breakpoints(
+                            authoritative_state, *player, *epoch, breakpoint_ids
+                        ).is_empty()
+                ),
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
