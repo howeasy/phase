@@ -3790,14 +3790,8 @@ fn zz_prof_reservation_steps() {
     let first = cast_action(&runner, sephara);
     report += &engine::game::prof_report("after cast_action");
     report += "\n";
-    let _ = engine::ai_support::legal_actions(runner.state());
-    report += &engine::game::prof_report("after legal_actions");
-    report += "\n";
     runner.act(first).expect("the cast starts");
     report += &engine::game::prof_report("after act");
-    report += "\n";
-    let _ = engine::ai_support::legal_actions(runner.state());
-    report += &engine::game::prof_report("after legal_actions 2");
     panic!("PROFILE\n{report}");
 }
 
