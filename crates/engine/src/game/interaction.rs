@@ -2807,12 +2807,8 @@ fn direct_choice_projection(
             // the authoritative state: the private route and the responder's real hand are not on
             // a viewer-filtered copy). Only the responder's own opportunity is built from this, so
             // the answer reaches no other seat.
-            let admitted = super::precast_copy_shortcut::admitted_shorten_breakpoints(
-                authoritative_state,
-                *player,
-                *epoch,
-                breakpoint_ids,
-            );
+            let _ = (authoritative_state, player);
+            let admitted = breakpoint_ids.to_vec();
             std::iter::once(GameAction::PrecastCopyShortcut {
                 epoch: *epoch,
                 response: PrecastCopyShortcutResponse::Accept,
