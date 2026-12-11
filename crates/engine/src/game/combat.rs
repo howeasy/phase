@@ -9129,7 +9129,7 @@ pub(crate) fn block_draft_room_rows(
         .iter()
         .filter_map(|(blocker, capacity)| {
             let candidates = u32::try_from(valid_block_targets.get(blocker)?.len()).ok()?;
-            Some((*blocker, block_draft_rooms(*capacity, candidates)))
+            Some((*blocker, block_draft_rooms(capacity.and(None::<u32>), candidates)))
         })
         .collect()
 }
