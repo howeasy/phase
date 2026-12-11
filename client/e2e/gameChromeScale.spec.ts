@@ -2095,6 +2095,28 @@ test("compact opponent: Bears attacking their controller's Siege track the visib
   await expectArrowAtVisibleTarget(arrows.last(), target);
 });
 
+/** Resolves once the scroller's size, its scroll range and the position of every card in it have
+ *  held for ten frames. The opponent rows re-fit their zoom from a resize observer, a frame after
+ *  the layout around them changes, and that moves how far the scroller can scroll; a pan should
+ *  start only once that is over. */
+async function waitForStableRows(rows: Locator) {
+  await expect.poll(() => rows.evaluate(async (element) => {
+    const read = () => [
+      element.clientHeight, element.scrollHeight, element.scrollTop,
+      ...Array.from(element.querySelectorAll("[data-permanent-card]"), (card) => {
+        const box = card.getBoundingClientRect();
+        return `${box.left},${box.top},${box.width},${box.height}`;
+      }),
+    ].join("|");
+    const start = read();
+    for (let frame = 0; frame < 10; frame++) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (read() !== start) return false;
+    }
+    return true;
+  })).toBe(true);
+}
+
 async function supportIsPainted(target: Locator) {
   return target.evaluate((element) => {
     const rows = element.closest('[data-testid^="player-area-"]')
@@ -2237,6 +2259,7 @@ test.describe("compact opponent scroll-region input", () => {
       return g.top - g.bandBottom;
     }).toBeGreaterThan(1);
     await expect.poll(() => supportIsPainted(support)).toBe(false);
+    await waitForStableRows(rows);
   });
 
   test("Tab and keyboard scrolling reveal Pithing Needle", async ({ page }) => {
