@@ -14168,7 +14168,10 @@ fn apply_action(
         match op {
             PriorityYieldOp::Add { source_id, scope } => {
                 if let Some(target) = state.resolve_yield_target_from_stack(*source_id, *scope) {
-                    state.add_priority_yield(actor, target);
+                    state.add_priority_yield(
+                        crate::game::turn_control::authorized_submitter_for_player(state, actor),
+                        target,
+                    );
                 }
             }
             PriorityYieldOp::Remove { target } => {
