@@ -47,11 +47,11 @@ function getActionButtonMode(
 // resolves in bulk sits above, the pass itself is the large button below. Their
 // colours are local so the shared game-button tones stay as they are.
 const CORNER_TONE = {
-  resolve: "border-emerald-300/50 bg-emerald-600 text-white hover:bg-emerald-500",
-  step: "border-blue-300/50 bg-blue-600 text-white hover:bg-blue-500",
-  nextTurn: "border-amber-200/60 bg-amber-600 text-white hover:bg-amber-500",
-  secondary: "border-white/20 bg-slate-700 text-slate-50 hover:bg-slate-600",
-  stop: "border-orange-200/60 bg-orange-600 text-white hover:bg-orange-500",
+  resolve: "[--corner-idle-fill:var(--color-emerald-600)] [--corner-edge:color-mix(in_oklab,var(--color-emerald-300)_50%,transparent)] [--corner-idle-ink:#c2c2c2] bg-emerald-600 text-[#000402] hover:bg-emerald-500",
+  step: "[--corner-idle-fill:var(--color-blue-600)] [--corner-edge:color-mix(in_oklab,var(--color-blue-300)_50%,transparent)] [--corner-idle-ink:#a4a4a4] [--corner-hint-opacity:.92] bg-blue-600 text-white hover:bg-[#246ad6]",
+  nextTurn: "[--corner-idle-fill:var(--color-amber-600)] [--corner-edge:color-mix(in_oklab,var(--color-amber-200)_60%,transparent)] [--corner-idle-ink:#c4c4c4] bg-amber-600 text-[#1a0900] hover:bg-amber-500",
+  secondary: "[--corner-idle-fill:var(--color-slate-700)] [--corner-edge:color-mix(in_oklab,white_20%,transparent)] [--corner-idle-ink:#858891] bg-slate-700 text-slate-50 hover:bg-slate-600",
+  stop: "[--corner-idle-fill:var(--color-orange-600)] [--corner-edge:color-mix(in_oklab,var(--color-orange-200)_60%,transparent)] [--corner-idle-ink:#a3a3a3] bg-orange-600 text-[#2f1609] hover:bg-orange-500",
 } as const;
 
 const CORNER_SIZE = {
@@ -65,7 +65,7 @@ function cornerButtonClass(
   disabled: boolean,
   className = "",
 ): string {
-  return `corner-action-button group relative inline-flex min-w-0 cursor-pointer items-center justify-center rounded-lg border border-solid px-1.5 py-0.5 text-center font-semibold leading-tight wrap-anywhere transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-inset ${CORNER_TONE[tone]} ${CORNER_SIZE[size]}${disabled ? " pointer-events-none opacity-40" : ""}${className ? ` ${className}` : ""}`;
+  return `corner-action-button group relative inline-flex min-w-0 cursor-pointer items-center justify-center rounded-lg border border-solid border-(--corner-edge) px-1.5 py-0.5 text-center font-semibold leading-tight wrap-anywhere transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-inset ${CORNER_TONE[tone]} ${CORNER_SIZE[size]}${disabled ? " pointer-events-none" : ""}${className ? ` ${className}` : ""}`;
 }
 
 export function ActionButton() {
@@ -399,7 +399,7 @@ export function ActionButton() {
   // Compact rails keep the tooltip as the accessible description, rather
   // than duplicating it in a second visible line.
   const priorityHint = (
-    <span aria-hidden className="corner-action-hint text-[10px] font-medium opacity-80">
+    <span aria-hidden className="corner-action-hint text-[10px] font-medium opacity-[var(--corner-hint-opacity,0.8)]">
       {priorityLabel !== t("advance.passPriority") && <span>{t("actionButton.passHint")}</span>}
       <span className="[@media(pointer:coarse)]:hidden">
         {priorityLabel !== t("advance.passPriority") && " · "}
