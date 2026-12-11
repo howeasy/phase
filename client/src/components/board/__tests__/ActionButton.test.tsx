@@ -115,6 +115,7 @@ describe("ActionButton", () => {
     render(<ActionButton />);
 
     expect(screen.getByRole("button", { name: "Block with None" })).toBeInTheDocument();
+    expect(screen.queryByText("Auto-Passing to End Step...")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop passing" })).not.toBeInTheDocument();
   });
 
@@ -133,6 +134,7 @@ describe("ActionButton", () => {
 
     expect(screen.getByRole("button", { name: "Attack with All" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Attack with None" })).toBeInTheDocument();
+    expect(screen.queryByText("Auto-Passing to End Step...")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop passing" })).not.toBeInTheDocument();
   });
 

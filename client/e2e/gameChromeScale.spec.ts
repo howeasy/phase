@@ -1740,6 +1740,9 @@ test("a wider font keeps the spell window's panel and controls the same size", a
     controls: await controls.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height)),
   });
   const before = await measure();
+  // The full two-row panel on this board: 32px secondaries over a 42px primary.
+  expect(before.panel).toBeCloseTo(88.5, 0);
+  expect(before.controls).toEqual([32, 32, 42]);
   await page.addStyleTag({ content: "[data-action-button-panel] button { letter-spacing: 0.12em; }" });
   expect(await measure()).toEqual(before);
 });
