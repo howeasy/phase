@@ -19399,7 +19399,7 @@ fn apply_non_priority_pass_action(
             // teammate, and the pass counts for them individually.
             return install_auto_pass_and_pass_priority(
                 state,
-                team_priority_acting,
+                state.priority_player,
                 mode,
                 &mut events,
             );
