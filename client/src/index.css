@@ -177,11 +177,21 @@
   }
 }
 
+/* Four 44px controls and three compact gaps fit in this much space. Share
+   it with More rather than floating More over the short landscape stack. */
+@container corner-panel (width >= 188px) {
+  @media (pointer: coarse) {
+    .corner-action-more-band:has(> .corner-action-core) {
+      min-width: 140px;
+    }
+  }
+}
+
 .corner-action-more-band {
   container: corner-secondary / inline-size;
 
   & .corner-action-button {
-    padding-inline: 2px;
+    padding-inline: 1px;
   }
 }
 
