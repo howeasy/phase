@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
-// FRAMES ONLY on main (no assertions on the draft): the same clicks as blockDraft.spec.ts.
+// FRAMES ONLY on main (no assertions on the draft): the same clicks and conditions as blockDraft.spec.ts.
 // CR 509.1a + CR 101.1: a blocker cannot be declared blocking more creatures than it may block. The declare-blockers
 // draft asks the engine for each blocker's rooms (WASM `blockDraftRooms`) and refuses a click that would exceed them,
 // instead of letting the engine reject the whole declaration at Confirm.
@@ -151,7 +151,7 @@ async function loadPrompt(page: Page, seats: number, scenario: "mixed" | "pile" 
         language: "en", cardSize: "medium", multiplayerBoardLayout: "focused", multiplayerSplitLayoutNudgeDismissed: true,
         animationSpeedMultiplier: 0, masterVolume: 0, sfxVolume: 0, musicVolume: 0,
         battlefieldCardDisplay: "full_card", tapRotation: "mtga", logPanelLastChoice: "closed",
-        cardPreviewMode: "side", boardBackground: "none", nativeEngineEnabled: false, priorityPassingMode: "FullControl",
+        cardPreviewMode: "shift", boardBackground: "none", nativeEngineEnabled: false, priorityPassingMode: "FullControl",
       },
     }));
   });
@@ -176,6 +176,10 @@ for (const { name, viewport } of SETUPS) {
       await page.setViewportSize(viewport);
       await loadPrompt(page, seats);
       const frame = async (stage: string) => {
+        // Frames are compared build against build: no card preview (shift mode) and the pointer parked on empty table, so
+        // only the draft differs between them.
+        await page.mouse.move(40, Math.round(viewport.height / 2));
+        await page.waitForTimeout(400);
         await page.screenshot({ path: testInfo.outputPath(`${viewport.width}x${viewport.height}-${seats}p-${stage}.png`) });
       };
       await expect(page.getByRole("button", { name: "Block with None", exact: true })).toBeVisible();
@@ -218,32 +222,35 @@ for (const { name, viewport } of SETUPS) {
 
 // Change in what a player sees: while blockers are being chosen, a pile of identical attackers opens into separate cards only
 // where the picked blocker can still be added (or already holds one of the pile); before, it opened whenever any blocker was offered it.
+// A stacked pile paints its three cards a stagger apart; an open pile paints them a card apart, so the horizontal spread of the
+// three Lions against a card's own width tells the two apart exactly (the DOM holds all three nodes either way).
 for (const { name, viewport } of SETUPS) {
   for (const seats of [2, 4]) {
     test(`${name}, ${seats} seats: a pile of identical attackers opens only while the picked blocker can still be added to it`, async ({ page }, testInfo) => {
       await page.setViewportSize(viewport);
       await loadPrompt(page, seats, "pile");
       const frame = async (stage: string) => {
+        // Frames are compared build against build: no card preview (shift mode) and the pointer parked on empty table, so
+        // only the draft differs between them.
+        await page.mouse.move(40, Math.round(viewport.height / 2));
+        await page.waitForTimeout(400);
         await page.screenshot({ path: testInfo.outputPath(`${viewport.width}x${viewport.height}-${seats}p-pile-${stage}.png`) });
       };
-      // Cards painted for the three Savannah Lions: one when the pile is stacked, three when it has opened.
+      // Spread of the Lions' left edges, in widths of one card (Goblin Guide, tapped like them, is the yardstick).
       await expect(page.getByRole("button", { name: "Block with None", exact: true })).toBeVisible();
       await expect(page.getByRole("button", { name: /^Confirm Blockers/ })).toHaveCount(0);
 
       // Nothing picked: the blockers can still be added to the pile, so it is open.
-      await page.waitForTimeout(500);
       await frame("1-nothing-picked");
 
       // Grizzly Bears block one creature, and now hold Goblin Guide: it cannot be added to the Lions.
       await click(page, BEARS);
       await click(page, GUIDE);
       await page.waitForTimeout(400);
-      await page.waitForTimeout(500);
       await frame("2-bears-full");
 
       // Foriysian Brigade can block two: the pile opens again and a Lion can be picked.
       await click(page, BRIGADE);
-      await page.waitForTimeout(500);
       await frame("3-brigade-picked");
       await click(page, PILE[1]);
       await page.waitForTimeout(400);
