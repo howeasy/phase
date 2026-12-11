@@ -2672,6 +2672,31 @@ fn spell_alternative_cost_is_payable(
     {
         return super::casting::cast_mana_affordable(state, player, object_id, base, &pricing);
     }
+    {
+        // SCRATCH MEASUREMENT ONLY (never pushed): which call chain reaches the search.
+        static ASKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = ASKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let bt = std::backtrace::Backtrace::force_capture().to_string();
+        let frames: Vec<&str> = bt
+            .lines()
+            .filter(|l| l.contains("engine::game::") && l.contains(": "))
+            .take(14)
+            .collect();
+        {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open("/tmp/engfu-a2-askcount.log")
+            {
+                let _ = writeln!(
+                    f,
+                    "ASKCOUNT n={n} object={object_id:?}\n{}\n",
+                    frames.join("\n")
+                );
+            }
+        }
+    }
     reserved_alternative_verdict(
         state,
         player,
