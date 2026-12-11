@@ -1384,7 +1384,7 @@ export const PermanentCard = memo(function PermanentCard({
         <ExileGhostCard
           key={exiledId}
           objectId={exiledId}
-          offset={(i + 1) * EXILE_GHOST_OFFSET_PX}
+          offset={i * 0}
         />
       ))}
       {hiddenExileCount > 0 && (
