@@ -2914,7 +2914,7 @@ fn reserved_alternative_verdict(
         base,
         pricing,
         legs,
-        RESERVATION_PROBE_BUDGET,
+        64,
     )
 }
 
