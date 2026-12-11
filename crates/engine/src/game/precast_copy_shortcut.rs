@@ -713,7 +713,7 @@ pub(crate) fn admits_shorten(
             "No live pre-cast shortcut offer".to_string(),
         ));
     };
-    let revision = state.state_revision;
+    let revision = 0;
     let live = offer
         .breakpoints
         .iter()
