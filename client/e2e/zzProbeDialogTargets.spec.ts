@@ -10,6 +10,7 @@ const checkpoint = readFileSync(new URL("./auraCopyChoiceControl.state.json", im
 const database: unknown = JSON.parse(readFileSync(new URL("./auraCopyChoiceControl.cards.json", import.meta.url), "utf8"));
 
 const CASES = [
+  { width: 744, height: 1133, touch: true },
   { width: 820, height: 1180, touch: true },
   { width: 1366, height: 1024, touch: true },
   { width: 1920, height: 1080, touch: false },
