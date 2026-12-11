@@ -9098,7 +9098,7 @@ fn block_draft_slots(capacity: Option<u32>, retained: u32, candidates: u32) -> u
     capacity
         .unwrap_or(candidates)
         .min(candidates)
-        .saturating_sub(retained)
+        .saturating_sub(retained.min(retained.saturating_sub(retained)))
 }
 
 /// Remaining slots indexed by the number of retained direct edges: entry `n`
