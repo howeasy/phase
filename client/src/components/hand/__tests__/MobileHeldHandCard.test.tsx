@@ -43,7 +43,7 @@ describe("MobileHeldHandCard", () => {
     expect(heldCard).not.toBeNull();
     expect(heldCard).toHaveAttribute("data-mobile-held-card-state", "cast-ready");
     expect(heldCard).toHaveAttribute("data-mobile-held-card-motion", "velocity");
-    expect(heldCard).toHaveClass("ring-amber-300");
+    expect(heldCard?.querySelector(".ring-amber-300")?.closest("[data-card-carry]")).not.toBeNull();
     expect(heldCard?.style.left).toBe("232px");
     expect(heldCard?.style.top).toBe("490px");
     expect(heldCard?.style.width).toBe("120px");
@@ -51,10 +51,17 @@ describe("MobileHeldHandCard", () => {
   });
 
   it("shows the rose edge instead of the offered glow when the engine refuses the play", () => {
-    render(<MobileHeldHandCard gesture={{ ...gesture, castReady: false, refused: true }} object={object} />);
+    render(
+      <MobileHeldHandCard
+        gesture={{ ...gesture, phase: "return", castReady: false, refused: true }}
+        object={object}
+      />,
+    );
     const heldCard = document.querySelector("[data-mobile-held-card]");
-    expect(heldCard?.classList.contains(UNPLAYABLE_ROSE_EDGE)).toBe(true);
-    expect(heldCard?.classList.contains("ring-cyan-400")).toBe(false);
+    expect(heldCard).toHaveAttribute("data-mobile-held-card-state", "refused");
+    const classes = Array.from(heldCard!.querySelectorAll("[class]"), (node) => node.classList);
+    expect(classes.some((list) => list.contains(UNPLAYABLE_ROSE_EDGE))).toBe(true);
+    expect(classes.some((list) => list.contains("ring-cyan-400"))).toBe(false);
   });
 
   it("leaves no rose edge once the refused glide has ended and the gesture is cleared", () => {
