@@ -956,6 +956,35 @@ pub(crate) fn preserve_interaction_slots(
     debug_assert_interaction_consistency(state);
 }
 
+/// Whether `slots` bind exactly the decisions the state is waiting on now: one slot per
+/// (semantic owner, slot kind) the current wait names, and no other.
+fn slots_describe_current_decision(state: &GameState, slots: &[ActiveInteractionSlot]) -> bool {
+    let expected = semantic_slots(state);
+    expected.len() == slots.len()
+        && expected.iter().all(|(owner, kind)| {
+            slots
+                .iter()
+                .any(|slot| slot.semantic_owner == owner.0 && slot.slot_kind == *kind)
+        })
+}
+
+/// Whether an action classified `Preserve` really left the same decision open once the boundary
+/// settled: the slots it would keep still describe the current wait, and a declaration prompt
+/// (whose standing-preference installs are `Preserve`) is the very prompt it was. Terminal
+/// reconciliation can replace the wait (a pending loss ends the game, a seat leaves and the
+/// declaration moves to the next defender) without the auto-pass loop having advanced anything.
+pub(crate) fn preserved_decision_stands(
+    state: &GameState,
+    previous_waiting: &WaitingFor,
+    previous_slots: &[ActiveInteractionSlot],
+) -> bool {
+    slots_describe_current_decision(state, previous_slots)
+        && (!matches!(
+            previous_waiting,
+            WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. }
+        ) || state.waiting_for == *previous_waiting)
+}
+
 /// Reconcile the current slots only after trusted code has explicitly bound a
 /// session. Legacy and pre-contract states remain safely unbound.
 pub(crate) fn ensure_interaction_authority(state: &mut GameState) {
@@ -971,15 +1000,7 @@ pub(crate) fn ensure_interaction_authority(state: &mut GameState) {
         state.active_interaction_slots.clear();
         return;
     }
-    let expected = semantic_slots(state);
-    let matches = expected.len() == state.active_interaction_slots.len()
-        && expected.iter().all(|(owner, kind)| {
-            state
-                .active_interaction_slots
-                .iter()
-                .any(|slot| slot.semantic_owner == owner.0 && slot.slot_kind == *kind)
-        });
-    if !matches {
+    if !slots_describe_current_decision(state, &state.active_interaction_slots) {
         let bound = bind_all_current_slots(state);
         debug_assert!(bound);
         debug_assert_interaction_consistency(state);
@@ -1216,11 +1237,12 @@ fn same_window_continuity(waiting_for: &WaitingFor) -> InteractionContinuity {
 }
 
 /// CR 509.1 + CR 508.1: arming Pass turn while a declaration prompt is open installs a standing
-/// preference and hands back the very same prompt (the declaration is still the player's to make:
-/// the engine never pre-commits an optional block or attack). The decision stands exactly as it
-/// was, so it keeps its ids and a partial answer staged against it survives. Everywhere else
-/// `SetAutoPass` is a new decision; where the install moves the game (the auto-pass loop drives
-/// it on) the caller overrides this to `Fresh`.
+/// preference and, unless the install moves the game on, hands back the very same prompt: the
+/// declaration is still the player's to make. The decision then stands exactly as it was, so it
+/// keeps its ids and a partial answer staged against it survives. Everywhere else `SetAutoPass`
+/// is a new decision. This is the ingress reading only: the caller overrides it to `Fresh` when
+/// the auto-pass loop advanced the game or the settled state no longer holds the same decision
+/// ([`preserved_decision_stands`]).
 fn standing_preference_continuity(
     waiting_for: &WaitingFor,
     action: &GameAction,

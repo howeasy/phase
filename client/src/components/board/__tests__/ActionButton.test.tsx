@@ -663,11 +663,12 @@ describe("ActionButton", () => {
   });
 
   // The engine's own decision identity decides what is "the same decision"
-  // (`rebind_interaction_slots_after_action`). A pass-turn press and a 3+-seat concede
-  // keep the prompt byte-equal but are new decisions to the engine, so their ids rotate
-  // (a hand reorder does not at a declaration: the engine's
-  // `a_hand_reorder_at_the_blocker_prompt_keeps_the_decision_id_for_either_seat`). This pins
-  // that the draft restarts under a rotated id and that the restarted draft works.
+  // (`rebind_interaction_slots_after_action`). A 3+-seat concede keeps the prompt byte-equal but
+  // is a new decision to the engine, so its ids rotate (a hand reorder and arming Pass turn do
+  // not at a declaration: the engine's
+  // `a_hand_reorder_at_the_blocker_prompt_keeps_the_decision_id_for_either_seat` and
+  // `arming_pass_turn_at_the_blocker_prompt_keeps_the_decision_id`). This pins that the draft
+  // restarts under a rotated id and that the restarted draft works.
   it("restarts the draft, and the new draft works, when the engine rotates the id over an equal prompt", () => {
     useGameStore.setState({ viewerInteraction: viewAt("s.1.1") });
     seedBlockRooms({ 100: [1] });

@@ -69,8 +69,8 @@ const promptJson = new WeakMap<object, string>();
  * viewer with no projection): then the count is the only identity there is. With an id,
  * the late notice must not change the key, or it would wipe what the player staged on the
  * restored decision in the meantime. An unchanged id (an equal re-issue of the same
- * decision: a preference, a hand reorder by either seat) keeps the key; a pass-turn press
- * or a 3+-seat concede, which the engine classifies as a new decision, rotate it.
+ * decision: a preference, a hand reorder by either seat, arming Pass turn) keeps the key; a
+ * 3+-seat concede, which the engine classifies as a new decision, rotates it.
  */
 export function blockOfferKey(
   prompt: BlockPrompt,

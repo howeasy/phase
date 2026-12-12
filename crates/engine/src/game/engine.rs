@@ -3620,7 +3620,16 @@ fn finish_action_boundary_with_lifecycle(
     }
     // CR 117.3d: auto-pass is a pass, handing priority on; a boundary the loop advanced is a
     // new decision whatever the action was.
-    let continuity = if auto_pass_advanced {
+    // A `Preserve` continuity says the open decision stands. It is judged here on the settled
+    // state, not on the action alone: terminal reconciliation (a pending loss ending the game, a
+    // seat leaving) can replace the wait without the auto-pass loop having advanced anything.
+    let continuity = if auto_pass_advanced
+        || (continuity == interaction::InteractionContinuity::Preserve
+            && !interaction::preserved_decision_stands(
+                state,
+                &previous_interaction_waiting,
+                &previous_interaction_slots,
+            )) {
         interaction::InteractionContinuity::Fresh
     } else {
         continuity

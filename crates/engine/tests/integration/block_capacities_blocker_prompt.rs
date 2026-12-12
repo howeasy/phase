@@ -889,8 +889,10 @@ fn check_takeback_fixture(name: &str, scenario: &str, interaction: &ViewerIntera
     );
 }
 
-/// CR 733 + CR 509.1: the exact path an approved takeback takes on a board whose viewer projection
-/// overflows the aggregate budget. 87 attackers and 107 blockers (Secure the Wastes twice) publish
+/// CR 733 + CR 509.1: the real viewer projection of a board whose combined payload overflows the
+/// aggregate budget, before and after a restore. The restore is modelled as the server's approval
+/// does it at the engine boundary: the earlier state under a freshly bound session (the approval
+/// ledger itself is covered by the takeback tests, not here). 87 attackers and 107 blockers (Secure the Wastes twice) publish
 /// one blocker opportunity whose own bound is met (9,999 entries) but which, with the submitter
 /// list and the opportunity entry, passes the 10,000-entry cap of the whole viewer payload, so the
 /// engine drops every opportunity. The prompt is still open, and the restored one is equal to the
@@ -1024,5 +1026,63 @@ fn arming_pass_turn_at_the_blocker_prompt_keeps_the_decision_id() {
     assert!(
         !live.is_empty() && live.iter().all(|id| !ids.contains(id)),
         "a completed declaration is a new decision under new ids"
+    );
+}
+
+/// CR 104.3b + CR 704.5a: a standing-preference install at the blocker prompt is `Preserve` only
+/// while the same declaration is still open once the boundary settles. A pending loss reconciled
+/// at that boundary ends the game before the auto-pass loop runs, so the loop reports nothing
+/// advanced; the old blocker slot must not be reinstalled over the game-over wait.
+#[test]
+fn arming_pass_turn_cannot_keep_the_blocker_decision_when_the_game_ends_at_the_boundary() {
+    let mut scenario = GameScenario::new_n_player(2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let juggernaut = scenario.add_creature(P0, "Juggernaut", 5, 3).id();
+    scenario.add_creature(P1, "Grizzly Bears", 2, 2);
+    let mut runner = scenario.build();
+    drive_to_declare_attackers(&mut runner);
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(juggernaut, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("declaring attackers should succeed");
+    drive_to_declare_blockers(&mut runner);
+    bind_interaction_authority(
+        runner.state_mut(),
+        InteractionSessionId("pass-turn-game-ends".to_string()),
+    )
+    .expect("the session binds");
+    let ids = published_interaction_ids(&runner, P1);
+    assert!(!ids.is_empty(), "the blocking seat is offered a decision");
+
+    // The attacking seat is at 0 life: its loss is reconciled at the next action boundary.
+    runner.state_mut().players[P0.0 as usize].life = 0;
+    apply(
+        runner.state_mut(),
+        P1,
+        GameAction::SetAutoPass {
+            mode: AutoPassRequest::UntilTurnBoundary {
+                until: TurnBoundary::EndOfCurrentTurn,
+                first_pass: FirstPass::Unconditional,
+            },
+        },
+    )
+    .expect("Pass turn is accepted at the blocker prompt");
+
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::GameOver { .. }),
+        "the pending loss ends the game at the boundary: {:?}",
+        runner.state().waiting_for
+    );
+    let live: Vec<InteractionId> = runner
+        .state()
+        .active_interaction_slots
+        .iter()
+        .map(|slot| slot.interaction_id.clone())
+        .collect();
+    assert!(
+        live.iter().all(|id| !ids.contains(id)),
+        "the discarded blocker decision's id is not reinstalled over the new wait"
     );
 }

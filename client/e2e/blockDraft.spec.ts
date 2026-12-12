@@ -158,7 +158,7 @@ function blockState(seats: number, scenario: Scenario = "mixed") {
 
 // What the real engine commits, read at the worker boundary: every `BlockersDeclared` event it emits (the pairs it
 // accepted) and the waiting state it moved to. Nothing the UI draws stands in for either.
-interface EngineSpy { blocks: number[][][]; waiting: string[] }
+interface EngineSpy { blocks: number[][][]; waiting: string[]; armed: number }
 const spy = (page: Page) => page.evaluate(() => (window as unknown as { __engineSpy: EngineSpy }).__engineSpy);
 const committedBlocks = async (page: Page) => (await spy(page)).blocks;
 const sortedPairs = (pairs: number[][]) => pairs.map(([blocker, attacker]) => [blocker, attacker]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -166,7 +166,7 @@ const sortedPairs = (pairs: number[][]) => pairs.map(([blocker, attacker]) => [b
 async function loadPrompt(page: Page, seats: number, scenario: Scenario = "mixed") {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => {
-    const seen: EngineSpy = { blocks: [], waiting: [] };
+    const seen: EngineSpy = { blocks: [], waiting: [], armed: 0 };
     (window as unknown as { __engineSpy: EngineSpy }).__engineSpy = seen;
     const walk = (value: unknown, depth: number) => {
       if (depth > 12 || value === null || typeof value !== "object") return;
@@ -179,6 +179,9 @@ async function loadPrompt(page: Page, seats: number, scenario: Scenario = "mixed
         const data = record.data as { assignments?: unknown } | undefined;
         if (Array.isArray(data?.assignments)) seen.blocks.push(data.assignments.map((pair: number[]) => [pair[0], pair[1]]));
       }
+      // A snapshot that carries the seat-0 Pass turn the engine installed (`SetAutoPass`, UntilTurnBoundary).
+      const autoPass = record.auto_pass as Record<string, { type?: unknown }> | undefined;
+      if (autoPass && autoPass["0"]?.type === "UntilTurnBoundary") seen.armed += 1;
       const waiting = record.waiting_for as { type?: unknown } | undefined;
       if (waiting && typeof waiting.type === "string") seen.waiting.push(waiting.type);
       for (const [key, inner] of Object.entries(record)) if (key !== "objects") walk(inner, depth + 1);
@@ -303,11 +306,13 @@ test("desktop 1920x1080, 2 seats: arming Pass turn at the blocker prompt keeps t
   await click(page, LIONS);
   await expect(confirm(page, 1)).toBeVisible();
 
-  const answers = (await spy(page)).waiting.length;
+  expect((await spy(page)).armed, "nothing is armed before the key press").toBe(0);
   await page.keyboard.press("Enter");
-  // The engine's answer to the install is a snapshot of the same open declaration.
-  await expect.poll(async () => (await spy(page)).waiting.length).toBeGreaterThan(answers);
+  // The engine applied the install: its snapshot carries the armed request and still waits on the declaration.
+  await expect.poll(async () => (await spy(page)).armed).toBeGreaterThan(0);
   expect((await spy(page)).waiting.at(-1)).toBe("DeclareBlockers");
+  // The worker's answer reaches the page before the store commits it, so let the snapshot publish before reading the draft.
+  await page.waitForTimeout(600);
   await expect(confirm(page, 1)).toBeVisible();
   expect(await committedBlocks(page)).toEqual([]);
 
