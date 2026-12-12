@@ -726,6 +726,56 @@ describe("a grouped lifelink attack shows its gain once, at its impact", () => {
         expect(paints[1].at).toBeGreaterThanOrEqual(steps[0].duration);
         expect(totals).toEqual([22, 24]);
       });
+
+      // Vampire Nighthawk ("Flying, deathtouch, lifelink", 11) and Child of Night ("Lifelink",
+      // 12), both seat 0's, fight: the two hits land at one impact, then the two named gains.
+      it("one seat's two lifelinkers fighting each other show one +4 and publish 22 then 24", () => {
+        const fight: GameEvent[] = [
+          { type: "DamageDealt", data: { source_id: 11, target: { Object: 12 }, amount: 2, is_combat: false } },
+          { type: "DamageDealt", data: { source_id: 12, target: { Object: 11 }, amount: 2, is_combat: false } },
+          lifelinkGain(2, 22, 11),
+          lifelinkGain(2, 24, 12),
+        ];
+        const { steps, paints, totals } = recordPublished(fight, ["+4", "+2"], true, 0);
+        // Reach-guard: one exchange step holds both hits and both gains.
+        expect(steps).toHaveLength(1);
+        expect(paints.map(({ amount }) => amount)).toEqual(["+4"]);
+        expect(paints[0].total).toBe(24);
+        expect(totals).toEqual([22, 24]);
+      });
+
+      // Two Scute Swarm flurries (Whip of Erebos: "Creatures you control have lifelink"): seat 0's
+      // twelve copies hit seat 1, twelve more hit seat 2. The named gain of the first flurry's
+      // source is reported after both flurries' hits.
+      it("with two flurries, a gain shows at its own flurry's impact, not after the next flurry", () => {
+        useGameStore.setState({ gameState: gameStateFactory.withPlayers(0, 1, 2).build() });
+        const first = Array.from({ length: 12 }, (_, i) => 20 + i);
+        const second = Array.from({ length: 12 }, (_, i) => 40 + i);
+        const hitsOn = (defender: number, sources: number[]): GameEvent[] => sources.flatMap((source, i): GameEvent[] => [
+          { type: "LifeChanged", data: { player_id: defender, amount: -1, new_total: { total: 19 - i }, damage_source: source } },
+          { type: "DamageDealt", data: { source_id: source, target: { Player: defender }, amount: 1, is_combat: true } },
+        ]);
+        const aggregateOn = (defender: number, sources: number[]): GameEvent => ({
+          type: "CombatDamageDealtToPlayer",
+          data: {
+            player_id: defender,
+            source_amounts: sources.map((source): [number, number] => [source, 1]),
+            total_damage: 12,
+          },
+        });
+        const { steps, paints } = recordPublished([
+          ...hitsOn(1, first), ...hitsOn(2, second),
+          { type: "LifeChanged", data: { player_id: 0, amount: 1, new_total: { total: 21 }, damage_source: 20 } },
+          aggregateOn(1, first), aggregateOn(2, second),
+        ], ["+1"], true, 0);
+        // The gain rides the first flurry's step; the second flurry is the only other step.
+        expect(steps).toHaveLength(2);
+        expect(steps[0].effects.some(({ event }) => event.type === "LifeChanged" && event.data.amount > 0)).toBe(true);
+        expect(paints.map(({ amount }) => amount)).toEqual(["+1"]);
+        expect(paints[0].at).toBeGreaterThanOrEqual(GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
+        expect(paints[0].at).toBeLessThan(steps[0].duration);
+        expect(paints[0].total).toBe(21);
+      });
     });
   }
 });
@@ -831,6 +881,43 @@ describe("presenter-reported landing through the mounted overlay and HUD", () =>
     expect(useAnimationStore.getState().activeStep).toBeNull();
     act(() => { for (const frame of frames.splice(0)) frame(300); });
     expect(painted("-2")).toEqual({ floats: 1, pops: 0 });
+  });
+
+  // Vampire Nighthawk (11) and Child of Night (12), both lifelink and both seat 0's, fight: one
+  // exchange, so the two named gains are one run that waits on the slam's impact.
+  function lateFight() {
+    mountCard(11);
+    mountCard(12);
+    const published: number[] = [];
+    const stop = useAnimationStore.subscribe((state) => {
+      const total = state.displayedLife?.totals.get(0)?.total;
+      if (total !== undefined && total !== published[published.length - 1]) published.push(total);
+    });
+    play([
+      { type: "DamageDealt", data: { source_id: 11, target: { Object: 12 }, amount: 2, is_combat: false } },
+      { type: "DamageDealt", data: { source_id: 12, target: { Object: 11 }, amount: 2, is_combat: false } },
+      lifelinkGain(2, 22, 11),
+      lifelinkGain(2, 24, 12),
+    ], true, false, 0, 0, instant);
+    act(() => { vi.advanceTimersByTime(CARD_SLAM_FLIGHT_MS + 40); });
+    // Reach-guard: the impact has not reported, so nothing is shown or published yet.
+    expect(painted("+4")).toEqual({ floats: 0, pops: 0 });
+    expect(published).toEqual([]);
+    return { published, stop };
+  }
+
+  it("the watchdog publishes two gains of one run in order, announcing one +4, and a late impact adds nothing", () => {
+    const { published, stop } = lateFight();
+    act(() => { vi.advanceTimersByTime(HIT_LANDING_TIMEOUT_MS + 1); });
+    expect(published).toEqual([22, 24]);
+    expect(painted("+4")).toEqual({ floats: 0, pops: 1 });
+    expect(painted("+2")).toEqual({ floats: 0, pops: 0 });
+    expect(screen.getByText("24")).toBeInTheDocument();
+    act(() => { for (const frame of frames.splice(0)) frame(300); vi.advanceTimersByTime(1); });
+    stop();
+    expect(published).toEqual([22, 24]);
+    expect(painted("+4")).toEqual({ floats: 0, pops: 1 });
+    expect(painted("+2")).toEqual({ floats: 0, pops: 0 });
   });
 
   it.each(["block", "all", "abandon", "hidden", "cancelled"] as const)(

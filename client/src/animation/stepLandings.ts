@@ -229,7 +229,9 @@ export class StepLandings {
         runs.set(effect, [effect]);
         return;
       }
-      const hits = this.releaseHitsOf(event);
+      // Both halves of a paired exchange land at one impact (the follower reports
+      // from the lead's landing), so each half stands for its exchange's first hit.
+      const hits = this.releaseHitsOf(event).map((hit) => this.pairs.get(hit)?.[0] ?? hit);
       const continues = run.length > 0 && runSeat === event.data.player_id
         && hits.length === runHits.length && hits.every((hit, i) => hit === runHits[i]);
       if (!continues) {
