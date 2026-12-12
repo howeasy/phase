@@ -702,7 +702,7 @@ describe("ActionButton", () => {
     // An equal restored decision under a new id replaces it: the arm is dropped, so the first tap
     // on the restored board arms again instead of sending an empty declaration.
     installPrompt("t.9.1");
-    expect(screen.getByRole("button", { name: "Block with None" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Block with None" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Block with None" }));
 
     expect(vi.mocked(dispatchAction)).not.toHaveBeenCalled();

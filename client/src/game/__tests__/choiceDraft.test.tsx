@@ -331,6 +331,22 @@ describe("useBlockDraft", () => {
 });
 
 describe("useBindBlockOffer", () => {
+  it("binds on an empty slate: staging left in the store by another path is dropped with the new offer", () => {
+    act(() =>
+      useUiStore.setState({
+        blockOffer: null,
+        blockerAssignments: new Map([[101, new Set([200])]]),
+        pendingBlocker: 101,
+      }),
+    );
+
+    renderHook(() => useBindBlockOffer(true));
+
+    expect(useUiStore.getState().blockOffer).not.toBeNull();
+    expect(held(101)).toEqual([]);
+    expect(useUiStore.getState().pendingBlocker).toBeNull();
+  });
+
   it("binds the prompt's own rooms at once, without asking any engine", () => {
     renderHook(() => useBindBlockOffer(true));
 
