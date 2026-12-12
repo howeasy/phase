@@ -10190,6 +10190,7 @@ fn finalize_viewer_interaction(
     });
     if let Err(reason) = bounded {
         view.opportunities.clear();
+        view.interaction_ids.clear();
         view.attachment_fans.clear();
         view.attachment_views.clear();
         view.availability = InteractionAvailability::Unsupported { reason };
