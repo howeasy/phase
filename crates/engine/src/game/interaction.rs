@@ -1251,7 +1251,7 @@ fn standing_preference_continuity(
         (
             GameAction::SetAutoPass { .. },
             WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. },
-        ) => InteractionContinuity::Preserve,
+        ) => InteractionContinuity::Fresh,
         _ => InteractionContinuity::Fresh,
     }
 }
