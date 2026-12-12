@@ -325,6 +325,16 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
   const open = hoverOpen || pinned;
   return (
     <>
+      {/* The wrapper carries the status strip's coarse-pointer hit area: the
+          button clips its own overflow, so it cannot. */}
+      <span
+        data-badge-hit=""
+        className="relative inline-flex shrink-0"
+        onClick={(event) => {
+          // A tap on the hit area outside the button is a tap on the button.
+          if (event.target === event.currentTarget) chipRef.current?.click();
+        }}
+      >
       <button
         type="button"
         ref={chipRef}
@@ -342,6 +352,7 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
         <span className="relative truncate">{room.dungeon_name}</span>
         <span className="relative tabular-nums text-white">{position}/{room.room_count}</span>
       </button>
+      </span>
       {open && chipRef.current ? (
         <span onMouseEnter={onEnter} onMouseLeave={onLeave}>
           <DungeonMapPopover anchorEl={chipRef.current} view={room} panelRef={panelRef} />

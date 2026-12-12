@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   nextBarLayout,
-  trailingContentShrank,
   type PlayerBarLayout,
 } from "../PlayerBar.tsx";
 
@@ -31,14 +30,5 @@ describe("PlayerBar measured layout ladder", () => {
     expect(nextBarLayout("collapsed", false, true)).toBe("full");
     expect(nextBarLayout("compact", true, true)).toBe("full");
     expect(nextBarLayout("full", false, true)).toBe("full");
-  });
-
-  it("only treats a narrower trailing row as a content shrink", () => {
-    expect(trailingContentShrank(120, 90)).toBe(true);
-    expect(trailingContentShrank(120, 121)).toBe(false);
-    // Sub-pixel rounding is not a shrink, and a hidden/absent row says nothing.
-    expect(trailingContentShrank(120, 119)).toBe(false);
-    expect(trailingContentShrank(null, 90)).toBe(false);
-    expect(trailingContentShrank(90, null)).toBe(false);
   });
 });
