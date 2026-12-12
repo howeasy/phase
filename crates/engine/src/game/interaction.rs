@@ -956,6 +956,44 @@ pub(crate) fn preserve_interaction_slots(
     debug_assert_interaction_consistency(state);
 }
 
+/// Whether `slots` bind exactly the decisions the state is waiting on now: one slot per
+/// (semantic owner, slot kind) the current wait names, and no other.
+fn slots_describe_current_decision(state: &GameState, slots: &[ActiveInteractionSlot]) -> bool {
+    let expected = semantic_slots(state);
+    expected.len() == slots.len()
+        && expected.iter().all(|(owner, kind)| {
+            slots
+                .iter()
+                .any(|slot| slot.semantic_owner == owner.0 && slot.slot_kind == *kind)
+        })
+}
+
+/// Whether an action classified `Preserve` really left the same decision open once the boundary
+/// settled: the slots it would keep still describe the current wait, and a declaration prompt
+/// (whose standing-preference installs are `Preserve`) is the very prompt it was. Terminal
+/// reconciliation can replace the wait (a pending loss ends the game, a seat leaves and the
+/// declaration moves to the next defender) without the auto-pass loop having advanced anything.
+pub(crate) fn preserved_decision_stands(
+    state: &GameState,
+    previous_waiting: &WaitingFor,
+    previous_slots: &[ActiveInteractionSlot],
+) -> bool {
+    // A state with no interaction session carries no slots at all (see
+    // `ensure_interaction_authority`): there are no ids to keep or to rotate, so the only way to
+    // tell the decision changed is the wait itself. A malformed session can mint nothing, and
+    // rebinding it fails, which would roll the settled boundary back; its preferences stay put.
+    match state.interaction_session_id.as_ref() {
+        None => return state.waiting_for == *previous_waiting,
+        Some(session) if !interaction_session_is_valid(session) => return true,
+        Some(_) => {}
+    }
+    slots_describe_current_decision(state, previous_slots)
+        && (!matches!(
+            previous_waiting,
+            WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. }
+        ) || state.waiting_for == *previous_waiting)
+}
+
 /// Reconcile the current slots only after trusted code has explicitly bound a
 /// session. Legacy and pre-contract states remain safely unbound.
 pub(crate) fn ensure_interaction_authority(state: &mut GameState) {
@@ -971,15 +1009,7 @@ pub(crate) fn ensure_interaction_authority(state: &mut GameState) {
         state.active_interaction_slots.clear();
         return;
     }
-    let expected = semantic_slots(state);
-    let matches = expected.len() == state.active_interaction_slots.len()
-        && expected.iter().all(|(owner, kind)| {
-            state
-                .active_interaction_slots
-                .iter()
-                .any(|slot| slot.semantic_owner == owner.0 && slot.slot_kind == *kind)
-        });
-    if !matches {
+    if !slots_describe_current_decision(state, &state.active_interaction_slots) {
         let bound = bind_all_current_slots(state);
         debug_assert!(bound);
         debug_assert_interaction_consistency(state);
@@ -999,10 +1029,12 @@ pub(crate) fn semantic_owner_for_actor(state: &GameState, actor: PlayerId) -> Op
 pub(crate) enum InteractionContinuity {
     /// A new decision: ids rebound; opens a new Priority window if it ends in one and published a
     /// decision (a private SetAutoPass that moves nothing publishes none even though it applied a
-    /// preference).
+    /// preference). Pass turn armed at a declaration prompt is `Preserve` instead (see
+    /// [`standing_preference_continuity`]).
     Fresh,
     /// Same Priority window, ids rotate (legal-action indices may move, CR 402.3 hand order):
-    /// rebound, no new window.
+    /// rebound, no new window. A declaration prompt names objects, not hand positions, so a hand
+    /// reorder there is `Preserve` (see [`same_window_continuity`]).
     SameWindow,
     /// Same window, same ids: the open interaction stands.
     Preserve,
@@ -1200,6 +1232,39 @@ fn un_action_continuity(state: &GameState, action: &UnAction) -> InteractionCont
     }
 }
 
+/// CR 402.3: a hand reorder rotates the ids where the decision's choices index into hand order
+/// (a Priority window's legal-action list, a discard choice). A declaration names objects, not
+/// hand positions, so the decision stands exactly as it was and keeps its ids: a partial
+/// answer staged against it (the declare-blockers draft) survives a reorder by either seat.
+fn same_window_continuity(waiting_for: &WaitingFor) -> InteractionContinuity {
+    match waiting_for {
+        WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. } => {
+            InteractionContinuity::Preserve
+        }
+        _ => InteractionContinuity::SameWindow,
+    }
+}
+
+/// CR 509.1 + CR 508.1: arming Pass turn while a declaration prompt is open installs a standing
+/// preference and, unless the install moves the game on, hands back the very same prompt: the
+/// declaration is still the player's to make. The decision then stands exactly as it was, so it
+/// keeps its ids and a partial answer staged against it survives. Everywhere else `SetAutoPass`
+/// is a new decision. This is the ingress reading only: the caller overrides it to `Fresh` when
+/// the auto-pass loop advanced the game or the settled state no longer holds the same decision
+/// ([`preserved_decision_stands`]).
+fn standing_preference_continuity(
+    waiting_for: &WaitingFor,
+    action: &GameAction,
+) -> InteractionContinuity {
+    match (action, waiting_for) {
+        (
+            GameAction::SetAutoPass { .. },
+            WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. },
+        ) => InteractionContinuity::Preserve,
+        _ => InteractionContinuity::Fresh,
+    }
+}
+
 /// Classify an action's continuity through [`kind_continuity`] (exhaustive over every action
 /// kind) and, for `UnAction`, [`un_action_continuity`] (exhaustive over every payload).
 pub(crate) fn action_interaction_continuity(
@@ -1207,8 +1272,8 @@ pub(crate) fn action_interaction_continuity(
     action: &GameAction,
 ) -> InteractionContinuity {
     match kind_continuity(GameActionKind::from(action)) {
-        KindContinuity::Fresh => InteractionContinuity::Fresh,
-        KindContinuity::SameWindow => InteractionContinuity::SameWindow,
+        KindContinuity::Fresh => standing_preference_continuity(&state.waiting_for, action),
+        KindContinuity::SameWindow => same_window_continuity(&state.waiting_for),
         KindContinuity::Preserve => InteractionContinuity::Preserve,
         KindContinuity::ByPayload => {
             let GameAction::UnAction { action } = action else {
@@ -9913,6 +9978,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -9935,6 +10001,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -9959,6 +10026,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -9981,6 +10049,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -10012,6 +10081,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -10022,6 +10092,12 @@ pub fn derive_viewer_interaction(
             attachment_views.clone(),
         );
     }
+    // The decision's own identity travels outside the bounded opportunity list, so the
+    // aggregate budget in `finalize_viewer_interaction` cannot take it away.
+    let interaction_ids: Vec<InteractionId> = slots
+        .iter()
+        .map(|slot| slot.interaction_id.clone())
+        .collect();
     let mut opportunities = Vec::with_capacity(slots.len());
     let mut attachment_fans = BTreeMap::new();
     let mut first_progress = None;
@@ -10086,6 +10162,7 @@ pub fn derive_viewer_interaction(
             auto_pass_recommended,
             pass_turn_response_to: pass_turn_response_to.map(|id| id.0),
             pass_turn_cancel_seats,
+            interaction_ids,
             opportunities,
             attachment_fans,
             attachment_views: BTreeMap::new(),
@@ -14144,6 +14221,136 @@ mod continuity_tests {
         assert_eq!(
             action_interaction_continuity(&priority, &GameAction::ReorderHand { order: vec![] }),
             InteractionContinuity::SameWindow
+        );
+    }
+}
+
+#[cfg(test)]
+mod decision_identity_tests {
+    use super::*;
+
+    /// The decision's id is outside the bounded lists: a projection whose combined size fails the
+    /// aggregate budget (each list within its own limit, the sum over it) drops its opportunities
+    /// and still tells the viewer which decision this is.
+    #[test]
+    fn failing_the_combined_budget_keeps_the_decision_ids() {
+        let viewer = PlayerId(0);
+        let mut state = GameState::new_two_player(42);
+        bind_interaction_authority(&mut state, InteractionSessionId("budget-ids".into()))
+            .expect("a valid interaction authority binding");
+        let filtered = crate::game::visibility::filter_state_for_viewer(&state, viewer);
+        let view = derive_viewer_interaction(&state, &filtered, viewer);
+        let slot_ids: Vec<InteractionId> = state
+            .active_interaction_slots
+            .iter()
+            .map(|slot| slot.interaction_id.clone())
+            .collect();
+        assert!(!slot_ids.is_empty(), "the bound state has an open decision");
+        assert_eq!(
+            view.interaction_ids, slot_ids,
+            "the ids are the open slots'"
+        );
+        assert!(
+            bound_outbound_view(&view).is_ok(),
+            "the projection fits the budget on its own"
+        );
+
+        // Visible attachment views that fit their own list limit but push the whole payload over.
+        let attachment_views: BTreeMap<u64, InteractionAttachmentView> = (0
+            ..MAX_INTERACTION_LIST_LEN as u64)
+            .map(|host_id| {
+                (
+                    host_id,
+                    InteractionAttachmentView {
+                        host_id,
+                        cards: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        let mut combined = view.clone();
+        combined.attachment_views = attachment_views.clone();
+        assert_eq!(
+            bound_outbound_view(&combined),
+            Err(InteractionReasonCode::PayloadTooLarge),
+            "the combined payload is over the aggregate budget"
+        );
+
+        let overflowed = finalize_viewer_interaction(view, Ok(attachment_views));
+        assert!(overflowed.opportunities.is_empty());
+        assert!(matches!(
+            overflowed.availability,
+            InteractionAvailability::Unsupported {
+                reason: InteractionReasonCode::PayloadTooLarge
+            }
+        ));
+        assert_eq!(
+            overflowed.interaction_ids, slot_ids,
+            "the decision id survives the overflow"
+        );
+    }
+    /// A `Preserve` only stands if the settled wait is still the same decision: a declaration
+    /// prompt must be the very prompt it was (a same-owner replacement with other targets is a new
+    /// decision), the slots must still describe the wait once a session is bound, and a state with
+    /// no bound session has no slots to compare, so an unchanged wait stands there.
+    #[test]
+    fn a_preserved_decision_must_be_the_same_decision_once_the_boundary_settles() {
+        let declaration = |target: u64| -> WaitingFor {
+            serde_json::from_value(serde_json::json!({
+                "type": "DeclareBlockers",
+                "data": {
+                    "player": 1,
+                    "valid_blocker_ids": [10],
+                    "valid_block_targets": { "10": [target] }
+                }
+            }))
+            .expect("a minimal blocker prompt deserializes")
+        };
+        let priority = WaitingFor::Priority {
+            player: PlayerId(0),
+        };
+        let mut state = GameState::new_two_player(7);
+
+        state.waiting_for = declaration(20);
+        assert!(
+            preserved_decision_stands(&state, &declaration(20), &[]),
+            "an unchanged declaration stands where no session is bound"
+        );
+        assert!(
+            !preserved_decision_stands(&state, &declaration(21), &[]),
+            "a same-owner declaration with other targets is a new decision"
+        );
+
+        state.waiting_for = priority.clone();
+        assert!(
+            preserved_decision_stands(&state, &priority, &[]),
+            "an unbound Priority preference write has no slots to compare and stands"
+        );
+        assert!(
+            !preserved_decision_stands(
+                &state,
+                &WaitingFor::Priority {
+                    player: PlayerId(1)
+                },
+                &[]
+            ),
+            "an unbound priority handoff to another seat is a new decision"
+        );
+        state.interaction_session_id = Some(InteractionSessionId(String::new()));
+        assert!(
+            preserved_decision_stands(&state, &declaration(20), &[]),
+            "a malformed session can mint nothing: its preferences stay put rather than rebind"
+        );
+        state.interaction_session_id = None;
+
+        bind_interaction_authority(&mut state, InteractionSessionId("settled".into()))
+            .expect("a valid interaction authority binding");
+        let bound = state.active_interaction_slots.clone();
+        assert!(!bound.is_empty());
+        assert!(preserved_decision_stands(&state, &priority, &bound));
+        assert!(
+            !preserved_decision_stands(&state, &priority, &[]),
+            "slots that no longer describe the wait do not stand"
         );
     }
 }

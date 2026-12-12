@@ -2855,6 +2855,37 @@ pub(crate) fn finalize_persisted_restore(
     // finalization below.
     finalize_rules_state(state);
     casting::restore_casting_variant_choices(state)?;
+    // CR 509.1a + CR 101.1: a blocker prompt saved before it published
+    // `block_capacities` or `block_draft_rooms` restores with an empty map,
+    // which the client reads as "no grant" and "no room". Every offered
+    // blocker always gets a row in both, so either map empty beside offered
+    // targets identifies exactly that legacy save: re-issue both from the
+    // single authority (every restore path, not only the browser's) and leave
+    // the rest of the saved prompt as it was.
+    if let WaitingFor::DeclareBlockers {
+        valid_block_targets,
+        block_capacities,
+        block_draft_rooms,
+        ..
+    } = &state.waiting_for
+    {
+        if (block_capacities.is_empty() || block_draft_rooms.is_empty())
+            && !valid_block_targets.is_empty()
+        {
+            let reissued_capacities = super::combat::block_capacities(state, valid_block_targets);
+            let reissued_rooms =
+                super::combat::block_draft_room_rows(&reissued_capacities, valid_block_targets);
+            if let WaitingFor::DeclareBlockers {
+                block_capacities,
+                block_draft_rooms,
+                ..
+            } = &mut state.waiting_for
+            {
+                *block_capacities = reissued_capacities;
+                *block_draft_rooms = reissued_rooms;
+            }
+        }
+    }
     finalize_display_state(state);
     Ok(())
 }
@@ -3589,7 +3620,16 @@ fn finish_action_boundary_with_lifecycle(
     }
     // CR 117.3d: auto-pass is a pass, handing priority on; a boundary the loop advanced is a
     // new decision whatever the action was.
-    let continuity = if auto_pass_advanced {
+    // A `Preserve` continuity says the open decision stands. It is judged here on the settled
+    // state, not on the action alone: terminal reconciliation (a pending loss ending the game, a
+    // seat leaving) can replace the wait without the auto-pass loop having advanced anything.
+    let continuity = if auto_pass_advanced
+        || (continuity == interaction::InteractionContinuity::Preserve
+            && !interaction::preserved_decision_stands(
+                state,
+                &previous_interaction_waiting,
+                &previous_interaction_slots,
+            )) {
         interaction::InteractionContinuity::Fresh
     } else {
         continuity
