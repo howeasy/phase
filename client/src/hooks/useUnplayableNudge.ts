@@ -8,6 +8,13 @@ import {
 } from "../animation/unplayableCard.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 
+function restartRoseFade(element: HTMLElement | null) {
+  if (element === null || typeof element.getAnimations !== "function") return;
+  for (const animation of element.getAnimations({ subtree: true })) {
+    if ((animation as CSSAnimation).animationName === "rose-edge-fade") animation.currentTime = 0;
+  }
+}
+
 /**
  * The click/tap refusal on an unplayable card: a 9px hop with a fading side
  * shake (260ms) and the rose edge held for 900ms.
@@ -39,6 +46,9 @@ export function useUnplayableNudge() {
         setRose(false);
       }, UNPLAYABLE_ROSE_MS);
       animateUnplayableNudge(element, still);
+      // A second click keeps the same class, so the fade's CSS animation would run on from the first
+      // click and cut the edge while the new hold is still on: start it again.
+      restartRoseFade(element);
     },
     [still],
   );
