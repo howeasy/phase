@@ -158,7 +158,7 @@ function blockState(seats: number, scenario: Scenario = "mixed") {
 
 // What the real engine commits, read at the worker boundary: every `BlockersDeclared` event it emits (the pairs it
 // accepted) and the waiting state it moved to. Nothing the UI draws stands in for either.
-interface EngineSpy { blocks: number[][][]; waiting: string[]; armed: number }
+interface EngineSpy { blocks: number[][][]; waiting: string[]; armed: boolean[] }
 const spy = (page: Page) => page.evaluate(() => (window as unknown as { __engineSpy: EngineSpy }).__engineSpy);
 const committedBlocks = async (page: Page) => (await spy(page)).blocks;
 const sortedPairs = (pairs: number[][]) => pairs.map(([blocker, attacker]) => [blocker, attacker]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -166,7 +166,7 @@ const sortedPairs = (pairs: number[][]) => pairs.map(([blocker, attacker]) => [b
 async function loadPrompt(page: Page, seats: number, scenario: Scenario = "mixed") {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => {
-    const seen: EngineSpy = { blocks: [], waiting: [], armed: 0 };
+    const seen: EngineSpy = { blocks: [], waiting: [], armed: [] };
     (window as unknown as { __engineSpy: EngineSpy }).__engineSpy = seen;
     const walk = (value: unknown, depth: number) => {
       if (depth > 12 || value === null || typeof value !== "object") return;
@@ -179,9 +179,10 @@ async function loadPrompt(page: Page, seats: number, scenario: Scenario = "mixed
         const data = record.data as { assignments?: unknown } | undefined;
         if (Array.isArray(data?.assignments)) seen.blocks.push(data.assignments.map((pair: number[]) => [pair[0], pair[1]]));
       }
-      // A snapshot that carries the seat-0 Pass turn the engine installed (`SetAutoPass`, UntilTurnBoundary).
+      // Every snapshot that states the auto-pass map, in order: whether seat 0 holds a Pass turn (`SetAutoPass`,
+      // UntilTurnBoundary) in it.
       const autoPass = record.auto_pass as Record<string, { type?: unknown }> | undefined;
-      if (autoPass && autoPass["0"]?.type === "UntilTurnBoundary") seen.armed += 1;
+      if (autoPass && typeof autoPass === "object") seen.armed.push(autoPass["0"]?.type === "UntilTurnBoundary");
       const waiting = record.waiting_for as { type?: unknown } | undefined;
       if (waiting && typeof waiting.type === "string") seen.waiting.push(waiting.type);
       for (const [key, inner] of Object.entries(record)) if (key !== "objects") walk(inner, depth + 1);
@@ -306,13 +307,21 @@ test("desktop 1920x1080, 2 seats: arming Pass turn at the blocker prompt keeps t
   await click(page, LIONS);
   await expect(confirm(page, 1)).toBeVisible();
 
-  expect((await spy(page)).armed, "nothing is armed before the key press").toBe(0);
+  expect((await spy(page)).armed, "nothing is armed before the key press").not.toContain(true);
   await page.keyboard.press("Enter");
   // The engine applied the install: its snapshot carries the armed request and still waits on the declaration.
-  await expect.poll(async () => (await spy(page)).armed).toBeGreaterThan(0);
+  await expect.poll(async () => (await spy(page)).armed).toContain(true);
   expect((await spy(page)).waiting.at(-1)).toBe("DeclareBlockers");
-  // The worker's answer reaches the page before the store commits it, so let the snapshot publish before reading the draft.
-  await page.waitForTimeout(600);
+  // The worker's answer reaches the page before the store commits it, and the draft could be judged against a snapshot the
+  // store has not taken yet. Enter toggles: it cancels only a request the committed viewer shows as cancellable, so
+  // once a press cancels (a snapshot without the request after one with it), the store has taken the armed snapshot.
+  await expect.poll(async () => {
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(250);
+    const flags = (await spy(page)).armed;
+    return flags.at(-1) === false && flags.includes(true);
+  }, { timeout: 20_000 }).toBe(true);
+  expect((await spy(page)).waiting.at(-1)).toBe("DeclareBlockers");
   await expect(confirm(page, 1)).toBeVisible();
   expect(await committedBlocks(page)).toEqual([]);
 

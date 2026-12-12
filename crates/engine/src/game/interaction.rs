@@ -978,7 +978,14 @@ pub(crate) fn preserved_decision_stands(
     previous_waiting: &WaitingFor,
     previous_slots: &[ActiveInteractionSlot],
 ) -> bool {
-    slots_describe_current_decision(state, previous_slots)
+    // A state with no bound interaction session carries no slots at all (see
+    // `ensure_interaction_authority`): there are no ids to keep or to rotate, so only the
+    // declaration-prompt check below can say the decision changed.
+    let bound = state
+        .interaction_session_id
+        .as_ref()
+        .is_some_and(interaction_session_is_valid);
+    (!bound || slots_describe_current_decision(state, previous_slots))
         && (!matches!(
             previous_waiting,
             WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. }
@@ -14278,6 +14285,54 @@ mod decision_identity_tests {
         assert_eq!(
             overflowed.interaction_ids, slot_ids,
             "the decision id survives the overflow"
+        );
+    }
+    /// A `Preserve` only stands if the settled wait is still the same decision: a declaration
+    /// prompt must be the very prompt it was (a same-owner replacement with other targets is a new
+    /// decision), the slots must still describe the wait once a session is bound, and a state with
+    /// no bound session has no slots to compare, so an unchanged wait stands there.
+    #[test]
+    fn a_preserved_decision_must_be_the_same_decision_once_the_boundary_settles() {
+        let declaration = |target: u64| -> WaitingFor {
+            serde_json::from_value(serde_json::json!({
+                "type": "DeclareBlockers",
+                "data": {
+                    "player": 1,
+                    "valid_blocker_ids": [10],
+                    "valid_block_targets": { "10": [target] }
+                }
+            }))
+            .expect("a minimal blocker prompt deserializes")
+        };
+        let priority = WaitingFor::Priority {
+            player: PlayerId(0),
+        };
+        let mut state = GameState::new_two_player(7);
+
+        state.waiting_for = declaration(20);
+        assert!(
+            preserved_decision_stands(&state, &declaration(20), &[]),
+            "an unchanged declaration stands where no session is bound"
+        );
+        assert!(
+            !preserved_decision_stands(&state, &declaration(21), &[]),
+            "a same-owner declaration with other targets is a new decision"
+        );
+
+        state.waiting_for = priority.clone();
+        assert!(
+            preserved_decision_stands(&state, &priority, &[]),
+            "an unbound Priority preference write has no slots to compare and stands"
+        );
+
+        bind_interaction_authority(&mut state, InteractionSessionId("settled".into()))
+            .expect("a valid interaction authority binding");
+        let bound = state.active_interaction_slots.clone();
+        assert!(!bound.is_empty());
+        assert!(preserved_decision_stands(&state, &priority, &bound));
+        assert!(
+            !preserved_decision_stands(&state, &priority, &[]),
+            "slots that no longer describe the wait do not stand"
         );
     }
 }
