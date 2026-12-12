@@ -749,3 +749,54 @@ fn a_large_blocker_board_still_publishes_the_decision_id() {
         "the viewer is told which decision this is, however the opportunities were bounded"
     );
 }
+
+/// An approved takeback restores an earlier state, and the server binds that state to a
+/// fresh interaction session (`bind_fresh_interaction_session`, a `rewind-` namespace). The
+/// restored blocker prompt is byte-equal to the one it replaced, yet its decision id is new, so
+/// a draft staged against the discarded decision cannot be mistaken for the restored one.
+#[test]
+fn a_restored_blocker_prompt_is_a_new_decision_even_though_the_prompt_is_equal() {
+    let mut scenario = GameScenario::new_n_player(2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let juggernaut = scenario.add_creature(P0, "Juggernaut", 5, 3).id();
+    scenario.add_creature(P1, "Grizzly Bears", 2, 2);
+    let mut runner = scenario.build();
+    drive_to_declare_attackers(&mut runner);
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(juggernaut, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("declaring attackers should succeed");
+    drive_to_declare_blockers(&mut runner);
+    bind_interaction_authority(
+        runner.state_mut(),
+        InteractionSessionId("before-takeback".to_string()),
+    )
+    .expect("the session binds");
+    let discarded = published_interaction_ids(&runner, P1);
+    assert!(
+        !discarded.is_empty(),
+        "the blocking seat is offered a decision"
+    );
+
+    let mut restored = runner.state().clone();
+    bind_interaction_authority(
+        &mut restored,
+        InteractionSessionId("rewind-0000000000000001".to_string()),
+    )
+    .expect("the takeback's fresh session binds");
+
+    assert_eq!(
+        restored.waiting_for,
+        runner.state().waiting_for,
+        "the restored prompt is byte-equal to the discarded one"
+    );
+    let filtered = filter_state_for_viewer(&restored, P1);
+    let republished = derive_viewer_interaction(&restored, &filtered, P1).interaction_ids;
+    assert!(!republished.is_empty());
+    assert_ne!(
+        republished, discarded,
+        "the restored decision carries a new id the moment it is published"
+    );
+}
