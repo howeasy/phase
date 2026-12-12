@@ -98,6 +98,19 @@ describe("AttackTargetPicker", () => {
     usePreferencesStore.setState(usePreferencesStore.getInitialState());
   });
 
+  // Its caller sits in the action rail, which a player can drag or resize: a
+  // transformed ancestor would place the `fixed` overlay against the rail.
+  it("mounts on the page body, outside whatever renders it", () => {
+    const { container } = render(
+      <div style={{ transform: "scale(1.2)" }}>
+        <AttackTargetPicker validTargets={TARGETS} selectedAttackers={ATTACKERS} onConfirm={vi.fn()} onCancel={vi.fn()} />
+      </div>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Choose Attack Target" });
+    expect(container.contains(dialog)).toBe(false);
+    expect(document.body.contains(dialog)).toBe(true);
+  });
+
   it("keeps Attack All mode working (one click sends every attacker to a target)", () => {
     const { onConfirm } = renderPicker();
     fireEvent.click(screen.getByRole("button", { name: /Attack Opp 2 \(Player — 20 life\) with 3 creatures/ }));

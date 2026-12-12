@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { useCallback, useId, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
+import { createPortal } from "react-dom";
 import { Trans, useTranslation } from "react-i18next";
 
 import type { AttackTarget, GameObject, ObjectId } from "../../adapter/types.ts";
@@ -54,6 +55,14 @@ interface AttackTargetPickerProps {
   onCancel: () => void;
 }
 
+// The dialog keeps the corner column's screen-size growth (index.css), which it
+// no longer inherits once it is mounted on the page body.
+const SCREEN_ZOOM = { zoom: "var(--corner-scale, 1)" };
+
+// 44px on touch. The narrow desktop-width rail makes its action buttons 48px,
+// and these keep that height there.
+const TARGET_SIZE = "pointer-coarse:min-h-11 tight-rail:min-h-12";
+
 /**
  * Attack-target selection for multiplayer / multi-defender games.
  *
@@ -75,6 +84,10 @@ interface AttackTargetPickerProps {
  * the tab out of the scroll container is what stops its ~12px `translate-x-1/3`
  * overhang from forcing a stray horizontal scrollbar; making the body the only
  * scroll region keeps the actions on-screen and any needed scrollbar thin.
+ *
+ * It is portaled to the page body: its caller sits inside the action rail, which
+ * a player can drag or resize, and a transformed ancestor would become what the
+ * `fixed` overlay is placed against instead of the screen.
  */
 export function AttackTargetPicker({
   validTargets,
@@ -361,11 +374,11 @@ export function AttackTargetPicker({
 
   const sidePadding = mode === "all" ? "px-8" : "px-4 sm:px-6";
 
-  return (
+  return createPortal(
     <>
       <motion.div
-        className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-3"
-        style={{ pointerEvents: peeked ? "none" : undefined }}
+        className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 py-3 pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)]"
+        style={{ ...SCREEN_ZOOM, pointerEvents: peeked ? "none" : undefined }}
         animate={slideTransform}
         transition={
           shouldReduceMotion
@@ -387,7 +400,7 @@ export function AttackTargetPicker({
           role="dialog"
           aria-labelledby={titleId}
         >
-          <div className="flex max-h-[85vh] flex-col overflow-hidden rounded-xl border border-gray-600 bg-gray-900/95 shadow-2xl backdrop-blur-sm">
+          <div className="flex max-h-[calc(min(85dvh,100dvh_-_1.5rem_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom))/var(--corner-scale,1))] flex-col overflow-y-auto overflow-x-hidden overscroll-contain thin-scrollbar rounded-xl border border-gray-600 bg-gray-900/95 shadow-2xl backdrop-blur-sm">
             {/* Header — pinned, never scrolls */}
             <div className={`shrink-0 pt-5 ${sidePadding}`}>
               <h3 id={titleId} className="mb-4 text-center text-lg font-bold text-gray-100">
@@ -401,6 +414,7 @@ export function AttackTargetPicker({
                   className={gameButtonClass({
                     tone: mode === "all" ? "blue" : "slate",
                     size: "sm",
+                    className: TARGET_SIZE,
                   })}
                 >
                   {t("attackTargetPicker.attackAll")}
@@ -410,6 +424,7 @@ export function AttackTargetPicker({
                   className={gameButtonClass({
                     tone: mode === "distribute" ? "blue" : "slate",
                     size: "sm",
+                    className: TARGET_SIZE,
                   })}
                 >
                   {t("attackTargetPicker.distribute")}
@@ -417,13 +432,14 @@ export function AttackTargetPicker({
               </div>
             </div>
 
-            {/* Body — the ONLY scroll region. `overflow-x-hidden` pins the cross
-                axis so a marginally-wide child can't sprout the very horizontal
+            {/* Body — the scroll region (the card itself scrolls only on a screen
+                too short for header, one row and footer). `overflow-x-hidden`
+                pins the cross axis so a marginally-wide child can't sprout the very horizontal
                 scrollbar this layout removes (the desktop matrix keeps its own
                 `overflow-x-auto`); `overscroll-contain` stops a mobile scroll from
                 chaining to the board behind; `thin-scrollbar` keeps any needed
                 scrollbar unobtrusive. */}
-            <div className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain thin-scrollbar pb-2 pt-4 ${sidePadding}`}>
+            <div className={`min-h-11 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain thin-scrollbar pb-2 pt-4 ${sidePadding}`}>
               {mode === "all" ? (
                 /* Attack All mode: one button per target every selected attacker
                    can legally attack (the engine-provided intersection). */
@@ -439,7 +455,7 @@ export function AttackTargetPicker({
                         <div key={attackTargetKey(target)} className="flex flex-col gap-0.5">
                           <button
                             onClick={() => handleAttackAll(target)}
-                            className={gameButtonClass({ tone: "red", size: "md" })}
+                            className={gameButtonClass({ tone: "red", size: "md", className: TARGET_SIZE })}
                           >
                             <Trans
                               t={t}
@@ -470,14 +486,14 @@ export function AttackTargetPicker({
                       <button
                         onClick={spreadAll}
                         disabled={distributeColumns.length === 0}
-                        className={gameButtonClass({ tone: "indigo", size: "xs", disabled: distributeColumns.length === 0 })}
+                        className={gameButtonClass({ tone: "indigo", size: "xs", disabled: distributeColumns.length === 0, className: TARGET_SIZE })}
                       >
                         {t("attackTargetPicker.evenSplitAll")}
                       </button>
                       <button
                         onClick={resetAll}
                         disabled={unassignedTotal === selectedAttackers.length}
-                        className={gameButtonClass({ tone: "slate", size: "xs", disabled: unassignedTotal === selectedAttackers.length })}
+                        className={gameButtonClass({ tone: "slate", size: "xs", disabled: unassignedTotal === selectedAttackers.length, className: TARGET_SIZE })}
                       >
                         {t("attackTargetPicker.resetAssignments")}
                       </button>
@@ -535,7 +551,7 @@ export function AttackTargetPicker({
                                   <button
                                     type="button"
                                     onClick={() => allStacksToTarget(target)}
-                                    className="rounded border border-gray-600 px-1.5 py-0.5 text-[10px] font-medium text-gray-300 hover:border-gray-400 hover:bg-white/10"
+                                    className="rounded border border-gray-600 px-1.5 py-0.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-[10px] font-medium text-gray-300 hover:border-gray-400 hover:bg-white/10"
                                   >
                                     {t("attackTargetPicker.allHere")}
                                   </button>
@@ -560,7 +576,7 @@ export function AttackTargetPicker({
                                     onClick={() => spreadStack(stack)}
                                     disabled={stack.targets.length === 0}
                                     title={t("attackTargetPicker.spreadEvenly")}
-                                    className="ml-auto shrink-0 rounded border border-gray-600 px-1.5 py-0.5 text-[10px] font-medium text-gray-300 hover:border-gray-400 hover:bg-white/10 disabled:opacity-30"
+                                    className="ml-auto shrink-0 rounded border border-gray-600 px-1.5 py-0.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 text-[10px] font-medium text-gray-300 hover:border-gray-400 hover:bg-white/10 disabled:opacity-30"
                                   >
                                     {t("attackTargetPicker.spread")}
                                   </button>
@@ -623,7 +639,7 @@ export function AttackTargetPicker({
                             type="button"
                             onClick={() => setExpandedStack((cur) => (cur === stack.key ? null : stack.key))}
                             aria-expanded={expanded}
-                            className="flex w-full items-center gap-2 px-2 py-2.5 text-left hover:bg-white/5"
+                            className="flex w-full items-center gap-2 px-2 py-2.5 pointer-coarse:min-h-11 text-left hover:bg-white/5"
                           >
                             {/* Inside the expand button, so a tap expands the stack. */}
                             <StackLabel stack={stack} t={t} hoverProps={hoverProps} counterTouch="ignore" />
@@ -651,7 +667,7 @@ export function AttackTargetPicker({
                                 type="button"
                                 onClick={() => spreadStack(stack)}
                                 disabled={stack.targets.length === 0}
-                                className={`self-start ${gameButtonClass({ tone: "indigo", size: "xs", disabled: stack.targets.length === 0 })}`}
+                                className={`self-start ${gameButtonClass({ tone: "indigo", size: "xs", disabled: stack.targets.length === 0, className: TARGET_SIZE })}`}
                               >
                                 {t("attackTargetPicker.spreadEvenly")}
                               </button>
@@ -707,7 +723,7 @@ export function AttackTargetPicker({
                   <button
                     onClick={handleDistributeConfirm}
                     disabled={unassignedTotal > 0}
-                    className={`w-full ${gameButtonClass({ tone: "emerald", size: "md", disabled: unassignedTotal > 0 })}`}
+                    className={`w-full ${gameButtonClass({ tone: "emerald", size: "md", disabled: unassignedTotal > 0, className: TARGET_SIZE })}`}
                   >
                     {unassignedTotal > 0
                       ? t("attackTargetPicker.assignRemaining", { count: unassignedTotal })
@@ -717,7 +733,7 @@ export function AttackTargetPicker({
               )}
               <button
                 onClick={onCancel}
-                className={`w-full ${mode === "distribute" ? "mt-2" : ""} ${gameButtonClass({ tone: "slate", size: "sm" })}`}
+                className={`w-full ${mode === "distribute" ? "mt-2" : ""} ${gameButtonClass({ tone: "slate", size: "sm", className: TARGET_SIZE })}`}
               >
                 {t("common:actions.cancel")}
               </button>
@@ -727,7 +743,8 @@ export function AttackTargetPicker({
         </div>
       </motion.div>
       {peeked && <RestoreTab onClick={() => setPeeked(false)} />}
-    </>
+    </>,
+    document.body,
   );
 }
 
@@ -742,6 +759,7 @@ function RestoreTab({ onClick }: { onClick: () => void }) {
     <motion.button
       type="button"
       onClick={onClick}
+      style={SCREEN_ZOOM}
       onKeyDown={keepActivationKeysLocal}
       aria-label={t("attackTargetPicker.restoreDialog")}
       title={t("attackTargetPicker.restoreDialogTitle")}
@@ -850,7 +868,7 @@ function StepperCell({ count, color, canInc, canDec, onDec, onInc, onAll, decTit
         disabled={!canDec}
         title={decTitle}
         aria-label={decTitle}
-        className="flex h-11 w-11 items-center justify-center rounded border border-gray-600 text-lg leading-none text-gray-200 hover:border-gray-400 hover:bg-white/10 disabled:cursor-default disabled:opacity-30 md:h-6 md:w-6 md:text-base"
+        className="flex h-11 w-11 items-center justify-center rounded border border-gray-600 text-lg leading-none text-gray-200 hover:border-gray-400 hover:bg-white/10 disabled:cursor-default disabled:opacity-30 md:h-6 md:w-6 md:text-base pointer-coarse:!h-11 pointer-coarse:!w-11"
       >
         −
       </button>
@@ -859,7 +877,7 @@ function StepperCell({ count, color, canInc, canDec, onDec, onInc, onAll, decTit
         onClick={onAll}
         title={allTitle}
         aria-label={allTitle}
-        className={`min-w-[2.75rem] rounded px-1 py-2.5 text-center text-sm font-semibold tabular-nums hover:bg-white/10 md:min-w-[1.9rem] md:py-0.5 ${count > 0 ? "text-gray-100" : "text-gray-500"}`}
+        className={`min-w-[2.75rem] rounded px-1 py-2.5 text-center text-sm font-semibold tabular-nums hover:bg-white/10 md:min-w-[1.9rem] md:py-0.5 pointer-coarse:!min-h-11 pointer-coarse:!min-w-11 ${count > 0 ? "text-gray-100" : "text-gray-500"}`}
         style={count > 0 && color ? { color } : undefined}
       >
         {count}
@@ -870,7 +888,7 @@ function StepperCell({ count, color, canInc, canDec, onDec, onInc, onAll, decTit
         disabled={!canInc}
         title={incTitle}
         aria-label={incTitle}
-        className="flex h-11 w-11 items-center justify-center rounded border border-gray-600 text-lg leading-none text-gray-200 hover:border-gray-400 hover:bg-white/10 disabled:cursor-default disabled:opacity-30 md:h-6 md:w-6 md:text-base"
+        className="flex h-11 w-11 items-center justify-center rounded border border-gray-600 text-lg leading-none text-gray-200 hover:border-gray-400 hover:bg-white/10 disabled:cursor-default disabled:opacity-30 md:h-6 md:w-6 md:text-base pointer-coarse:!h-11 pointer-coarse:!w-11"
       >
         +
       </button>
