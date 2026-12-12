@@ -253,14 +253,14 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     const lifetime = new AbortController();
     let launchedState: typeof initial.gameState;
     let release: (() => void) | undefined;
-    let unsubscribe: (() => void) | undefined;
+    const subscriptions: Array<() => void> = [];
     let settled = false;
     const complete = () => {
       if (settled) return;
       settled = true;
       lifetime.abort();
       boardCancels.current.delete(complete);
-      unsubscribe?.();
+      for (const unsubscribe of subscriptions) unsubscribe();
       board.signal?.removeEventListener("abort", complete);
       release?.();
       finish();
@@ -301,7 +301,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     };
     boardCancels.current.add(complete);
     board.signal?.addEventListener("abort", complete, { once: true });
-    unsubscribe = useGameStore.subscribe(onCommit);
+    subscriptions.push(useGameStore.subscribe(onCommit));
     onCommit(initial);
   }, [motionEnabled]);
 

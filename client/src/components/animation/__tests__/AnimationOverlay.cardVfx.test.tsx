@@ -2,7 +2,8 @@ import { act, cleanup, render } from "@testing-library/react";
 import type { RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameEvent, GameObject, GameState, InteractionId } from "../../../adapter/types.ts";
+import type { GameEvent, GameObject, GameState } from "../../../adapter/types.ts";
+import type { InteractionId } from "../../../adapter/generated/interaction/index.ts";
 import { normalizeEvents } from "../../../animation/eventNormalizer.ts";
 import { dispatchInteraction } from "../../../game/dispatch.ts";
 import { discardPresentationTail } from "../../../animation/presentationTail.ts";
