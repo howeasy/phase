@@ -222,6 +222,7 @@ describe("commit-owned cast and arrival", () => {
   it("does not offer another cast when payment completes an announced Llanowar Elves", () => {
     const pre = elves.inHand().build();
     const announcement = { type: "StackPushed", data: { object_id: X } } as const;
+    layer.supported = true;
     seed(announcement, pre, pre);
     const pending = pendingCastState(pre);
     useAnimationStore.getState().setAnimationNewState(pending);
@@ -253,8 +254,10 @@ describe("commit-owned cast and arrival", () => {
     layer.supported = true;
     const event = { type: "ZoneChanged", data: { object_id: X, from, to: "Battlefield", record: { entered_incarnation: 4 } } } as const;
     seed(event, card.params({ zone: from, incarnation: 3 }).build(), card.onBattlefield().params({ incarnation: 4 }).build());
-    const { container } = renderOverlay();
+    const { container } = render(<div />);
+    // The stack entry must be mounted when the overlay presents the step: it has no fallback pose.
     if (from === "Stack") mountAnchor(container, "data-stack-entry", X, 40, 270);
+    renderOverlay();
     const surface = document.createElement("div");
     Object.defineProperty(surface, "offsetWidth", { value: 40 });
     Object.defineProperty(surface, "offsetHeight", { value: 56 });
