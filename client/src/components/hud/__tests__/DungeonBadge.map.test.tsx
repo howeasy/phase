@@ -324,3 +324,24 @@ describe("DungeonBadge map panel", () => {
     );
   });
 });
+
+describe("DungeonBadge in the status strip", () => {
+  afterEach(cleanup);
+
+  it("sits in a [data-badge-hit] wrapper, so the strip's coarse-pointer hit area is not clipped by the button's own overflow", () => {
+    render(<DungeonBadge room={lostMine()} />);
+    const button = screen.getByRole("button", { name: /Lost Mine of Phandelver/ });
+    const wrapper = button.parentElement;
+    expect(wrapper).toHaveAttribute("data-badge-hit");
+    expect(wrapper?.children).toHaveLength(1);
+    expect(wrapper?.className).not.toContain("overflow-hidden");
+  });
+
+  it("a click on the wrapper outside the button pins the chip, as the button's own click does", () => {
+    render(<DungeonBadge room={lostMine()} />);
+    const button = screen.getByRole("button", { name: /Lost Mine of Phandelver/ });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button.parentElement as HTMLElement);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+  });
+});

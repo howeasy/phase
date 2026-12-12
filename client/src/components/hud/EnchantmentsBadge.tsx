@@ -105,6 +105,16 @@ export function EnchantmentsBadge({ playerId }: Props) {
 
   return (
     <>
+      {/* The wrapper carries the status strip's coarse-pointer hit area: the
+          button itself is a small, clipped target there. */}
+      <span
+        data-badge-hit=""
+        className="relative inline-flex shrink-0"
+        onClick={(event) => {
+          // A tap on the hit area outside the button is a tap on the button.
+          if (event.target === event.currentTarget) buttonRef.current?.click();
+        }}
+      >
       <button
         ref={buttonRef}
         type="button"
@@ -128,6 +138,7 @@ export function EnchantmentsBadge({ playerId }: Props) {
         <span aria-hidden className="text-[13px] leading-none">✧</span>
         {count > 1 ? <span className="tabular-nums">×{count}</span> : null}
       </button>
+      </span>
       {hoverOpen && buttonRef.current && (
         <AurasHoverPreview anchorEl={buttonRef.current} attachmentIds={auraIds} />
       )}

@@ -183,12 +183,19 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   // game state exists; the bar itself never mounts then (PlayerArea gates it).
   const step = stepText ?? { step: "", phase: undefined, turn: "", tone: "text-slate-300" };
 
-  const mana = (
+  // The slim bar shows the pool as its own plate and keeps the connection
+  // readout apart from it; the stacked plates keep both in one row.
+  const mana = slimBar ? (
+    <ManaPoolSummary playerId={playerId} variant="icon" />
+  ) : (
     <div className={`flex min-w-0 items-center ${compact ? "gap-1" : "gap-2"}`}>
       <PlayerLatency playerId={playerId} />
       <ManaPoolSummary playerId={playerId} size={compact ? "sm" : "default"} />
     </div>
   );
+  // The collapsed details popover has room for the count chips, which read
+  // better than the strip's small icons.
+  const popoverMana = slimBar ? <ManaPoolSummary playerId={playerId} /> : undefined;
   const badges = (
     <>
       <EnchantmentsBadge playerId={playerId} />
@@ -286,6 +293,8 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
             step={step}
             onClick={targetClick}
             mana={mana}
+            popoverMana={popoverMana}
+            latency={<PlayerLatency playerId={playerId} />}
             trailing={badges}
             nextUp={nextUp}
             turnActive={isMyTurn}

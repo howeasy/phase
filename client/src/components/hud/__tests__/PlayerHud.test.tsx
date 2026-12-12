@@ -410,19 +410,16 @@ describe("PlayerHud", () => {
     });
 
     // The tiles cannot all fit, but the row still can: the current step alone
-    // stays, and the badges stay inline.
+    // stays, and the badges stay in the status strip.
     expect(document.querySelector("[data-player-bar-layout]")).toHaveAttribute(
       "data-player-bar-layout",
       "compact",
     );
     expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
 
-    // Now the trailing row itself cannot fit either: it moves into the popover
-    // rather than being clipped away.
-    const trailing = document.querySelector<HTMLElement>("[data-hud-bar-trailing]");
-    expect(trailing).not.toBeNull();
-    Object.defineProperty(trailing!, "clientWidth", { configurable: true, value: 40 });
-    Object.defineProperty(trailing!, "scrollWidth", { configurable: true, value: 160 });
+    // Now not even the current step fits: the badges leave the strip for the
+    // popover rather than being clipped away.
+    Object.defineProperty(content!, "scrollWidth", { configurable: true, get: () => 400 });
     act(() => useGameStore.setState({ gameState: { ...gameState } }));
 
     expect(document.querySelector("[data-player-bar-layout]")).toHaveAttribute(

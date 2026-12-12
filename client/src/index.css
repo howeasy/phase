@@ -1813,6 +1813,25 @@ select.select-dark option {
   transform: none !important;
 }
 
+/* The status strip's badges (drawn small, at --strip-zoom) take taps with an
+   invisible hit area on a coarse pointer: the strip's own 24px box around the
+   badge, plus the 4px gap under it, and as wide as the badge's own slice of the
+   row. It never reaches above the strip: everything above is the resting hand,
+   whose cards keep their taps. The row's gap is 4px, so each badge reaches 2px
+   out sideways and neighbours meet at the midpoint without overlapping. The
+   drawn badges do not change. Badges that are buttons are wrapped in
+   [data-badge-hit] so the area is not clipped by their own overflow. */
+@media (pointer: coarse) {
+  [data-plate-badges] > :is(.group, [data-badge-hit])::before {
+    content: "";
+    position: absolute;
+    top: calc((100% - 24px / var(--strip-zoom)) / 2);
+    bottom: calc((100% - 24px / var(--strip-zoom)) / 2 - 4px / var(--strip-zoom));
+    left: -2px;
+    right: -2px;
+  }
+}
+
 /* Life bar (mock-up overview/life-bar.html). A 5px bar under the name: the
    current fill, a pale slice of what was just lost that drains after a delay,
    and one colour layer per further multiple of the starting total. Display
