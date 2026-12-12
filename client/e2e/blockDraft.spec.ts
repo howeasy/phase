@@ -292,6 +292,29 @@ for (const { name, viewport } of SETUPS) {
   }
 }
 
+// Arming Pass turn (Enter) while the blocker prompt is open installs a standing preference and hands back the same
+// prompt: the optional declaration is still the defender's to make (CR 509.1). The staged block therefore survives it, and
+// the engine commits exactly that block afterwards. Before, the engine treated the install as a new decision, rotated the
+// decision id, and the draft restarted.
+test("desktop 1920x1080, 2 seats: arming Pass turn at the blocker prompt keeps the staged block, and the engine commits it", async ({ page }) => {
+  await page.setViewportSize(SETUPS[0].viewport);
+  await loadPrompt(page, 2);
+  await click(page, BRIGADE);
+  await click(page, LIONS);
+  await expect(confirm(page, 1)).toBeVisible();
+
+  const answers = (await spy(page)).waiting.length;
+  await page.keyboard.press("Enter");
+  // The engine's answer to the install is a snapshot of the same open declaration.
+  await expect.poll(async () => (await spy(page)).waiting.length).toBeGreaterThan(answers);
+  expect((await spy(page)).waiting.at(-1)).toBe("DeclareBlockers");
+  await expect(confirm(page, 1)).toBeVisible();
+  expect(await committedBlocks(page)).toEqual([]);
+
+  await confirm(page, 1).click();
+  await expect.poll(async () => (await committedBlocks(page)).map(sortedPairs)).toEqual([sortedPairs([[BRIGADE, LIONS]])]);
+});
+
 // A required block is draftable and completable from the prompt alone: Taunting Elf ("All creatures able to block this
 // creature do so.") attacks beside Savannah Lions, Grizzly Bears is the only blocker. The browser holds no other source for
 // the rooms than the prompt, and the engine must commit the one block it requires.
