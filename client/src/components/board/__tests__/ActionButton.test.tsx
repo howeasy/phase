@@ -675,7 +675,7 @@ describe("ActionButton", () => {
 
     act(() => useUiStore.getState().combatClickHandler?.(100));
     act(() => useUiStore.getState().combatClickHandler?.(200));
-    expect(screen.getByRole("button", { name: "Confirm Blockers (1)" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Confirm Blockers (1)" })).toBeEnabled();
 
     installPrompt("s.1.2");
 
@@ -686,7 +686,7 @@ describe("ActionButton", () => {
     // The same blocker can be picked and staged again under the new id.
     act(() => useUiStore.getState().combatClickHandler?.(100));
     act(() => useUiStore.getState().combatClickHandler?.(200));
-    expect(screen.getByRole("button", { name: "Confirm Blockers (1)" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Confirm Blockers (1)" })).toBeEnabled();
   });
 
   it("does not carry an armed Block with None across to the restored decision", () => {
