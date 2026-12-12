@@ -1283,7 +1283,6 @@ const HandCard = memo(function HandCard({
           foilObjectId={objectId}
           foilHidden={flightHidden || isMobileDragged}
           foilTilt={isDragging && carry.enabled ? { x: foilDragX, y: foilDragY } : undefined}
-          unimplementedMechanics={unimplementedMechanics}
           className="!w-[var(--hand-card-w)] !h-[var(--hand-card-h)]"
         />
         {/* The cost pips are part of the face: the zoom redraws the cost, so a

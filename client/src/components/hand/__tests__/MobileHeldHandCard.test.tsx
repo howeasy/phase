@@ -65,12 +65,13 @@ describe("MobileHeldHandCard", () => {
   });
 
   it("leaves no rose edge once the refused glide has ended and the gesture is cleared", () => {
-    const { rerender } = render(<MobileHeldHandCard gesture={{ ...gesture, castReady: false, refused: true }} object={object} />);
+    const returning = { ...gesture, phase: "return" as const, castReady: false };
+    const { rerender } = render(<MobileHeldHandCard gesture={{ ...returning, refused: true }} object={object} />);
     expect(document.querySelector("[data-mobile-held-card]")).not.toBeNull();
     expect(document.body.querySelectorAll(`[class~="${UNPLAYABLE_ROSE_EDGE}"]`)).toHaveLength(1);
     // The refusal ending clears the flag while the card is still held: the edge
     // goes with it, not only with the card's unmount.
-    rerender(<MobileHeldHandCard gesture={{ ...gesture, castReady: false, refused: false }} object={object} />);
+    rerender(<MobileHeldHandCard gesture={{ ...returning, refused: false }} object={object} />);
     expect(document.querySelector("[data-mobile-held-card]")).not.toBeNull();
     expect(document.body.querySelectorAll(`[class~="${UNPLAYABLE_ROSE_EDGE}"]`)).toHaveLength(0);
     rerender(<MobileHeldHandCard gesture={null} object={object} />);
