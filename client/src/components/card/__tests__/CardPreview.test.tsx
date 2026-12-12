@@ -171,6 +171,28 @@ describe("CardPreview chosen attributes", () => {
     });
   });
 
+  it("does not claim a hand card when the viewport is too short to grow it, and shows the detail view instead", () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 300 });
+    const object = battlefieldObject({ zone: "Hand" });
+    useGameStore.setState({ gameState: gameStateWithObject(object), spellCosts: {} });
+    const source = document.createElement("div");
+    source.dataset.handCard = "";
+    source.dataset.objectId = "101";
+    source.matches = vi.fn((selector) => selector === ":hover");
+    source.getBoundingClientRect = () => ({
+      bottom: 290, height: 420, left: 200, right: 500, top: -130,
+      width: 300, x: 200, y: -130, toJSON: () => ({}),
+    });
+    document.body.appendChild(source);
+
+    render(<CardPreview cardName="Pithing Needle" objectId={101} handSourceObjectId={101} />);
+
+    // The card is drawn in the centred detail view, so the fan card must stay painted.
+    expect(useUiStore.getState().handZoomSourceId).toBeNull();
+    source.remove();
+  });
+
   it("does not claim a hand card when the preview is docked to the side", () => {
     const object = battlefieldObject({ zone: "Hand" });
     useGameStore.setState({ gameState: gameStateWithObject(object), spellCosts: {} });

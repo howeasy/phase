@@ -988,7 +988,8 @@ function CardPreviewInner({
   const releaseHandZoomSource = useUiStore((s) => s.releaseHandZoomSource);
   // The zoom owns the card only while it draws the card: the parsed-abilities
   // panel shows neither art nor cost.
-  const handZoomSourceId = handPreview && !showsParsedPanel ? handOrigin.objectId : null;
+  // The detail view draws the card elsewhere, so the fan keeps its face: no claim.
+  const handZoomSourceId = handPreview && !showsParsedPanel && !needsDetailView ? handOrigin.objectId : null;
   const handZoomGeneration = handPreview ? handOrigin.sessionGeneration : null;
   const handZoomOwner = useUiStore((s) => s.handZoomOwner);
   // An exiting zoom (presence ended) keeps its claim but never renews it: a

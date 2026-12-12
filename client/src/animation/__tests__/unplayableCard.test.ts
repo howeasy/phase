@@ -76,8 +76,13 @@ describe("unplayable rose edge fade", () => {
     // Vitest runs from the client folder.
     const css = readFileSync(resolve(process.cwd(), "src/index.css"), "utf8");
     expect(css).toMatch(
-      /\.rose-edge-fade\s*\{\s*animation: rose-edge-fade 340ms cubic-bezier\(0, 0, 0\.2, 1\) var\(--rose-fade-delay, 0ms\) forwards;/,
+      /\.rose-edge-fade\s*\{\s*animation-duration: 340ms;\s*animation-timing-function: cubic-bezier\(0, 0, 0\.2, 1\);\s*animation-delay: var\(--rose-fade-delay, 0ms\);\s*animation-fill-mode: forwards;/,
     );
+    // Each cue has its own animation, so switching from one to the other restarts the fade.
+    expect(css).toMatch(/\.rose-edge-fade-click\s*\{\s*animation-name: rose-edge-fade-click;/);
+    expect(css).toMatch(/\.rose-edge-fade-release\s*\{\s*animation-name: rose-edge-fade-release;/);
+    expect(UNPLAYABLE_ROSE_FADE_CLICK).toContain("rose-edge-fade-click");
+    expect(UNPLAYABLE_ROSE_FADE_RELEASE).toContain("rose-edge-fade-release");
     expect(css).toMatch(
       /prefers-reduced-motion: reduce\)\s*\{\s*\.rose-edge-fade\s*\{\s*animation: none;/,
     );

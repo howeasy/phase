@@ -11,7 +11,7 @@ import { usePreferencesStore } from "../stores/preferencesStore.ts";
 function restartRoseFade(element: HTMLElement | null) {
   if (element === null || typeof element.getAnimations !== "function") return;
   for (const animation of element.getAnimations({ subtree: true })) {
-    if ((animation as CSSAnimation).animationName === "rose-edge-fade") animation.currentTime = 0;
+    if ((animation as CSSAnimation).animationName === "rose-edge-fade-click") animation.currentTime = 0;
   }
 }
 

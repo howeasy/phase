@@ -8,7 +8,7 @@ afterEach(() => vi.useRealTimers());
 
 function cardWithFade() {
   const card = document.createElement("div");
-  const fade = { animationName: "rose-edge-fade", currentTime: 600 };
+  const fade = { animationName: "rose-edge-fade-click", currentTime: 600 };
   Object.defineProperty(card, "getAnimations", { value: () => [fade] });
   Object.defineProperty(card, "animate", { value: () => ({ finished: Promise.resolve(), cancel: () => {} }) });
   return { card, fade };
