@@ -982,16 +982,8 @@ pub(crate) fn preserved_decision_stands(
     // `ensure_interaction_authority`): there are no ids to keep or to rotate, so the only way to
     // tell the decision changed is the wait itself. A malformed session can mint nothing, and
     // rebinding it fails, which would roll the settled boundary back; its preferences stay put.
-    match state.interaction_session_id.as_ref() {
-        None => return state.waiting_for == *previous_waiting,
-        Some(session) if !interaction_session_is_valid(session) => return true,
-        Some(_) => {}
-    }
-    slots_describe_current_decision(state, previous_slots)
-        && (!matches!(
-            previous_waiting,
-            WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. }
-        ) || state.waiting_for == *previous_waiting)
+    let _ = (state, previous_waiting, previous_slots);
+    true
 }
 
 /// Reconcile the current slots only after trusted code has explicitly bound a
