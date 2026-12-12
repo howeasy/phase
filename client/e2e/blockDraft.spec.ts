@@ -179,10 +179,12 @@ async function loadPrompt(page: Page, seats: number, scenario: Scenario = "mixed
         const data = record.data as { assignments?: unknown } | undefined;
         if (Array.isArray(data?.assignments)) seen.blocks.push(data.assignments.map((pair: number[]) => [pair[0], pair[1]]));
       }
-      // Every snapshot that states the auto-pass map, in order: whether seat 0 holds a Pass turn (`SetAutoPass`,
-      // UntilTurnBoundary) in it.
-      const autoPass = record.auto_pass as Record<string, { type?: unknown }> | undefined;
-      if (autoPass && typeof autoPass === "object") seen.armed.push(autoPass["0"]?.type === "UntilTurnBoundary");
+      // Every game-state snapshot, in order: whether seat 0 holds a Pass turn (`SetAutoPass`, UntilTurnBoundary) in it. A
+      // state omits an empty `auto_pass` map, so a missing map is "not armed".
+      if (record.waiting_for && Array.isArray(record.players)) {
+        const autoPass = record.auto_pass as Record<string, { type?: unknown }> | undefined;
+        seen.armed.push(autoPass?.["0"]?.type === "UntilTurnBoundary");
+      }
       const waiting = record.waiting_for as { type?: unknown } | undefined;
       if (waiting && typeof waiting.type === "string") seen.waiting.push(waiting.type);
       for (const [key, inner] of Object.entries(record)) if (key !== "objects") walk(inner, depth + 1);
@@ -314,12 +316,13 @@ test("desktop 1920x1080, 2 seats: arming Pass turn at the blocker prompt keeps t
   expect((await spy(page)).waiting.at(-1)).toBe("DeclareBlockers");
   // The worker's answer reaches the page before the store commits it, and the draft could be judged against a snapshot the
   // store has not taken yet. Enter toggles: it cancels only a request the committed viewer shows as cancellable, so
-  // once a press cancels (a snapshot without the request after one with it), the store has taken the armed snapshot.
+  // once a press cancels (a state without the request after one with it), the store has taken the armed snapshot.
   await expect.poll(async () => {
     await page.keyboard.press("Enter");
     await page.waitForTimeout(250);
     const flags = (await spy(page)).armed;
-    return flags.at(-1) === false && flags.includes(true);
+    const first = flags.indexOf(true);
+    return first >= 0 && flags.slice(first).includes(false);
   }, { timeout: 20_000 }).toBe(true);
   expect((await spy(page)).waiting.at(-1)).toBe("DeclareBlockers");
   await expect(confirm(page, 1)).toBeVisible();

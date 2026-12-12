@@ -979,13 +979,16 @@ pub(crate) fn preserved_decision_stands(
     previous_slots: &[ActiveInteractionSlot],
 ) -> bool {
     // A state with no bound interaction session carries no slots at all (see
-    // `ensure_interaction_authority`): there are no ids to keep or to rotate, so only the
-    // declaration-prompt check below can say the decision changed.
+    // `ensure_interaction_authority`): there are no ids to keep or to rotate, so the only way to
+    // tell the decision changed is the wait itself.
     let bound = state
         .interaction_session_id
         .as_ref()
         .is_some_and(interaction_session_is_valid);
-    (!bound || slots_describe_current_decision(state, previous_slots))
+    if !bound {
+        return state.waiting_for == *previous_waiting;
+    }
+    slots_describe_current_decision(state, previous_slots)
         && (!matches!(
             previous_waiting,
             WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. }
@@ -14323,6 +14326,16 @@ mod decision_identity_tests {
         assert!(
             preserved_decision_stands(&state, &priority, &[]),
             "an unbound Priority preference write has no slots to compare and stands"
+        );
+        assert!(
+            !preserved_decision_stands(
+                &state,
+                &WaitingFor::Priority {
+                    player: PlayerId(1)
+                },
+                &[]
+            ),
+            "an unbound priority handoff to another seat is a new decision"
         );
 
         bind_interaction_authority(&mut state, InteractionSessionId("settled".into()))
