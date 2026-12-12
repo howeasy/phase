@@ -118,6 +118,25 @@ describe("AttackTargetPicker", () => {
     }
   });
 
+  it("takes focus on mount and gives it back to the previously focused button on unmount", () => {
+    const opener = document.body.appendChild(document.createElement("button"));
+    try {
+      opener.textContent = "Confirm Attackers";
+      opener.focus();
+      expect(opener).toHaveFocus();
+
+      const { unmount } = render(
+        <AttackTargetPicker validTargets={TARGETS} selectedAttackers={ATTACKERS} onConfirm={vi.fn()} onCancel={vi.fn()} />,
+      );
+      expect(screen.getByRole("dialog", { name: "Choose Attack Target" })).toHaveFocus();
+
+      unmount();
+      expect(opener).toHaveFocus();
+    } finally {
+      opener.remove();
+    }
+  });
+
   it("keeps Attack All mode working (one click sends every attacker to a target)", () => {
     const { onConfirm } = renderPicker();
     fireEvent.click(screen.getByRole("button", { name: /Attack Opp 2 \(Player — 20 life\) with 3 creatures/ }));

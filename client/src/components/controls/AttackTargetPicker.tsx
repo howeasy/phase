@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { createPortal } from "react-dom";
 import { Trans, useTranslation } from "react-i18next";
@@ -117,6 +117,21 @@ export function AttackTargetPicker({
     host.scrollLeft = 0;
     host.scrollTop = 0;
   }, [host]);
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Opening moves focus into the dialog itself, never a button, so Enter cannot
+  // act by accident; closing gives it back unless the player moved it elsewhere.
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const previous = document.activeElement;
+    dialog?.focus({ preventScroll: true });
+    return () => {
+      if (!(previous instanceof HTMLElement) || !previous.isConnected) return;
+      if (dialog?.contains(document.activeElement) || document.activeElement === document.body) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, []);
 
   const gameState = useGameStore((s) => s.gameState);
   const playerNames = useMultiplayerStore((s) => s.playerNames);
@@ -387,7 +402,7 @@ export function AttackTargetPicker({
   return createPortal(
     <>
       <motion.div
-        className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 [container-type:size] pt-[max(env(safe-area-inset-top),0.75rem)] pb-[max(env(safe-area-inset-bottom),0.75rem)] pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)]"
+        className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 [container-type:size] pt-[max(env(safe-area-inset-top),0.75rem)] pb-[max(env(safe-area-inset-bottom),0.75rem)] pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)]"
         style={{ ...SCREEN_ZOOM, pointerEvents: peeked ? "none" : undefined }}
         animate={slideTransform}
         transition={
@@ -408,7 +423,9 @@ export function AttackTargetPicker({
         <div
           // The narrow desktop-width rail makes the buttons in it 48px tall
           // (GamePage); the dialog's keep that height.
-          className={`relative w-full tight-rail:[&_button]:!min-h-12 ${mode === "all" ? "max-w-[420px]" : "max-w-[760px]"}`}
+          ref={dialogRef}
+          tabIndex={-1}
+          className={`relative w-full outline-none tight-rail:[&_button]:!min-h-12 ${mode === "all" ? "max-w-[420px]" : "max-w-[760px]"}`}
           role="dialog"
           aria-labelledby={titleId}
         >
@@ -448,10 +465,10 @@ export function AttackTargetPicker({
                 too short for header, one row and footer). `overflow-x-hidden`
                 pins the cross axis so a marginally-wide child can't sprout the very horizontal
                 scrollbar this layout removes (the desktop matrix keeps its own
-                `overflow-x-auto`); `overscroll-contain` stops a mobile scroll from
-                chaining to the board behind; `thin-scrollbar` keeps any needed
-                scrollbar unobtrusive. */}
-            <div className={`min-h-11 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain thin-scrollbar pb-2 pt-4 ${sidePadding}`}>
+                `overflow-x-auto`); the card's `overscroll-contain` stops a mobile
+                scroll from chaining to the board behind; `thin-scrollbar` keeps any
+                needed scrollbar unobtrusive. */}
+            <div className={`min-h-11 flex-1 overflow-y-auto overflow-x-hidden thin-scrollbar pb-2 pt-4 ${sidePadding}`}>
               {mode === "all" ? (
                 /* Attack All mode: one button per target every selected attacker
                    can legally attack (the engine-provided intersection). */

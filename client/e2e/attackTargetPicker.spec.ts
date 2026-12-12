@@ -156,7 +156,14 @@ test("the attack dialog's last row and Cancel are reachable by keyboard with the
   await page.setViewportSize({ width: 1440, height: 900 });
   const dialog = await openPicker(page, 4, 3, "resized");
   const rows = dialog.getByRole("button", { name: /^Attack .+ with 3 creatures$/ });
-  await rows.first().focus();
+  // Opening puts focus on the dialog itself, so Tab has to walk to the rows.
+  expect(await dialog.evaluate((element) => element === document.activeElement)).toBe(true);
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Attack All", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Distribute", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(rows.first()).toBeFocused();
   for (let press = 0; press < 11; press++) await page.keyboard.press("Tab");
   await expect(rows.last()).toBeFocused();
   await expect(rows.last()).toBeInViewport({ ratio: 1 });
@@ -166,6 +173,8 @@ test("the attack dialog's last row and Cancel are reachable by keyboard with the
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Enter");
   await expect(dialog).toHaveCount(0);
+  // Closing gives focus back to the button that opened the dialog.
+  await expect(page.getByRole("button", { name: "Confirm Attackers (3)", exact: true })).toBeFocused();
 });
 
 test("two players: the dialog opens over the whole window with the rail dragged", async ({ page }) => {
@@ -207,12 +216,34 @@ for (const [width, height] of [[2560, 1440], [3840, 2160]]) {
     await dialog.getByRole("button", { name: "Move dialog out of the way", exact: true }).click();
     const restore = page.getByRole("button", { name: "Restore dialog", exact: true });
     await expect(restore).toBeInViewport({ ratio: 1 });
+    // Peeked, the dialog has slid past the board's right edge.
+    expect((await dialog.boundingBox())!.x).toBeGreaterThanOrEqual(width - 40);
     const tab = (await restore.boundingBox())!;
     expect(Math.abs(tab.y + tab.height / 2 - height / 2)).toBeLessThanOrEqual(2);
     await restore.click();
     await expectOnScreen(page, dialog);
   });
 }
+
+test("the dialog overlay leaves the board column's top strip uncovered", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openPicker(page, 4, 3, "docked");
+  const column = page.locator("[data-game-board-column]");
+  await expect(column).toHaveCount(1);
+  // A z-40 probe in the column's top 40px (where the reconnect banner lives) must stay on top of
+  // the dialog's overlay, so the "Return to Menu" button there stays clickable.
+  const hit = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;top:0;left:0;right:0;height:40px;z-index:40";
+    const host = document.querySelector("[data-game-board-column]")!;
+    host.prepend(probe);
+    const box = probe.getBoundingClientRect();
+    const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    probe.remove();
+    return top === probe;
+  });
+  expect(hit).toBe(true);
+});
 
 test("with the game log docked, the dialog is centred in the play area beside it", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 1024 });
