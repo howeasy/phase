@@ -42,8 +42,7 @@ export function releaseFlightVeilOnCommit(
 ): () => void {
   const initial = useGameStore.getState();
   let settled = false;
-  let stopGame: (() => void) | undefined;
-  let stopAnimation: (() => void) | undefined;
+  const stops: Array<() => void> = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let waitedMs = 0;
 
@@ -51,8 +50,7 @@ export function releaseFlightVeilOnCommit(
     if (settled) return;
     settled = true;
     clearTimeout(timer);
-    stopGame?.();
-    stopAnimation?.();
+    for (const stop of stops) stop();
     signal?.removeEventListener("abort", finish);
   };
   const finish = () => {
@@ -85,8 +83,7 @@ export function releaseFlightVeilOnCommit(
       settle();
     }, SURFACE_POLL_MS);
   };
-  stopGame = useGameStore.subscribe(settle);
-  stopAnimation = useAnimationStore.subscribe(settle);
+  stops.push(useGameStore.subscribe(settle), useAnimationStore.subscribe(settle));
   signal?.addEventListener("abort", finish, { once: true });
   settle();
   return cancel;

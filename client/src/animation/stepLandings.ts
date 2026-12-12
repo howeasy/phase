@@ -28,7 +28,6 @@ export class StepLandings {
   /** Both halves of a reciprocal object-damage exchange, in event order. */
   private readonly pairs = new Map<StepEffect, readonly [StepEffect, StepEffect]>();
   private readonly removals = new Map<StepEffect, Landing>();
-  private readonly returns = new Map<StepEffect, StepEffect>();
   private readonly settled = new Set<Listener>();
   private pending = 0;
   private closed = false;
@@ -94,7 +93,7 @@ export class StepLandings {
   registerRemoval(effect: StepEffect): Listener {
     let entry = this.removals.get(effect);
     if (!entry) {
-      entry = { landed: false, listeners: new Set() };
+      entry = { landed: false, order: 0, listeners: new Set() };
       if (!this.closed) {
         this.removals.set(effect, entry);
         this.pending += 1;
