@@ -748,8 +748,8 @@ describe("a grouped lifelink attack shows its gain once, at its impact", () => {
       // Whip of Erebos ("Creatures you control have lifelink") in a three-player game: seat 0
       // attacks seat 1 and seat 2 with twelve unblocked Scute Swarm copies each (1/1, ids 20-31 and
       // 40-51). CR 702.15e: each of the 24 sources causes its own gain event. The engine reports
-      // every hit first, then all 24 gains in declaration order (21 -> 44), then the two per-player
-      // aggregates (`drain_combat_lifelink` runs before the aggregates are appended).
+      // every hit first, then all 24 gains (21 -> 44), then the two per-player aggregates (the
+      // combat drain settles the gains, then appends the aggregates).
       it("with two flurries, each flurry's twelve gains show as one +12 at that flurry's impact", () => {
         useGameStore.setState({ gameState: gameStateFactory.withPlayers(0, 1, 2).build() });
         const first = Array.from({ length: 12 }, (_, i) => 20 + i);
@@ -784,7 +784,7 @@ describe("a grouped lifelink attack shows its gain once, at its impact", () => {
         expect(paints[0].at).toBeGreaterThanOrEqual(GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
         expect(paints[0].at).toBeLessThan(steps[0].duration);
         expect(paints[1].at).toBeGreaterThanOrEqual(steps[0].duration + GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
-        expect(paints[1].at).toBeLessThan(steps[0].duration + steps[1].duration);
+        expect(paints[1].at).toBeLessThanOrEqual(steps[0].duration + GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS + 40);
         expect(paints.map(({ total }) => total)).toEqual([32, 44]);
         expect(totals).toEqual(Array.from({ length: 24 }, (_, i) => 21 + i));
       });
