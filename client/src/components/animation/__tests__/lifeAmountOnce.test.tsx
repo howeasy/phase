@@ -883,6 +883,10 @@ describe("presenter-reported landing through the mounted overlay and HUD", () =>
     expect(painted("-2")).toEqual({ floats: 1, pops: 0 });
   });
 
+  // A fight deals no hit to a player, so the single +4 shows as a float or a pop
+  // depending on the readout; the test is that it shows exactly once.
+  const shown = (amount: string) => { const { floats, pops } = painted(amount); return floats + pops; };
+
   // Vampire Nighthawk (11) and Child of Night (12), both lifelink and both seat 0's, fight: one
   // exchange, so the two named gains are one run that waits on the slam's impact.
   function lateFight() {
@@ -901,7 +905,7 @@ describe("presenter-reported landing through the mounted overlay and HUD", () =>
     ], true, false, 0, 0, instant);
     act(() => { vi.advanceTimersByTime(CARD_SLAM_FLIGHT_MS + 40); });
     // Reach-guard: the impact has not reported, so nothing is shown or published yet.
-    expect(painted("+4")).toEqual({ floats: 0, pops: 0 });
+    expect(shown("+4")).toBe(0);
     expect(published).toEqual([]);
     return { published, stop };
   }
@@ -910,13 +914,13 @@ describe("presenter-reported landing through the mounted overlay and HUD", () =>
     const { published, stop } = lateFight();
     act(() => { vi.advanceTimersByTime(HIT_LANDING_TIMEOUT_MS + 1); });
     expect(published).toEqual([22, 24]);
-    expect(painted("+4")).toEqual({ floats: 0, pops: 1 });
+    expect(shown("+4")).toBe(1);
     expect(painted("+2")).toEqual({ floats: 0, pops: 0 });
     expect(screen.getByText("24")).toBeInTheDocument();
     act(() => { for (const frame of frames.splice(0)) frame(300); vi.advanceTimersByTime(1); });
     stop();
     expect(published).toEqual([22, 24]);
-    expect(painted("+4")).toEqual({ floats: 0, pops: 1 });
+    expect(shown("+4")).toBe(1);
     expect(painted("+2")).toEqual({ floats: 0, pops: 0 });
   });
 

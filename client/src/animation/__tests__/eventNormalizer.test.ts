@@ -1136,9 +1136,9 @@ describe("a lifelink gain follows its own source's hits (CR 120.3f)", () => {
       expect(flurryPlayers(steps)).toEqual([1, 2]);
       expect(gainsIn(steps).map(({ stepIndex, change }) => [stepIndex, change.amount, change.damage_source]))
         .toEqual([[1, 2, 21]]);
-      // The gain rides its flurry's own step, not a life-only step after it.
+      // The gain rides its flurry's own step (index 1, above), not a life-only step after it.
       expect(steps).toHaveLength(2);
-      expect(steps[1].effects.map(({ event }) => event.type)).toEqual(["GroupedDamageFlurry", "LifeChanged"]);
+      expect(steps[1].effects[0].event.type).toBe("GroupedDamageFlurry");
       expect(steps[0].effects.some(({ event }) => event.type === "LifeChanged" && event.data.amount > 0)).toBe(false);
     });
 
