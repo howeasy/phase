@@ -1151,6 +1151,27 @@ describe("a lifelink gain follows its own source's hits (CR 120.3f)", () => {
         .toEqual([[0, 2, 3], [1, 1, 25]]);
     });
 
+    // Whip of Erebos ("Creatures you control have lifelink") and Rest in Peace ("If a card or token
+    // would be put into a graveyard from anywhere, exile it instead."): three more Scute Swarm copies
+    // take a three-loyalty Basri Ket to 0, and the state-based move to exile follows both aggregates
+    // (CR 120.3c, CR 704.5i).
+    it("C3f: a planeswalker's exile after two named-gain flurries is a step of its own after the second flurry", () => {
+      const BASRI_KET = 60;
+      const steps = normalizeEvents([
+        ...hits, lifelinkGain(3, 2, 0, 22), lifelinkGain(25, 1, 0, 23), ...aggregates,
+        { type: "ZoneChanged", data: { object_id: BASRI_KET, from: "Battlefield", to: "Exile" } },
+      ]);
+
+      // Reach-guard: both gains ride their own flurry's step, as C3b pins.
+      expect(flurryPlayers(steps)).toEqual([1, 2]);
+      expect(gainsIn(steps).map(({ stepIndex, change }) => [stepIndex, change.damage_source])).toEqual([[0, 3], [1, 25]]);
+      const typesOf = (step: AnimationStep) => step.effects.map(({ event }) => event.type);
+      expect(steps).toHaveLength(3);
+      expect(typesOf(steps[2])).toEqual(["ZoneChanged"]);
+      expect(typesOf(steps[0])).not.toContain("ZoneChanged");
+      expect(typesOf(steps[1])).not.toContain("ZoneChanged");
+    });
+
     it("C3e: an unnamed change keeps its own step after the last flurry while a named gain joins its flurry", () => {
       const steps = normalizeEvents([
         ...hits, lifelinkGain(3, 2, 0, 22), lifeChanged(0, 1, 23), ...aggregates,

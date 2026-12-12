@@ -1156,9 +1156,14 @@ export function normalizeEvents(
     }
 
     const openLast = openStep();
+    // A departure never starts with a grouped flurry: the flurry's hits land at its impact, so the
+    // card must leave after that impact, as a step of its own.
     if (MERGE_TYPES.has(event.type) && openLast
         && !(leavesBattlefield(event) && openLast.effects.every(
           ({ event: previous }) => previous.type === "PowerToughnessChanged",
+        ))
+        && !(leavesBattlefield(event) && openLast.effects.some(
+          ({ event: previous }) => previous.type === "GroupedDamageFlurry",
         ))) {
       const lastStep = openLast;
       lastStep.effects.push(effect);
