@@ -1208,7 +1208,7 @@ fn un_action_continuity(state: &GameState, action: &UnAction) -> InteractionCont
 fn same_window_continuity(waiting_for: &WaitingFor) -> InteractionContinuity {
     match waiting_for {
         WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. } => {
-            InteractionContinuity::Preserve
+            InteractionContinuity::SameWindow
         }
         _ => InteractionContinuity::SameWindow,
     }
