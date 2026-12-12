@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import {
   UNPLAYABLE_GLIDE_MS,
   UNPLAYABLE_HOP_PX,
+  UNPLAYABLE_ROSE_EDGE,
   UNPLAYABLE_ROSE_FADE_CLICK,
   UNPLAYABLE_ROSE_FADE_MS,
   UNPLAYABLE_ROSE_FADE_RELEASE,
@@ -83,6 +84,12 @@ describe("unplayable rose edge fade", () => {
     expect(css).toMatch(/\.rose-edge-fade-release\s*\{\s*animation-name: rose-edge-fade-release;/);
     expect(UNPLAYABLE_ROSE_FADE_CLICK).toContain("rose-edge-fade-click");
     expect(UNPLAYABLE_ROSE_FADE_RELEASE).toContain("rose-edge-fade-release");
+    // Both fades start from the edge itself: change one literal and this names the other.
+    const edge = UNPLAYABLE_ROSE_EDGE.replace(/^shadow-\[|\]$/g, "").replaceAll("_", "");
+    for (const name of ["click", "release"]) {
+      const from = new RegExp(`@keyframes rose-edge-fade-${name}\\s*\\{\\s*from\\s*\\{\\s*box-shadow:([^;]+);`).exec(css);
+      expect(from?.[1].replaceAll(" ", "")).toBe(edge);
+    }
     expect(css).toMatch(
       /prefers-reduced-motion: reduce\)\s*\{\s*\.rose-edge-fade\s*\{\s*animation: none;/,
     );

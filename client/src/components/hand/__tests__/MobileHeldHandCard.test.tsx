@@ -62,6 +62,14 @@ describe("MobileHeldHandCard", () => {
     const classes = Array.from(heldCard!.querySelectorAll("[class]"), (node) => node.classList);
     expect(classes.some((list) => list.contains(UNPLAYABLE_ROSE_EDGE))).toBe(true);
     expect(classes.some((list) => list.contains("ring-cyan-400"))).toBe(false);
+    // The refused return fades the edge out over the glide; a held (not refused) card never does.
+    expect(classes.some((list) => list.contains("rose-edge-fade-release"))).toBe(true);
+  });
+
+  it("keeps the rose edge whole, with no fade, while an unoffered card is merely held above the line", () => {
+    render(<MobileHeldHandCard gesture={{ ...gesture, playable: false, castReady: false, offsetY: -200 }} object={object} />);
+    const heldCard = document.querySelector("[data-mobile-held-card]");
+    expect(heldCard?.querySelector(".rose-edge-fade")).toBeNull();
   });
 
   it("leaves no rose edge once the refused glide has ended and the gesture is cleared", () => {
