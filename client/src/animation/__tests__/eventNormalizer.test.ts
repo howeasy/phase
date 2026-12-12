@@ -1152,24 +1152,46 @@ describe("a lifelink gain follows its own source's hits (CR 120.3f)", () => {
     });
 
     // Whip of Erebos ("Creatures you control have lifelink") and Rest in Peace ("If a card or token
-    // would be put into a graveyard from anywhere, exile it instead."): three more Scute Swarm copies
-    // take a three-loyalty Basri Ket to 0, and the state-based move to exile follows both aggregates
-    // (CR 120.3c, CR 704.5i).
-    it("C3f: a planeswalker's exile after two named-gain flurries is a step of its own after the second flurry", () => {
+    // would be put into a graveyard from anywhere, exile it instead."): seat 0's twelve Scute Swarm
+    // copies hit seat 1, twelve hit seat 2, and three more hit Basri Ket (loyalty 3). Each planeswalker
+    // hit removes a loyalty counter (CR 120.3c) before its damage is reported; all 27 lifelink gains
+    // follow the hits (CR 702.15e), then the two per-player aggregates, then the state-based move of
+    // Basri to exile (CR 704.5i).
+    it("C3f: a planeswalker's exile follows both named-gain flurries of the whole combat report", () => {
       const BASRI_KET = 60;
+      const atBasri = [41, 42, 43];
+      const planeswalkerHits: GameEvent[] = atBasri.flatMap((source): GameEvent[] => [
+        { type: "CounterRemoved", data: { object_id: BASRI_KET, counter_type: "loyalty", count: 1 } },
+        creatureHit(source, BASRI_KET),
+      ]);
+      const sources = [...seatOne, ...seatTwo, ...atBasri];
       const steps = normalizeEvents([
-        ...hits, lifelinkGain(3, 2, 0, 22), lifelinkGain(25, 1, 0, 23), ...aggregates,
+        ...hits, ...planeswalkerHits,
+        ...sources.map((source, i) => lifelinkGain(source, 1, 0, 21 + i)),
+        ...aggregates,
         { type: "ZoneChanged", data: { object_id: BASRI_KET, from: "Battlefield", to: "Exile" } },
       ]);
 
-      // Reach-guard: both gains ride their own flurry's step, as C3b pins.
+      // Reach-guards: both flurries, all three planeswalker hits and all 27 gains are presented.
       expect(flurryPlayers(steps)).toEqual([1, 2]);
-      expect(gainsIn(steps).map(({ stepIndex, change }) => [stepIndex, change.damage_source])).toEqual([[0, 3], [1, 25]]);
+      const basriHits = steps.flatMap(({ effects }) => effects.filter(({ event }) =>
+        event.type === "DamageDealt" && "Object" in event.data.target && event.data.target.Object === BASRI_KET));
+      expect(basriHits).toHaveLength(3);
+      const gains = gainsIn(steps);
+      expect(gains.map(({ change }) => change.damage_source).sort((x, y) => x! - y!)).toEqual(sources);
+
       const typesOf = (step: AnimationStep) => step.effects.map(({ event }) => event.type);
-      expect(steps).toHaveLength(3);
-      expect(typesOf(steps[2])).toEqual(["ZoneChanged"]);
-      expect(typesOf(steps[0])).not.toContain("ZoneChanged");
-      expect(typesOf(steps[1])).not.toContain("ZoneChanged");
+      const flurryStep = (seat: number) => steps.findIndex(({ effects }) =>
+        effects.some(({ event }) => event.type === "GroupedDamageFlurry" && event.data.player_id === seat));
+      const stepsOfGains = (from: number[]) => new Set(gains
+        .filter(({ change }) => from.includes(change.damage_source!)).map(({ stepIndex }) => stepIndex));
+      const exile = steps.length - 1;
+      expect(typesOf(steps[exile])).toEqual(["ZoneChanged"]);
+      // Each grouped impact and its twelve gains, and every other gain, come before the exile.
+      expect(flurryStep(2)).toBeLessThan(exile);
+      expect(stepsOfGains(seatOne)).toEqual(new Set([flurryStep(1)]));
+      expect(stepsOfGains(seatTwo)).toEqual(new Set([flurryStep(2)]));
+      expect(Math.max(...gains.map(({ stepIndex }) => stepIndex))).toBeLessThan(exile);
     });
 
     it("C3e: an unnamed change keeps its own step after the last flurry while a named gain joins its flurry", () => {
