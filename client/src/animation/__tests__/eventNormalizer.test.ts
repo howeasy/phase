@@ -166,7 +166,7 @@ describe("normalizeEvents", () => {
       ],
     };
     const effects = hiddenDrawSteps([...disclosedDraw(0, 101), drawAction(0), drawAction(1), drawAction(3)], pre, post);
-    expect(effects.map(({ event }) => event.data)).toEqual([
+    expect(effects.map(({ event }) => ("data" in event ? event.data : undefined))).toEqual([
       { player_id: 1, handIndex: 0 },
       { player_id: 3, handIndex: 1 },
       { player_id: 3, handIndex: 2 },

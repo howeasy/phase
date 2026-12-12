@@ -8,8 +8,6 @@
 import { audioManager } from "../../audio/AudioManager.ts";
 import { applyScreenShake } from "../../components/animation/ScreenShake.tsx";
 import { measureDrawHand, zoneSurface } from "../../components/animation/cardVfx/cardAnchors.ts";
-import { travellingCard } from "../../components/animation/CardSlamAnimation.tsx";
-import { useGameStore } from "../../stores/gameStore.ts";
 import type { ParticleCanvasHandle } from "../../components/animation/ParticleCanvas.tsx";
 import { currentSnapshot } from "../../hooks/useGameDispatch.ts";
 import type { VfxQuality } from "../types.ts";

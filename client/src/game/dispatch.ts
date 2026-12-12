@@ -747,7 +747,7 @@ async function runAction(
   //    d) Actor is not an AI seat — machine passes would fill the ring with
   //       states the AI loop instantly re-applies, so undo would land nowhere.
   //    e) Not loop-automated (auto-pass) — same re-application one beat later.
-  const { gameMode, aiSeatIds } = useGameStore.getState();
+  const { aiSeatIds } = useGameStore.getState();
   const shouldSaveHistory =
     UNDOABLE_ACTIONS.has(action.type) &&
     !isAuthorityRemote(gameMode) &&

@@ -348,7 +348,7 @@ describe("card flight effect", () => {
     expect(harness.frame(4332)).toBe(true);
     expect(harness.releases).toEqual(["land"]);
     expect(harness.frame(4348)).toBe(false);
-    harness.flight.dispose();
+    harness.flight.dispose(false);
     expect(dispose).toHaveBeenCalledWith(false);
   });
 
@@ -367,7 +367,7 @@ describe("card flight effect", () => {
     expect(harness.frame(FRAME_MS)).toBe(true);
     expect(card(harness.host).material.uniforms.uFront.value).toBe(harness.host.backTexture);
     expect(disposeFace).toHaveBeenCalledOnce();
-    harness.flight.dispose();
+    harness.flight.dispose(false);
     expect(disposeFace).toHaveBeenCalledOnce();
   });
 
