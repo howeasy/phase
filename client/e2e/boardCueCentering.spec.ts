@@ -332,131 +332,180 @@ for (const [width, height] of [...SIZES, [420, 800]] as const) {
 // The turn banner is raised by the engine's TurnStarted event: passing the turn
 // with the dimming and light ray playing at full motion. The ray scales past its
 // resting width; what is visible of it (its box cut by every clipping ancestor)
-// must stay on the board, while the dimming covers the whole window.
+// must stay on the board, while the dimming covers the whole window. The
+// headline punches in from a scale that fits the board, so its painted box
+// stays on the board in every frame.
 // One sampled frame of the banner: the ray's boxes, the board's edges, the dimming and the headline's glyphs.
 type RayFrame = {
-  headline: boolean; scale: number; subtitle: boolean; titleLeft: number; titleRight: number; titleRawLeft: number; titleRawRight: number;
+  headline: boolean; text: string; scale: number; lineWidth: number; subtitle: boolean; titleLeft: number; titleRight: number; titleRawLeft: number; titleRawRight: number;
   visibleLeft: number; visibleRight: number;
   rayLeft: number; rayRight: number; boardLeft: number; boardRight: number; dimWidth: number; viewport: number;
 };
 
-// The headline punches in from 1.6x (to 0.95x, then 1x), which is main's design and unchanged here. Each frame
-// records the headline's rendered scale (its computed transform), so the glyphs' resting width is their box over it.
-// The seat name is a random planeswalker's, so that width varies from run to run, and a long name's glyphs at the
-// 1.6x peak run past a narrow board (measured at 1024x768: by 3px to 94px per side, for the first ~5 of ~158
-// frames, while still fading in). Settled frames (scale 1) must be strictly inside the board; the punch-in may cross
-// it only as far as 1.6x its resting width reaches, and never be scaled past 1.6x, so a headline that is shifted,
-// scaled further or really off the board fails at any size.
+// The headline punches in from the largest scale, up to 1.6x, at which it still fits the board (a name too long for
+// the board at 1.6x starts smaller), then settles to 1x. Each frame records the headline's rendered scale (its computed
+// transform), so the glyphs' resting width is their box over it, and the headline's painted box (the glyphs' own box,
+// as the browser lays it out) must be on the board in every frame, not only once settled.
 const PUNCH_IN_SCALE = 1.6;
-const PUNCH_IN_SLACK_PX = 4;
+// The measuring of the fit rounds the widths it compares to whole pixels, so a headline's punch-in may start this far
+// over the ratio of its line to its glyphs' box.
+const FIT_TOLERANCE = 0.03;
 
-// The punch-in was sampled: some frame has the headline scaled well past its resting size.
-const punchedIn = (frames: RayFrame[]) => frames.some((frame) => frame.headline && frame.scale >= PUNCH_IN_SCALE - 0.1);
+// A game's id seeds which planeswalker sits where, so a case pins the id (the page's `crypto.randomUUID`) to choose its
+// names: these ids seat Elspeth, whose "ELSPETH'S TURN" is among the longest headlines, or Jace, one of the shortest, as
+// the opponent of a two-seat game, and Karn, Ajani and Elspeth as the opponents of a four-seat game.
+const BANNER_CASES = [
+  { players: 2, label: "two seats, a long name", gameId: "00000000-0000-4000-8000-000000000000", headlines: ["YOUR TURN", "ELSPETH'S TURN"], sizes: [[1024, 768], [1920, 1080]] },
+  { players: 2, label: "two seats, a short name", gameId: "00000000-0000-4000-8000-000000000003", headlines: ["YOUR TURN", "JACE'S TURN"], sizes: [[1024, 768], [1920, 1080]] },
+  // Three AI turns play out before the cycle returns to the player, so this case waits for the three opponents' headlines
+  // (the two-seat cases see "YOUR TURN") and runs at the narrow size, where a long name's punch-in has to narrow.
+  { players: 4, label: "four seats", gameId: "00000000-0000-4000-8000-000000000007", headlines: ["KARN'S TURN", "AJANI'S TURN", "ELSPETH'S TURN"], sizes: [[1024, 768]] },
+] as const;
 
-for (const [width, height] of [[1024, 768], [1920, 1080]] as const) {
-  test(`the turn banner's light ray stays on the board throughout its animation, the dimming over the window, at ${width}x${height}`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    const mountain = cardExport("mountain");
-    const board = castBoard([], [mountain], [mountain, mountain]);
-    await openSave(page, board.state, {
-      cards: board.cards, motion: true,
-      preferences: { priorityPassingMode: "FullControl", animationSpeedMultiplier: 1, logPanelLastChoice: "open" },
-    });
-    await expect(page.getByTestId("player-area-0")).toBeVisible({ timeout: 30_000 });
-    await expectDocked(page);
-    // Sample every frame the banner is up: the ray's visible box, the board and the dimming.
-    await page.evaluate(() => {
-      const frames: RayFrame[] = [];
-      (window as unknown as { __rayFrames: RayFrame[] }).__rayFrames = frames;
-      const sample = () => {
-        const ray = Array.from(document.querySelectorAll<HTMLElement>("[role=status] div"))
-          .find((element) => element.style.background.includes("radial-gradient("));
-        const dim = document.querySelector<HTMLElement>("[role=status] .bg-black\\/60");
-        const column = document.querySelector("[data-game-board-column]");
-        if (ray && dim && column) {
-          const box = ray.getBoundingClientRect();
-          let left = box.left, right = box.right;
-          for (let ancestor = ray.parentElement; ancestor; ancestor = ancestor.parentElement) {
-            if (getComputedStyle(ancestor).overflowX !== "visible") {
-              const clip = ancestor.getBoundingClientRect();
-              left = Math.max(left, clip.left);
-              right = Math.min(right, clip.right);
+/** The four-seat target save with its pending Lightning Bolt cancelled by the player, so the game is at priority to pass the turn. */
+async function cancelPendingCast(page: Page) {
+  await page.getByRole("button", { name: /cancel/i }).first().click({ timeout: 30_000 });
+}
+
+for (const banner of BANNER_CASES) {
+  for (const [width, height] of banner.sizes) {
+    test(`the turn banner's light ray and headline stay on the board throughout its animation, the dimming over the window, ${banner.label} at ${width}x${height}`, async ({ page }) => {
+      test.setTimeout(banner.players === 2 ? 120_000 : 300_000);
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((gameId) => {
+        Object.defineProperty(crypto, "randomUUID", { configurable: true, value: () => gameId });
+      }, banner.gameId);
+      const mountain = cardExport("mountain");
+      const board = castBoard([], [mountain], [mountain, mountain]);
+      if (banner.players === 2) {
+        await openSave(page, board.state, {
+          cards: board.cards, motion: true,
+          preferences: { priorityPassingMode: "FullControl", animationSpeedMultiplier: 1, logPanelLastChoice: "open" },
+        });
+      } else {
+        await openSave(page, save, {
+          motion: true,
+          preferences: { priorityPassingMode: "FullControl", animationSpeedMultiplier: 1, logPanelLastChoice: "open" },
+        });
+        await cancelPendingCast(page);
+      }
+      await expect(page.getByTestId("player-area-0")).toBeVisible({ timeout: 30_000 });
+      await expectDocked(page);
+      // Sample every frame the banner is up: the ray's visible box, the board and the dimming.
+      await page.evaluate(() => {
+        const frames: RayFrame[] = [];
+        (window as unknown as { __rayFrames: RayFrame[] }).__rayFrames = frames;
+        const sample = () => {
+          const ray = Array.from(document.querySelectorAll<HTMLElement>("[role=status] div"))
+            .find((element) => element.style.background.includes("radial-gradient("));
+          const dim = document.querySelector<HTMLElement>("[role=status] .bg-black\\/60");
+          const column = document.querySelector("[data-game-board-column]");
+          if (ray && dim && column) {
+            const box = ray.getBoundingClientRect();
+            let left = box.left, right = box.right;
+            for (let ancestor = ray.parentElement; ancestor; ancestor = ancestor.parentElement) {
+              if (getComputedStyle(ancestor).overflowX !== "visible") {
+                const clip = ancestor.getBoundingClientRect();
+                left = Math.max(left, clip.left);
+                right = Math.min(right, clip.right);
+              }
             }
-          }
-          const edges = column.getBoundingClientRect();
-          // The status holds the "TURN N" subtitle and, after it, the player-turn headline
-          // ("YOUR TURN" or "<seat>'S TURN"): the headline is the one that plays the 1.6x punch-in.
-          const spans = Array.from(document.querySelectorAll("[role=status] span"));
-          const label = spans.find((span) => /^(your turn|.+'s turn)$/i.test(span.textContent?.trim() ?? ""));
-          const subtitle = spans.some((span) => /^turn \d+$/i.test(span.textContent?.trim() ?? ""));
-          const glyphs = document.createRange();
-          if (label) glyphs.selectNodeContents(label);
-          const title = label ? glyphs.getBoundingClientRect() : undefined;
-          // What of the glyphs is visible: their box cut by every clipping ancestor, as for the ray.
-          let titleLeft = title?.left ?? 0, titleRight = title?.right ?? 0;
-          for (let ancestor = label?.parentElement ?? null; ancestor; ancestor = ancestor.parentElement) {
-            if (getComputedStyle(ancestor).overflowX !== "visible") {
-              const clip = ancestor.getBoundingClientRect();
-              titleLeft = Math.max(titleLeft, clip.left);
-              titleRight = Math.min(titleRight, clip.right);
+            const edges = column.getBoundingClientRect();
+            // The status holds the "TURN N" subtitle and, after it, the player-turn headline
+            // ("YOUR TURN" or "<seat>'S TURN"): the headline is the one that plays the punch-in.
+            const spans = Array.from(document.querySelectorAll("[role=status] span"));
+            const label = spans.find((span) => /^(your turn|.+'s turn)$/i.test(span.textContent?.trim() ?? ""));
+            const subtitle = spans.some((span) => /^turn \d+$/i.test(span.textContent?.trim() ?? ""));
+            const glyphs = document.createRange();
+            if (label) glyphs.selectNodeContents(label);
+            const title = label ? glyphs.getBoundingClientRect() : undefined;
+            // What of the glyphs is visible: their box cut by every clipping ancestor, as for the ray.
+            let titleLeft = title?.left ?? 0, titleRight = title?.right ?? 0;
+            for (let ancestor = label?.parentElement ?? null; ancestor; ancestor = ancestor.parentElement) {
+              if (getComputedStyle(ancestor).overflowX !== "visible") {
+                const clip = ancestor.getBoundingClientRect();
+                titleLeft = Math.max(titleLeft, clip.left);
+                titleRight = Math.min(titleRight, clip.right);
+              }
             }
+            const scale = label ? new DOMMatrixReadOnly(getComputedStyle(label).transform).a : 0;
+            frames.push({
+              headline: Boolean(title && title.width > 0), text: (label?.textContent ?? "").trim().toUpperCase(), scale, subtitle,
+              lineWidth: label instanceof HTMLElement ? label.offsetWidth : 0,
+              titleLeft, titleRight, titleRawLeft: title?.left ?? 0, titleRawRight: title?.right ?? 0,
+              visibleLeft: left, visibleRight: right, rayLeft: box.left, rayRight: box.right,
+              boardLeft: edges.left, boardRight: edges.right, dimWidth: dim.getBoundingClientRect().width, viewport: window.innerWidth,
+            });
           }
-          const scale = label ? new DOMMatrixReadOnly(getComputedStyle(label).transform).a : 0;
-          frames.push({
-            headline: Boolean(title && title.width > 0), scale, subtitle, titleLeft, titleRight, titleRawLeft: title?.left ?? 0, titleRawRight: title?.right ?? 0,
-            visibleLeft: left, visibleRight: right, rayLeft: box.left, rayRight: box.right,
-            boardLeft: edges.left, boardRight: edges.right, dimWidth: dim.getBoundingClientRect().width, viewport: window.innerWidth,
-          });
-        }
-        requestAnimationFrame(sample);
-      };
-      sample();
-    });
-    // Passing the turn starts the opponent's, and the engine flashes the banner.
-    // A slow runner can drop the frames at the ray's widest, so keep passing (each turn starts a banner) until
-    // some sampled frame has the ray past the board (the frame only its clip keeps on the board) and the
-    // headline has been seen punching in.
-    let seen = 0;
-    await expect.poll(async () => {
-      const state = await page.evaluate((punchScale) => {
-        const sampledFrames = (window as unknown as { __rayFrames: RayFrame[] }).__rayFrames;
-        return {
-          count: sampledFrames.length,
-          overshoots: sampledFrames.some((frame) => frame.rayRight > frame.boardRight + 1 || frame.rayLeft < frame.boardLeft - 1),
-          punchedIn: sampledFrames.some((frame) => frame.headline && frame.scale >= punchScale),
-          anyHeadline: sampledFrames.some((frame) => frame.headline),
+          requestAnimationFrame(sample);
         };
-      }, PUNCH_IN_SCALE - 0.1);
-      const overshoots = state.overshoots;
-      // No new frames since the last look means no banner is playing: done once the ray was seen past the board
-      // (the whole animation has then been sampled), otherwise pass again.
-      const idle = state.count === seen;
-      seen = state.count;
-      // A banner with no headline at all is done too: the assertions below fail on it instead of this wait.
-      if (idle && overshoots && (state.punchedIn || !state.anyHeadline)) return true;
-      if (idle) await page.getByRole("button", { name: /pass turn/i }).first().click({ timeout: 2_000 }).catch(() => {});
-      return false;
-    }, { timeout: 60_000, intervals: [1_000] }).toBe(true);
-    const frames = await page.evaluate(() => (window as unknown as { __rayFrames: RayFrame[] }).__rayFrames);
-    // The ray really does overshoot the board while it plays, so only its clip keeps it there.
-    expect(frames.some((frame) => frame.rayRight > frame.boardRight + 1 || frame.rayLeft < frame.boardLeft - 1)).toBe(true);
-    expect(frames.every((frame) => frame.visibleLeft >= frame.boardLeft - 0.5 && frame.visibleRight <= frame.boardRight + 0.5)).toBe(true);
-    // The production event supplies a turn number, so the "TURN N" subtitle is on screen too: the headline is
-    // found beside it, in every frame of the banner (a missing one has no bounds), and what is visible of it is
-    // not empty and stays on the board (strictly at scale 1; only as far as its 1.6x punch-in reaches while it plays).
-    expect(frames.some((frame) => frame.subtitle)).toBe(true);
-    expect(frames.every((frame) => frame.headline)).toBe(true);
-    expect(punchedIn(frames)).toBe(true);
-    expect(frames.every((frame) => frame.titleRight - frame.titleLeft > 0)).toBe(true);
-    // Never scaled past the punch-in's 1.6x; a frame at scale 1 is settled and strictly inside the board.
-    expect(frames.every((frame) => frame.scale <= PUNCH_IN_SCALE + 0.01)).toBe(true);
-    const settled = frames.filter((frame) => Math.abs(frame.scale - 1) <= 0.01);
-    expect(settled.length).toBeGreaterThan(10);
-    expect(settled.every((frame) => frame.titleLeft >= frame.boardLeft - 0.5 && frame.titleRight <= frame.boardRight + 0.5)).toBe(true);
-    // In between it may reach as far past the board as 1.6x its resting width (the glyphs' box over the scale).
-    const reach = (frame: RayFrame) => Math.max(0, (PUNCH_IN_SCALE * ((frame.titleRawRight - frame.titleRawLeft) / frame.scale) - (frame.boardRight - frame.boardLeft)) / 2) + PUNCH_IN_SLACK_PX;
-    expect(frames.every((frame) => frame.titleRawLeft >= frame.boardLeft - reach(frame) && frame.titleRawRight <= frame.boardRight + reach(frame))).toBe(true);
-    // The dimming still covers the window, the docked log included.
-    expect(frames.every((frame) => frame.dimWidth >= frame.viewport - 1)).toBe(true);
-  });
+        sample();
+      });
+      // Passing the turn starts the next seat's, and the engine flashes the banner. Keep passing (each turn
+      // starts a banner) until the ray has been seen past the board (the frame only its clip keeps on the
+      // board) and every headline the case seats has played its punch-in.
+      let seen = 0;
+      await expect.poll(async () => {
+        const state = await page.evaluate(() => {
+          const sampledFrames = (window as unknown as { __rayFrames: RayFrame[] }).__rayFrames;
+          const headlines = new Set(sampledFrames.filter((frame) => frame.headline).map((frame) => frame.text));
+          // A headline's punch-in was seen: some frame has it scaled up from its resting size.
+          const punched = [...headlines].filter((text) => sampledFrames.some((frame) => frame.text === text && frame.scale >= 1.05));
+          // ... and it was seen settled, which the assertions measure its resting width from.
+          const settled = [...headlines].filter((text) => sampledFrames.some((frame) => frame.text === text && Math.abs(frame.scale - 1) <= 0.01));
+          return {
+            count: sampledFrames.length,
+            overshoots: sampledFrames.some((frame) => frame.rayRight > frame.boardRight + 1 || frame.rayLeft < frame.boardLeft - 1),
+            headlines: [...headlines],
+            punched,
+            settled,
+          };
+        });
+        // No new frames since the last look means no banner is playing: done once the ray was seen past the board
+        // and every seat's headline has been seen punching in (the whole animation has then been sampled), otherwise
+        // pass again: a slow runner can drop the few frames at the start of a punch-in.
+        const idle = state.count === seen;
+        seen = state.count;
+        if (idle && state.overshoots && banner.headlines.every((text) => state.punched.includes(text) && state.settled.includes(text))) return true;
+        // A banner with no headline at all is done too: the assertions below fail on it instead of this wait.
+        if (idle && state.count > 0 && state.headlines.length === 0) return true;
+        if (idle) await page.getByRole("button", { name: /pass turn/i }).first().click({ timeout: 2_000 }).catch(() => {});
+        return false;
+      }, { timeout: banner.players === 2 ? 100_000 : 240_000, intervals: [1_000] }).toBe(true);
+      const frames = await page.evaluate(() => (window as unknown as { __rayFrames: RayFrame[] }).__rayFrames);
+      // The ray really does overshoot the board while it plays, so only its clip keeps it there.
+      expect(frames.some((frame) => frame.rayRight > frame.boardRight + 1 || frame.rayLeft < frame.boardLeft - 1)).toBe(true);
+      expect(frames.every((frame) => frame.visibleLeft >= frame.boardLeft - 0.5 && frame.visibleRight <= frame.boardRight + 0.5)).toBe(true);
+      // The production event supplies a turn number, so the "TURN N" subtitle is on screen too, and the headline
+      // is found beside it in every frame of the banner (a missing one has no bounds).
+      expect(frames.some((frame) => frame.subtitle)).toBe(true);
+      expect(frames.every((frame) => frame.headline)).toBe(true);
+      expect(frames.every((frame) => frame.titleRight - frame.titleLeft > 0)).toBe(true);
+      // Never scaled past the punch-in's 1.6x. The painted box of the glyphs is on the board in EVERY frame, the
+      // punch-in's included, and a frame at scale 1 is settled and strictly inside it.
+      expect(frames.every((frame) => frame.scale <= PUNCH_IN_SCALE + 0.01)).toBe(true);
+      expect(frames.every((frame) => frame.titleRawLeft >= frame.boardLeft - 0.5 && frame.titleRawRight <= frame.boardRight + 0.5)).toBe(true);
+      const settled = frames.filter((frame) => Math.abs(frame.scale - 1) <= 0.01);
+      expect(settled.length).toBeGreaterThan(10);
+      expect(settled.every((frame) => frame.titleLeft >= frame.boardLeft - 0.5 && frame.titleRight <= frame.boardRight + 0.5)).toBe(true);
+      // Each seat's headline punched in, and started at the scale that fits the board: as far as 1.6x where it has
+      // the room, less where it has not (so the long name's punch-in is narrower than the short one's).
+      for (const text of banner.headlines) {
+        const own = frames.filter((frame) => frame.text === text);
+        expect(own.length, text).toBeGreaterThan(0);
+        const rest = own.find((frame) => Math.abs(frame.scale - 1) <= 0.01);
+        expect(rest, `${text} settled`).toBeDefined();
+        const restingWidth = rest!.titleRawRight - rest!.titleRawLeft;
+        // The headline is a block filling its line, so its layout width is the line it has to fit (the gutters included).
+        const fitScale = rest!.lineWidth / restingWidth;
+        const peak = Math.max(...own.map((frame) => frame.scale));
+        // Never started past the scale that fits its line (a name too long for the board at 1.6x starts smaller), and
+        // punched in at least half-way to it, so a short name keeps its punch-in too.
+        expect(peak, `${text} punch-in within its line`).toBeLessThanOrEqual(Math.min(PUNCH_IN_SCALE, fitScale) + FIT_TOLERANCE);
+        expect(peak, `${text} punch-in`).toBeGreaterThanOrEqual(1 + (Math.min(PUNCH_IN_SCALE, fitScale) - 1) * 0.5);
+      }
+      // The dimming still covers the window, the docked log included.
+      expect(frames.every((frame) => frame.dimWidth >= frame.viewport - 1)).toBe(true);
+    });
+  }
 }

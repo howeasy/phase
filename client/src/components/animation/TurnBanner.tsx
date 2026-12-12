@@ -1,13 +1,17 @@
+import { useCallback, useLayoutEffect, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import { usePlayerId } from "../../hooks/usePlayerId";
 import { useGameStore } from "../../stores/gameStore";
 import { useUiStore } from "../../stores/uiStore";
-import { BANNER_TITLE_GUTTERS, useBannerTitleFit } from "./bannerTitle";
+import { BANNER_TITLE_GUTTERS, fitScaleFor, useBannerTitleFit } from "./bannerTitle";
 
 /** The smallest the 48px (`text-5xl`) title shrinks to before it wraps instead. */
 const TITLE_MINIMUM_REM = 1.75;
+
+/** The scale the headline punches in from, at most: a name that would outgrow the board at it starts smaller. */
+const PUNCH_IN_SCALE = 1.6;
 
 /**
  * Cinematic turn banner — dramatic horizontal sweep with glowing text,
@@ -29,7 +33,20 @@ export function TurnBanner() {
       || (s.waitingFor?.type === "CompanionReveal" && s.waitingFor.data.player === playerId),
   );
   const shouldReduceMotion = useReducedMotion();
-  const titleRef = useBannerTitleFit(turnBannerText, TITLE_MINIMUM_REM);
+  const fitTitle = useBannerTitleFit(turnBannerText, TITLE_MINIMUM_REM);
+
+  // The headline's punch-in starts at the largest scale, up to PUNCH_IN_SCALE, at which it still fits the board's
+  // line, so a long name's punch-in starts smaller and the headline never leaves the board. Measured once the
+  // title is mounted and fitted (the fit hook above runs first), before it paints; 1 until then and with no title.
+  const [titleElement, setTitleElement] = useState<HTMLElement | null>(null);
+  const titleRef = useCallback((element: HTMLElement | null) => {
+    fitTitle(element);
+    setTitleElement(element);
+  }, [fitTitle]);
+  const [punchInScale, setPunchInScale] = useState(1);
+  useLayoutEffect(() => {
+    setPunchInScale(titleElement ? fitScaleFor(titleElement, PUNCH_IN_SCALE) : 1);
+  }, [titleElement, turnBannerText]);
 
   // Opening screens own the centre, including while an old banner would exit.
   if (startingRoll || choosingHand) return null;
@@ -230,16 +247,19 @@ export function TurnBanner() {
               </motion.span>
             )}
 
-            {/* Banner text — scales in with punch */}
+            {/* Banner text — scales in with punch. Keyed by its text: a turn that replaces a banner still on screen
+                enters afresh, scale and fade together, from the scale measured for the new text (the fade's
+                keyframes are the same for every text, so without the key only the scale would replay). */}
             <motion.span
+              key={turnBannerText}
               ref={titleRef}
               className="relative block text-center text-balance text-5xl font-extrabold tracking-[0.2em] uppercase select-none"
               style={{
                 color: colors.primary,
                 textShadow: `0 0 20px ${colors.glow}, 0 0 40px ${colors.glow}, 0 0 60px ${colors.glowStrong}, 0 2px 4px rgba(0,0,0,0.5)`,
               }}
-              initial={{ opacity: 0, scale: 1.6, y: 0 }}
-              animate={{ opacity: [0, 1, 1], scale: [1.6, 0.95, 1], y: 0 }}
+              initial={{ opacity: 0, scale: 1, y: 0 }}
+              animate={{ opacity: [0, 1, 1], scale: [punchInScale, 0.95, 1], y: 0 }}
               exit={{ opacity: 0, scale: 0.9, y: 10 }}
               transition={{
                 duration: 0.45,
