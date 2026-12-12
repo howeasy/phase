@@ -3161,3 +3161,69 @@ for (const display of ["art_crop", "full_card"] as const) {
     }
   }
 }
+
+// ---- throwaway P2 probe (never pushed): a fanned attachment beside another permanent ----
+for (const [pw, ph] of [[1920, 1080], [3840, 2160]] as const) {
+  for (const pdisplay of ["full_card", "art_crop"] as const) {
+    test(`FANPROBE ${pw}x${ph} ${pdisplay}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width: pw, height: ph });
+      const state = boardState(2, false, undefined, 2) as unknown as { objects: Record<number, unknown>; battlefield: number[]; next_object_id: number };
+      state.objects[112] = boardObject("darksteel citadel", 112, 1, "Battlefield");
+      state.battlefield.push(112);
+      state.next_object_id = 900;
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
+      await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
+      await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
+      await page.addInitScript(({ display }) => {
+        localStorage.setItem("phase-preferences", JSON.stringify({ version: 41, state: {
+          language: "en", cardSize: "medium", multiplayerBoardLayout: "focused", multiplayerSplitLayoutNudgeDismissed: true,
+          animationSpeedMultiplier: 0, battlefieldCardDisplay: display, tapRotation: "mtga", cardPreviewMode: "side",
+          boardBackground: "none", nativeEngineEnabled: false,
+          dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true,
+        } }));
+      }, { display: pdisplay });
+      await page.goto("/");
+      await page.getByRole("button", { name: "Load Game State", exact: true }).click();
+      await page.getByRole("textbox").fill(JSON.stringify(state));
+      await page.getByRole("button", { name: "Load", exact: true }).click();
+      const host = page.locator('[data-permanent-card="111"]').first();
+      const neighbor = page.locator('[data-permanent-card="112"]').first();
+      await expect(host).toBeVisible({ timeout: 30_000 });
+      await expect(neighbor).toBeVisible();
+      await page.waitForTimeout(1500);
+      const before = (await neighbor.boundingBox())!;
+      await host.click({ position: { x: 10, y: 10 } });
+      await expect(host).toHaveAttribute("data-fan", "true");
+      await page.waitForTimeout(1500);
+      const m = await page.evaluate(() => {
+        const r = (n: number) => Math.round(n * 10) / 10;
+        const hostEl = document.querySelector('[data-permanent-card="111"]') as HTMLElement;
+        const nb = (document.querySelector('[data-permanent-card="112"]') as HTMLElement).getBoundingClientRect();
+        const hb = hostEl.getBoundingClientRect();
+        const wrappers = Array.from(hostEl.querySelectorAll<HTMLElement>(":scope > [data-attach-peek]"));
+        const fanRight = Math.max(hb.right, ...wrappers.map((w) => w.getBoundingClientRect().right));
+        const y = nb.top + nb.height / 2;
+        const hits = [2, 10, 20, 30].map((dx) => {
+          const el = document.elementFromPoint(nb.left + dx, y)?.closest("[data-permanent-card]");
+          return el?.getAttribute("data-permanent-card") ?? null;
+        });
+        const deco = getComputedStyle(hostEl).getPropertyValue("--deco-scale").trim() || null;
+        const screen = getComputedStyle(document.documentElement).getPropertyValue("--screen-scale").trim();
+        return {
+          hostRight: r(hb.right), fanRight: r(fanRight), neighborLeft: r(nb.left), overlap: r(Math.max(0, fanRight - nb.left)),
+          reserve: hostEl.dataset.fanReserve ?? null, marginRight: getComputedStyle(hostEl).marginRight,
+          peeks: wrappers.map((w) => w.dataset.attachPeek), deco, screen, hits,
+        };
+      });
+      console.log(`FANPROBE ${pw}x${ph} ${pdisplay} ${JSON.stringify({ ...m, neighborLeftBefore: Math.round(before.x * 10) / 10 })}`);
+      const box = (await host.boundingBox())!;
+      const nbox = (await neighbor.boundingBox())!;
+      const x = Math.max(0, box.x - 40);
+      await page.screenshot({
+        path: testInfo.outputPath(`fan-${pw}-${pdisplay}.png`),
+        clip: { x, y: Math.max(0, Math.min(box.y, nbox.y) - 40), width: Math.min(pw - x, nbox.x + nbox.width + 80 - x), height: Math.max(box.height, nbox.height) + 80 },
+      });
+    });
+  }
+}
