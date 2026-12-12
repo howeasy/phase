@@ -318,6 +318,9 @@ beforeEach(() => {
   // overridden back source would leak into every later test.
   vi.mocked(useCardBackImage).mockReturnValue(DEFAULT_BACK);
   vi.spyOn(HTMLImageElement.prototype, "decode").mockResolvedValue(undefined);
+  // The animation store's watermarks outlive `clearQueue()`, and the game sequence restarts at 0:
+  // a snapshot an earlier test abandoned would read as abandoned here.
+  useAnimationStore.setState({ presentationSnapshotSeq: 0, abandonedSnapshotSeq: 0 });
   unveilSpy = vi.spyOn(useAnimationStore.getState(), "unveilFlight");
 });
 
@@ -2220,10 +2223,6 @@ describe("CardVfxLayer board sweep", () => {
 
 describe("CardVfxLayer abandoned commits", () => {
   const TO_EXILE: CardFlightRoute = { from: "Hand", to: "Exile", ownerId: 1 };
-
-  beforeEach(() => {
-    useAnimationStore.setState({ presentationSnapshotSeq: 0, abandonedSnapshotSeq: 0 });
-  });
 
   /** Records `seq` as the newest snapshot the presentation was handed, then
    *  abandons it, exactly as a kept game-over clear does. */
