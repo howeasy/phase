@@ -83,10 +83,18 @@ interface PermanentCardProps {
 // subtype badge lives, so a rightward peek surfaces the type indicator
 // without eating any of the host's frame.
 //
-/** The furthest a permanent's mounted attachment tree peeks past its right edge. */
+/** The furthest a permanent's mounted attachment tree peeks past its right edge, in unscaled peek units. */
 function attachmentReachPx(card: Element): number {
   return Math.max(0, ...Array.from(card.querySelectorAll<HTMLElement>(":scope > [data-attach-peek]"), (wrapper) =>
     Number(wrapper.dataset.attachPeek) + (wrapper.firstElementChild ? attachmentReachPx(wrapper.firstElementChild) : 0)));
+}
+
+/** The scale a fan's peeks paint at: the same `var(--deco-scale, var(--screen-scale))` their transform reads. */
+function fanPaintScale(card: Element): number {
+  const style = getComputedStyle(card);
+  return Number.parseFloat(style.getPropertyValue("--deco-scale"))
+    || Number.parseFloat(style.getPropertyValue("--screen-scale"))
+    || 1;
 }
 
 // `attachmentPeekPx` is shared with the scrollport's swept paint bounds. Each
@@ -545,13 +553,14 @@ export const PermanentCard = memo(function PermanentCard({
   const dismissPreview = useUiStore((s) => s.dismissPreview);
   const cardRef = useRef<HTMLDivElement | null>(null);
   // How far a fanned-out attachment tree reaches past this permanent's right edge. Read from what is mounted after every render, so
-  // a fan nested under an attachment counts too; only the outermost permanent takes the room.
+  // a fan nested under an attachment counts too; only the outermost permanent takes the room. The peeks paint scaled above 1080p,
+  // so the room is taken at the same scale: the margin and the row's fit both read this, and both match the paint.
   const [fanReserve, setFanReserve] = useState(0);
   const isAttachment = attachmentRenderPath.length > 0;
   useLayoutEffect(() => {
     const card = cardRef.current;
     if (!card || isAttachment) return;
-    const next = card.matches("[data-fan]") || card.querySelector("[data-fan]") ? attachmentReachPx(card) : 0;
+    const next = card.matches("[data-fan]") || card.querySelector("[data-fan]") ? Math.ceil(attachmentReachPx(card) * fanPaintScale(card)) : 0;
     setFanReserve((previous) => (previous === next ? previous : next));
   });
 

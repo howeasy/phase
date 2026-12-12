@@ -1519,10 +1519,18 @@ describe("PermanentCard", () => {
       name: "View Test Creature's 2 attached cards",
     });
 
-    expect(button).toHaveStyle({
-      width: "clamp(20px, calc(var(--card-w) * 0.22), 28px)",
-      height: "clamp(20px, calc(var(--card-w) * 0.22), 28px)",
-      fontSize: "clamp(12px, calc(var(--card-w) * 0.12), 15px)",
+    // jsdom lays nothing out, so compare the declared values: the floor and the
+    // ceiling both grow with the row's decoration scale (1 at 1080p).
+    const scaled = (px: number) => `calc(${px}px * var(--deco-scale, var(--screen-scale)))`;
+    const size = `clamp(${scaled(20)}, calc(var(--card-w) * 0.22), ${scaled(28)})`;
+    expect({
+      width: button.style.getPropertyValue("width"),
+      height: button.style.getPropertyValue("height"),
+      fontSize: button.style.getPropertyValue("font-size"),
+    }).toEqual({
+      width: size,
+      height: size,
+      fontSize: `clamp(${scaled(12)}, calc(var(--card-w) * 0.12), ${scaled(15)})`,
     });
   });
 
