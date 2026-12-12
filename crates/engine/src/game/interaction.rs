@@ -999,7 +999,8 @@ pub(crate) fn semantic_owner_for_actor(state: &GameState, actor: PlayerId) -> Op
 pub(crate) enum InteractionContinuity {
     /// A new decision: ids rebound; opens a new Priority window if it ends in one and published a
     /// decision (a private SetAutoPass that moves nothing publishes none even though it applied a
-    /// preference).
+    /// preference). Pass turn armed at a declaration prompt is `Preserve` instead (see
+    /// [`standing_preference_continuity`]).
     Fresh,
     /// Same Priority window, ids rotate (legal-action indices may move, CR 402.3 hand order):
     /// rebound, no new window. A declaration prompt names objects, not hand positions, so a hand
@@ -1214,6 +1215,25 @@ fn same_window_continuity(waiting_for: &WaitingFor) -> InteractionContinuity {
     }
 }
 
+/// CR 509.1 + CR 508.1: arming Pass turn while a declaration prompt is open installs a standing
+/// preference and hands back the very same prompt (the declaration is still the player's to make:
+/// the engine never pre-commits an optional block or attack). The decision stands exactly as it
+/// was, so it keeps its ids and a partial answer staged against it survives. Everywhere else
+/// `SetAutoPass` is a new decision; where the install moves the game (the auto-pass loop drives
+/// it on) the caller overrides this to `Fresh`.
+fn standing_preference_continuity(
+    waiting_for: &WaitingFor,
+    action: &GameAction,
+) -> InteractionContinuity {
+    match (action, waiting_for) {
+        (
+            GameAction::SetAutoPass { .. },
+            WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. },
+        ) => InteractionContinuity::Preserve,
+        _ => InteractionContinuity::Fresh,
+    }
+}
+
 /// Classify an action's continuity through [`kind_continuity`] (exhaustive over every action
 /// kind) and, for `UnAction`, [`un_action_continuity`] (exhaustive over every payload).
 pub(crate) fn action_interaction_continuity(
@@ -1221,7 +1241,7 @@ pub(crate) fn action_interaction_continuity(
     action: &GameAction,
 ) -> InteractionContinuity {
     match kind_continuity(GameActionKind::from(action)) {
-        KindContinuity::Fresh => InteractionContinuity::Fresh,
+        KindContinuity::Fresh => standing_preference_continuity(&state.waiting_for, action),
         KindContinuity::SameWindow => same_window_continuity(&state.waiting_for),
         KindContinuity::Preserve => InteractionContinuity::Preserve,
         KindContinuity::ByPayload => {

@@ -14,12 +14,19 @@ use engine::game::interaction::{bind_interaction_authority, derive_viewer_intera
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::visibility::filter_state_for_viewer;
 use engine::types::actions::{DebugAction, GameAction};
-use engine::types::game_state::{PersistedGameState, WaitingFor};
+use engine::types::game_state::{
+    AutoPassRequest, FirstPass, GameState, PersistedGameState, TurnBoundary, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
-use engine::types::interaction::{InteractionId, InteractionSessionId};
+use engine::types::interaction::{
+    InteractionAvailability, InteractionId, InteractionReasonCode, InteractionSessionId,
+    ViewerInteraction,
+};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use serde_json::json;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 const P2: PlayerId = PlayerId(2);
 
@@ -798,5 +805,224 @@ fn a_restored_blocker_prompt_is_a_new_decision_even_though_the_prompt_is_equal()
     assert_ne!(
         republished, discarded,
         "the restored decision carries a new id the moment it is published"
+    );
+}
+
+fn viewer_interaction(state: &GameState, viewer: PlayerId) -> ViewerInteraction {
+    let filtered = filter_state_for_viewer(state, viewer);
+    derive_viewer_interaction(state, &filtered, viewer)
+}
+
+/// `attackers` seat-0 creatures attack seat 1, which holds `blockers` creatures that may each block
+/// any of them: the blocker prompt for seat 1, reached through production play. Secure the Wastes
+/// ("Create X 1/1 white Warrior creature tokens.") makes boards this size.
+fn blocker_board(attackers: usize, blockers: usize, session: &str) -> GameRunner {
+    let mut scenario = GameScenario::new_n_player(2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let attacking: Vec<ObjectId> = (0..attackers)
+        .map(|n| {
+            scenario
+                .add_creature(P0, &format!("Warrior {n}"), 1, 1)
+                .id()
+        })
+        .collect();
+    for n in 0..blockers {
+        scenario.add_creature(P1, &format!("Warrior {n}"), 1, 1);
+    }
+    let mut runner = scenario.build();
+    drive_to_declare_attackers(&mut runner);
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: attacking
+                .iter()
+                .map(|id| (*id, AttackTarget::Player(P1)))
+                .collect(),
+            bands: vec![],
+        })
+        .expect("declaring attackers should succeed");
+    drive_to_declare_blockers(&mut runner);
+    bind_interaction_authority(
+        runner.state_mut(),
+        InteractionSessionId(session.to_string()),
+    )
+    .expect("the session binds");
+    runner
+}
+
+const TAKEBACK_FIXTURES_VAR: &str = "PHASE_UPDATE_BLOCKER_TAKEBACK_FIXTURES";
+
+fn takeback_fixture_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("client")
+        .join("src")
+        .join("test-fixtures")
+        .join("combined-budget-blocker-takeback")
+        .join(name)
+}
+
+/// The viewer fragment the client reads, written to a committed fixture the client's takeback test
+/// mounts and compared byte for byte here, so that test cannot drift from what the engine emits.
+/// Regenerate after an intended change with `PHASE_UPDATE_BLOCKER_TAKEBACK_FIXTURES=1`.
+fn check_takeback_fixture(name: &str, scenario: &str, interaction: &ViewerInteraction) {
+    let value = json!({
+        "scenario": scenario,
+        "viewer": 1,
+        "viewerInteraction": serde_json::to_value(interaction).expect("serializes"),
+    });
+    let actual = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&value).expect("serializes")
+    );
+    let path = takeback_fixture_path(name);
+    if std::env::var_os(TAKEBACK_FIXTURES_VAR).is_some() {
+        std::fs::write(&path, &actual).expect("fixture is written");
+        return;
+    }
+    let committed = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    assert_eq!(
+        committed, actual,
+        "{name} drifted from the engine's real projection (regenerate with {TAKEBACK_FIXTURES_VAR}=1)"
+    );
+}
+
+/// CR 733 + CR 509.1: the exact path an approved takeback takes on a board whose viewer projection
+/// overflows the aggregate budget. 87 attackers and 107 blockers (Secure the Wastes twice) publish
+/// one blocker opportunity whose own bound is met (9,999 entries) but which, with the submitter
+/// list and the opportunity entry, passes the 10,000-entry cap of the whole viewer payload, so the
+/// engine drops every opportunity. The prompt is still open, and the restored one is equal to the
+/// discarded one; the only thing that tells a client they are different decisions is the
+/// standalone decision id, which the projection must still publish, changed.
+#[test]
+fn the_combined_budget_blocker_projection_publishes_a_new_id_on_the_restored_equal_prompt() {
+    // One attacker fewer is 9,889 entries and fits: the opportunity is published whole.
+    let fits = blocker_board(86, 107, "overflow-fits");
+    let fits_view = viewer_interaction(fits.state(), P1);
+    assert!(
+        !fits_view.opportunities.is_empty(),
+        "86 attackers against 107 blockers stays inside the viewer budget"
+    );
+
+    let runner = blocker_board(87, 107, "overflow-before-takeback");
+    let discarded = viewer_interaction(runner.state(), P1);
+    assert!(
+        discarded.opportunities.is_empty(),
+        "the combined budget empties an opportunity that was valid on its own"
+    );
+    assert_eq!(
+        discarded.availability,
+        InteractionAvailability::Unsupported {
+            reason: InteractionReasonCode::PayloadTooLarge
+        },
+        "the overflow is the combined budget, not a stub for one oversized opportunity"
+    );
+    assert_eq!(
+        discarded.interaction_ids.len(),
+        1,
+        "the standalone id is published although the list is empty"
+    );
+
+    // The approved takeback: the server restores the earlier state under a fresh session.
+    let mut restored_state = runner.state().clone();
+    bind_interaction_authority(
+        &mut restored_state,
+        InteractionSessionId("rewind-0000000000000001".to_string()),
+    )
+    .expect("the takeback's fresh session binds");
+    assert_eq!(
+        restored_state.waiting_for,
+        runner.state().waiting_for,
+        "the restored prompt is equal to the discarded one"
+    );
+    let restored = viewer_interaction(&restored_state, P1);
+    assert!(
+        restored.opportunities.is_empty(),
+        "the restored snapshot overflows the same way"
+    );
+    assert_eq!(restored.interaction_ids.len(), 1);
+    assert_ne!(
+        restored.interaction_ids, discarded.interaction_ids,
+        "the restored decision carries a changed id in the same snapshot"
+    );
+
+    check_takeback_fixture(
+        "discarded.json",
+        "87 Warriors attack 107 Warriors: the blocker prompt before the takeback, opportunities emptied by the combined budget",
+        &discarded,
+    );
+    check_takeback_fixture(
+        "restored.json",
+        "the same prompt restored by an approved takeback under a fresh session",
+        &restored,
+    );
+}
+
+/// CR 509.1 + CR 508.1: arming Pass turn while the blocker prompt is open installs a standing
+/// preference and returns the same prompt (an optional block is never pre-declined), so the
+/// decision keeps its id and a block staged against it survives. Completing the declaration is a
+/// new decision and rotates it.
+#[test]
+fn arming_pass_turn_at_the_blocker_prompt_keeps_the_decision_id() {
+    let mut scenario = GameScenario::new_n_player(2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let juggernaut = scenario.add_creature(P0, "Juggernaut", 5, 3).id();
+    let bears = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let mut runner = scenario.build();
+    drive_to_declare_attackers(&mut runner);
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(juggernaut, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("declaring attackers should succeed");
+    drive_to_declare_blockers(&mut runner);
+    bind_interaction_authority(
+        runner.state_mut(),
+        InteractionSessionId("pass-turn-keeps-id".to_string()),
+    )
+    .expect("the session binds");
+    let ids = published_interaction_ids(&runner, P1);
+    assert!(!ids.is_empty(), "the blocking seat is offered a decision");
+    let prompt = runner.state().waiting_for.clone();
+
+    apply(
+        runner.state_mut(),
+        P1,
+        GameAction::SetAutoPass {
+            mode: AutoPassRequest::UntilTurnBoundary {
+                until: TurnBoundary::EndOfCurrentTurn,
+                first_pass: FirstPass::Unconditional,
+            },
+        },
+    )
+    .expect("Pass turn is accepted at the blocker prompt");
+    assert_eq!(
+        runner.state().waiting_for,
+        prompt,
+        "arming Pass turn leaves the same blocker declaration open"
+    );
+    assert_eq!(
+        published_interaction_ids(&runner, P1),
+        ids,
+        "the declaration is the same decision, so it keeps its id"
+    );
+
+    runner
+        .act(GameAction::DeclareBlockers {
+            assignments: vec![(bears, juggernaut)],
+        })
+        .expect("the staged block is still a legal declaration");
+    let live: Vec<InteractionId> = runner
+        .state()
+        .active_interaction_slots
+        .iter()
+        .map(|slot| slot.interaction_id.clone())
+        .collect();
+    assert!(
+        !live.is_empty() && live.iter().all(|id| !ids.contains(id)),
+        "a completed declaration is a new decision under new ids"
     );
 }
