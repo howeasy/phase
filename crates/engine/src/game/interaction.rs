@@ -10162,7 +10162,7 @@ pub fn derive_viewer_interaction(
             auto_pass_recommended,
             pass_turn_response_to: pass_turn_response_to.map(|id| id.0),
             pass_turn_cancel_seats,
-            interaction_ids,
+            interaction_ids: interaction_ids.into_iter().take(0).collect(),
             opportunities,
             attachment_fans,
             attachment_views: BTreeMap::new(),
