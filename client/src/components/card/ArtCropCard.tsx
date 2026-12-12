@@ -127,10 +127,17 @@ export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: A
     );
   }
 
+  // The name bar's ceilings grow with the screen above 1920×1080 (26.7px tall
+  // at 1440p, 40px at 4K); at 1080p and below `--screen-scale` is 1, so the
+  // sizes are unchanged. The bar never takes more than 18% of the card's
+  // height. The compact branch only applies below 500px tall, where the
+  // screen scale is always 1.
   const headerHeight = isCompactHeight
     ? "clamp(8px, calc(var(--art-crop-h) * 0.16), 12px)"
-    : "clamp(8px, calc(var(--art-crop-h) * 0.18), 20px)";
-  const headerInlinePadding = "clamp(3px, calc(var(--art-crop-w) * 0.045), 6px)";
+    : "clamp(8px, calc(var(--art-crop-h) * 0.18), calc(20px * var(--screen-scale)))";
+  const headerInlinePadding = isCompactHeight
+    ? "clamp(3px, calc(var(--art-crop-w) * 0.045), 6px)"
+    : "clamp(3px, calc(var(--art-crop-w) * 0.045), calc(6px * var(--screen-scale)))";
   const headerStyle = {
     height: headerHeight,
     paddingInline: headerInlinePadding,
@@ -138,7 +145,7 @@ export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: A
   const headerTextStyle = {
     fontSize: isCompactHeight
       ? "clamp(6.5px, calc(var(--art-crop-h) * 0.105), 8px)"
-      : "clamp(6.5px, calc(var(--art-crop-h) * 0.105), 11.5px)",
+      : "clamp(6.5px, calc(var(--art-crop-h) * 0.105), calc(11.5px * var(--screen-scale)))",
   } as CSSProperties;
   const counterStyle = {
     width: "clamp(13px, calc(var(--art-crop-w) * 0.24), calc(20px * var(--screen-scale)))",
@@ -181,6 +188,7 @@ export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: A
           <div
             className={`w-full flex items-center shrink-0 z-10 border-b border-black/40 shadow-[0_1px_2px_rgba(0,0,0,0.4)] ${isToken ? 'bg-black/10' : ''}`}
             style={headerStyle}
+            data-art-crop-header=""
           >
             <span
               className={`font-extrabold tracking-tight leading-none truncate mt-[1px] ${lightText ? 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]' : isToken ? 'text-[#1a1a1a] drop-shadow-[0_1px_1px_rgba(255,255,255,0.6)]' : 'text-[#111] drop-shadow-[0_1px_0_rgba(255,255,255,0.5)]'}`}
@@ -289,7 +297,7 @@ export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: A
 
       {/* 6. P/T BOX */}
       {ptDisplay && (
-        <div className="absolute -bottom-[3px] -right-[3px] z-20">
+        <div className="absolute -bottom-[3px] -right-[3px] z-20" data-art-crop-pt="">
           <div
             className="rounded-[6px] bg-gradient-to-b from-[#e2e4e6] to-[#888c91] shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),inset_0_-1px_1px_rgba(0,0,0,0.5),0_2px_4px_rgba(0,0,0,0.8)] border border-black/80"
             style={ptOuterStyle}
