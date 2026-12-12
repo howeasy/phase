@@ -1057,10 +1057,10 @@ pub(crate) enum KindContinuity {
 /// ids rotate because exact-choice indices follow hand order, CR 402.3), plus the two
 /// debug-permission writes. The `UnAction` payloads (`SetEnabled` is an actor-scoped
 /// preference, `PerformTell` preserves, `TouchObject` outside Priority preserves) are
-/// classified by [`un_action_continuity`]. Not [`GameAction::is_submitter_scoped`], which asks
-/// whether an action may skip the seat check; every non-`Fresh` continuity implies it, and
-/// every [`GameAction::is_actor_scoped_preference`] action is non-`Fresh` (both pinned by
-/// `continuity_table_is_exhaustive_and_exact`).
+/// classified by [`un_action_continuity`]. `continuity_table_is_exhaustive_and_exact` checks
+/// that non-`Fresh` kind entries are [`GameAction::is_submitter_scoped`] and that
+/// [`GameAction::is_actor_scoped_preference`] actions have non-`Fresh` entries. Declaration
+/// context can preserve `SetAutoPass` from a `Fresh` entry while keeping the normal seat check.
 pub(crate) fn kind_continuity(kind: GameActionKind) -> KindContinuity {
     match kind {
         GameActionKind::CancelAutoPass
@@ -14085,8 +14085,8 @@ mod continuity_tests {
         ]
     }
 
-    /// CR 402.3: the Preserve / SameWindow sets are exactly the expected ones, in
-    /// both directions, and every non-Fresh continuity is submitter-scoped.
+    /// CR 402.3: the Preserve / SameWindow kind sets are exactly the expected ones, in
+    /// both directions, and every non-Fresh kind entry is submitter-scoped.
     #[test]
     fn continuity_table_is_exhaustive_and_exact() {
         let mut priority = GameState::new_two_player(0);
@@ -14094,7 +14094,7 @@ mod continuity_tests {
             player: PlayerId(0),
         };
         let mut prompt = GameState::new_two_player(0);
-        // Any non-Priority wait: the classifier reads only whether the wait is Priority.
+        // A non-Priority wait without a declaration-context override.
         prompt.waiting_for = WaitingFor::GameOver { winner: None };
         let table = table();
         let mut kinds = 0;

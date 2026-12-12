@@ -10,10 +10,11 @@ import restored from "../../test-fixtures/combined-budget-blocker-takeback/resto
 import { buildGameState, buildPlayers } from "../../test/factories/gameStateFactory";
 import { applyBlockClick, canSubmitBlockDraft, useBindBlockOffer, type BlockPrompt } from "../choiceDraft";
 
-// CR 733 + CR 509.1: an approved takeback on a board whose viewer projection overflows the engine's
-// aggregate budget. 87 Warriors attack 107 Warriors (Secure the Wastes, twice): the blocker
-// opportunity is valid on its own, but the whole viewer payload passes its cap, so the engine empties
-// every opportunity and the restored prompt is byte-equal to the discarded one. The two fixtures are
+// A server-approved takeback at a blocker declaration (CR 509.1) on a board whose viewer
+// projection overflows the engine's aggregate budget. 87 Warriors attack 107 Warriors
+// (Secure the Wastes, twice): the blocker opportunity is valid on its own, but the whole viewer
+// payload passes its cap. The engine empties every opportunity and the restored prompt is
+// byte-equal to the discarded one. The two fixtures are
 // the viewer fragment the engine really published for the discarded decision and for the restored
 // one (`crates/engine/tests/integration/block_capacities_blocker_prompt.rs` writes them and compares
 // them byte for byte), so nothing here injects an id or an opportunity.

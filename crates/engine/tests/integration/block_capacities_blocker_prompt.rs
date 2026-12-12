@@ -889,12 +889,12 @@ fn check_takeback_fixture(name: &str, scenario: &str, interaction: &ViewerIntera
     );
 }
 
-/// CR 733 + CR 509.1: the real viewer projection of a board whose combined payload overflows the
-/// aggregate budget, before and after a restore. The restore is modelled as the server's approval
-/// does it at the engine boundary: the earlier state under a freshly bound session (the approval
-/// ledger itself is covered by the takeback tests, not here). 87 attackers and 107 blockers (Secure the Wastes twice) publish
-/// one blocker opportunity whose own bound is met (9,999 entries) but which, with the submitter
-/// list and the opportunity entry, passes the 10,000-entry cap of the whole viewer payload, so the
+/// The viewer projection of a blocker declaration (CR 509.1) whose combined payload overflows
+/// the aggregate budget, before and after a restore. The test models the approved server
+/// takeback at the engine boundary by binding a fresh session to the earlier state. The
+/// takeback tests cover the approval ledger. 87 attackers and 107 blockers (Secure the Wastes
+/// twice) publish one blocker opportunity within its own bound (9,999 entries). The submitter
+/// list and the opportunity entry take the whole viewer payload past its 10,000-entry cap, so the
 /// engine drops every opportunity. The prompt is still open, and the restored one is equal to the
 /// discarded one; the only thing that tells a client they are different decisions is the
 /// standalone decision id, which the projection must still publish, changed.
