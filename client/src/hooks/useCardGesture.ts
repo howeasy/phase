@@ -27,6 +27,7 @@ import {
   playUnplayableShake,
   UNPLAYABLE_GLIDE_EASE,
   UNPLAYABLE_GLIDE_MS,
+  UNPLAYABLE_ROSE_FADE_RELEASE,
   UNPLAYABLE_ROSE_MS,
 } from "../animation/unplayableCard.ts";
 import { markPlaySurface } from "../animation/playSurface.ts";
@@ -118,6 +119,9 @@ export interface CardGestureBindings<T extends HTMLElement = HTMLElement> {
   /** True from an ineligible release above the line until the glide home
    *  settles; the surface keeps its rose refusal edge visible. */
   readonly refusing: boolean;
+  /** The class that fades the refusal's rose edge out over the glide home, or "" when motion
+   *  is off and the edge is cut as before. Only meaningful while `refusing`. */
+  readonly roseFade: string;
 }
 
 interface CardGesture {
@@ -192,6 +196,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
   const dragControls = useDragControls();
   const [state, setState] = useState<CardGestureState>(CARD_GESTURE_IDLE);
   const [refusing, setRefusing] = useState(false);
+  const [roseFade, setRoseFade] = useState("");
   const shouldReduceMotion = useReducedMotion();
   // Speed is read at the release, not subscribed: one store subscription per fan
   // card would re-render every card on a preference change.
@@ -336,6 +341,7 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     setRefusing(true);
     optionsRef.current.carry?.holdForReturn();
     const still = motionOff();
+    setRoseFade(still ? "" : UNPLAYABLE_ROSE_FADE_RELEASE);
     const shake = playUnplayableShake(element, still);
     gesture.returnAnimation = shake;
     void shake.promise.then(() => {
@@ -677,5 +683,6 @@ export function useCardGesture<T extends HTMLElement = HTMLElement>(
     phase: state.phase,
     armed: state.armed,
     refusing,
+    roseFade,
   };
 }

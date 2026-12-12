@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
+import { readFileSync } from "node:fs";
+
 import {
+  UNPLAYABLE_GLIDE_MS,
   UNPLAYABLE_HOP_PX,
+  UNPLAYABLE_ROSE_FADE_CLICK,
+  UNPLAYABLE_ROSE_FADE_MS,
+  UNPLAYABLE_ROSE_FADE_RELEASE,
+  UNPLAYABLE_ROSE_MS,
+  UNPLAYABLE_SHAKE_MS,
   UNPLAYABLE_SHAKE_PX,
   unplayableHopFrames,
   unplayableShakeFrames,
@@ -39,6 +47,37 @@ describe("unplayable card refusal frames", () => {
     expect(Math.min(...frames.map((frame) => frame.y))).toBeCloseTo(-UNPLAYABLE_HOP_PX, 6);
     expect(Math.max(...frames.map((frame) => Math.abs(frame.x)))).toBeLessThanOrEqual(
       UNPLAYABLE_SHAKE_PX,
+    );
+  });
+});
+
+/** The delay a fade class declares. */
+function fadeDelay(fadeClass: string): number {
+  const match = /--rose-fade-delay:(\d+)ms/.exec(fadeClass);
+  if (match === null) throw new Error(`no delay in ${fadeClass}`);
+  return Number(match[1]);
+}
+
+describe("unplayable rose edge fade", () => {
+  it("fades for 340ms and ends where the edge used to be cut", () => {
+    expect(UNPLAYABLE_ROSE_FADE_MS).toBe(340);
+    // A click used to hold 900ms then cut.
+    expect(fadeDelay(UNPLAYABLE_ROSE_FADE_CLICK) + UNPLAYABLE_ROSE_FADE_MS).toBe(UNPLAYABLE_ROSE_MS);
+    // A release used to hold through the shake and the glide, then cut.
+    expect(fadeDelay(UNPLAYABLE_ROSE_FADE_RELEASE) + UNPLAYABLE_ROSE_FADE_MS).toBe(
+      UNPLAYABLE_SHAKE_MS + UNPLAYABLE_GLIDE_MS,
+    );
+    // 110ms into the glide: the edge stays whole for the shake and the first of the glide.
+    expect(fadeDelay(UNPLAYABLE_ROSE_FADE_RELEASE) - UNPLAYABLE_SHAKE_MS).toBe(110);
+  });
+
+  it("is a 340ms ease-out animation that holds its end, off under reduced motion", () => {
+    const css = readFileSync(new URL("../../index.css", import.meta.url), "utf8");
+    expect(css).toMatch(
+      /\.rose-edge-fade\s*\{\s*animation: rose-edge-fade 340ms cubic-bezier\(0, 0, 0\.2, 1\) var\(--rose-fade-delay, 0ms\) forwards;/,
+    );
+    expect(css).toMatch(
+      /prefers-reduced-motion: reduce\)\s*\{\s*\.rose-edge-fade\s*\{\s*animation: none;/,
     );
   });
 });

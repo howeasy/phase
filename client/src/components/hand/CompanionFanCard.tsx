@@ -69,7 +69,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
     void dispatchAction({ type: "CompanionToHand" });
   };
   const interactionDisabled = useUiStore((s) => s.boardChoiceLayerActive);
-  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const { rose: refusalRose, nudge, roseFade } = useUnplayableNudge();
   const nudgeRef = useRef<HTMLDivElement>(null);
   const carry = useCardCarry(rotation);
   const gesture = useCardGesture<HTMLDivElement>({
@@ -122,7 +122,7 @@ const CompanionFanCard = memo(function CompanionFanCard({
       <CardCarrySurface carry={carry}>
       <div
         ref={nudgeRef}
-        className={`relative overflow-hidden rounded-lg ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
+        className={`relative overflow-hidden rounded-lg ${roseEdge ? `${UNPLAYABLE_ROSE_EDGE} ${gesture.refusing ? gesture.roseFade : refusalRose ? roseFade : ""}` : ""}`}
       >
         {src ? (
           <CardFoilImage

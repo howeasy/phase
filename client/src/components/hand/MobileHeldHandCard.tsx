@@ -9,6 +9,7 @@ import {
   UNPLAYABLE_GLIDE_EASE,
   UNPLAYABLE_GLIDE_MS,
   UNPLAYABLE_ROSE_EDGE,
+  UNPLAYABLE_ROSE_FADE_RELEASE,
   UNPLAYABLE_SHAKE_MS,
 } from "../../animation/unplayableCard.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
@@ -112,8 +113,9 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
   const { sourceOrigin } = gesture;
   // An above-line drag without an offer gets a cue; a refusal keeps it until home.
   const roseEdge = refused || (dragging && !gesture.playable && gesture.offsetY < HAND_PLAY_THRESHOLD_PX);
+  // The refusal's edge fades out over the glide home; with motion off it is cut as before.
   const highlightClass = roseEdge
-    ? UNPLAYABLE_ROSE_EDGE
+    ? `${UNPLAYABLE_ROSE_EDGE} ${animatedRefusal ? UNPLAYABLE_ROSE_FADE_RELEASE : ""}`
     : gesture.castReady
       ? "ring-2 ring-amber-300 shadow-[0_0_22px_6px_rgba(251,191,36,0.72)]"
       : gesture.playable

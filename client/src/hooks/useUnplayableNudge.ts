@@ -3,6 +3,7 @@ import { useReducedMotion } from "framer-motion";
 
 import {
   animateUnplayableNudge,
+  UNPLAYABLE_ROSE_FADE_CLICK,
   UNPLAYABLE_ROSE_MS,
 } from "../animation/unplayableCard.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
@@ -42,5 +43,6 @@ export function useUnplayableNudge() {
     [still],
   );
 
-  return { rose, nudge };
+  // Reduced motion or speed 0 keeps the edge as it was: on for the hold, then cut.
+  return { rose, nudge, roseFade: still ? "" : UNPLAYABLE_ROSE_FADE_CLICK };
 }

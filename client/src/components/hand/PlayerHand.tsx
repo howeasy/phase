@@ -1116,7 +1116,7 @@ const HandCard = memo(function HandCard({
   // `onSample` callback.
   // A card with no engine offer hops on click or tap and shakes home when
   // flicked past the play line. Same engine fact as the playable glow.
-  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const { rose: refusalRose, nudge, roseFade } = useUnplayableNudge();
   const nudgeRef = useRef<HTMLDivElement>(null);
   const refanDelay = slimBar && hover.visited.current ? 0 : index * 0.03;
   const carry = useCardCarry(rotation, refanDelay, flightHidden ? 0 : CARD_CARRY_REFAN_DURATION_S);
@@ -1269,7 +1269,7 @@ const HandCard = memo(function HandCard({
       <CardCarrySurface carry={carry}>
       <motion.div
         ref={nudgeRef}
-        className={`relative rounded-lg ${roseEdge ? UNPLAYABLE_ROSE_EDGE : glowClass} ${isSelected && !choosing && !gesture.refusing ? "ring-2 ring-cyan-400" : ""}`}
+        className={`relative rounded-lg ${roseEdge ? `${UNPLAYABLE_ROSE_EDGE} ${gesture.refusing ? gesture.roseFade : refusalRose ? roseFade : ""}` : glowClass} ${isSelected && !choosing && !gesture.refusing ? "ring-2 ring-cyan-400" : ""}`}
         style={{ x: displaceX }}
       >
         <AbilityChoiceRing objectId={objectId} />
@@ -1425,7 +1425,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
   const lifted = slimBar && hover.resting;
   // No reorder branch: a wing card can only be flung up to cast, and a short or
   // sideways drag springs home sending nothing.
-  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const { rose: refusalRose, nudge, roseFade } = useUnplayableNudge();
   const nudgeRef = useRef<HTMLDivElement>(null);
   const carry = useCardCarry(rotation);
   const gesture = useCardGesture<HTMLDivElement>({
@@ -1519,7 +1519,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
         ref={nudgeRef}
         className={`relative overflow-hidden rounded-lg ${
           isSelected && !gesture.refusing ? "ring-2 ring-cyan-400" : ""
-        } ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
+        } ${roseEdge ? `${UNPLAYABLE_ROSE_EDGE} ${gesture.refusing ? gesture.roseFade : refusalRose ? roseFade : ""}` : ""}`}
       >
         <CardImage
           cardName={cardName}

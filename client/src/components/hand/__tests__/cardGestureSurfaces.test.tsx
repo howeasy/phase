@@ -251,6 +251,10 @@ async function expectRefusalRose(card: Element) {
     const roseNodes = [...card.querySelectorAll("[class]")].filter((node) => node.classList.contains(UNPLAYABLE_ROSE_EDGE));
     expect(roseNodes).toHaveLength(1);
     expect(roseNodes[0].className).not.toMatch(/\btransition/);
+    // It fades out over the glide home, ending where it used to be cut: a CSS animation on that
+    // same element, 110ms into the glide (240ms shake + 110ms).
+    expect(roseNodes[0].classList.contains("rose-edge-fade")).toBe(true);
+    expect(roseNodes[0].className).toContain("--rose-fade-delay:350ms");
   } finally {
     endGlide();
     await settle();
@@ -517,6 +521,8 @@ describe("hand card surface", () => {
 
       drive(card, { x: 0, y: -120 });
       expect(hasRose()).toBe(true);
+      // Motion off: the edge is held then cut, as before; nothing fades.
+      expect(card.querySelector(".rose-edge-fade")).toBeNull();
       await settle();
       expect(shake).not.toHaveBeenCalled();
       expect(dragDouble.animate).toHaveBeenCalledExactlyOnceWith(

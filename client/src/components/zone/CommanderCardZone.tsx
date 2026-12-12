@@ -210,7 +210,7 @@ function CommanderCard({
   // Only the viewer's own command zone answers a refused drag or click; an
   // opponent's commander is there to be inspected.
   const ownCommander = commander.owner === usePerspectivePlayerId();
-  const { rose: refusalRose, nudge } = useUnplayableNudge();
+  const { rose: refusalRose, nudge, roseFade } = useUnplayableNudge();
   const nudgeRef = useRef<HTMLDivElement>(null);
   const carry = useCardCarry();
   const castLook = isSignatureSpell ? "signature" : "commander";
@@ -354,7 +354,7 @@ function CommanderCard({
       {/* Card image */}
       <div
         ref={nudgeRef}
-        className={`relative h-full w-full overflow-hidden rounded-lg border shadow-md ${castArmed ? theme.armed : theme.border} ${roseEdge ? UNPLAYABLE_ROSE_EDGE : ""}`}
+        className={`relative h-full w-full overflow-hidden rounded-lg border shadow-md ${castArmed ? theme.armed : theme.border} ${roseEdge ? `${UNPLAYABLE_ROSE_EDGE} ${gesture.refusing ? gesture.roseFade : refusalRose ? roseFade : ""}` : ""}`}
       >
         {/* Three-state art contract, mirroring StackEntry: a pulsing skeleton
             while resolution is in flight, the shared name tile only once we know

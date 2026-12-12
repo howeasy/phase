@@ -448,6 +448,28 @@ select.select-dark option {
   box-shadow: 0 0 24px rgba(2, 4, 10, 0.14);
 }
 
+/* The unplayable-card rose edge fading out (animation/unplayableCard.ts). It animates the edge's
+   own box-shadow on the card's element, so it travels with the card; the delay puts its end where
+   the edge used to be cut. Reduced motion never gets the class's animation. */
+@keyframes rose-edge-fade {
+  from {
+    box-shadow: 0 0 0 2px #e8a0a8, 0 0 14px 3px rgba(232, 160, 168, 0.4);
+  }
+  to {
+    box-shadow: 0 0 0 2px rgba(232, 160, 168, 0), 0 0 14px 3px rgba(232, 160, 168, 0);
+  }
+}
+
+.rose-edge-fade {
+  animation: rose-edge-fade 340ms cubic-bezier(0, 0, 0.2, 1) var(--rose-fade-delay, 0ms) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rose-edge-fade {
+    animation: none;
+  }
+}
+
 @keyframes menu-moon-pulse {
   0% {
     opacity: 0.12;
