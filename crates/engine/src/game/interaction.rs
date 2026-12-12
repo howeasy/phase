@@ -978,15 +978,14 @@ pub(crate) fn preserved_decision_stands(
     previous_waiting: &WaitingFor,
     previous_slots: &[ActiveInteractionSlot],
 ) -> bool {
-    // A state with no bound interaction session carries no slots at all (see
+    // A state with no interaction session carries no slots at all (see
     // `ensure_interaction_authority`): there are no ids to keep or to rotate, so the only way to
-    // tell the decision changed is the wait itself.
-    let bound = state
-        .interaction_session_id
-        .as_ref()
-        .is_some_and(interaction_session_is_valid);
-    if !bound {
-        return state.waiting_for == *previous_waiting;
+    // tell the decision changed is the wait itself. A malformed session can mint nothing, and
+    // rebinding it fails, which would roll the settled boundary back; its preferences stay put.
+    match state.interaction_session_id.as_ref() {
+        None => return state.waiting_for == *previous_waiting,
+        Some(session) if !interaction_session_is_valid(session) => return true,
+        Some(_) => {}
     }
     slots_describe_current_decision(state, previous_slots)
         && (!matches!(
@@ -14337,6 +14336,12 @@ mod decision_identity_tests {
             ),
             "an unbound priority handoff to another seat is a new decision"
         );
+        state.interaction_session_id = Some(InteractionSessionId(String::new()));
+        assert!(
+            preserved_decision_stands(&state, &declaration(20), &[]),
+            "a malformed session can mint nothing: its preferences stay put rather than rebind"
+        );
+        state.interaction_session_id = None;
 
         bind_interaction_authority(&mut state, InteractionSessionId("settled".into()))
             .expect("a valid interaction authority binding");

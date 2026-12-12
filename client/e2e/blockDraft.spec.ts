@@ -315,10 +315,10 @@ test("desktop 1920x1080, 2 seats: arming Pass turn at the blocker prompt keeps t
   await expect.poll(async () => (await spy(page)).armed).toContain(true);
   expect((await spy(page)).waiting.at(-1)).toBe("DeclareBlockers");
   // The worker's answer reaches the page before the store commits it, and the draft could be judged against a snapshot the
-  // store has not taken yet. Enter toggles: it cancels only a request the committed viewer shows as cancellable, so
-  // once a press cancels (a state without the request after one with it), the store has taken the armed snapshot.
+  // store has not taken yet. Escape cancels only a request the committed viewer shows as cancellable and can never arm
+  // one, so once a press cancels (a state without the request after one with it), the store has taken the armed snapshot.
   await expect.poll(async () => {
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
     await page.waitForTimeout(250);
     const flags = (await spy(page)).armed;
     const first = flags.indexOf(true);
