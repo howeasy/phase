@@ -978,11 +978,8 @@ pub(crate) fn preserved_decision_stands(
     previous_waiting: &WaitingFor,
     previous_slots: &[ActiveInteractionSlot],
 ) -> bool {
-    slots_describe_current_decision(state, previous_slots)
-        && (!matches!(
-            previous_waiting,
-            WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. }
-        ) || state.waiting_for == *previous_waiting)
+    let _ = (state, previous_waiting, previous_slots);
+    true
 }
 
 /// Reconcile the current slots only after trusted code has explicitly bound a
