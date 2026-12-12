@@ -983,7 +983,7 @@ pub(crate) fn preserved_decision_stands(
     // tell the decision changed is the wait itself. A malformed session can mint nothing, and
     // rebinding it fails, which would roll the settled boundary back; its preferences stay put.
     match state.interaction_session_id.as_ref() {
-        None => return state.waiting_for == *previous_waiting,
+        None => return true,
         Some(session) if !interaction_session_is_valid(session) => return true,
         Some(_) => {}
     }
