@@ -660,6 +660,8 @@ export const PermanentCard = memo(function PermanentCard({
   const sessionGeneration = useGameStore((s) => s.gameSessionGeneration);
   const rewindCount = useGameStore((s) => s.rewindCount);
   const effectPace = usePreferencesStore((s) => s.animationSpeedMultiplier * s.pacingMultipliers.effects);
+  // A landing is owed at any speed above zero; the effects pacing slider does not decide it.
+  const landingSpeed = usePreferencesStore((s) => s.animationSpeedMultiplier);
   const tapped = obj?.tapped === true;
   const restingRotate = tapped ? tapAngle : 0;
   const incarnation = obj?.incarnation;
@@ -929,10 +931,10 @@ export const PermanentCard = memo(function PermanentCard({
 
   const landingSeq = useGameStore((s) => s.lastCommittedSeq);
   useLayoutEffect(() => {
-    if (cardRef.current && !reduceMotion && effectPace > 0) {
+    if (cardRef.current && !reduceMotion && landingSpeed > 0) {
       takeCardLanding(objectId, incarnation ?? 0, sessionGeneration, landingSeq, cardRef.current);
     }
-  }, [objectId, incarnation, sessionGeneration, landingSeq, reduceMotion, effectPace]);
+  }, [objectId, incarnation, sessionGeneration, landingSeq, reduceMotion, landingSpeed]);
   if (!obj) return null;
 
   const isLand = obj.card_types.core_types.includes("Land");
