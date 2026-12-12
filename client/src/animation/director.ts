@@ -241,9 +241,12 @@ function handleVisibilityChange(): void {
 const unsubscribeClock = useAnimationStore.subscribe(handleStepChange);
 const unsubscribeSpeed = usePreferencesStore.subscribe((next, previous) => {
   if (next.animationSpeedMultiplier > 0 || previous.animationSpeedMultiplier <= 0) return;
-  // Work already running keeps its own clock at speed zero (main's rule); only the draw tails,
-  // which carry no step of their own, are cut.
-  cancelPresentationTails();
+  // Work already running keeps its own clock at speed zero (main's rule). A step that is presenting
+  // a draw settles at once, since its flights are cut with it; other steps, and the draw tails left
+  // with no step, are not skipped.
+  const active = useAnimationStore.getState().activeStep;
+  if (active?.effects.some(({ event }) => isDrawPresentation(event))) skip("all");
+  else cancelPresentationTails();
 });
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", handleVisibilityChange);
