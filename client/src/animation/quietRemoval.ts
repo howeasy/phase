@@ -63,7 +63,7 @@ export function classifyQuietRemovals(
     const { from, to } = event.data;
     if (from === "Battlefield" && to === "Graveyard") {
       quiet.set(event, { look: "graveyard", staggerMs: graveyard++ * QUIET_REMOVAL_STAGGER_MS });
-    } else if (to === "Exile" && (from === "Battlefield" || from === "Graveyard" || from === "Hand" || from === "Library" || from === "Stack")) {
+    } else if (to === "Exile" && (from === "Battlefield" || from === "Graveyard" || from === "Hand" || from === "Library")) {
       quiet.set(event, { look: "exile", staggerMs: exile++ * QUIET_REMOVAL_STAGGER_MS });
     }
   }

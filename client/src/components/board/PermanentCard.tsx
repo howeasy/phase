@@ -27,6 +27,7 @@ import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { isUnbounded, pillsOf, useCounterDisplay } from "../../hooks/useCounterDisplay.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { attackLungeBand, sampleLunge } from "../../animation/attackLunge.ts";
+import { takeCardLanding } from "../../animation/cardLanding.ts";
 import {
   forgetEndedAttacks,
   lungeRecord,
@@ -926,6 +927,12 @@ export const PermanentCard = memo(function PermanentCard({
     };
   }, [activeTapTurn, settleTapTurn]);
 
+  const landingSeq = useGameStore((s) => s.lastCommittedSeq);
+  useLayoutEffect(() => {
+    if (cardRef.current && !reduceMotion && effectPace > 0) {
+      takeCardLanding(objectId, incarnation, sessionGeneration, landingSeq, cardRef.current);
+    }
+  }, [objectId, incarnation, sessionGeneration, landingSeq, reduceMotion, effectPace]);
   if (!obj) return null;
 
   const isLand = obj.card_types.core_types.includes("Land");

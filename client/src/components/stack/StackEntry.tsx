@@ -5,7 +5,7 @@ import {
 } from "react";
 import { StackPanelLeavingContext } from "./stackPanelLeaving.ts";
 
-import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
@@ -383,6 +383,8 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       : sourceObj?.mana_cost;
   const isTriggered = entry.kind.type === "TriggeredAbility";
   const animationSpeed = usePreferencesStore((s) => s.animationSpeedMultiplier);
+  const reduced = useReducedMotion();
+  const instantArrival = isSpell && (animationSpeed <= 0 || reduced);
   // CR 400.7 + CR 704.5d: the card identity an `AllCopies` yield matches on.
   // Prefer the engine-stamped `source_card_id` (set on triggered abilities so it
   // survives the source ceasing — a token that left the battlefield is gone from
@@ -895,9 +897,9 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   return (
     <motion.div
       layout
-      initial={flightHidden ? false : { opacity: 0, x: 30, scale: 0.9 }}
+      initial={flightHidden || instantArrival ? false : { opacity: 0, x: 30, scale: 0.9 }}
       animate={{ opacity: 1, x: 0, scale: 1 }}
-      exit={{ opacity: 0, x: 30, scale: 0.9 }}
+      exit={flightHidden || instantArrival ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, x: 30, scale: 0.9 }}
       transition={
         // A triggered ability arrives a beat after the tag on its card.
         isTriggered
@@ -918,6 +920,7 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
       inert={!isLive}
       aria-hidden={isLive ? undefined : true}
       data-stack-entry={entry.id}
+      data-stack-departing={isLive ? undefined : ""}
       data-object-id={entry.id}
       data-grouped-ids={groupedObjectIds && groupedObjectIds.length > 1 ? groupedObjectIds.join(" ") : undefined}
       // A card leaving the stack is no longer one the preview may stay open for.

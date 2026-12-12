@@ -1,34 +1,67 @@
-import { castAnnounced } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
-import { hexToRgb } from "../../components/animation/particleEffects.ts";
-import { useAnimationStore } from "../../stores/animationStore.ts";
+import {
+  boardFlightEndpoint, sourceElement, viewportCardPose, type CardPose,
+} from "../../components/animation/cardVfx/cardAnchors.ts";
+import { boardFlightMode } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
+import { playCardLanding, rememberCardLanding } from "../cardLanding.ts";
+import { takeReleaseOrigin } from "../releaseOrigin.ts";
+import { pendingCastHoldPose, stackCardPose } from "../stackAnchor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { getCardColors } from "../wubrgColors.ts";
-import type { Choreography } from "../presenters/types.ts";
-import { visiblePostEventSnapshot } from "./snapshots.ts";
+import { useAnimationStore } from "../../stores/animationStore.ts";
+import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
+import type { BoardArcRequest, Choreography } from "../presenters/types.ts";
 
-export const presentSpellCast: Choreography = (effect, context) => {
-  const { event } = effect;
-  if (event.type !== "SpellCast") return;
-  const { classic, pace, vfxQuality } = context;
-
-  const { object_id } = event.data;
-  const pos = classic.objectPosition(object_id);
-  if (pos) {
-    const newObject = useAnimationStore.getState().animationNewState?.objects[object_id];
-    const snapshot = visiblePostEventSnapshot(object_id);
-    const colors = snapshot ? newObject?.color ?? [] : [];
-    const burstColor = getCardColors(colors)[0] ?? "#06b6d4";
-    // Under the New style a spell announced in an earlier batch
-    // already flew to the stack; only the burst marks its cast.
-    const flown =
-      useAnimationStore.getState().cardVfxReady &&
-      castAnnounced(object_id, useGameStore.getState().gameState);
-    if (vfxQuality !== "minimal") {
-      classic.particles.spellImpact(pos.x, pos.y, hexToRgb(burstColor));
-      if (!flown) {
-        const stackPos = classic.stackPosition(object_id);
-        classic.spawnCastArc(pos, stackPos, snapshot, "cast", Math.min(1, pace));
-      }
-    }
+/** Capture a source once; the commit owner passes the same poses to either renderer. */
+export const presentBoardFlight: Choreography = (effect, context) => {
+  const spec = context.boardFlight;
+  if (!spec) return;
+  const { route, objectId, snapshotSeq, startFace, endFace, startBack, endBack } = spec;
+  const mode = boardFlightMode(route);
+  const release = takeReleaseOrigin(objectId);
+  if (!mode || context.reduceMotion || context.vfxQuality === "minimal" || !(spec.pace > 0)) return;
+  const state = useGameStore.getState();
+  const event = effect.event;
+  if (event.type !== "SpellCast" && event.type !== "StackPushed" && event.type !== "ZoneChanged") return;
+  const post = useAnimationStore.getState().animationNewState;
+  const pending = event.type === "StackPushed";
+  const incarnation = event.type === "ZoneChanged" ? event.data.record?.entered_incarnation
+    : event.type === "SpellCast" ? event.data.cast_incarnation : undefined;
+  const held = route.to === "Stack"
+    ? viewportCardPose(document.querySelector<HTMLElement>(`[data-pending-cast-hold="${objectId}"]`)) : null;
+  const source = sourceElement(route, objectId);
+  const measured = viewportCardPose(source?.querySelector<HTMLElement>("[data-card-carry]") ?? source);
+  const point = !measured && !held && !release && route.from !== "Stack" ? context.classic.snapshotRect(objectId) : undefined;
+  const from = held ?? release ?? (route.from === "Stack" ? stackCardPose(objectId) : measured)
+    ?? (point ? { x: point.left + point.width / 2, y: point.top + point.height / 2, w: point.width, h: point.height, angleDeg: 0 } : null);
+  const accepts: BoardArcRequest["accepts"] = (game, presentedEvents) => {
+    if (game !== post || !presentedEvents?.has(event)) return false;
+    if (pending) return pendingCastObjectId(game) === objectId;
+    const object = game?.objects[objectId];
+    return object?.zone === route.to && (incarnation == null || (object.incarnation ?? 0) === incarnation);
+  };
+  const launch = (aim: () => CardPose | null, initial: { x: number; y: number }) => {
+    if (!from || context.presentationLifetime?.aborted) return;
+    context.classic.spawnCastArc(from, initial, startFace, mode, spec.pace, {
+      objectId, snapshotSeq, signal: context.presentationLifetime, from, aim, startBack, endBack, endFace,
+      flight: spec,
+      timing: context.boardTiming,
+      accepts,
+    });
+  };
+  if (mode === "resolve-permanent" && effect.event.type === "ZoneChanged") {
+    rememberCardLanding(objectId, effect.event.data.record?.entered_incarnation, state.gameSessionGeneration, snapshotSeq, (surface) => {
+      const pose = viewportCardPose(surface);
+      const { gameState, presentedEvents } = useGameStore.getState();
+      if (!pose || context.presentationLifetime?.aborted || !accepts(gameState, presentedEvents)) return;
+      if (from) launch(() => viewportCardPose(surface), pose);
+      else playCardLanding(surface, spec.pace, snapshotSeq, context.presentationLifetime);
+    });
+    return;
+  }
+  if (!from) return;
+  if (route.to === "Stack") {
+    const aim = () => pending ? pendingCastHoldPose() : stackCardPose(objectId);
+    launch(aim, pending ? pendingCastHoldPose() : stackCardPose());
+  } else {
+    launch(() => boardFlightEndpoint(route, objectId), from);
   }
 };

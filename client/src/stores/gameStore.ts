@@ -355,6 +355,8 @@ interface GameStoreState {
    * previews can prove they still describe the current engine snapshot.
    */
   engineCommitEpoch: number;
+  /** Presentation events explicitly paired with the last accepted snapshot, not its history. */
+  presentedEvents: ReadonlySet<GameEvent> | null;
   /**
    * Engine-returned mana sources for the spell currently being dragged. This
    * display state is cleared with every accepted engine snapshot.
@@ -384,6 +386,7 @@ type CommitExtraState = Partial<Omit<GameStoreState,
   | "stuckDiagnostic"
   | "lastCommittedSeq"
   | "engineCommitEpoch"
+  | "presentedEvents"
   | "manaPaymentPreviewSourceIds">>;
 
 interface GameStoreActions {
@@ -458,6 +461,8 @@ interface GameStoreActions {
       events?: GameEvent[];
       /** False for catch-up batches retained as history without presentation. */
       presentEvents?: boolean;
+      /** Events queued for presentation of this exact pair; omitted on bare or superseded commits. */
+      presentedEvents?: readonly GameEvent[];
       /** Seq-stamped and appended to `logHistory`. Applied even when the pair is dropped. */
       logEntries?: GameLogEntry[];
       /**
@@ -1296,10 +1301,14 @@ function commitLocalDelivery(
   binding: LocalGameBinding, snapshot: EngineSnapshot, batch: LocalDeliveryBatch,
   turnCheckpoint?: TrustedLocalCapture,
   localRecovery?: LocalInstallAttempt,
+  presentationReceipt?: OwnedLocalReceipt,
 ): boolean {
   if (snapshot.seq < useGameStore.getState().lastCommittedSeq || !retainsLocalGameBinding(binding)) return false;
   return useGameStore.getState().commitEngineSnapshot(snapshot, {
     localDelivery: { binding, batch },
+    presentedEvents: presentationReceipt && batch.receipts.includes(presentationReceipt)
+      && presentationReceipt.after?.position === snapshot.localPosition?.position
+      ? localMutationSidecars(presentationReceipt)?.events : undefined,
     turnCheckpoint, localRecovery,
     extraState: { restoredStackAutomation: null },
   });
@@ -1310,6 +1319,7 @@ export function publishLocalMutation(
   receipt: OwnedLocalReceipt,
   snapshot: EngineSnapshot,
   turnCheckpoint?: TrustedLocalCapture,
+  present = false,
 ): boolean {
   if (binding.delivered.has(receipt)) {
     requestLocalMutationPublication(binding, receipt);
@@ -1319,7 +1329,7 @@ export function publishLocalMutation(
   if (localPublicationAllowed(binding) && position?.installation === binding.installation
     && binding.delivery.some(({ outcome }) => outcome === receipt)) {
     const batch = provenLocalDelivery(binding, useGameStore.getState().localPosition, position);
-    if (batch && commitLocalDelivery(binding, snapshot, batch, turnCheckpoint)) return true;
+    if (batch && commitLocalDelivery(binding, snapshot, batch, turnCheckpoint, undefined, present ? receipt : undefined)) return true;
   }
   requestLocalMutationPublication(binding, receipt);
   return false;
@@ -1847,6 +1857,7 @@ const initialState: GameStoreState = {
   aiSeatIds: [],
   lastCommittedSeq: 0,
   engineCommitEpoch: 0,
+  presentedEvents: null,
   manaPaymentPreviewSourceIds: [],
 };
 
@@ -1969,6 +1980,7 @@ export const useGameStore = create<GameStore>()(
                 ...legalResultState(snapshot.legalResult),
                 lastCommittedSeq: snapshot.seq,
                 engineCommitEpoch: prev.engineCommitEpoch + 1,
+                presentedEvents: opts?.presentedEvents?.length ? new Set(opts.presentedEvents) : null,
                 manaPaymentPreviewSourceIds: [],
               }
             : {}),

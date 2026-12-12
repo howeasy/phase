@@ -5,8 +5,12 @@
 
 import { audioManager } from "../../audio/AudioManager.ts";
 import { cardVfxSpecFor } from "../../components/animation/cardVfx/cardVfxSpecs.ts";
+import { cardFlightSpecFor, COUNTER_RIPPLE_MS, COUNTER_WASH_MS, rippleLookFor } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
 import { anonymousDrawAnchors, drawAnchors, measureAnonymousDrawHand, type CardPose } from "../../components/animation/cardVfx/cardAnchors.ts";
 import { anonymousDrawKey, cardDrawFlight, drawOwner, isCardDrawMove, isDrawPresentation, planCardDrawSlots } from "../cardDrawFlights.ts";
+import { isBoardFlightEvent, type BoardFlightTiming } from "../boardMotion.ts";
+import { resolvingSourceOf } from "../damageCause.ts";
+import type { GameState, ObjectId } from "../../adapter/types.ts";
 import { skipsDrawMotion } from "../cardFlightTiming.ts";
 import type { DrawPresentation } from "../presenters/types.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
@@ -27,7 +31,7 @@ import { presentGroupedDamageFlurry } from "./groupedDamageFlurry.ts";
 import { presentLifeChanged } from "./lifeChanged.ts";
 import { presentMelded } from "./melded.ts";
 import { presentPowerToughnessChanged } from "./powerToughnessChanged.ts";
-import { presentSpellCast } from "./spellCast.ts";
+import { presentBoardFlight } from "./spellCast.ts";
 import { presentTokenCreated } from "./tokenCreated.ts";
 import { presentTurnStarted } from "./turnStarted.ts";
 import { presentZoneChanged } from "./zoneChanged.ts";
@@ -39,7 +43,6 @@ const CHOREOGRAPHIES: Partial<Record<AnimationEvent["type"], Choreography>> = {
   PowerToughnessChanged: presentPowerToughnessChanged,
   CreatureDestroyed: presentDestruction,
   PermanentSacrificed: presentDestruction,
-  SpellCast: presentSpellCast,
   TurnStarted: presentTurnStarted,
   ZoneChanged: presentZoneChanged,
   Melded: presentMelded,
@@ -57,6 +60,46 @@ function stepEventsOf(stepEffects: readonly StepEffect[]): AnimationEvent[] {
   let events = stepEventsByStep.get(stepEffects);
   if (!events) stepEventsByStep.set(stepEffects, events = stepEffects.map((stepEffect) => stepEffect.event));
   return events;
+}
+
+interface CounterClock {
+  snapshotSeq: number;
+  step: readonly StepEffect[];
+  travel: Map<ObjectId, BoardFlightTiming>;
+}
+const counterClocks = new WeakMap<AbortSignal, CounterClock>();
+
+/** The ripple, its victim, and its source can span steps of the same batch.
+ * The first offer owns their absolute clock, regardless of renderer or commit time. */
+function counterTravel(context: ChoreographyContext, pre: GameState | null) {
+  const { presentationLifetime, snapshotSeq, stepEffects, pace } = context;
+  if (!presentationLifetime || presentationLifetime.aborted || !(pace > 0)) return;
+  let clock = counterClocks.get(presentationLifetime);
+  if (!clock || clock.snapshotSeq !== snapshotSeq) {
+    clock = { snapshotSeq, step: [], travel: new Map() };
+    counterClocks.set(presentationLifetime, clock);
+  }
+  if (clock.step !== stepEffects) {
+    clock.step = stepEffects;
+    const now = performance.now();
+    for (const { event } of stepEffects) {
+      if (event.type !== "SpellCountered") continue;
+      const { object_id: victim, countered_by: sourceId } = event.data;
+      const startMs = now + COUNTER_RIPPLE_MS * pace;
+      const durationMs = COUNTER_WASH_MS * pace;
+      const leaveAtMs = startMs + durationMs;
+      const source = resolvingSourceOf(sourceId, pre);
+      clock.travel.set(victim, { leaveAtMs, wash: {
+        startMs, durationMs, look: rippleLookFor(source?.source.color ?? pre?.objects[sourceId]?.color ?? []),
+      } });
+      if (source?.origin.zone === "Stack") {
+        const id = source.origin.objectId;
+        const prior = clock.travel.get(id);
+        clock.travel.set(id, { ...prior, leaveAtMs: Math.max(leaveAtMs, prior?.leaveAtMs ?? 0) });
+      }
+    }
+  }
+  return clock.travel;
 }
 
 const drawHandsByStep = new WeakMap<readonly StepEffect[], Map<number, ReadonlyMap<number, CardPose>>>();
@@ -121,6 +164,26 @@ function drawPresentation(effect: StepEffect, context: ChoreographyContext): Dra
 export function presentEffect(effect: StepEffect, context: ChoreographyContext): void {
   const { event } = effect;
   const landings = stepLandings(context.stepEffects);
+  const stackExit = event.type === "ZoneChanged" && event.data.from === "Stack";
+  const counter = stackExit || event.type === "SpellCountered"
+    ? counterTravel(context, useGameStore.getState().gameState) : undefined;
+  if (isBoardFlightEvent(event)) {
+    const pre = useGameStore.getState().gameState;
+    const post = useAnimationStore.getState().animationNewState;
+    const boardFlight = cardFlightSpecFor(event, {
+      pre, post,
+      pace: context.pace * (effect.boardFlightPacing ?? 1),
+      snapshotSeq: context.snapshotSeq,
+      owningStepMs: context.owningStepMs,
+      stepEvents: stepEventsOf(context.stepEffects),
+    });
+    if (boardFlight) {
+      const cue = stackExit ? counter?.get(event.data.object_id) : undefined;
+      const leaveAtMs = Math.max(performance.now() + boardFlight.delayMs, cue?.leaveAtMs ?? 0);
+      presentBoardFlight(effect, { ...context, landings, boardFlight, boardTiming: { ...cue, leaveAtMs } });
+    }
+    return;
+  }
   const offeredAtMs = performance.now();
   const draw = drawPresentation(effect, context);
   const stepEvents = stepEventsOf(context.stepEffects);

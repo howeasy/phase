@@ -177,13 +177,21 @@ function spec(
     owningStepMs,
     snapshotSeq: queuedSeq(),
     delayMs: 0,
-    wash: null,
     sweep: null,
   };
 }
 
 const CAST: CardFlightRoute = { from: "Hand", to: "Stack", ownerId: 0 };
 const RESOLVE: CardFlightRoute = { from: "Stack", to: "Battlefield", ownerId: 0 };
+
+function committedBoard(specification: CardFlightSpec, mode: NonNullable<CardFlightSpec["board"]>["mode"]) {
+  const controller = new AbortController();
+  const complete = vi.fn();
+  const from = { x: 70, y: 140, w: 80, h: 112, angleDeg: 0 };
+  const to = { x: 270, y: 360, w: 98, h: 63, angleDeg: 90 };
+  const board = { mode, from, aim: () => to, signal: controller.signal, complete };
+  return { flight: { ...specification, board }, to, controller, complete };
+}
 
 /** Adds a laid-out anchor node: happy-dom reports zero size for every node. */
 function anchor(attributes: Record<string, string>, left = 40, top = 600) {
@@ -479,6 +487,53 @@ describe("CardVfxLayer present contract", () => {
     );
     expect(firstYRender).toBeGreaterThan(faceUpload);
     expect(classic).not.toHaveBeenCalled();
+  });
+
+  it("renders a committed landing from its captured source without an outgoing DOM node", async () => {
+    const { present } = await readyLayer();
+    // Llanowar Elves — “{T}: Add {G}.”
+    const image = face(X);
+    const { flight, to, complete } = committedBoard(
+      spec(X, RESOLVE, { startFace: image, endFace: image }, 0), "resolve-permanent",
+    );
+    commitEngine();
+    canvas().getBoundingClientRect = () => new DOMRect(10, 20, 800, 600);
+    const fallback = present(flight);
+    await frames(2); // Decode is allowed even though the pre-commit step was zero.
+    const loader = faceLoader();
+    if (!loader) throw new Error("no face loader for committed flight");
+    await act(async () => fireEvent.load(loader));
+    await frames(1);
+    expect(last(flightRenders())?.children?.find((child) => child.name === "card-flight")?.position)
+      .toEqual([60, -120, 0]);
+    to.x = 290;
+    await frames(20);
+    const landed = last(flightRenders())?.children?.find((child) => child.name === "card-flight");
+    expect(landed?.position).toEqual([280, -340, 0]);
+    expect(landed?.object.quaternion.z).toBeCloseTo(-Math.SQRT1_2);
+    expect(landed?.object.scale.x).toBeGreaterThan(to.w);
+    expect(landed?.object.scale.y).toBeLessThan(to.h);
+    expect(complete).not.toHaveBeenCalled();
+    await frames(8);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it.each(["timeout", "abort"] as const)("settles a committed cast that cannot decode (%s)", async (reason) => {
+    const { present } = await readyLayer();
+    const image = face(X);
+    const { flight, controller, complete } = committedBoard(
+      spec(X, CAST, { startFace: image, endFace: image }, 0), "cast",
+    );
+    commitEngine();
+    const fallback = present(flight);
+    expect(faceLoader()).not.toBeNull();
+    if (reason === "abort") act(() => controller.abort());
+    await advance(160);
+    expect(fallback).toHaveBeenCalledTimes(reason === "timeout" ? 1 : 0);
+    expect(faceLoader()).toBeNull();
+    expect(flightRenders()).toEqual([]);
+    expect(complete).not.toHaveBeenCalled(); // The commit owner handles abort or Classic.
   });
 
   it("V3-1g (i): a second present for a flying object hands off from its pose with no unveil between", async () => {
@@ -2013,7 +2068,6 @@ describe("CardVfxLayer counter ripple", () => {
     targetId: X,
     look: "water",
     pace: 1,
-    leaveMs: 600,
   };
   const rippleRenders = () => calls("render").filter((call) => hasVisible(call, "counter-ripple"));
   const TO_GRAVEYARD: CardFlightRoute = { from: "Stack", to: "Graveyard", ownerId: 0 };
@@ -2031,17 +2085,16 @@ describe("CardVfxLayer counter ripple", () => {
     expect(classic).not.toHaveBeenCalled();
   });
 
-  it("V14-6: a countered spell's wait and wash count from its presentation, however long its face takes", async () => {
+  it("V14-6: a committed flight keeps its pre-commit wash clock through delayed face readiness", async () => {
     const { present } = await readyLayer();
-    anchor({ "data-stack-entry": String(X) }, 700, 200);
-    addFace(anchor({ "data-graveyard-pile": "0", "data-grouped-ids": String(X) }, 40, 700));
-    const leaving = {
-      ...spec(X, TO_GRAVEYARD, { startFace: face(X), endFace: face(X) }),
-      delayMs: 300,
-      wash: { atMs: 100, durationMs: 100, look: "water" as const },
-    };
-    present(leaving);
+    const offeredAt = performance.now();
     await advance(80);
+    const { flight: committed } = committedBoard(spec(X, TO_GRAVEYARD, { startFace: face(X), endFace: face(X) }), "resolve-spell");
+    present({ ...committed, board: {
+      ...committed.board,
+      timing: { leaveAtMs: offeredAt + 300, wash: { startMs: offeredAt + 130, durationMs: 100, look: "water" } },
+    } });
+    await advance(60);
     const loader = faceLoader();
     await act(async () => {
       if (loader) fireEvent.load(loader);
@@ -2049,36 +2102,13 @@ describe("CardVfxLayer counter ripple", () => {
     await frames(2);
     const flight = () => last(flightRenders())?.children?.find((child) => child.name === "card-flight");
     const resting = flight()?.position;
-    // Half way through its wash, 150 ms after it was presented.
-    await advance(150 - 80 - 2 * FRAME_MS);
+    // Half way through its wash, 180 ms after the pre-commit offer.
+    await advance(180 - 140 - 2 * FRAME_MS);
     const uniforms = (flight()?.object as Mesh<never, ShaderMaterial>).material.uniforms;
     expect(uniforms.uWash.value).toBeGreaterThan(0.2);
     expect(uniforms.uWash.value).toBeLessThan(0.8);
     // Still resting just before 300 ms; on its way just after.
-    await advance(300 - 150 - 2 * FRAME_MS);
-    expect(flight()?.position).toEqual(resting);
-    await advance(5 * FRAME_MS);
-    expect(flight()?.position).not.toEqual(resting);
-  });
-
-  it("V14-8: the counter leaves only once its ripple's wash is done, though its move comes a step later", async () => {
-    const { present } = await readyLayer();
-    anchor({ "data-stack-entry": String(X) }, 700, 200);
-    anchor({ "data-stack-entry": String(COUNTER) }, 700, 320);
-    addFace(anchor({ "data-graveyard-pile": "0", "data-grouped-ids": String(COUNTER) }, 40, 700));
-    present(ripple);
-    // The countered spell's step ends; the counter's move is the next step's.
-    await advance(400);
-    present(spec(COUNTER, TO_GRAVEYARD, { startFace: face(COUNTER), endFace: face(COUNTER) }));
-    const loader = faceLoader();
-    await act(async () => {
-      if (loader) fireEvent.load(loader);
-    });
-    await frames(2);
-    const flight = () => last(flightRenders())?.children?.find((child) => child.name === "card-flight");
-    const resting = flight()?.position;
-    // Still resting just before 600 ms from the ripple; on its way just after.
-    await advance(600 - 400 - 4 * FRAME_MS);
+    await advance(300 - 180 - 2 * FRAME_MS);
     expect(flight()?.position).toEqual(resting);
     await advance(5 * FRAME_MS);
     expect(flight()?.position).not.toEqual(resting);

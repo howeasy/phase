@@ -14,6 +14,7 @@ import {
 } from "../../animation/unplayableCard.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { CARD_RETURN_TRANSITION } from "../../hooks/useCardGesture.ts";
+import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { HAND_PLAY_THRESHOLD_PX } from "../../game/cardGesture/release.ts";
 import type { GameObject } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -51,6 +52,7 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
   const returning = gesture?.phase === "return";
   const origin = gesture?.sourceOrigin;
   const objectId = gesture?.objectId;
+  const flightHidden = useFlightVeil(objectId ?? 0, "hand");
   const refused = returning && gesture.refused === true;
   const animatedRefusal = refused && carry.enabled;
   const { begin, sample, release } = carry;
@@ -141,6 +143,7 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
         top: sourceOrigin.top + gesture.offsetY,
         transformOrigin: "50% 50%",
         width: sourceOrigin.width,
+        visibility: flightHidden ? "hidden" : undefined,
       }}
       initial={carry.enabled ? { opacity: 0 } : false}
       animate={{
@@ -157,6 +160,7 @@ export function MobileHeldHandCard({ gesture, object, stormCopyCount }: MobileHe
       }}
       onAnimationComplete={clearReturn}
       data-mobile-held-card
+      data-held-hand-card={object.id}
       data-mobile-held-card-motion={carry.enabled ? "velocity" : undefined}
       data-mobile-held-card-state={
         refused ? "refused" : gesture.castReady ? "cast-ready" : gesture.playable ? "playable" : "held"
