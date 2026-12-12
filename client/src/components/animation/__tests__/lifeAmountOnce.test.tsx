@@ -7,6 +7,7 @@ import type { GameEvent } from "../../../adapter/types.ts";
 import { normalizeEvents } from "../../../animation/eventNormalizer.ts";
 import { director } from "../../../animation/director.ts";
 import { HIT_LANDING_TIMEOUT_MS } from "../../../animation/stepLandings.ts";
+import type { AnimationStep } from "../../../animation/types.ts";
 import {
   CARD_SLAM_FLIGHT_MS,
   defaultPacingMultipliers,
@@ -744,10 +745,12 @@ describe("a grouped lifelink attack shows its gain once, at its impact", () => {
         expect(totals).toEqual([22, 24]);
       });
 
-      // Two Scute Swarm flurries (Whip of Erebos: "Creatures you control have lifelink"): seat 0's
-      // twelve copies hit seat 1, twelve more hit seat 2. The named gain of the first flurry's
-      // source is reported after both flurries' hits.
-      it("with two flurries, a gain shows at its own flurry's impact, not after the next flurry", () => {
+      // Whip of Erebos ("Creatures you control have lifelink") in a three-player game: seat 0
+      // attacks seat 1 and seat 2 with twelve unblocked Scute Swarm copies each (1/1, ids 20-31 and
+      // 40-51). CR 702.15e: each of the 24 sources causes its own gain event. The engine reports
+      // every hit first, then all 24 gains in declaration order (21 -> 44), then the two per-player
+      // aggregates (`drain_combat_lifelink` runs before the aggregates are appended).
+      it("with two flurries, each flurry's twelve gains show as one +12 at that flurry's impact", () => {
         useGameStore.setState({ gameState: gameStateFactory.withPlayers(0, 1, 2).build() });
         const first = Array.from({ length: 12 }, (_, i) => 20 + i);
         const second = Array.from({ length: 12 }, (_, i) => 40 + i);
@@ -763,18 +766,27 @@ describe("a grouped lifelink attack shows its gain once, at its impact", () => {
             total_damage: 12,
           },
         });
-        const { steps, paints } = recordPublished([
-          ...hitsOn(1, first), ...hitsOn(2, second),
-          { type: "LifeChanged", data: { player_id: 0, amount: 1, new_total: { total: 21 }, damage_source: 20 } },
-          aggregateOn(1, first), aggregateOn(2, second),
-        ], ["+1"], true, 0);
-        // The gain rides the first flurry's step; the second flurry is the only other step.
+        const gains = [...first, ...second].map((source, i): GameEvent => ({
+          type: "LifeChanged",
+          data: { player_id: 0, amount: 1, new_total: { total: 21 + i }, damage_source: source },
+        }));
+        const { steps, paints, totals } = recordPublished([
+          ...hitsOn(1, first), ...hitsOn(2, second), ...gains, aggregateOn(1, first), aggregateOn(2, second),
+        ], ["+12", "+1"], true, 0);
+        const gainSources = (step: AnimationStep) => step.effects.flatMap(({ event }) =>
+          event.type === "LifeChanged" && event.data.amount > 0 ? [event.data.damage_source] : []);
+        // Each flurry's step holds its own twelve gains; no life-only step follows either flurry.
         expect(steps).toHaveLength(2);
-        expect(steps[0].effects.some(({ event }) => event.type === "LifeChanged" && event.data.amount > 0)).toBe(true);
-        expect(paints.map(({ amount }) => amount)).toEqual(["+1"]);
+        expect(gainSources(steps[0])).toEqual(first);
+        expect(gainSources(steps[1])).toEqual(second);
+        // One +12 per flurry, at that flurry's impact, with each engine reading published once.
+        expect(paints.map(({ amount }) => amount)).toEqual(["+12", "+12"]);
         expect(paints[0].at).toBeGreaterThanOrEqual(GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
         expect(paints[0].at).toBeLessThan(steps[0].duration);
-        expect(paints[0].total).toBe(21);
+        expect(paints[1].at).toBeGreaterThanOrEqual(steps[0].duration + GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS);
+        expect(paints[1].at).toBeLessThan(steps[0].duration + steps[1].duration);
+        expect(paints.map(({ total }) => total)).toEqual([32, 44]);
+        expect(totals).toEqual(Array.from({ length: 24 }, (_, i) => 21 + i));
       });
     });
   }
