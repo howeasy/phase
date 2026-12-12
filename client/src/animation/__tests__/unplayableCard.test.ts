@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import indexCss from "../../index.css?raw";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import {
   UNPLAYABLE_GLIDE_MS,
@@ -72,7 +73,8 @@ describe("unplayable rose edge fade", () => {
   });
 
   it("is a 340ms ease-out animation that holds its end, off under reduced motion", () => {
-    const css = indexCss;
+    // Vitest runs from the client folder.
+    const css = readFileSync(resolve(process.cwd(), "src/index.css"), "utf8");
     expect(css).toMatch(
       /\.rose-edge-fade\s*\{\s*animation: rose-edge-fade 340ms cubic-bezier\(0, 0, 0\.2, 1\) var\(--rose-fade-delay, 0ms\) forwards;/,
     );
