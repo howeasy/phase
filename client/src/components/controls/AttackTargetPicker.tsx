@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { createPortal } from "react-dom";
 import { Trans, useTranslation } from "react-i18next";
@@ -55,13 +55,13 @@ interface AttackTargetPickerProps {
   onCancel: () => void;
 }
 
-// The dialog keeps the corner column's screen-size growth (index.css), which it
-// no longer inherits once it is mounted on the page body.
-const SCREEN_ZOOM = { zoom: "var(--corner-scale, 1)" };
+// The corner column's screen-size growth (index.css), which the dialog sits
+// outside of.
+const CORNER_ZOOM = "min(var(--corner-scale, 1), var(--corner-grow-cap, 99))";
+const SCREEN_ZOOM = { zoom: CORNER_ZOOM };
 
-// 44px on touch. The narrow desktop-width rail makes its action buttons 48px,
-// and these keep that height there.
-const TARGET_SIZE = "pointer-coarse:min-h-11 tight-rail:min-h-12";
+// 44px on touch.
+const TARGET_SIZE = "pointer-coarse:min-h-11";
 
 /**
  * Attack-target selection for multiplayer / multi-defender games.
@@ -85,9 +85,10 @@ const TARGET_SIZE = "pointer-coarse:min-h-11 tight-rail:min-h-12";
  * overhang from forcing a stray horizontal scrollbar; making the body the only
  * scroll region keeps the actions on-screen and any needed scrollbar thin.
  *
- * It is portaled to the page body: its caller sits inside the action rail, which
- * a player can drag or resize, and a transformed ancestor would become what the
- * `fixed` overlay is placed against instead of the screen.
+ * It is portaled to the game board column: its caller sits inside the action
+ * rail, which a player can drag or resize, and a transformed ancestor would
+ * become what the `fixed` overlay is placed against. The column contains paint,
+ * so there the overlay covers the play area beside a docked game log.
  */
 export function AttackTargetPicker({
   validTargets,
@@ -107,6 +108,15 @@ export function AttackTargetPicker({
   const [expandedStack, setExpandedStack] = useState<string | null>(null);
   const shouldReduceMotion = useReducedMotion();
   const titleId = useId();
+  const [host] = useState(
+    () => document.querySelector("[data-game-board-column]") ?? document.body,
+  );
+  // A rail resized wider than the screen lets focus scroll the column sideways,
+  // and the column's `fixed` descendants move with it.
+  useLayoutEffect(() => {
+    host.scrollLeft = 0;
+    host.scrollTop = 0;
+  }, [host]);
 
   const gameState = useGameStore((s) => s.gameState);
   const playerNames = useMultiplayerStore((s) => s.playerNames);
@@ -377,7 +387,7 @@ export function AttackTargetPicker({
   return createPortal(
     <>
       <motion.div
-        className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 py-3 pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)]"
+        className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 [container-type:size] pt-[max(env(safe-area-inset-top),0.75rem)] pb-[max(env(safe-area-inset-bottom),0.75rem)] pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)]"
         style={{ ...SCREEN_ZOOM, pointerEvents: peeked ? "none" : undefined }}
         animate={slideTransform}
         transition={
@@ -396,11 +406,13 @@ export function AttackTargetPicker({
             card shrink to fit narrow phones instead of forcing a fixed 420px
             that would overflow. */}
         <div
-          className={`relative w-full ${mode === "all" ? "max-w-[420px]" : "max-w-[760px]"}`}
+          // The narrow desktop-width rail makes the buttons in it 48px tall
+          // (GamePage); the dialog's keep that height.
+          className={`relative w-full tight-rail:[&_button]:!min-h-12 ${mode === "all" ? "max-w-[420px]" : "max-w-[760px]"}`}
           role="dialog"
           aria-labelledby={titleId}
         >
-          <div className="flex max-h-[calc(min(85dvh,100dvh_-_1.5rem_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom))/var(--corner-scale,1))] flex-col overflow-y-auto overflow-x-hidden overscroll-contain thin-scrollbar rounded-xl border border-gray-600 bg-gray-900/95 shadow-2xl backdrop-blur-sm">
+          <div className="flex max-h-[min(100cqh,calc(85dvh/min(var(--corner-scale,1),var(--corner-grow-cap,99))))] flex-col overflow-y-auto overflow-x-hidden overscroll-contain thin-scrollbar rounded-xl border border-gray-600 bg-gray-900/95 shadow-2xl backdrop-blur-sm">
             {/* Header — pinned, never scrolls */}
             <div className={`shrink-0 pt-5 ${sidePadding}`}>
               <h3 id={titleId} className="mb-4 text-center text-lg font-bold text-gray-100">
@@ -744,7 +756,7 @@ export function AttackTargetPicker({
       </motion.div>
       {peeked && <RestoreTab onClick={() => setPeeked(false)} />}
     </>,
-    document.body,
+    host,
   );
 }
 

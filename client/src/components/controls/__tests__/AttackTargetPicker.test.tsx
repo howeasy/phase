@@ -100,15 +100,22 @@ describe("AttackTargetPicker", () => {
 
   // Its caller sits in the action rail, which a player can drag or resize: a
   // transformed ancestor would place the `fixed` overlay against the rail.
-  it("mounts on the page body, outside whatever renders it", () => {
-    const { container } = render(
-      <div style={{ transform: "scale(1.2)" }}>
-        <AttackTargetPicker validTargets={TARGETS} selectedAttackers={ATTACKERS} onConfirm={vi.fn()} onCancel={vi.fn()} />
-      </div>,
-    );
-    const dialog = screen.getByRole("dialog", { name: "Choose Attack Target" });
-    expect(container.contains(dialog)).toBe(false);
-    expect(document.body.contains(dialog)).toBe(true);
+  it("mounts on the game board column, outside the rail that renders it", () => {
+    const column = document.body.appendChild(document.createElement("div"));
+    column.setAttribute("data-game-board-column", "");
+    try {
+      const rail = column.appendChild(document.createElement("div"));
+      render(
+        <AttackTargetPicker validTargets={TARGETS} selectedAttackers={ATTACKERS} onConfirm={vi.fn()} onCancel={vi.fn()} />,
+        { container: rail },
+      );
+      const dialog = screen.getByRole("dialog", { name: "Choose Attack Target" });
+      expect(rail.contains(dialog)).toBe(false);
+      expect(column.contains(dialog)).toBe(true);
+    } finally {
+      cleanup();
+      column.remove();
+    }
   });
 
   it("keeps Attack All mode working (one click sends every attacker to a target)", () => {

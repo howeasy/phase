@@ -83,22 +83,22 @@ const RAIL_LAYOUT = {
   dragged: { widgets: { actionRail: { dx: -120, dy: -60 } } },
 };
 
-async function openPicker(page: Page, seats: number, walkers: number, rail: Rail): Promise<Locator> {
+async function openPicker(page: Page, seats: number, walkers: number, rail: Rail, log: "open" | "closed" = "closed"): Promise<Locator> {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   await page.route("https://api.scryfall.com/**", (route) => route.fulfill({ json: { object: "list", total_cards: 0, has_more: false, data: [] } }));
-  await page.addInitScript((flexLayout) => {
+  await page.addInitScript(([flexLayout, log]) => {
     localStorage.setItem("phase-preferences", JSON.stringify({
       version: 42,
       state: {
         language: "en", animationSpeedMultiplier: 0, masterVolume: 0, sfxVolume: 0, musicVolume: 0, boardBackground: "none",
-        nativeEngineEnabled: false, logPanelLastChoice: "closed", multiplayerSplitLayoutNudgeDismissed: true,
+        nativeEngineEnabled: false, logPanelLastChoice: log, multiplayerSplitLayoutNudgeDismissed: true,
         priorityPassingMode: "FullControl", ...(flexLayout ? { flexLayout } : {}),
       },
     }));
-  }, RAIL_LAYOUT[rail]);
+  }, [RAIL_LAYOUT[rail], log] as const);
   await page.goto("/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
   await page.getByRole("textbox").fill(JSON.stringify(attackState(seats, walkers)));
@@ -175,4 +175,52 @@ test("two players: the dialog opens over the whole window with the rail dragged"
   const box = (await dialog.boundingBox())!;
   expect(Math.abs(box.x + box.width / 2 - 720)).toBeLessThanOrEqual(2);
   expect(Math.abs(box.y + box.height / 2 - 450)).toBeLessThanOrEqual(2);
+});
+
+for (const [width, height] of [[375, 812], [390, 844], [812, 375], [568, 320], [1366, 1024]]) {
+  test.describe(`touch ${width}x${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+    test("Distribute keeps its actions reachable and its controls 44px", async ({ page }) => {
+      const dialog = await openPicker(page, 4, 3, "resized");
+      await dialog.getByRole("button", { name: "Distribute", exact: true }).tap();
+      const stack = dialog.locator("button[aria-expanded]").first();
+      if (await stack.isVisible()) await stack.tap();
+      await expectOnScreen(page, dialog);
+      const short = await dialog.locator("button:visible").evaluateAll((buttons) =>
+        buttons.filter((button) => button.getBoundingClientRect().height < 43.5).map((button) => button.textContent));
+      expect(short).toEqual([]);
+      for (const name of [/^Assign 3 more$/, /^Cancel$/]) {
+        const button = dialog.getByRole("button", { name });
+        await button.scrollIntoViewIfNeeded();
+        await expect(button).toBeInViewport({ ratio: 1 });
+      }
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).tap();
+      await expect(dialog).toHaveCount(0);
+    });
+  });
+}
+
+for (const [width, height] of [[2560, 1440], [3840, 2160]]) {
+  test(`peek moves the dialog aside and restores it on screen at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const dialog = await openPicker(page, 4, 3, "resized");
+    await dialog.getByRole("button", { name: "Move dialog out of the way", exact: true }).click();
+    const restore = page.getByRole("button", { name: "Restore dialog", exact: true });
+    await expect(restore).toBeInViewport({ ratio: 1 });
+    const tab = (await restore.boundingBox())!;
+    expect(Math.abs(tab.y + tab.height / 2 - height / 2)).toBeLessThanOrEqual(2);
+    await restore.click();
+    await expectOnScreen(page, dialog);
+  });
+}
+
+test("with the game log docked, the dialog is centred in the play area beside it", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 1024 });
+  const dialog = await openPicker(page, 4, 3, "resized", "open");
+  const board = (await page.locator("[data-game-board-column]").boundingBox())!;
+  expect(board.width).toBeLessThan(1366);
+  await expect.poll(async () => {
+    const box = (await dialog.boundingBox())!;
+    return Math.abs(box.x + box.width / 2 - (board.x + board.width / 2));
+  }).toBeLessThanOrEqual(2);
 });
