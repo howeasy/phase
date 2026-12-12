@@ -635,7 +635,7 @@ fn a_hand_reorder_at_the_blocker_prompt_keeps_the_decision_id_for_either_seat() 
     let mut scenario = GameScenario::new_n_player(2, 42);
     scenario.at_phase(Phase::PreCombatMain);
     let juggernaut = scenario.add_creature(P0, "Juggernaut", 5, 3).id();
-    let _bears = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let bears = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
     for seat in [P0, P1] {
         scenario.add_card_to_hand(seat, "Plains");
         scenario.add_card_to_hand(seat, "Island");
@@ -670,9 +670,17 @@ fn a_hand_reorder_at_the_blocker_prompt_keeps_the_decision_id_for_either_seat() 
         apply(
             runner.state_mut(),
             seat,
-            GameAction::ReorderHand { order: reversed },
+            GameAction::ReorderHand {
+                order: reversed.clone(),
+            },
         )
         .expect("a hand reorder is accepted at the blocker prompt, whichever seat makes it");
+        assert_eq!(
+            hand_of(&runner, seat),
+            reversed,
+            "the reorder was applied to seat {}'s hand",
+            seat.0
+        );
         assert_eq!(
             runner.state().waiting_for,
             prompt,
@@ -685,6 +693,12 @@ fn a_hand_reorder_at_the_blocker_prompt_keeps_the_decision_id_for_either_seat() 
             seat.0
         );
     }
+
+    runner
+        .act(GameAction::DeclareBlockers {
+            assignments: vec![(bears, juggernaut)],
+        })
+        .expect("the declaration stays answerable after both reorders");
 }
 
 /// The decision's id is published outside the bounded opportunity list: a board big enough that

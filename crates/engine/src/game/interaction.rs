@@ -14178,10 +14178,11 @@ mod continuity_tests {
 mod decision_identity_tests {
     use super::*;
 
-    /// The decision's id is outside the bounded lists: a projection that fails the aggregate budget
-    /// drops its opportunities and still tells the viewer which decision this is.
+    /// The decision's id is outside the bounded lists: a projection whose combined size fails the
+    /// aggregate budget (each list within its own limit, the sum over it) drops its opportunities
+    /// and still tells the viewer which decision this is.
     #[test]
-    fn failing_the_aggregate_budget_keeps_the_decision_ids() {
+    fn failing_the_combined_budget_keeps_the_decision_ids() {
         let viewer = PlayerId(0);
         let mut state = GameState::new_two_player(42);
         bind_interaction_authority(&mut state, InteractionSessionId("budget-ids".into()))
@@ -14198,9 +14199,33 @@ mod decision_identity_tests {
             view.interaction_ids, slot_ids,
             "the ids are the open slots'"
         );
+        assert!(
+            bound_outbound_view(&view).is_ok(),
+            "the projection fits the budget on its own"
+        );
 
-        let overflowed =
-            finalize_viewer_interaction(view, Err(InteractionReasonCode::PayloadTooLarge));
+        // Visible attachment views that fit their own list limit but push the whole payload over.
+        let attachment_views: BTreeMap<u64, InteractionAttachmentView> = (0
+            ..MAX_INTERACTION_LIST_LEN as u64)
+            .map(|host_id| {
+                (
+                    host_id,
+                    InteractionAttachmentView {
+                        host_id,
+                        cards: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        let mut combined = view.clone();
+        combined.attachment_views = attachment_views.clone();
+        assert_eq!(
+            bound_outbound_view(&combined),
+            Err(InteractionReasonCode::PayloadTooLarge),
+            "the combined payload is over the aggregate budget"
+        );
+
+        let overflowed = finalize_viewer_interaction(view, Ok(attachment_views));
         assert!(overflowed.opportunities.is_empty());
         assert!(matches!(
             overflowed.availability,
