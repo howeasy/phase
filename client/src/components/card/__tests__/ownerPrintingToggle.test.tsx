@@ -965,7 +965,8 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
       : <MillRevealAnimation cards={[{ objectId: object.id, snapshot, colors: [] }]}
         timing={{ index: 0, size: 1, stepMs: 0 }}
         from={{ x: 10, y: 10 }} to={{ x: 100, y: 100 }} onComplete={vi.fn()} />);
-    await toggleCycle(env, surface.container);
+    // The travelling cast is portalled to the body.
+    await toggleCycle(env, kind === "cast" ? surface.baseElement : surface.container);
   });
 
   it("V13 uses only the authorized debug row, not a contradictory concealed object", async () => {

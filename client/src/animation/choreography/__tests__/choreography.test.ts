@@ -628,6 +628,8 @@ describe("commit-owned spell landing", () => {
     seed(gameState(before), gameState(after));
     const released = document.createElement("div");
     released.getBoundingClientRect = () => new DOMRect(125, 230, 80, 112);
+    Object.defineProperty(released, "offsetWidth", { value: 80 });
+    Object.defineProperty(released, "offsetHeight", { value: 112 });
     document.body.appendChild(released);
     rememberReleaseFromElement(X, released);
     const event = { type: "ZoneChanged", data: {
@@ -643,6 +645,8 @@ describe("commit-owned spell landing", () => {
     });
     const surface = document.createElement("div");
     surface.getBoundingClientRect = () => new DOMRect(330, 180, 63, 88);
+    Object.defineProperty(surface, "offsetWidth", { value: 63 });
+    Object.defineProperty(surface, "offsetHeight", { value: 88 });
     document.body.appendChild(surface);
     useGameStore.getState().commitEngineSnapshot({
       state: useAnimationStore.getState().animationNewState!, seq: 5, legalResult: buildLegalActionsResult(),
@@ -664,6 +668,8 @@ describe("commit-owned spell landing", () => {
     const generation = useGameStore.getState().gameSessionGeneration;
     const surface = document.createElement("div");
     surface.getBoundingClientRect = () => new DOMRect(300, 240, 63, 88);
+    Object.defineProperty(surface, "offsetWidth", { value: 63 });
+    Object.defineProperty(surface, "offsetHeight", { value: 88 });
     document.body.appendChild(surface);
     const entry = document.createElement("div");
     entry.dataset.stackEntry = String(X);

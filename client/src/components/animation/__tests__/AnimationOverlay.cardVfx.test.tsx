@@ -131,6 +131,7 @@ function mountAnchor(container: HTMLElement, attr: string, value: number, left: 
   const surface = document.createElement("div");
   surface.setAttribute(attr, String(value));
   Object.defineProperty(surface, "offsetWidth", { value: 40 });
+  Object.defineProperty(surface, "offsetHeight", { value: 56 });
   surface.getBoundingClientRect = () => new DOMRect(left, top, 40, 56);
   container.appendChild(surface);
   return surface;
@@ -255,6 +256,8 @@ describe("commit-owned cast and arrival", () => {
     const { container } = renderOverlay();
     if (from === "Stack") mountAnchor(container, "data-stack-entry", X, 40, 270);
     const surface = document.createElement("div");
+    Object.defineProperty(surface, "offsetWidth", { value: 40 });
+    Object.defineProperty(surface, "offsetHeight", { value: 56 });
     surface.getBoundingClientRect = () => new DOMRect(250, 200, 40, 56);
     container.appendChild(surface);
     commitPresentedState([event]);
@@ -528,6 +531,7 @@ describe("pending cast hold", () => {
     slot.setAttribute("data-hand-card", "");
     slot.dataset.objectId = String(X);
     Object.defineProperty(slot, "offsetWidth", { value: 60 });
+    Object.defineProperty(slot, "offsetHeight", { value: 84 });
     slot.getBoundingClientRect = () => new DOMRect(100, 200, 60, 84);
     container.appendChild(slot);
     expect(castArcs()).toEqual([]);

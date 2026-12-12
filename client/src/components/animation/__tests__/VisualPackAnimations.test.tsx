@@ -11,7 +11,7 @@ import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildPlayers } from "../../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildLegalActionsResult, buildPlayers } from "../../../test/factories/gameStateFactory.ts";
 import { AnimationOverlay } from "../AnimationOverlay.tsx";
 import { CastArcAnimation } from "../CastArcAnimation.tsx";
 import type { ParticleCanvasHandle } from "../ParticleCanvas.tsx";
@@ -35,6 +35,7 @@ const imageMock = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
+  useCardBackImage: () => ({ src: null, isLoading: false }),
   useCardImage: vi.fn((name: string, options?: Record<string, unknown>) => {
     imageMock.calls.push([name, options]);
     const key = String(options?.oracleId ?? name);
@@ -339,17 +340,20 @@ describe("visual-pack animation consumers", () => {
       isFlip: false,
     });
     currentSnapshot.set(hiddenPre.id, rect());
-    seedOverlay(
-      state([hiddenPre]),
-      state([publicPost]),
-      step({
-        type: "SpellCast",
-        data: { card_id: publicPost.card_id, controller: 0, object_id: publicPost.id },
-      }),
-    );
+    const cast = {
+      type: "SpellCast",
+      data: { card_id: publicPost.card_id, controller: 0, object_id: publicPost.id },
+    } as const;
+    const castState = state([publicPost]);
+    seedOverlay(state([hiddenPre]), castState, step(cast));
     const { unmount } = render(<AnimationOverlay containerRef={containerRef} />);
     expect(screen.queryByAltText("Lightning Bolt")).toBeNull();
-    act(() => useGameStore.setState({ gameState: state([publicPost]), lastCommittedSeq: 1 }));
+    act(() => {
+      useGameStore.getState().commitEngineSnapshot(
+        { state: castState, seq: 1, legalResult: buildLegalActionsResult() },
+        { events: [cast], presentedEvents: [cast] },
+      );
+    });
     expect(screen.getByAltText("Lightning Bolt")).toHaveAttribute("src", "public-post.png");
     expect(screen.queryByAltText("Shock")).toBeNull();
     unmount();
@@ -370,16 +374,26 @@ describe("visual-pack animation consumers", () => {
     });
     const tucked = { ...stackSource, zone: "Library" as const, display_visible_to_viewer: false };
     useGameStore.setState({ lastCommittedSeq: 0 });
-    seedOverlay(
-      state([stackSource]),
-      state([tucked]),
-      step({
-        type: "ZoneChanged",
-        data: { object_id: stackSource.id, from: "Stack", to: "Library" },
-      }),
-    );
+    const tuck = {
+      type: "ZoneChanged",
+      data: { object_id: stackSource.id, from: "Stack", to: "Library" },
+    } as const;
+    const tuckState = state([tucked]);
+    seedOverlay(state([stackSource]), tuckState, step(tuck));
+    // The travel starts from the measured stack entry; the stack has no snapshot fallback.
+    const entry = document.createElement("div");
+    entry.setAttribute("data-stack-entry", String(stackSource.id));
+    Object.defineProperty(entry, "offsetWidth", { value: 63 });
+    Object.defineProperty(entry, "offsetHeight", { value: 88 });
+    entry.getBoundingClientRect = () => new DOMRect(40, 270, 63, 88);
+    document.body.appendChild(entry);
     render(<AnimationOverlay containerRef={containerRef} />);
-    act(() => useGameStore.setState({ gameState: state([tucked]), lastCommittedSeq: 1 }));
+    act(() => {
+      useGameStore.getState().commitEngineSnapshot(
+        { state: tuckState, seq: 1, legalResult: buildLegalActionsResult() },
+        { events: [tuck], presentedEvents: [tuck] },
+      );
+    });
     expect(screen.getByAltText("Opt")).toHaveAttribute("src", "stack-pre.png");
     expect(vi.mocked(useCardImage)).toHaveBeenLastCalledWith(
       "Opt",

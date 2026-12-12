@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { ClassicPresenter } from "../../animation/presenters/types.ts";
 import { holdFlightVeil } from "../../animation/presenters/flightVeilHold.ts";
@@ -34,6 +34,8 @@ export function PendingCastHoldCard({ motionEnabled, flyingIds, spawn }: {
     if (visibleId !== undefined) return holdFlightVeil(visibleId);
   }, [visibleId, generation, incarnation]);
 
+  // The presenter is rebuilt on a quality or pace change: the store subscription must not follow it.
+  const spawnReturn = useEffectEvent(spawn);
   useEffect(() => {
     if (!motionEnabled) return;
     return useGameStore.subscribe((next, previous) => {
@@ -53,12 +55,12 @@ export function PendingCastHoldCard({ motionEnabled, flyingIds, spawn }: {
       const from = pendingCastHoldPose();
       const face = visibleAnimationImageSnapshot(after);
       const back = objectBack(next.gameState, heldId);
-      spawn(from, from, face, "cast", pace, {
+      spawnReturn(from, from, face, "cast", pace, {
         objectId: heldId, snapshotSeq: next.lastCommittedSeq, from, aim, startBack: back, endBack: back, endFace: face,
         accepts: (state) => state === next.gameState,
       });
     });
-  }, [motionEnabled, spawn]);
+  }, [motionEnabled]);
 
   if (!object || id === null) return null;
   const face = visibleAnimationImageSnapshot(object);
