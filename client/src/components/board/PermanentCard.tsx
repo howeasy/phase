@@ -43,7 +43,7 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { ATTACK_MARK, ATTACK_RING, BLOCK_MARK, BLOCK_RING } from "../../viewmodel/boardAffordance.ts";
 import { ABILITY_BLOCK_REASON_KEY } from "../../viewmodel/abilityBlockReason.ts";
 import { buildGrantedKeywordSources, buildPTSources } from "../../viewmodel/attribution.ts";
-import { COUNTER_COLORS, computePTDisplay, counterIconClass, formatCounterType, toRoman } from "../../viewmodel/cardProps.ts";
+import { COUNTER_COLORS, computePTDisplay, counterIconClass, formatCounterType } from "../../viewmodel/cardProps.ts";
 import { getCardDisplayColors } from "../card/cardFrame.ts";
 import { ManaFontIcon } from "../icons/ManaFontIcon.tsx";
 import { CounterTooltip } from "../ui/CounterTooltip.tsx";
@@ -247,27 +247,6 @@ function BlockedAbilitiesBadge({ obj }: { obj: GameObject }) {
             </span>
           );
         })}
-      </GameplayTooltip>
-    </span>
-  );
-}
-
-// CR 509.1b: compact display of the engine-authored temporary evasion marker.
-// The component only renders the derived map and resolves a supplied public
-// source object for its tooltip; it never determines whether blocking is legal.
-function CantBeBlockedBadge({ sourceName }: { sourceName?: string }) {
-  const { t } = useTranslation("game");
-  return (
-    <span className="group absolute bottom-1 left-1/2 z-30 inline-flex -translate-x-1/2">
-      <span
-        className="flex items-center rounded bg-cyan-600/90 px-1 py-0.5 text-[10px] font-bold text-cyan-50 shadow ring-1 ring-cyan-200/60"
-        aria-label={t("permanent.cantBeBlocked")}
-      >
-        <span aria-hidden>↯</span>
-      </span>
-      <GameplayTooltip>
-        {t("permanent.cantBeBlocked")}
-        {sourceName ? ` ${t("preview.fromSource", { source: sourceName })}` : ""}
       </GameplayTooltip>
     </span>
   );
@@ -1510,17 +1489,6 @@ export const PermanentCard = memo(function PermanentCard({
             />
           )}
 
-          {/* Class level badge (CR 716) — gold-leaf bookmark */}
-          {obj.class_level != null && (
-            <div className="absolute -bottom-[3px] -left-[3px] z-20">
-              <div className="rounded-t-[3px] rounded-b-none bg-gradient-to-b from-amber-950 to-stone-900 px-1.5 pt-[3px] pb-[5px] border border-amber-800/60 shadow-md clip-bookmark">
-                <span className="font-serif text-[10px] font-bold text-amber-300 drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]">
-                  {toRoman(obj.class_level)}
-                </span>
-              </div>
-            </div>
-          )}
-
           {/* Under-attack badge — ⚔×N in top-left. A single attacker shows
               just ⚔ (the ring carries the count of 1 well enough); multiple
               attackers show the count so gang-attack lethality is parseable
@@ -1608,6 +1576,7 @@ export const PermanentCard = memo(function PermanentCard({
         object={obj}
         ringBearer={isRingBearer}
         cantBeBlocked={cantBeBlocked || temporaryCantBeBlockedSourceId !== undefined}
+        cantBeBlockedSource={temporaryCantBeBlockedSourceName}
       />
 
       {hasSummoningSickness && (
@@ -1668,10 +1637,6 @@ export const PermanentCard = memo(function PermanentCard({
         >
           {t(isTokenCopy ? "permanent.token" : "permanent.copy")}
         </div>
-      )}
-
-      {cantBeBlocked && (
-        <CantBeBlockedBadge sourceName={temporaryCantBeBlockedSourceName} />
       )}
 
       {/* Debug-panel preview highlight — fuchsia neon ring + animated pulse.

@@ -12,6 +12,8 @@ interface PermanentStatusesProps {
   object: GameObject;
   ringBearer?: boolean;
   cantBeBlocked?: boolean;
+  /** Name of the public object that made it unblockable for a turn, when the engine names one (CR 509.1b). */
+  cantBeBlockedSource?: string;
 }
 
 /** Statuses with an approved filled silhouette; the rest are line drawings. */
@@ -33,7 +35,7 @@ const STATUS_PATHS = {
 type StatusKey = PermanentStatusKey;
 
 /** Engine fields only; see `permanentStatusKeys` for what is deliberately not marked. */
-export function PermanentStatuses({ object, ringBearer, cantBeBlocked }: PermanentStatusesProps) {
+export function PermanentStatuses({ object, ringBearer, cantBeBlocked, cantBeBlockedSource }: PermanentStatusesProps) {
   const { t } = useTranslation("game");
   const viewerId = usePlayerId();
   // Seats and partners are named the way every other surface names them, never by engine id.
@@ -45,7 +47,7 @@ export function PermanentStatuses({ object, ringBearer, cantBeBlocked }: Permane
     case: { name: t("markers.unsolved") },
     phased: { name: t("markers.phasedOut") },
     ring: { name: t("markers.ringBearer") },
-    unblockable: { name: t("markers.unblockable") },
+    unblockable: { name: t("markers.unblockable"), detail: cantBeBlockedSource ? t("preview.fromSource", { source: cantBeBlockedSource }) : undefined },
     paired: { name: t("markers.paired"), detail: partnerName },
     level: { name: t("markers.classLevel", { level: object.class_level }) },
   };

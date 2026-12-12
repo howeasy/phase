@@ -91,7 +91,7 @@ export function permanentPaintEnvelope(
     return { blockStart: "0px", blockEnd: "0px", inline: "0px", rotations: 0, hasAttachments: false, layoutBlock: 0 };
   }
   path.add(objectId);
-  const outsets = [object.class_level != null ? "5px" : "0px"];
+  const outsets = ["0px"];
   let rotations = 1;
   if (object.attachments.length > 0) outsets.push(`${PERMANENT_BADGE_OUTSET_PX}px`);
   const starts: string[] = [];

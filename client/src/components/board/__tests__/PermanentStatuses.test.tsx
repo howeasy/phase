@@ -52,6 +52,18 @@ describe("PermanentStatuses", () => {
     for (const shownByTheCard of ["Summoning sickness", "Tapped", "Copy"]) expect(list.queryByText(shownByTheCard)).not.toBeInTheDocument();
   });
 
+  it("names the public source of a temporary can't-be-blocked state, and only when one is given", () => {
+    const object = gameObjectFactory.creature().onBattlefield().build();
+    const { rerender } = render(<PermanentStatuses object={object} cantBeBlocked cantBeBlockedSource="Test Equipment" />);
+    fireEvent.click(screen.getByRole("button", { name: "Statuses" }));
+    expect(within(screen.getByRole("dialog")).getByText("(from Test Equipment)")).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    rerender(<PermanentStatuses object={object} cantBeBlocked />);
+    fireEvent.click(screen.getByRole("button", { name: "Statuses" }));
+    expect(within(screen.getByRole("dialog")).getByText("Can't be blocked")).toBeVisible();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("(from");
+  });
+
   it("names the partner of a paired permanent and never prints its object id", () => {
     const partner = gameObjectFactory.creature(2, 2).onBattlefield().named("Grizzly Bears").params({ id: 42 }).build();
     const object = gameObjectFactory.creature().onBattlefield().params({ id: 7, paired_with: 42 }).build();

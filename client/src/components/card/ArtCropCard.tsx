@@ -12,7 +12,7 @@ import { cardImageLookup, tokenFiltersForObject } from "../../services/cardImage
 import { faceDownMarkerName, faceDownMarkerRef } from "./faceDownMarker.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { COUNTER_COLORS, computePTDisplay, hasOtherPrintedFace, toRoman } from "../../viewmodel/cardProps.ts";
+import { COUNTER_COLORS, computePTDisplay, hasOtherPrintedFace } from "../../viewmodel/cardProps.ts";
 import { CounterTooltip } from "../ui/CounterTooltip.tsx";
 import { LoyaltyBadge } from "../ui/LoyaltyBadge.tsx";
 import { CardArtFallback } from "./CardArtFallback.tsx";
@@ -264,17 +264,6 @@ export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: A
           </div>
         </div>
       </div>
-
-      {/* 5a. CLASS LEVEL BADGE (CR 716) — gold-leaf bookmark */}
-      {obj.class_level != null && (
-        <div className="absolute -bottom-[3px] -left-[3px] z-20 flex items-center justify-center">
-          <div className="rounded-t-[3px] rounded-b-none bg-gradient-to-b from-amber-950 to-stone-900 px-1.5 pt-[3px] pb-[5px] border border-amber-800/60 shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_2px_4px_rgba(0,0,0,0.8)] clip-bookmark">
-            <span className="font-serif font-bold text-amber-300 text-[10px] leading-none drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]">
-              {toRoman(obj.class_level)}
-            </span>
-          </div>
-        </div>
-      )}
 
       {/* 5b. GOLDEN DEVOTION/TRACKER BADGE */}
       {!isToken && devotionValue != null && (

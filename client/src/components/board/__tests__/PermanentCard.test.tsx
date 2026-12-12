@@ -404,33 +404,37 @@ describe("PermanentCard", () => {
     expect(screen.queryByText("Token")).not.toBeInTheDocument();
   });
 
-  it("renders the engine-authored temporary can't-be-blocked badge with its public source", () => {
+  it("shows the engine-authored temporary can't-be-blocked state once, as a status pill naming its public source", () => {
     const gameState = makeState();
     gameState.derived = { cant_be_blocked: [1], temporary_cant_be_blocked: { 1: 2 } };
     useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
 
     renderPermanent();
 
-    const badge = screen.getByLabelText("Can't be blocked");
-    fireEvent.pointerMove(badge.closest(".group")!, { pointerType: "mouse" });
-
-    expect(screen.getByRole("tooltip")).toBeVisible();
-    expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "Can't be blocked (from Test Equipment)",
-    );
+    // Precondition: the pill is there. The old corner badge (aria-label "Can't be blocked") is not.
+    const pill = screen.getByRole("button", { name: "Statuses" });
+    expect(pill).toHaveTextContent("Can't be blocked");
+    expect(screen.queryAllByLabelText("Can't be blocked")).toHaveLength(0);
+    fireEvent.click(pill);
+    expect(screen.getByRole("dialog")).toHaveTextContent("Can't be blocked");
+    expect(screen.getByRole("dialog")).toHaveTextContent("(from Test Equipment)");
   });
 
-  it("renders the engine-authored permanent can't-be-blocked badge without temporary attribution", () => {
+  it("shows the engine-authored permanent can't-be-blocked state as a pill without temporary attribution", () => {
     const gameState = makeState();
     gameState.derived = { cant_be_blocked: [1] };
     useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
 
     renderPermanent();
 
-    expect(screen.getByLabelText("Can't be blocked")).toBeInTheDocument();
+    const pill = screen.getByRole("button", { name: "Statuses" });
+    expect(pill).toHaveTextContent("Can't be blocked");
+    expect(screen.queryAllByLabelText("Can't be blocked")).toHaveLength(0);
+    fireEvent.click(pill);
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("(from");
   });
 
-  it("renders the engine-authored temporary can't-be-blocked badge on a face-down recipient without source attribution", () => {
+  it("shows the temporary can't-be-blocked pill on a face-down recipient without source attribution", () => {
     const gameState = makeState();
     gameState.objects[1].face_down = true;
     gameState.derived = { cant_be_blocked: [1], temporary_cant_be_blocked: { 1: null } };
@@ -438,9 +442,26 @@ describe("PermanentCard", () => {
 
     renderPermanent();
 
-    expect(screen.getByLabelText("Can't be blocked")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Statuses" })).toHaveTextContent("Can't be blocked");
+    expect(screen.queryAllByLabelText("Can't be blocked")).toHaveLength(0);
     expect(screen.queryByText(/\(from/)).not.toBeInTheDocument();
   });
+
+  for (const display of ["full_card", "art_crop"] as const) {
+    it(`names a Class level once, as a pill, and draws no Roman-numeral bookmark (${display})`, () => {
+      usePreferencesStore.setState({ battlefieldCardDisplay: display });
+      const gameState = makeState();
+      gameState.objects[1].class_level = 2;
+      useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+
+      const { container } = renderPermanent();
+
+      // Precondition: the pill carries the level; the old bookmark's Roman numeral is nowhere.
+      expect(screen.getByRole("button", { name: "Statuses" })).toHaveTextContent("Class level 2");
+      expect(screen.queryByText("II")).not.toBeInTheDocument();
+      expect(container.querySelector(".clip-bookmark")).toBeNull();
+    });
+  }
 
   it("does not render a temporary can't-be-blocked badge without an engine marker", () => {
     const gameState = makeState();
@@ -451,6 +472,7 @@ describe("PermanentCard", () => {
 
     expect(screen.getByLabelText("Test Creature")).toBeInTheDocument();
     expect(screen.queryByLabelText("Can't be blocked")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Statuses" })).not.toBeInTheDocument();
   });
 
   it("shows neither provenance badge on a face-down token classified as copied (CR 708.2)", () => {
