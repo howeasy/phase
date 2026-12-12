@@ -1002,7 +1002,8 @@ pub(crate) enum InteractionContinuity {
     /// preference).
     Fresh,
     /// Same Priority window, ids rotate (legal-action indices may move, CR 402.3 hand order):
-    /// rebound, no new window.
+    /// rebound, no new window. A declaration prompt names objects, not hand positions, so a hand
+    /// reorder there is `Preserve` (see [`same_window_continuity`]).
     SameWindow,
     /// Same window, same ids: the open interaction stands.
     Preserve,
@@ -1200,6 +1201,19 @@ fn un_action_continuity(state: &GameState, action: &UnAction) -> InteractionCont
     }
 }
 
+/// CR 402.3: a hand reorder rotates the ids where the decision's choices index into hand order
+/// (a Priority window's legal-action list, a discard choice). A declaration names objects, not
+/// hand positions, so the decision stands exactly as it was and keeps its ids: a partial
+/// answer staged against it (the declare-blockers draft) survives a reorder by either seat.
+fn same_window_continuity(waiting_for: &WaitingFor) -> InteractionContinuity {
+    match waiting_for {
+        WaitingFor::DeclareAttackers { .. } | WaitingFor::DeclareBlockers { .. } => {
+            InteractionContinuity::Preserve
+        }
+        _ => InteractionContinuity::SameWindow,
+    }
+}
+
 /// Classify an action's continuity through [`kind_continuity`] (exhaustive over every action
 /// kind) and, for `UnAction`, [`un_action_continuity`] (exhaustive over every payload).
 pub(crate) fn action_interaction_continuity(
@@ -1208,7 +1222,7 @@ pub(crate) fn action_interaction_continuity(
 ) -> InteractionContinuity {
     match kind_continuity(GameActionKind::from(action)) {
         KindContinuity::Fresh => InteractionContinuity::Fresh,
-        KindContinuity::SameWindow => InteractionContinuity::SameWindow,
+        KindContinuity::SameWindow => same_window_continuity(&state.waiting_for),
         KindContinuity::Preserve => InteractionContinuity::Preserve,
         KindContinuity::ByPayload => {
             let GameAction::UnAction { action } = action else {
@@ -9913,6 +9927,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -9935,6 +9950,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -9959,6 +9975,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -9981,6 +9998,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -10012,6 +10030,7 @@ pub fn derive_viewer_interaction(
                 auto_pass_recommended: false,
                 pass_turn_response_to: None,
                 pass_turn_cancel_seats: pass_turn_cancel_seats.clone(),
+                interaction_ids: Vec::new(),
                 opportunities: Vec::new(),
                 attachment_fans: BTreeMap::new(),
                 attachment_views: BTreeMap::new(),
@@ -10022,6 +10041,12 @@ pub fn derive_viewer_interaction(
             attachment_views.clone(),
         );
     }
+    // The decision's own identity travels outside the bounded opportunity list, so the
+    // aggregate budget in `finalize_viewer_interaction` cannot take it away.
+    let interaction_ids: Vec<InteractionId> = slots
+        .iter()
+        .map(|slot| slot.interaction_id.clone())
+        .collect();
     let mut opportunities = Vec::with_capacity(slots.len());
     let mut attachment_fans = BTreeMap::new();
     let mut first_progress = None;
@@ -10086,6 +10111,7 @@ pub fn derive_viewer_interaction(
             auto_pass_recommended,
             pass_turn_response_to: pass_turn_response_to.map(|id| id.0),
             pass_turn_cancel_seats,
+            interaction_ids,
             opportunities,
             attachment_fans,
             attachment_views: BTreeMap::new(),
@@ -14144,6 +14170,47 @@ mod continuity_tests {
         assert_eq!(
             action_interaction_continuity(&priority, &GameAction::ReorderHand { order: vec![] }),
             InteractionContinuity::SameWindow
+        );
+    }
+}
+
+#[cfg(test)]
+mod decision_identity_tests {
+    use super::*;
+
+    /// The decision's id is outside the bounded lists: a projection that fails the aggregate budget
+    /// drops its opportunities and still tells the viewer which decision this is.
+    #[test]
+    fn failing_the_aggregate_budget_keeps_the_decision_ids() {
+        let viewer = PlayerId(0);
+        let mut state = GameState::new_two_player(42);
+        bind_interaction_authority(&mut state, InteractionSessionId("budget-ids".into()))
+            .expect("a valid interaction authority binding");
+        let filtered = crate::game::visibility::filter_state_for_viewer(&state, viewer);
+        let view = derive_viewer_interaction(&state, &filtered, viewer);
+        let slot_ids: Vec<InteractionId> = state
+            .active_interaction_slots
+            .iter()
+            .map(|slot| slot.interaction_id.clone())
+            .collect();
+        assert!(!slot_ids.is_empty(), "the bound state has an open decision");
+        assert_eq!(
+            view.interaction_ids, slot_ids,
+            "the ids are the open slots'"
+        );
+
+        let overflowed =
+            finalize_viewer_interaction(view, Err(InteractionReasonCode::PayloadTooLarge));
+        assert!(overflowed.opportunities.is_empty());
+        assert!(matches!(
+            overflowed.availability,
+            InteractionAvailability::Unsupported {
+                reason: InteractionReasonCode::PayloadTooLarge
+            }
+        ));
+        assert_eq!(
+            overflowed.interaction_ids, slot_ids,
+            "the decision id survives the overflow"
         );
     }
 }

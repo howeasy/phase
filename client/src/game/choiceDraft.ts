@@ -60,17 +60,17 @@ const promptJson = new WeakMap<object, string>();
  * carry from one decision into another.
  *
  * The interaction id is the engine's own identity for the decision (the viewer's
- * `opportunities[].interactionId`, bound in the same snapshot as the prompt; the
- * server rotates its interaction session on an approved takeback). It is what makes
- * a restored prompt that is byte-equal to the discarded one a different decision the
- * instant the restored state arrives, before the separate takeback notice that bumps
- * `rewindCount`. The rewind count joins the key only when the engine published no
- * interaction id (an older wire path, or a projection that dropped its opportunities
- * to stay within its budget): then the count is the only identity there is. With an
- * id, the late notice must not change the key, or it would wipe what the player staged
- * on the restored decision in the meantime. An unchanged id (an equal re-issue of the
- * same decision, such as a preference-only action) keeps the key; actions the engine
- * itself classifies as a new decision (a hand reorder, a pass-turn press) rotate it.
+ * `interactionIds`, published outside the bounded opportunity list and bound in the same
+ * snapshot as the prompt; the server rotates its interaction session on an approved
+ * takeback). It is what makes a restored prompt that is byte-equal to the discarded one a
+ * different decision the instant the restored state arrives, before the separate takeback
+ * notice that bumps `rewindCount`, even when a large board's projection dropped its
+ * opportunities. The rewind count joins the key only when the engine published no id (a
+ * viewer with no projection): then the count is the only identity there is. With an id,
+ * the late notice must not change the key, or it would wipe what the player staged on the
+ * restored decision in the meantime. An unchanged id (an equal re-issue of the same
+ * decision: a preference, a hand reorder by either seat) keeps the key; a pass-turn press
+ * or a 3+-seat concede, which the engine classifies as a new decision, rotate it.
  */
 export function blockOfferKey(
   prompt: BlockPrompt,
@@ -84,7 +84,7 @@ export function blockOfferKey(
     promptJson.set(prompt, body);
   }
   const submitters = viewer ? `${viewer.canSubmit}:${viewer.authorizedSubmitters?.join(",") ?? ""}` : "-";
-  const interactions = viewer?.opportunities?.map((opportunity) => opportunity.interactionId).join(",") ?? "";
+  const interactions = viewer?.interactionIds?.join(",") ?? "";
   const identity = interactions === "" ? `r${rewind}` : `i${interactions}`;
   return `${generation}|${identity}|${submitters}|${body}`;
 }

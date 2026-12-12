@@ -68,10 +68,12 @@ function setPrompt(next: BlockPrompt) {
   });
 }
 
-// The engine's own identity for the blocker decision: the viewer's opportunity
-// interaction id, committed in the same snapshot as the prompt.
+// The engine's own identity for the blocker decision: the viewer's `interactionIds`,
+// committed in the same snapshot as the prompt. The opportunity list is empty, the
+// shape a large board's projection takes when it overflows its aggregate budget, so
+// the identity is proven to travel without it.
 function viewAt(interactionId: string) {
-  return { canSubmit: true, authorizedSubmitters: [0], opportunities: [{ interactionId, response: { type: "action" } }] } as never;
+  return { canSubmit: true, authorizedSubmitters: [0], opportunities: [], interactionIds: [interactionId] } as never;
 }
 
 function held(blocker: number): number[] {

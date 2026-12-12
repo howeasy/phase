@@ -9,10 +9,14 @@
 //! additional creature each combat.").
 
 use engine::game::combat::{block_draft_rooms, validate_blockers_for_player, AttackTarget};
+use engine::game::engine::apply;
+use engine::game::interaction::{bind_interaction_authority, derive_viewer_interaction};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::visibility::filter_state_for_viewer;
 use engine::types::actions::{DebugAction, GameAction};
 use engine::types::game_state::{PersistedGameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
+use engine::types::interaction::{InteractionId, InteractionSessionId};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use std::collections::HashMap;
@@ -605,4 +609,129 @@ fn taunting_elf_prompt_carries_the_room_for_the_required_block() {
             assignments: vec![(bears, elf)],
         })
         .expect("the one block the room allows is the legal declaration");
+}
+
+/// The ids of the decisions `viewer` may answer, as the viewer's filtered projection publishes
+/// them.
+fn published_interaction_ids(runner: &GameRunner, viewer: PlayerId) -> Vec<InteractionId> {
+    let state = runner.state();
+    let filtered = filter_state_for_viewer(state, viewer);
+    derive_viewer_interaction(state, &filtered, viewer).interaction_ids
+}
+
+fn hand_of(runner: &GameRunner, seat: PlayerId) -> Vec<ObjectId> {
+    runner.state().players[seat.0 as usize]
+        .hand
+        .iter()
+        .copied()
+        .collect()
+}
+
+/// CR 509.1 + CR 402.3: a hand reorder is a display preference that leaves the declaration
+/// standing, so the blocking seat's decision keeps its id whichever seat reorders. A partial
+/// block staged against the prompt therefore survives it.
+#[test]
+fn a_hand_reorder_at_the_blocker_prompt_keeps_the_decision_id_for_either_seat() {
+    let mut scenario = GameScenario::new_n_player(2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let juggernaut = scenario.add_creature(P0, "Juggernaut", 5, 3).id();
+    let _bears = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    for seat in [P0, P1] {
+        scenario.add_card_to_hand(seat, "Plains");
+        scenario.add_card_to_hand(seat, "Island");
+    }
+    let mut runner = scenario.build();
+    drive_to_declare_attackers(&mut runner);
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(juggernaut, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("declaring attackers should succeed");
+    drive_to_declare_blockers(&mut runner);
+    bind_interaction_authority(
+        runner.state_mut(),
+        InteractionSessionId("reorder-keeps-id".to_string()),
+    )
+    .expect("the session binds");
+
+    let ids = published_interaction_ids(&runner, P1);
+    assert!(!ids.is_empty(), "the blocking seat is offered a decision");
+    let prompt = runner.state().waiting_for.clone();
+
+    for seat in [P1, P0] {
+        let mut reversed = hand_of(&runner, seat);
+        reversed.reverse();
+        assert_ne!(
+            reversed,
+            hand_of(&runner, seat),
+            "the reorder changes the order"
+        );
+        apply(
+            runner.state_mut(),
+            seat,
+            GameAction::ReorderHand { order: reversed },
+        )
+        .expect("a hand reorder is accepted at the blocker prompt, whichever seat makes it");
+        assert_eq!(
+            runner.state().waiting_for,
+            prompt,
+            "a hand reorder returns the same prompt"
+        );
+        assert_eq!(
+            published_interaction_ids(&runner, P1),
+            ids,
+            "the blocking seat's decision id survives a reorder by seat {}",
+            seat.0
+        );
+    }
+}
+
+/// The decision's id is published outside the bounded opportunity list: a board big enough that
+/// the viewer projection drops or stubs its opportunities still carries it, so a client that has
+/// staged a partial block can tell a restored decision from the one it discarded.
+#[test]
+fn a_large_blocker_board_still_publishes_the_decision_id() {
+    let mut scenario = GameScenario::new_n_player(2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let attackers: Vec<ObjectId> = (0..120)
+        .map(|n| {
+            scenario
+                .add_creature(P0, &format!("Warrior {n}"), 1, 1)
+                .id()
+        })
+        .collect();
+    for n in 0..120 {
+        scenario.add_creature(P1, &format!("Blocker {n}"), 1, 1);
+    }
+    let mut runner = scenario.build();
+    drive_to_declare_attackers(&mut runner);
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: attackers
+                .iter()
+                .map(|id| (*id, AttackTarget::Player(P1)))
+                .collect(),
+            bands: vec![],
+        })
+        .expect("declaring attackers should succeed");
+    drive_to_declare_blockers(&mut runner);
+    bind_interaction_authority(
+        runner.state_mut(),
+        InteractionSessionId("large-board".to_string()),
+    )
+    .expect("the session binds");
+
+    let slot_ids: Vec<InteractionId> = runner
+        .state()
+        .active_interaction_slots
+        .iter()
+        .map(|slot| slot.interaction_id.clone())
+        .collect();
+    assert_eq!(slot_ids.len(), 1, "one decision is open");
+    assert_eq!(
+        published_interaction_ids(&runner, P1),
+        slot_ids,
+        "the viewer is told which decision this is, however the opportunities were bounded"
+    );
 }

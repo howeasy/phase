@@ -601,7 +601,8 @@ describe("ActionButton", () => {
     return {
       canSubmit: true,
       authorizedSubmitters: [0],
-      opportunities: [{ interactionId, response: { type: "action" } }],
+      opportunities: [],
+      interactionIds: [interactionId],
     } as never;
   }
 
@@ -662,13 +663,12 @@ describe("ActionButton", () => {
   });
 
   // The engine's own decision identity decides what is "the same decision"
-  // (`rebind_interaction_slots_after_action`). A hand reorder keeps the prompt
-  // byte-equal but rotates the ids (CR 402.3; `ReorderHand` is `SameWindow`, pinned
-  // by the engine's `continuity_table_is_exhaustive_and_exact`), as do a pass-turn
-  // press and a 3+-seat concede. This pins that the draft restarts then (the engine's
-  // identity decides, so these are the cost of binding to it) and that the restarted
-  // draft works under the new id.
-  it("restarts the draft, and the new draft works, when a hand reorder rotates the id over an equal prompt", () => {
+  // (`rebind_interaction_slots_after_action`). A pass-turn press and a 3+-seat concede
+  // keep the prompt byte-equal but are new decisions to the engine, so their ids rotate
+  // (a hand reorder does not at a declaration: the engine's
+  // `a_hand_reorder_at_the_blocker_prompt_keeps_the_decision_id_for_either_seat`). This pins
+  // that the draft restarts under a rotated id and that the restarted draft works.
+  it("restarts the draft, and the new draft works, when the engine rotates the id over an equal prompt", () => {
     useGameStore.setState({ viewerInteraction: viewAt("s.1.1") });
     seedBlockRooms({ 100: [1] });
     render(<ActionButton />);
