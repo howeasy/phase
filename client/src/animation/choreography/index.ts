@@ -19,6 +19,7 @@ import type { AnimationEvent, StepEffect } from "../types.ts";
 import type { Choreography, ChoreographyContext } from "../presenters/types.ts";
 import { showsDamageNumber } from "../lifePop.ts";
 import { stepLandings } from "../stepLandings.ts";
+import { quietRemovalFor } from "../quietRemoval.ts";
 import { presentCardsRevealed } from "./cardsRevealed.ts";
 import { presentDamageDealt } from "./damageDealt.ts";
 import { presentDestruction } from "./destruction.ts";
@@ -122,6 +123,13 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   const landings = stepLandings(context.stepEffects);
   const offeredAtMs = performance.now();
   const draw = drawPresentation(effect, context);
+  const stepEvents = stepEventsOf(context.stepEffects);
+  const removal = quietRemovalFor(event, stepEvents, effect.quietRemoval);
+  const removalPace = context.pace * (effect.quietRemovalPacing ?? 1);
+  if (removal && (context.reduceMotion || skipsDrawMotion() || removalPace <= 0
+    || usePreferencesStore.getState().animationSpeedMultiplier <= 0)) return;
+  const quietRemoval = removal && { ...removal, pace: removalPace };
+  const onQuietRemovalLanded = removal?.look === "graveyard" ? landings.registerRemoval(effect) : undefined;
   if (isDrawPresentation(event) && !draw) return;
   const classic = () => {
     if (context.presentationLifetime?.aborted) return;
@@ -144,7 +152,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
       });
       return;
     }
-    presentClassicEffect(effect, { ...context, draw, landings, elapsedMs });
+    presentClassicEffect(effect, { ...context, draw, landings, quietRemoval, onQuietRemovalLanded, elapsedMs });
   };
   const specFor = ({ event }: StepEffect) => context.cardVfx.available
     ? cardVfxSpecFor(event, {
@@ -153,8 +161,13 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
         pace: context.pace,
         owningStepMs: context.owningStepMs,
         snapshotSeq: context.snapshotSeq,
-        stepEvents: stepEventsOf(context.stepEffects),
+        stepEvents,
         draw,
+        quietRemoval: removal ?? null,
+        reportedBattlefieldExit: effect.reportedBattlefieldExit,
+        quietRemovalPacing: effect.quietRemovalPacing,
+        removalSignal: context.presentationLifetime,
+        onQuietRemovalLanded,
       })
     : null;
   // A pair is one exchange, regardless of which presenter takes its lead hit.

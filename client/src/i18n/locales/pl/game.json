@@ -1,4 +1,7 @@
 {
+  "animation": {
+    "hiddenCard": "Ukryta karta"
+  },
   "priorZoneChoices": {
     "heading": "Poprzednie wybory",
     "declined": "Nie wybrano obiektu",

@@ -1,4 +1,7 @@
 {
+  "animation": {
+    "hiddenCard": "Hidden card"
+  },
   "priorZoneChoices": {
     "heading": "Previous choices",
     "declined": "Declined",

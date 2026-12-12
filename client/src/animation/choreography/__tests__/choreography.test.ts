@@ -87,6 +87,8 @@ function recordingClassic(
     spawnReveal: () => calls.push("reveal"),
     spawnCastArc: (_from, _to, _snapshot, mode) => calls.push(`castArc:${mode}`),
     spawnHandDraw: () => calls.push("handDraw"),
+    spawnQuietRemoval: (box) => calls.push(`quietRemoval:${box.look}:${box.cardName ?? "hidden"}`),
+    quietRemovalPosition: () => rect(),
     measureDrawHand: () => new Map(),
     spawnMillReveal: () => calls.push("millReveal"),
     spawnRippleReveal: () => calls.push("rippleReveal"),

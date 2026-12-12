@@ -27,6 +27,8 @@ export class StepLandings {
   private readonly lives = new Map<StepEffect, Landing>();
   /** Both halves of a reciprocal object-damage exchange, in event order. */
   private readonly pairs = new Map<StepEffect, readonly [StepEffect, StepEffect]>();
+  private readonly removals = new Map<StepEffect, Landing>();
+  private readonly returns = new Map<StepEffect, StepEffect>();
   private readonly settled = new Set<Listener>();
   private pending = 0;
   private closed = false;
@@ -86,6 +88,20 @@ export class StepLandings {
     const entry = this.hits.get(effect)!;
     if (!this.closed && !entry.landed) entry.paint = paint;
     return () => this.land(entry);
+  }
+
+  /** A removal that can finish before commit (a box or a graveyard flight). */
+  registerRemoval(effect: StepEffect): Listener {
+    let entry = this.removals.get(effect);
+    if (!entry) {
+      entry = { landed: false, listeners: new Set() };
+      if (!this.closed) {
+        this.removals.set(effect, entry);
+        this.pending += 1;
+      }
+    }
+    const removal = entry;
+    return () => this.land(removal);
   }
 
   private land(entry: Landing): void {
@@ -169,12 +185,13 @@ export class StepLandings {
   finish(): void {
     for (const entry of this.hits.values()) this.land(entry);
     for (const entry of this.lives.values()) this.land(entry);
+    for (const entry of this.removals.values()) this.land(entry);
   }
 
   /** A cancelled run drops totals just as animationStore.clearQueue does. */
   cancel(): void {
     this.closed = true;
-    for (const entries of [this.hits, this.lives]) {
+    for (const entries of [this.hits, this.lives, this.removals]) {
       for (const entry of entries.values()) {
         entry.paint = undefined;
         entry.listeners.clear();

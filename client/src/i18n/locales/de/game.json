@@ -1,4 +1,7 @@
 {
+  "animation": {
+    "hiddenCard": "Verdeckte Karte"
+  },
   "priorZoneChoices": {
     "heading": "Bisherige Entscheidungen",
     "declined": "Verzichtet",

@@ -417,6 +417,23 @@ describe("normalizeEvents", () => {
     ]);
   });
 
+  it("fits the last quiet card in each stagger, but leaves explicitly covered moves on their own clocks", () => {
+    const events: GameEvent[] = [
+      { type: "ZoneChanged", data: { object_id: 9, from: "Battlefield", to: "Graveyard" } },
+      { type: "CreatureDestroyed", data: { object_id: 9, source_id: null } },
+      { type: "ZoneChanged", data: { object_id: 3, from: "Battlefield", to: "Graveyard" } },
+      { type: "ZoneChanged", data: { object_id: 4, from: "Battlefield", to: "Graveyard" } },
+      { type: "ZoneChanged", data: { object_id: 5, from: "Hand", to: "Exile" } },
+      { type: "ZoneChanged", data: { object_id: 6, from: "Graveyard", to: "Exile" } },
+    ];
+    const steps = (style: "classic" | "webgl" | "instant") =>
+      normalizeEvents(events, { quietRemovalPresentation: style, pacingMultipliers: { effects: 2, banners: 1, combat: 1 } });
+    expect(steps("classic")[0].effects.map(({ duration }) => duration)).toEqual([800, 800, 800, 980, 800, 980]);
+    expect(steps("classic")[0].duration).toBe(980);
+    expect(steps("webgl")[0].duration).toBe(1300);
+    expect(steps("instant")[0].effects.map(({ duration }) => duration)).toEqual([800, 800, 0, 0, 0, 0]);
+  });
+
   it("V17-5: a shuffle-back replacement stays in a run of destructions with its shuffle preserved", () => {
     const events: GameEvent[] = [
       { type: "ZoneChanged", data: { object_id: 1, from: "Battlefield", to: "Library" } },

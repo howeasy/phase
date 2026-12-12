@@ -25,6 +25,7 @@ function presenter(reduceMotion: boolean | null = false, board?: DOMRect) {
     setCastArcs: () => {},
     setMillReveals: () => {},
     spawnHandDraw: () => {},
+    spawnQuietRemoval: () => {},
     setRippleReveals: () => {},
     setMeldForges: () => {},
     setVignette: () => {},
@@ -163,5 +164,29 @@ describe("the rendered stack's position", () => {
     const position = presenter().stackPosition(9);
 
     expect(position).toEqual({ x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 });
+  });
+});
+it("places a quiet removal on its own offscreen seat's visible tab, not another player's pile", () => {
+  const board = new DOMRect(0, 0, 1024, 768);
+  const classic = presenter(false, board);
+  nodeAt("data-permanent-card", "7", -250, 24);
+  nodeAt("data-graveyard-pile", "1", 300, 24);
+  nodeAt("data-player-hud", "4", -250, 100);
+  nodeAt("data-player-hud", "4", 800, 300);
+  expect(classic.quietRemovalPosition(7, "Battlefield", "graveyard", 4)).toEqual({
+    x: 780, y: 274, width: 80, height: 112,
+  });
+  expect(classic.quietRemovalPosition(7, "Battlefield", "graveyard", 5)).toBeNull();
+});
+
+it("uses the seat rather than a permanent clipped inside an otherwise visible board", () => {
+  const classic = presenter(false, new DOMRect(0, 0, 1024, 768));
+  const scroller = nodeAt("data-opponent-rows-scroller", "", 200, 100, 500, 150);
+  const card = nodeAt("data-permanent-card", "7", 300, 300);
+  scroller.append(card);
+  nodeAt("data-exile-pile", "4", 500, 300);
+  nodeAt("data-player-hud", "4", 800, 300);
+  expect(classic.quietRemovalPosition(7, "Battlefield", "exile", 4)).toEqual({
+    x: 780, y: 274, width: 80, height: 112,
   });
 });
