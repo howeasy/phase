@@ -1,4 +1,7 @@
 {
+  "animation": {
+    "hiddenCard": "Carta nascosta"
+  },
   "priorZoneChoices": {
     "heading": "Scelte precedenti",
     "declined": "Ha rinunciato",

@@ -23,6 +23,7 @@ import {
 import { organizeCards } from "../../modal/cardChoice/gridSelection.ts";
 import { cardImageDecoded } from "../../card/DecodedCardImage.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { hasUnclippedAnchor } from "../../../utils/visibleRect.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
 import type { CardFlightRoute, FlightDestination } from "./cardFlightSpecs.ts";
 
@@ -80,6 +81,18 @@ export function measureSurface(
   el: HTMLElement,
   origin: DOMRectReadOnly,
 ): { pose: CardPose; opacity: number } {
+  return measureCardSurface(el, origin, false);
+}
+
+export function measureUnclippedCardPose(el: HTMLElement, origin: DOMRectReadOnly): CardPose | null {
+  return measureCardSurface(el, origin, true)?.pose ?? null;
+}
+
+type MeasuredSurface = { pose: CardPose; opacity: number };
+
+function measureCardSurface(el: HTMLElement, origin: DOMRectReadOnly, unclipped: false): MeasuredSurface;
+function measureCardSurface(el: HTMLElement, origin: DOMRectReadOnly, unclipped: true): MeasuredSurface | null;
+function measureCardSurface(el: HTMLElement, origin: DOMRectReadOnly, unclipped: boolean): MeasuredSurface | null {
   // Register and veil the slot, but measure the child that actually carries the
   // face of a hand or wing card. Its transform already includes the fan angle.
   const carried = el.matches("[data-hand-card], [data-zone-fan-card]") ? carryFace(el) : null;
@@ -88,6 +101,7 @@ export function measureSurface(
   let rect = face?.getBoundingClientRect();
   if (face && rect?.width && rect.height) el = face;
   else rect = el.getBoundingClientRect();
+  if (unclipped && !hasUnclippedAnchor(el, origin, rect)) return null;
   // Accumulated 2D linear map [[a c], [b d]]; an ancestor applies after its descendant.
   let a = 1;
   let b = 0;

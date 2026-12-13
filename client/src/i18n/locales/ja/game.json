@@ -1,4 +1,7 @@
 {
+  "animation": {
+    "hiddenCard": "非公開のカード"
+  },
   "priorZoneChoices": {
     "heading": "これまでの選択",
     "declined": "選択しなかった",

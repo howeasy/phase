@@ -1072,6 +1072,7 @@ async function runAction(
         preEventState: gameState,
         postEventState: newState,
         skipDrawMotion: skipsDrawMotion(),
+        quietRemovalPresentation: skipsDrawMotion() ? "instant" : useAnimationStore.getState().cardVfxReady ? "webgl" : "classic",
         drawObserver: hasRemoteHumans(gameMode) && result.delivery === undefined
           && useGameStore.getState().gameState === gameState ? getPlayerId() : undefined,
       });
@@ -1739,6 +1740,7 @@ async function processRemoteUpdateInner(
         preEventState,
         postEventState: state,
         skipDrawMotion: skipsDrawMotion(),
+        quietRemovalPresentation: skipsDrawMotion() ? "instant" : useAnimationStore.getState().cardVfxReady ? "webgl" : "classic",
         drawObserver: snapshot.seq > lastCommittedSeq && hasRemoteHumans(gameMode) ? getPlayerId() : undefined,
       });
 

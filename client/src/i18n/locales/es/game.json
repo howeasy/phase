@@ -1,4 +1,7 @@
 {
+  "animation": {
+    "hiddenCard": "Carta oculta"
+  },
   "priorZoneChoices": {
     "heading": "Elecciones anteriores",
     "declined": "No eligió ninguno",

@@ -12,10 +12,12 @@ import {
 // The Director owns the one step clock that advances animationStore's active
 // step; the overlay only reports when it has presented a step.
 import { director } from "../../animation/director.ts";
-import { cancelPresentationTails, trackFlight } from "../../animation/presentationTail.ts";
+import { cancelPresentationTails, trackFlight, trackLandedVeil } from "../../animation/presentationTail.ts";
 import { presentEffect } from "../../animation/choreography/index.ts";
 import { createClassicPresenter, nextDeathCloneId } from "../../animation/presenters/classic.ts";
 import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
+import { releaseQuietRemovalVeil, veilQuietRemoval } from "../../animation/presenters/quietRemovalVeil.ts";
+import { skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
 import type {
   ActiveCastArc,
   ActiveFloat,
@@ -29,6 +31,8 @@ import type {
   DeathClone,
   HandDrawRequest,
   PendingDeath,
+  QuietRemoval,
+  QuietRemovalRequest,
 } from "../../animation/presenters/types.ts";
 import { stepLandings } from "../../animation/stepLandings.ts";
 import type { StepEffect } from "../../animation/types.ts";
@@ -46,6 +50,7 @@ import { FloatingNumber } from "./FloatingNumber.tsx";
 import { HandDrawAnimation } from "./HandDrawAnimation.tsx";
 import { MeldForgeAnimation } from "./MeldForgeAnimation.tsx";
 import { MillRevealAnimation } from "./MillRevealAnimation.tsx";
+import { QuietRemovalAnimation } from "./QuietRemovalAnimation.tsx";
 import { RippleRevealAnimation } from "./RippleRevealAnimation.tsx";
 import { ParticleCanvas } from "./ParticleCanvas.tsx";
 import type { ParticleCanvasHandle } from "./ParticleCanvas.tsx";
@@ -121,6 +126,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const [activeHandDraws, setActiveHandDraws] = useState<ActiveHandDraw[]>([]);
   const nextDrawId = useRef(0);
   const drawsByObject = useRef(new Map<number, () => void>());
+  const [activeQuietRemovals, setActiveQuietRemovals] = useState<QuietRemoval[]>([]);
+  const nextQuietRemovalId = useRef(0);
   const [activeMillReveals, setActiveMillReveals] = useState<ActiveMillReveal[]>([]);
   const [activeRippleReveals, setActiveRippleReveals] = useState<ActiveRippleReveal[]>([]);
   const [activeMeldForges, setActiveMeldForges] = useState<ActiveMeldForge[]>([]);
@@ -224,6 +231,55 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveHandDraws((previous) => [...previous, { ...draw, id, release, complete }]);
   }, []);
 
+  const spawnQuietRemoval = useCallback((request: QuietRemovalRequest) => {
+    if (request.signal?.aborted || skipsDrawMotion() || !(request.timeScale > 0)
+      || usePreferencesStore.getState().animationSpeedMultiplier <= 0) {
+      request.onLanded();
+      return;
+    }
+    const id = ++nextQuietRemovalId.current;
+    let release: (() => void) | undefined;
+    let cancelWait: (() => void) | undefined;
+    let finishLandedVeil: (() => void) | undefined;
+    let retired = false;
+    let landed = false;
+    const retire = () => {
+      if (retired) return;
+      retired = true;
+      request.signal?.removeEventListener("abort", cancel);
+      release?.();
+      finishLandedVeil?.();
+    };
+    const cancel = () => {
+      cancelWait?.();
+      retire();
+      complete();
+    };
+    const finishTail = trackFlight(request.snapshotSeq, cancel);
+    const complete = () => {
+      if (landed) return;
+      landed = true;
+      setActiveQuietRemovals((previous) => previous.filter((box) => box.id !== id));
+      if (retired || !release) retire();
+      else {
+        finishLandedVeil = trackLandedVeil(request.snapshotSeq, cancel);
+        cancelWait = releaseQuietRemovalVeil(request.objectId, request.look, request.snapshotSeq, retire, request);
+      }
+      finishTail();
+      request.onLanded();
+    };
+    const start = () => {
+      if (retired || release) return;
+      if (skipsDrawMotion() || usePreferencesStore.getState().animationSpeedMultiplier <= 0) {
+        cancel();
+        return;
+      }
+      release = veilQuietRemoval(request.objectId);
+    };
+    request.signal?.addEventListener("abort", cancel, { once: true });
+    setActiveQuietRemovals((previous) => [...previous, { ...request, id, start, complete }]);
+  }, []);
+
   const classicPresenter = useMemo(
     () =>
       createClassicPresenter({
@@ -238,6 +294,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         setReveals: setActiveReveals,
         setCastArcs: setActiveCastArcs,
         spawnHandDraw,
+        spawnQuietRemoval,
         setMillReveals: setActiveMillReveals,
         setRippleReveals: setActiveRippleReveals,
         setMeldForges: setActiveMeldForges,
@@ -253,6 +310,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       getPosition,
       addPendingDeath,
       spawnHandDraw,
+      spawnQuietRemoval,
       scheduleStepTimeout,
     ],
   );
@@ -475,6 +533,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       ))}
 
       {activeHandDraws.map((draw) => <HandDrawAnimation key={draw.id} draw={draw} />)}
+      {activeQuietRemovals.map((box) => <QuietRemovalAnimation key={box.id} box={box} />)}
 
       {/* Card flights (z-45), the New style's shared WebGL overlay */}
       {cardVfxMounted && <CardVfxLayer ref={cardVfxRef} tier={vfxQuality} />}
