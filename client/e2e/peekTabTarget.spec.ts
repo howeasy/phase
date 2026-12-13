@@ -505,3 +505,48 @@ for (const viewport of [{ width: 820, height: 1180 }, { width: 1180, height: 820
     }
   });
 }
+
+// ---- FRAMES (scratch: appended for screenshots only, never part of the pull request) ----
+import { writeFileSync } from "node:fs";
+for (const viewport of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 812, height: 375 }, { width: 744, height: 1133 }, { width: 820, height: 1180 }, { width: 1180, height: 820 }, { width: 1024, height: 768 }, { width: 1366, height: 1024 }, { width: 1024, height: 1366 }, { width: 1920, height: 1080 }, { width: 3840, height: 2160 }]) {
+  test.describe(`frames ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport, hasTouch: viewport.width < 1920 });
+    const split = { ...attack, key: "split" as Scene["key"], open: async (page: Parameters<typeof attack.open>[0]) => {
+      await attack.open(page);
+      const dialog = page.getByRole("dialog", { name: "Choose Attack Target", exact: true });
+      await dialog.getByRole("button", { name: "Distribute", exact: true }).click();
+      const row = dialog.locator("button[aria-expanded]").first();
+      if (await row.isVisible()) await row.click();
+    } };
+    for (const scene of viewport.width === 744 ? [attack, split, aura, discard(2)] : [attack, split]) {
+      for (const state of ["open", "peeked"] as const) {
+        test(`peek frame ${scene.key} ${state}`, async ({ page }, testInfo) => {
+          await load(page, scene);
+          if (state === "peeked") {
+            await page.getByLabel(PEEK).click();
+            await expect(page.getByLabel(RESTORE)).toBeVisible();
+            await page.waitForTimeout(700);
+          }
+          await page.waitForTimeout(300);
+          const info = await page.getByLabel(state === "open" ? PEEK : RESTORE).evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const style = getComputedStyle(el), area = getComputedStyle(el, "::before");
+            const px = (v: string) => parseFloat(v) || 0;
+            const ext = area.content === "none" ? { left: 0, right: 0 }
+              : { left: -px(area.left) - px(style.borderLeftWidth), right: -px(area.right) - px(style.borderRightWidth) };
+            return { drawn: { left: r.left, right: r.right, top: r.top, bottom: r.bottom }, ext };
+          });
+          await page.evaluate(({ drawn, ext }) => {
+            const box = (css: string) => { const d = document.createElement("div"); d.style.cssText = `position:fixed;pointer-events:none;z-index:2147483647;${css}`; document.body.appendChild(d); };
+            box(`left:${drawn.left - ext.left}px;top:${drawn.top}px;width:${drawn.right - drawn.left + ext.left + ext.right}px;height:${drawn.bottom - drawn.top}px;background:rgba(255,40,40,0.30);outline:1px dashed rgb(255,80,80)`);
+            box(`left:${drawn.left}px;top:${drawn.top}px;width:${drawn.right - drawn.left}px;height:${drawn.bottom - drawn.top}px;outline:2px solid rgb(60,160,255)`);
+          }, info);
+          const stem = `peek-${scene.key}-${viewport.width}x${viewport.height}-${state}`;
+          await page.screenshot({ path: testInfo.outputPath(`${stem}.png`), animations: "disabled" });
+          writeFileSync(testInfo.outputPath(`${stem}-numbers.json`), JSON.stringify({ scene: scene.key, viewport: `${viewport.width}x${viewport.height}`, state, ...info }, null, 1));
+        });
+      }
+    }
+  });
+}
+
