@@ -57,6 +57,9 @@ it("lands on the visible drawer card and keeps it hidden until handoff", () => {
       node.getBoundingClientRect = () => box;
     }
 
+    // A browser computes the drawer's slide to a matrix; happy-dom keeps the
+    // authored percentage, which DOMMatrix rejects.
+    for (let node: HTMLElement | null = card; node; node = node.parentElement) node.style.transform = "none";
     const route = { from: "Library", to: "Hand", ownerId: 0 } as const;
     const aim = resolveDrawAim(route, 7, new DOMRect(), true, { x: 50, y: 450, w: 90, h: 126, angleDeg: 0 });
     expect(aim.kind).toBe("own");
