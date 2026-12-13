@@ -24,6 +24,8 @@ export const BOARD_CAST_MS = 260;
 export const BOARD_STACK_SLIDE_MS = 180;
 export const BOARD_LAND_MS = 280;
 export const BOARD_LAND_PRESS_MS = 110;
+/** The still highlight an arrival gets where motion is reduced or quality is minimal. */
+export const BOARD_ARRIVAL_FLASH_MS = 400;
 export const BOARD_LAND_PRESS_SCALE_X = 1.012;
 export const BOARD_LAND_PRESS_SCALE_Y = 0.98;
 const BOARD_SPELL_FADE_MS = 260;

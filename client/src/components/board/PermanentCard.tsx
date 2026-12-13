@@ -937,10 +937,10 @@ export const PermanentCard = memo(function PermanentCard({
 
   const landingSeq = useGameStore((s) => s.lastCommittedSeq);
   useLayoutEffect(() => {
-    if (cardRef.current && !reduceMotion && landingSpeed > 0) {
+    if (cardRef.current && landingSpeed > 0) {
       takeCardLanding(objectId, incarnation ?? 0, sessionGeneration, landingSeq, cardRef.current);
     }
-  }, [objectId, incarnation, sessionGeneration, landingSeq, reduceMotion, landingSpeed]);
+  }, [objectId, incarnation, sessionGeneration, landingSeq, landingSpeed]);
   if (!obj) return null;
 
   const isLand = obj.card_types.core_types.includes("Land");

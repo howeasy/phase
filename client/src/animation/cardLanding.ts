@@ -1,5 +1,5 @@
 import type { ObjectId } from "../adapter/types.ts";
-import { BOARD_LAND_PRESS_MS, BOARD_LAND_PRESS_SCALE_X, BOARD_LAND_PRESS_SCALE_Y } from "./boardMotion.ts";
+import { BOARD_ARRIVAL_FLASH_MS, BOARD_LAND_PRESS_MS, BOARD_LAND_PRESS_SCALE_X, BOARD_LAND_PRESS_SCALE_Y } from "./boardMotion.ts";
 import { useGameStore } from "../stores/gameStore.ts";
 import { trackFlight } from "./presentationTail.ts";
 
@@ -70,4 +70,25 @@ export function playCardLanding(element: HTMLElement, pace: number, seq: number,
   };
   signal?.addEventListener("abort", cancel, { once: true });
   void animation.finished.then(settle, settle);
+}
+
+/** No movement and no fade: a ring on the card that arrived, then gone. */
+export function flashCardArrival(element: HTMLElement, pace: number, seq: number, signal?: AbortSignal): void {
+  if (signal?.aborted || !(pace > 0)) return;
+  const flash = document.createElement("div");
+  flash.dataset.arrivalFlash = "";
+  flash.setAttribute("aria-hidden", "true");
+  flash.style.cssText = "position:absolute;inset:0;z-index:40;pointer-events:none;border-radius:6px;"
+    + "box-shadow:0 0 0 3px rgba(253,230,138,0.95),0 0 16px 4px rgba(253,230,138,0.6)";
+  element.appendChild(flash);
+  let finish: () => void = () => {};
+  const remove = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", remove);
+    flash.remove();
+    finish();
+  };
+  const timer = setTimeout(remove, BOARD_ARRIVAL_FLASH_MS * pace);
+  finish = trackFlight(seq, remove);
+  signal?.addEventListener("abort", remove, { once: true });
 }

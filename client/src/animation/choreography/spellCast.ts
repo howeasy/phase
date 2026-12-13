@@ -2,7 +2,7 @@ import {
   boardFlightEndpoint, sourceElement, viewportCardPose, type CardPose,
 } from "../../components/animation/cardVfx/cardAnchors.ts";
 import { boardFlightMode } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
-import { playCardLanding, rememberCardLanding } from "../cardLanding.ts";
+import { flashCardArrival, playCardLanding, rememberCardLanding } from "../cardLanding.ts";
 import { takeReleaseOrigin } from "../releaseOrigin.ts";
 import { pendingCastHoldPose, stackCardPose } from "../stackAnchor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -17,7 +17,10 @@ export const presentBoardFlight: Choreography = (effect, context) => {
   const { route, objectId, snapshotSeq, startFace, endFace, startBack, endBack } = spec;
   const mode = boardFlightMode(route);
   const release = takeReleaseOrigin(objectId);
-  if (!mode || context.reduceMotion || context.vfxQuality === "minimal" || !(spec.pace > 0)) return;
+  if (!mode || !(spec.pace > 0)) return;
+  // No travel where motion is reduced or quality is minimal; an arriving permanent still gets a cue.
+  const still = context.reduceMotion || context.vfxQuality === "minimal";
+  if (still && (mode !== "resolve-permanent" || effect.event.type !== "ZoneChanged")) return;
   const state = useGameStore.getState();
   const event = effect.event;
   if (event.type !== "SpellCast" && event.type !== "StackPushed" && event.type !== "ZoneChanged") return;
@@ -51,7 +54,8 @@ export const presentBoardFlight: Choreography = (effect, context) => {
       const pose = viewportCardPose(surface);
       const { gameState, presentedEvents } = useGameStore.getState();
       if (!pose || context.presentationLifetime?.aborted || !accepts(gameState, presentedEvents)) return;
-      if (from) launch(() => viewportCardPose(surface), pose);
+      if (still) flashCardArrival(surface, spec.pace, snapshotSeq, context.presentationLifetime);
+      else if (from) launch(() => viewportCardPose(surface), pose);
       else playCardLanding(surface, spec.pace, snapshotSeq, context.presentationLifetime);
     });
     return;

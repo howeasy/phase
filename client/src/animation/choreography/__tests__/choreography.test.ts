@@ -19,6 +19,7 @@ import type { ChoreographyContext, ClassicPresenter } from "../../presenters/typ
 import { presentEffect } from "../index.ts";
 import { stepLandings } from "../../stepLandings.ts";
 import { clearCardLandings, takeCardLanding } from "../../cardLanding.ts";
+import { cancelPresentationTails } from "../../presentationTail.ts";
 import { rememberReleaseFromElement } from "../../releaseOrigin.ts";
 import { normalizeEvents } from "../../eventNormalizer.ts";
 import { formatLifeReadout, useDisplayedLife } from "../../../hooks/useDisplayedLife.ts";
@@ -653,6 +654,40 @@ describe("commit-owned spell landing", () => {
     }, { presentedEvents: [event] });
     takeCardLanding(X, 2, useGameStore.getState().gameSessionGeneration, 5, surface);
     expect(spawnCastArc.mock.calls[0]?.[0]).toMatchObject({ x: 165, y: 286 });
+  });
+
+  it.each([
+    { label: "reduced motion", reduceMotion: true, vfxQuality: "full" as const },
+    { label: "minimal quality", reduceMotion: false, vfxQuality: "minimal" as const },
+  ])("flashes a played Forest's arrival, with no travel, at $label", ({ reduceMotion, vfxQuality }) => {
+    // Forest — “{T}: Add {G}.”
+    const before = { ...boardObject(X, "Hand"), name: "Forest", incarnation: 1 };
+    const after = { ...before, zone: "Battlefield" as const, incarnation: 2 };
+    seed(gameState(before), gameState(after));
+    const event = { type: "ZoneChanged", data: {
+      object_id: X, from: "Hand", to: "Battlefield", record: { entered_incarnation: 2 },
+    } } as const;
+    const effect = effectFor(event);
+    const spawnCastArc = vi.fn<ClassicPresenter["spawnCastArc"]>();
+    presentEffect(effect, {
+      stepEffects: [effect], owningStepMs: 0, snapshotSeq: 5, pace: 1,
+      vfxQuality, reduceMotion,
+      classic: { ...recordingClassic([]), spawnCastArc },
+      cardVfx: createCardVfxPresenter(() => null),
+    });
+    const surface = document.createElement("div");
+    surface.getBoundingClientRect = () => new DOMRect(330, 180, 63, 88);
+    Object.defineProperty(surface, "offsetWidth", { value: 63 });
+    Object.defineProperty(surface, "offsetHeight", { value: 88 });
+    document.body.appendChild(surface);
+    useGameStore.getState().commitEngineSnapshot({
+      state: useAnimationStore.getState().animationNewState!, seq: 5, legalResult: buildLegalActionsResult(),
+    }, { presentedEvents: [event] });
+    takeCardLanding(X, 2, useGameStore.getState().gameSessionGeneration, 5, surface);
+    expect(surface.querySelector("[data-arrival-flash]")).not.toBeNull();
+    expect(spawnCastArc).not.toHaveBeenCalled();
+    cancelPresentationTails();
+    expect(surface.querySelector("[data-arrival-flash]")).toBeNull();
   });
 
   it("starts a Llanowar Elves set-down only on its stamped entry's commit and generation", () => {
