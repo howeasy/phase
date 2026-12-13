@@ -27,6 +27,7 @@ import {
   isManaObjectAction,
   isPlayOrCastAction,
   resolveSingleActionDispatch,
+  zoneSurfaceActionsForObject,
 } from "../../viewmodel/cardActionChoice.ts";
 import { DebugCardContextMenu } from "../chrome/DebugCardContextMenu.tsx";
 import { debugContextMenuPoint } from "../chrome/debugContextMenuPosition.ts";
@@ -173,7 +174,7 @@ export function ZoneViewer({
               // viewer — `legalActionsByObject` (engine authority, keyed to the
               // player the permission was granted to) is the sole gate.
               const castActions = hasPriority
-                ? collectObjectActions(legalActionsByObject, obj.id)
+                ? zoneSurfaceActionsForObject(legalActionsByObject, obj, obj.id)
                 : [];
               const delveActions = canDelveFromGraveyard
                 ? collectObjectActions(legalActionsByObject, obj.id).filter((action) =>
