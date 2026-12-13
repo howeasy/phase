@@ -7,19 +7,24 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 // The Director owns the one step clock that advances animationStore's active
 // step; the overlay only reports when it has presented a step.
 import { director } from "../../animation/director.ts";
 import { cancelPresentationTails, trackFlight, trackLandedVeil } from "../../animation/presentationTail.ts";
+import { clearCardLandings } from "../../animation/cardLanding.ts";
+import { clearReleaseOrigins } from "../../animation/releaseOrigin.ts";
+import { holdFlightVeil } from "../../animation/presenters/flightVeilHold.ts";
 import { presentEffect } from "../../animation/choreography/index.ts";
 import { createClassicPresenter, nextDeathCloneId } from "../../animation/presenters/classic.ts";
 import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
 import { releaseQuietRemovalVeil, veilQuietRemoval } from "../../animation/presenters/quietRemovalVeil.ts";
-import { skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
+import { drawMotionPreference, skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
 import type {
   ActiveCastArc,
+  CastArc,
   ActiveFloat,
   ActiveHandDraw,
   ActiveMeldForge,
@@ -43,6 +48,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { cancelCardSlams } from "./CardSlamAnimation.tsx";
 import { CardRevealBurst } from "./CardRevealBurst.tsx";
 import { CastArcAnimation } from "./CastArcAnimation.tsx";
+import { PendingCastHoldCard } from "./PendingCastHoldCard.tsx";
 import { CommanderCastBurstLayer } from "./CommanderCastAffordance.tsx";
 import { DamageVignette } from "./DamageVignette.tsx";
 import { DeathShatter } from "./DeathShatter.tsx";
@@ -66,6 +72,12 @@ interface AnimationOverlayProps {
 }
 
 const NO_STEP_EFFECTS: readonly StepEffect[] = [];
+
+function subscribeReducedMotion(notify: () => void): () => void {
+  const query = drawMotionPreference();
+  query?.addEventListener("change", notify);
+  return () => query?.removeEventListener("change", notify);
+}
 
 function PendingDeathImage({
   pending,
@@ -123,6 +135,8 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const [pendingDeaths, setPendingDeaths] = useState<PendingDeath[]>([]);
   const pendingDeathsRef = useRef<PendingDeath[]>([]);
   const [activeCastArcs, setActiveCastArcs] = useState<ActiveCastArc[]>([]);
+  const flyingCastIds = useMemo(() => new Set(activeCastArcs.map((arc) => arc.board.objectId)), [activeCastArcs]);
+  const boardCancels = useRef(new Set<() => void>());
   const [activeHandDraws, setActiveHandDraws] = useState<ActiveHandDraw[]>([]);
   const nextDrawId = useRef(0);
   const drawsByObject = useRef(new Map<number, () => void>());
@@ -136,15 +150,17 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   // One clock, one pace: the Director's speed × stack pressure while its run
   // plays, else the speed preference. The overlay schedules no step timer.
   const speedMultiplier = usePresentationPace();
+  const liveReducedMotion = useSyncExternalStore(subscribeReducedMotion, skipsDrawMotion, () => false);
   const reduceMotion = useReducedMotion();
-  const instantDraws = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
+  const instant = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
+  const motionEnabled = !reduceMotion && !liveReducedMotion && !instant;
   const cardAnimationStyle = usePreferencesStore((s) => s.cardAnimationStyle);
   // Style Classic, tier minimal, reduced motion and no WebGL 2 mount no layer,
   // so every effect takes the Classic path and no three.js is loaded.
   const cardVfxMounted =
     cardAnimationStyle === "webgl" &&
     vfxQuality !== "minimal" &&
-    !reduceMotion &&
+    motionEnabled &&
     cardVfxSupported();
 
   const scheduleStepTimeout = useCallback((callback: () => void, delay: number) => {
@@ -231,6 +247,66 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveHandDraws((previous) => [...previous, { ...draw, id, release, complete }]);
   }, []);
 
+  const spawnBoardArc = useCallback((arc: CastArc) => {
+    const { board } = arc;
+    if (!motionEnabled || board.snapshotSeq <= 0 || document.hidden || board.signal?.aborted
+      || skipsDrawMotion() || usePreferencesStore.getState().animationSpeedMultiplier <= 0) return;
+    const initial = useGameStore.getState();
+    const lifetime = new AbortController();
+    let launchedState: typeof initial.gameState;
+    let release: (() => void) | undefined;
+    const subscriptions: Array<() => void> = [];
+    let settled = false;
+    const complete = () => {
+      if (settled) return;
+      settled = true;
+      lifetime.abort();
+      boardCancels.current.delete(complete);
+      for (const unsubscribe of subscriptions) unsubscribe();
+      board.signal?.removeEventListener("abort", complete);
+      release?.();
+      finish();
+      if (release) setActiveCastArcs((previous) => previous.filter((item) => item.id !== arc.id));
+    };
+    const finish = trackFlight(board.snapshotSeq, complete);
+    let fellBack = false;
+    const classic = () => {
+      if (settled || fellBack) return;
+      fellBack = true;
+      setActiveCastArcs((previous) => [
+        ...previous.filter((item) => item.id !== arc.id),
+        { ...arc, complete, renderer: "classic" },
+      ]);
+    };
+    const onCommit = (game: typeof initial) => {
+      if (game.gameSessionGeneration !== initial.gameSessionGeneration || game.rewindCount !== initial.rewindCount
+        || game.pendingUndoId !== initial.pendingUndoId || game.lastCommittedSeq > board.snapshotSeq) {
+        complete();
+      } else if (game.lastCommittedSeq === board.snapshotSeq) {
+        if (!board.accepts(game.gameState, game.presentedEvents)) {
+          if (!release || game.gameState !== launchedState) complete();
+        } else if (!release) {
+          launchedState = game.gameState;
+          release = holdFlightVeil(board.objectId);
+          const layer = cardVfxRef.current;
+          if (!layer || !board.flight) {
+            classic();
+            return;
+          }
+          setActiveCastArcs((previous) => [...previous, { ...arc, complete, renderer: "webgl" }]);
+          layer.present({
+            ...board.flight,
+            board: { from: board.from, aim: board.aim, mode: arc.mode, timing: board.timing, signal: lifetime.signal, complete },
+          }, classic);
+        }
+      }
+    };
+    boardCancels.current.add(complete);
+    board.signal?.addEventListener("abort", complete, { once: true });
+    subscriptions.push(useGameStore.subscribe(onCommit));
+    onCommit(initial);
+  }, [motionEnabled]);
+
   const spawnQuietRemoval = useCallback((request: QuietRemovalRequest) => {
     if (request.signal?.aborted || skipsDrawMotion() || !(request.timeScale > 0)
       || usePreferencesStore.getState().animationSpeedMultiplier <= 0) {
@@ -292,7 +368,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
         setFloats: setActiveFloats,
         setDeathClones: setActiveDeathClones,
         setReveals: setActiveReveals,
-        setCastArcs: setActiveCastArcs,
+        spawnBoardArc,
         spawnHandDraw,
         spawnQuietRemoval,
         setMillReveals: setActiveMillReveals,
@@ -309,6 +385,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       reduceMotion,
       getPosition,
       addPendingDeath,
+      spawnBoardArc,
       spawnHandDraw,
       spawnQuietRemoval,
       scheduleStepTimeout,
@@ -327,7 +404,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       snapshotSeq: activeStep?.snapshotSeq ?? 0,
       pace: speedMultiplier,
       vfxQuality,
-      reduceMotion,
+      reduceMotion: reduceMotion || liveReducedMotion,
       classic: classicPresenter,
       cardVfx: cardVfxPresenter,
     }),
@@ -336,6 +413,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       speedMultiplier,
       vfxQuality,
       reduceMotion,
+      liveReducedMotion,
       classicPresenter,
       cardVfxPresenter,
     ],
@@ -347,16 +425,20 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   }, [context, classicPresenter]);
 
   useLayoutEffect(() => {
-    if (reduceMotion || instantDraws) cancelPresentationTails();
-  }, [reduceMotion, instantDraws]);
+    if (!motionEnabled) cancelPresentationTails();
+  }, [motionEnabled]);
 
   // Explicit invalidation is independent of natural step promotion/drain.
   useLayoutEffect(() => {
+    const boardFlights = boardCancels.current;
     const cancel = () => {
+      for (const finish of boardFlights) finish();
       const step = useAnimationStore.getState().activeStep;
       if (step) stepLandings(step.effects).cancel();
       presentationLifetimeRef.current?.abort();
       presentationLifetimeRef.current = null;
+      clearCardLandings();
+      clearReleaseOrigins();
     };
     const unsubscribeAnimation = useAnimationStore.subscribe((next, previous) => {
       if (next.presentationCancellationGeneration !== previous.presentationCancellationGeneration
@@ -434,10 +516,6 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     setActiveShatters((prev) => prev.filter((s) => s.id !== id));
   }, []);
 
-  const handleCastArcComplete = useCallback((id: number) => {
-    setActiveCastArcs((prev) => prev.filter((a) => a.id !== id));
-  }, []);
-
   const handleMillRevealComplete = useCallback((id: number) => {
     setActiveMillReveals((prev) => prev.filter((m) => m.id !== id));
   }, []);
@@ -452,6 +530,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   return (
     <>
+      <PendingCastHoldCard motionEnabled={motionEnabled} flyingIds={flyingCastIds} spawn={classicPresenter.spawnCastArc} />
       <CommanderCastBurstLayer />
       {/* Death clones overlay (z-45) */}
       <div
@@ -520,15 +599,16 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       ))}
 
       {/* Cast arc animations (z-45) */}
-      {activeCastArcs.map((arc) => (
+      {activeCastArcs.filter((arc) => arc.renderer === "classic").map((arc) => (
         <CastArcAnimation
           key={`arc-${arc.id}`}
           from={arc.from}
           to={arc.to}
           snapshot={arc.snapshot}
           mode={arc.mode}
+          board={arc.board}
           timeScale={arc.timeScale}
-          onComplete={() => handleCastArcComplete(arc.id)}
+          onComplete={arc.complete}
         />
       ))}
 

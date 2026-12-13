@@ -11,6 +11,8 @@ import { spellCostDisplay } from "../../viewmodel/costLabel.ts";
 import { useBackFaceSpellCost } from "../../hooks/useBackFaceSpellCost.ts";
 import { useCardGesture } from "../../hooks/useCardGesture.ts";
 import { CARD_CARRY_REFAN_DURATION_S, useCardCarry } from "../../animation/cardCarry.ts";
+import { skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
+import { rememberReleaseFromElement } from "../../animation/releaseOrigin.ts";
 import { CardCarrySurface } from "../animation/CardCarrySurface.tsx";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
 import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
@@ -42,6 +44,7 @@ import {
   HAND_REORDER_SELECTOR,
 } from "./handInsertionSlot.ts";
 import { useCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
+import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useRestingHover } from "../../hooks/useRestingHover.ts";
 import { ZONE_THEME, type ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
@@ -147,12 +150,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const legalActionsByObject = useGameStore((s) => s.legalActionsByObject);
   const manaPaymentPreviewRequestId = useRef(0);
 
-  // Hide the card being cast (shown on stack as preview during TargetSelection)
-  const pendingObjectId = useGameStore((s) => {
-    const wf = s.waitingFor;
-    if (wf?.type === "TargetSelection") return wf.data.pending_cast.object_id;
-    return null;
-  });
+  const pendingObjectId = useGameStore((s) => pendingCastObjectId(s.gameState));
 
   const canActForWaitingState = useCanActForWaitingState();
   const hasPriority = useGameStore((s) =>
@@ -178,8 +176,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const flexEditMode = useUiStore((s) => s.flexEditMode);
   const stripTapThrough = slimBar && flexEditMode && !interactionDisabled;
   const handCardIds = useMemo(
-    () => (player?.hand ?? []).filter((id) => objects?.[id] && id !== pendingObjectId),
-    [player?.hand, objects, pendingObjectId],
+    () => (player?.hand ?? []).filter((id) => objects?.[id]),
+    [player?.hand, objects],
   );
 
   useEffect(() => {
@@ -286,6 +284,16 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   );
   const commitHandPlay = useCallback((objectId: number) => commitPlay(objectId, "hand"), [commitPlay]);
   const commitWingPlay = useCallback((objectId: number) => commitPlay(objectId, "wing"), [commitPlay]);
+  const commitMobileHandPlay = useCallback(async (objectId: number) => {
+    const forgetRelease = !skipsDrawMotion() && usePreferencesStore.getState().animationSpeedMultiplier > 0
+      ? rememberReleaseFromElement(objectId, document.querySelector<HTMLElement>(`[data-held-hand-card="${objectId}"]`))
+      : undefined;
+    try {
+      return await commitHandPlay(objectId);
+    } finally {
+      forgetRelease?.();
+    }
+  }, [commitHandPlay]);
 
   const isMobileHandCardPlayable = useCallback(
     (objectId: number) => hasPriority && playableObjectIds.has(objectId),
@@ -305,7 +313,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
     canReleaseToCast: canReleaseMobileHandCardToCast,
     // The submission owns the held pose and auto-pass hold until it settles.
     // A refusal returns visually without extending the hold.
-    onReleaseToCast: commitHandPlay,
+    onReleaseToCast: commitMobileHandPlay,
   });
 
   const previewManaPayment = useCallback((objectId: number) => {
@@ -1140,6 +1148,7 @@ const HandCard = memo(function HandCard({
     }
   }, [isDragging, carry.enabled, foilDragX, foilDragY]);
   const gesture = useCardGesture<HTMLDivElement>({
+    objectId,
     source: "hand",
     carry,
     // On mobile the hand surface (drawer / scrub) owns every touch.
@@ -1417,6 +1426,7 @@ const ZoneFanCard = memo(function ZoneFanCard({
   const nudgeRef = useRef<HTMLDivElement>(null);
   const carry = useCardCarry(rotation);
   const gesture = useCardGesture<HTMLDivElement>({
+    objectId,
     source: "wing",
     carry,
     draggable: true,

@@ -8,6 +8,8 @@ import { ManaCostPips } from "../mana/ManaCostPips.tsx";
 import { spellCostDisplay } from "../../viewmodel/costLabel.ts";
 import { useBackFaceSpellCost } from "../../hooks/useBackFaceSpellCost.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
+import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
 import { hoverOwner, useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
@@ -15,6 +17,8 @@ import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
+import { skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
+import { rememberReleaseFromElement } from "../../animation/releaseOrigin.ts";
 import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -23,6 +27,7 @@ import { dispatchAction } from "../../game/dispatch.ts";
 import type { CardPrinting, GameObject, ManaCost, ObjectId } from "../../adapter/types.ts";
 import {
   collectObjectActions,
+  isPlayOrCastAction,
   resolveSingleActionDispatch,
 } from "../../viewmodel/cardActionChoice.ts";
 import { useCardOrganizer } from "../modal/cardChoice/useCardOrganizer.ts";
@@ -75,11 +80,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
 
   const waitingForType = useGameStore((s) => s.waitingFor?.type);
 
-  const pendingObjectId = useGameStore((s) => {
-    const wf = s.waitingFor;
-    if (wf?.type === "TargetSelection") return wf.data.pending_cast.object_id;
-    return null;
-  });
+  const pendingObjectId = useGameStore((s) => pendingCastObjectId(s.gameState));
 
   useEffect(() => {
     if (!interactionDisabled) return;
@@ -122,8 +123,8 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   const handFilter = useUiStore((s) => s.handFilter);
   const setHandFilter = useUiStore((s) => s.setHandFilter);
   const handCardIds = useMemo(
-    () => (player?.hand ?? []).filter((id) => objects?.[id] && id !== pendingObjectId),
-    [player?.hand, objects, pendingObjectId],
+    () => (player?.hand ?? []).filter((id) => objects?.[id]),
+    [player?.hand, objects],
   );
   const organizer = useCardOrganizer({
     cards: handCardIds,
@@ -158,7 +159,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   );
 
   const playCard = useCallback(
-    (objectId: number) => {
+    async (objectId: number, surface: HTMLButtonElement | null) => {
       if (!hasPriority || !objects) return;
       const obj = objects[objectId];
       if (!obj) return;
@@ -166,16 +167,23 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
       const allActions = collectObjectActions(legalActionsByObject, objectId as ObjectId);
       if (allActions.length === 0) return;
 
-      leaveInspect(objectId);
-      setOpen(false);
-
       // #506: a lone card-consuming action (cycling / Channel — its cost
       // discards the card, CR 702.29a) must surface the choice modal so the
       // player explicitly opts in. resolveSingleActionDispatch is the single
       // decision authority.
       const auto = resolveSingleActionDispatch(allActions, obj);
+      // The drawer can finish closing before the engine returns its event.
+      const forgetRelease = auto && isPlayOrCastAction(auto) && !skipsDrawMotion()
+        && usePreferencesStore.getState().animationSpeedMultiplier > 0
+        ? rememberReleaseFromElement(objectId, surface) : undefined;
+      leaveInspect(objectId);
+      setOpen(false);
       if (auto) {
-        dispatchAction(auto);
+        try {
+          await dispatchAction(auto);
+        } finally {
+          forgetRelease?.();
+        }
       } else {
         setPendingAbilityChoice({ objectId: objectId as ObjectId, actions: allActions });
       }
@@ -372,7 +380,7 @@ interface DrawerCardProps {
   hasPriority: boolean;
   showPlayableGlow: boolean;
   stormCopyCount?: number;
-  onPlay: (objectId: number) => void;
+  onPlay: (objectId: number, surface: HTMLButtonElement | null) => Promise<void>;
   onDebugOpen: (objectId: number, x: number, y: number) => void;
 }
 
@@ -415,6 +423,7 @@ const DrawerCard = memo(function DrawerCard({
   const { handlers, firedRef } = useCardHover(objectId, "playerHand");
   const { rose: refusalRose, nudge, roseShadow } = useUnplayableNudge();
   const cardRef = useRef<HTMLButtonElement>(null);
+  const flightHidden = useFlightVeil(objectId, "hand");
 
   const handleClick = useCallback(
     (e: React.MouseEvent) => {
@@ -432,7 +441,7 @@ const DrawerCard = memo(function DrawerCard({
         return;
       }
       if (isPlayable) {
-        onPlay(objectId);
+        void onPlay(objectId, cardRef.current);
       } else {
         nudge(cardRef.current);
         inspectObjectSticky(objectId, undefined, "cursor", undefined, "playerHand", hoverOwner(objectId));
@@ -458,6 +467,7 @@ const DrawerCard = memo(function DrawerCard({
       style={{ boxShadow: !isPlayable ? roseShadow : "", visibility: flightHidden ? "hidden" : undefined }}
       data-object-id={objectId}
       data-draw-hand-card={objectId}
+      data-drawer-card={objectId}
       onClick={handleClick}
       {...handlers}
     >

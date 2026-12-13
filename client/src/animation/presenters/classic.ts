@@ -15,7 +15,7 @@ import type { VfxQuality } from "../types.ts";
 import { hasUnclippedAnchor, visibleRect } from "../../utils/visibleRect.ts";
 import { resolvePileSeat } from "../../viewmodel/gameStateView.ts";
 import type {
-  ActiveCastArc,
+  CastArc,
   ActiveFloat,
   ActiveMeldForge,
   ActiveMillReveal,
@@ -77,7 +77,7 @@ export interface ClassicPresenterDeps {
   setFloats: (update: (previous: ActiveFloat[]) => ActiveFloat[]) => void;
   setDeathClones: (update: (previous: DeathClone[]) => DeathClone[]) => void;
   setReveals: (update: (previous: ActiveReveal[]) => ActiveReveal[]) => void;
-  setCastArcs: (update: (previous: ActiveCastArc[]) => ActiveCastArc[]) => void;
+  spawnBoardArc: (arc: CastArc) => void;
   spawnHandDraw: (draw: HandDrawRequest) => void;
   spawnQuietRemoval: (request: QuietRemovalRequest) => void;
   setMillReveals: (update: (previous: ActiveMillReveal[]) => ActiveMillReveal[]) => void;
@@ -252,12 +252,9 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
       deps.setReveals((prev) => [...prev, { id, position, colors }]);
     },
 
-    spawnCastArc: (from, to, snapshot, mode, timeScale) => {
+    spawnCastArc: (from, to, snapshot, mode, timeScale, board) => {
       const id = ++castArcIdCounter;
-      deps.setCastArcs((previous) => [
-        ...previous,
-        { id, from, to, snapshot, mode, timeScale },
-      ]);
+      deps.spawnBoardArc({ id, from, to, snapshot, mode, timeScale, board });
     },
 
     spawnHandDraw: deps.spawnHandDraw,

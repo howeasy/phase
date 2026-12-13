@@ -1,0 +1,73 @@
+import type { ObjectId } from "../adapter/types.ts";
+import { BOARD_LAND_PRESS_MS, BOARD_LAND_PRESS_SCALE_X, BOARD_LAND_PRESS_SCALE_Y } from "./boardMotion.ts";
+import { useGameStore } from "../stores/gameStore.ts";
+import { trackFlight } from "./presentationTail.ts";
+
+interface Landing {
+  incarnation: number;
+  generation: number;
+  seq: number;
+  cancel: () => void;
+  arrive: (surface: HTMLElement) => void;
+}
+const landings = new Map<ObjectId, Landing>();
+
+/** Only the event's engine-stamped entry authorizes a landing. The renderer
+ * must not infer it from the final object or from a reused id. This is a
+ * post-commit tail, never a dependency of the Director's StepLandings. */
+export function rememberCardLanding(
+  id: ObjectId, incarnation: number | null | undefined, generation: number, seq: number,
+  arrive: (surface: HTMLElement) => void,
+): void {
+  const prior = landings.get(id);
+  if (prior && (prior.generation > generation || (prior.generation === generation && prior.seq > seq))) return;
+  prior?.cancel();
+  if (incarnation == null || !Number.isSafeInteger(incarnation) || incarnation < 0 || seq <= 0) return;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    if (landings.get(id) === landing) landings.delete(id);
+    clearTimeout(timeout);
+    unsubscribe();
+    finish();
+  };
+  const finish = trackFlight(seq, cancel);
+  const landing: Landing = { incarnation, generation, seq, cancel, arrive };
+  const unsubscribe = useGameStore.subscribe((game) => {
+    if (game.gameSessionGeneration !== generation || game.lastCommittedSeq > seq) cancel();
+    else if (game.lastCommittedSeq === seq && timeout === undefined) {
+      // A grouped or offscreen seat may never mount this object.
+      timeout = setTimeout(cancel, 160);
+    }
+  });
+  landings.set(id, landing);
+}
+
+export function takeCardLanding(
+  id: ObjectId, incarnation: number, generation: number, committedSeq: number, surface: HTMLElement,
+): void {
+  const landing = landings.get(id);
+  if (!landing || landing.generation !== generation || landing.seq !== committedSeq || landing.incarnation !== incarnation) return;
+  try { landing.arrive(surface); }
+  finally { landing.cancel(); }
+}
+
+export function clearCardLandings(): void {
+  for (const landing of landings.values()) landing.cancel();
+}
+
+export function playCardLanding(element: HTMLElement, pace: number, seq: number, signal?: AbortSignal): void {
+  if (signal?.aborted || !(pace > 0) || typeof element.animate !== "function") return;
+  const animation = element.animate([
+    { scale: "1 1" },
+    { scale: `${BOARD_LAND_PRESS_SCALE_X} ${BOARD_LAND_PRESS_SCALE_Y}` },
+    { scale: "1 1" },
+  ], { duration: BOARD_LAND_PRESS_MS * pace, easing: "linear" });
+  const cancel = () => animation.cancel();
+  const finish = trackFlight(seq, cancel);
+  const settle = () => {
+    signal?.removeEventListener("abort", cancel);
+    finish();
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+  void animation.finished.then(settle, settle);
+}

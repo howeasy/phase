@@ -965,7 +965,8 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
       : <MillRevealAnimation cards={[{ objectId: object.id, snapshot, colors: [] }]}
         timing={{ index: 0, size: 1, stepMs: 0 }}
         from={{ x: 10, y: 10 }} to={{ x: 100, y: 100 }} onComplete={vi.fn()} />);
-    await toggleCycle(env, surface.container);
+    // The travelling cast is portalled to the body.
+    await toggleCycle(env, kind === "cast" ? surface.baseElement : surface.container);
   });
 
   it("V13 uses only the authorized debug row, not a contradictory concealed object", async () => {
@@ -1022,7 +1023,7 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
         route: { from: "Hand", to: "Stack", ownerId: 0 },
         startFace: visibleAnimationImageSnapshot(object), endFace: visibleAnimationImageSnapshot(object),
         endColors: null, pace: 1, owningStepMs: 2000, snapshotSeq: env.store.getState().lastCommittedSeq + 1,
-        delayMs: 0, wash: null, sweep: null,
+        delayMs: 0, sweep: null,
       });
       const destroy = (object: GameObject) => {
         observation.snapshot.set(object.id, new DOMRect(20, 30, 80, 112));

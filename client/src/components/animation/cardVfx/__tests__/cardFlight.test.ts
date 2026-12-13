@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { CARD_ASPECT } from "../../../../constants/ui.ts";
 import type { Aim, CardPose } from "../cardAnchors.ts";
+import type { BoardFlightWash } from "../../../../animation/boardMotion.ts";
 import {
   QUIET_REMOVAL_DRAIN_MS, QUIET_REMOVAL_FLIGHT_MS, QUIET_REMOVAL_GROW,
   QUIET_REMOVAL_LEAD_MS, QUIET_REMOVAL_LIFT_MS, QUIET_REMOVAL_LIFT_PX,
@@ -18,7 +19,6 @@ import {
   flightPose,
   type FlightCurve,
   type FlightBackImage,
-  type FlightWash,
   type FlightRelease,
   HOLD_RISE_FRACTION,
   LAND_REVEAL_WAIT_MAX_MS,
@@ -87,7 +87,7 @@ function fly(
     committed?: () => boolean;
     pace?: number;
     delayMs?: number;
-    wash?: FlightWash | null;
+    wash?: CardFlightParams["wash"];
     rest?: BoardSurface | null;
     startBack?: FlightBackImage;
     endBack?: FlightBackImage;
@@ -229,7 +229,7 @@ describe("a waiting flight", () => {
   });
 
   it("V14-2: a wash runs pale over its span from its start on the frame clock, and stays", () => {
-    const wash: FlightWash = { startMs: 1300, durationMs: 200, look: "water" };
+    const wash: BoardFlightWash = { startMs: 1300, durationMs: 200, look: "water" };
     const { frame, host: effectHost } = fly(GRAVEYARD, { aim: () => own(TO), delayMs: 600, wash });
     const uniforms = card(effectHost).material.uniforms;
     frame(1000);

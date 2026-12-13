@@ -1,0 +1,87 @@
+import type { AnimationEvent, StepEffect } from "./types.ts";
+import type { CardPose } from "../components/animation/cardVfx/cardAnchors.ts";
+
+export type BoardFlightMode = "cast" | "resolve-permanent" | "resolve-spell" | "stack-transfer";
+
+export interface BoardFlightWash {
+  startMs: number;
+  durationMs: number;
+  look: "water" | "pale";
+}
+
+/** Absolute frame-clock times, captured before the snapshot commits. */
+export interface BoardFlightTiming {
+  leaveAtMs: number;
+  wash?: BoardFlightWash;
+}
+
+export function boardFlightWashAmount(now: number, wash: BoardFlightWash): number {
+  const t = Math.min(1, Math.max(0, (now - wash.startMs) / wash.durationMs));
+  return t * t * (3 - 2 * t);
+}
+
+export const BOARD_CAST_MS = 260;
+export const BOARD_STACK_SLIDE_MS = 180;
+export const BOARD_LAND_MS = 280;
+export const BOARD_LAND_PRESS_MS = 110;
+export const BOARD_LAND_PRESS_SCALE_X = 1.012;
+export const BOARD_LAND_PRESS_SCALE_Y = 0.98;
+const BOARD_SPELL_FADE_MS = 260;
+export const BOARD_SPELL_FADE_SCALE = 0.7;
+
+export function boardFlightMs(mode: BoardFlightMode): number {
+  switch (mode) {
+    case "cast": return BOARD_CAST_MS;
+    case "resolve-permanent": return BOARD_LAND_MS;
+    case "resolve-spell":
+    case "stack-transfer": return BOARD_SPELL_FADE_MS;
+  }
+}
+
+export function isBoardFlightEvent(event: AnimationEvent): boolean {
+  if (event.type === "SpellCast" || event.type === "StackPushed") return true;
+  if (event.type !== "ZoneChanged") return false;
+  const { from, to, record } = event.data;
+  if (from === "Stack") return to === "Battlefield" || to === "Graveyard" || to === "Exile" || to === "Hand" || to === "Library" || to === "Command";
+  return from !== null && to === "Battlefield" && (from === "Hand" || record?.played_from_zone === from);
+}
+
+/** Reserve space in the stack's own layout, without mounting the incoming card. */
+export function stackSlideCue(effects: readonly StepEffect[]) {
+  for (const { event, boardFlightPacing } of effects) {
+    if ((boardFlightPacing ?? 1) <= 0 || !isBoardFlightEvent(event)) continue;
+    if (event.type === "SpellCast" || event.type === "StackPushed") {
+      return { delta: 1, delay: 160, pacing: boardFlightPacing ?? 1 };
+    }
+    if (event.type === "ZoneChanged" && event.data.from === "Stack") {
+      return { delta: -1, delay: event.data.to === "Battlefield" ? 120 : 220, pacing: boardFlightPacing ?? 1 };
+    }
+  }
+  return null;
+}
+
+/** Viewport-space pose and independent set-down scale for both renderers. */
+export function boardFlightFrame(
+  mode: BoardFlightMode, from: CardPose, to: CardPose, elapsed: number, duration: number, pressMs: number,
+) {
+  const t = Math.min(1, elapsed / duration);
+  const progress = t * t * (3 - 2 * t);
+  const swell = Math.sin(Math.PI * t);
+  const lift = mode === "cast" ? 22 : mode === "resolve-permanent" ? 16 : 0;
+  const tilt = mode === "cast" ? 2 : mode === "resolve-permanent" ? -2 : 0;
+  const turn = ((to.angleDeg - from.angleDeg + 540) % 360) - 180;
+  const fade = mode === "resolve-spell";
+  const scale = fade ? 1 - (1 - BOARD_SPELL_FADE_SCALE) * progress : 1 + 0.04 * swell;
+  const press = pressMs > 0 ? Math.max(0, 1 - Math.abs(2 * (elapsed - duration) / pressMs - 1)) : 0;
+  return {
+    t,
+    x: from.x + (to.x - from.x) * progress,
+    y: from.y + (to.y - from.y) * progress - lift * swell,
+    w: from.w + (to.w - from.w) * progress,
+    h: from.h + (to.h - from.h) * progress,
+    angleDeg: from.angleDeg + turn * progress + tilt * swell,
+    scaleX: scale + press * (BOARD_LAND_PRESS_SCALE_X - 1),
+    scaleY: scale + press * (BOARD_LAND_PRESS_SCALE_Y - 1),
+    alpha: fade ? 1 - progress : 1,
+  };
+}
