@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { objectAnchorSelector } from "../../utils/objectAnchorSelector.ts";
 import { visibleRect } from "../../utils/visibleRect.ts";
 import { getArcPath } from "../targeting/arcPath.ts";
+import { StackPanelLeavingContext } from "./stackPanelLeaving.ts";
 import type { ObjectId, StackEntry, StackEntryDisplay } from "../../adapter/types.ts";
 
 interface StackTargetArcsProps {
@@ -78,7 +79,8 @@ export function StackTargetArcs({
     return result;
   }, [detailsByEntry, stack, stackEntryRepresentatives]);
 
-  const positions = useStackArcPositions(arcData);
+  // A departed card's pile also answers for its id: a leaving panel keeps the ends it had.
+  const positions = useStackArcPositions(arcData, useContext(StackPanelLeavingContext));
 
   if (isCollapsed || arcData.length === 0) return null;
 
@@ -145,7 +147,7 @@ export function StackTargetArcs({
 
 // ── RAF position polling (specialized for heterogeneous selectors) ───────
 
-function useStackArcPositions(arcs: ArcDatum[]): Map<string, ArcPosition> {
+function useStackArcPositions(arcs: ArcDatum[], frozen: boolean): Map<string, ArcPosition> {
   const [positions, setPositions] = useState<Map<string, ArcPosition>>(new Map());
   const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
   const stableCountRef = useRef(0);
@@ -155,6 +157,7 @@ function useStackArcPositions(arcs: ArcDatum[]): Map<string, ArcPosition> {
       setPositions(new Map());
       return;
     }
+    if (frozen) return;
 
     stableCountRef.current = 0;
     prevRectsRef.current = new Map();
@@ -237,7 +240,7 @@ function useStackArcPositions(arcs: ArcDatum[]): Map<string, ArcPosition> {
       if (rafId !== 0) cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", restartPolling, true);
     };
-  }, [arcs]);
+  }, [arcs, frozen]);
 
   return positions;
 }
