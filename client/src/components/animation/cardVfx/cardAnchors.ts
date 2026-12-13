@@ -171,6 +171,7 @@ export const CARD_SURFACE_IDENTITY_ATTRIBUTES = [
   "data-hand-card",
   "data-opponent-hand-card",
   "data-draw-hand-card",
+  "data-draw-hand-slot",
   "data-library-pile",
   "data-graveyard-pile",
   "data-exile-pile",
