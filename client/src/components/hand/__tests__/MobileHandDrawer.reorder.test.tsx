@@ -88,6 +88,16 @@ describe("mobile hand drawer reorder", () => {
     expect(useUiStore.getState().mobileHandOpen).toBe(true);
   });
 
+  it("leaves the targeted card out of the drawer when motion is off, where no held copy stands for it", () => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    useGameStore.setState({
+      waitingFor: { type: "TargetSelection", data: { pending_cast: { object_id: 7 } } } as never,
+    });
+    render(<MobileHandDrawer />);
+    expect(document.querySelector('[data-drawer-slot="7"]')).toBeNull();
+    expect(document.querySelector('[data-drawer-slot="9"]')).not.toBeNull();
+  });
+
   it("uses the handle and drops on the release target rather than the sampled slot", () => {
     render(<MobileHandDrawer />);
     const second = document.querySelector('[data-drawer-slot="9"]');

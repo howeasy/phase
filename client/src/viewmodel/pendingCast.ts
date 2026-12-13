@@ -1,4 +1,8 @@
-import type { GameState, PendingCast, WaitingFor } from "../adapter/types.ts";
+import type { GameState, ObjectId, PendingCast, WaitingFor } from "../adapter/types.ts";
+/** With no held flight, the stack preview alone represents the targeted card. */
+export function stillPendingCastId(waiting: WaitingFor | null | undefined): ObjectId | null {
+  return waiting?.type === "TargetSelection" ? waiting.data.pending_cast.object_id : null;
+}
 
 /** Defensive projection of the engine's prompt-owned or payment-owned cast.
  * These wire payloads also represent activations; never lift their source. */

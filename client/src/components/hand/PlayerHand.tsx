@@ -46,6 +46,7 @@ import {
 import { useCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
 import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
+import { useStillPendingCast } from "../../hooks/useStillPendingCast.ts";
 import { useRestingHover } from "../../hooks/useRestingHover.ts";
 import { ZONE_THEME, type ZoneTheme } from "../../viewmodel/zoneAffordance.ts";
 import { useCardOrganizer } from "../modal/cardChoice/useCardOrganizer.ts";
@@ -151,6 +152,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const manaPaymentPreviewRequestId = useRef(0);
 
   const pendingObjectId = useGameStore((s) => pendingCastObjectId(s.gameState));
+  const stillPendingId = useStillPendingCast();
 
   const canActForWaitingState = useCanActForWaitingState();
   const hasPriority = useGameStore((s) =>
@@ -176,8 +178,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const flexEditMode = useUiStore((s) => s.flexEditMode);
   const stripTapThrough = slimBar && flexEditMode && !interactionDisabled;
   const handCardIds = useMemo(
-    () => (player?.hand ?? []).filter((id) => objects?.[id]),
-    [player?.hand, objects],
+    () => (player?.hand ?? []).filter((id) => objects?.[id] && id !== stillPendingId),
+    [player?.hand, objects, stillPendingId],
   );
 
   useEffect(() => {

@@ -9,6 +9,7 @@ import { spellCostDisplay } from "../../viewmodel/costLabel.ts";
 import { useBackFaceSpellCost } from "../../hooks/useBackFaceSpellCost.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
+import { useStillPendingCast } from "../../hooks/useStillPendingCast.ts";
 import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
 import { hoverOwner, useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -81,6 +82,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   const waitingForType = useGameStore((s) => s.waitingFor?.type);
 
   const pendingObjectId = useGameStore((s) => pendingCastObjectId(s.gameState));
+  const stillPendingId = useStillPendingCast();
 
   useEffect(() => {
     if (!interactionDisabled) return;
@@ -123,8 +125,8 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   const handFilter = useUiStore((s) => s.handFilter);
   const setHandFilter = useUiStore((s) => s.setHandFilter);
   const handCardIds = useMemo(
-    () => (player?.hand ?? []).filter((id) => objects?.[id]),
-    [player?.hand, objects],
+    () => (player?.hand ?? []).filter((id) => objects?.[id] && id !== stillPendingId),
+    [player?.hand, objects, stillPendingId],
   );
   const organizer = useCardOrganizer({
     cards: handCardIds,

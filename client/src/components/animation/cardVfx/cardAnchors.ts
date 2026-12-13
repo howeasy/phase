@@ -1,6 +1,7 @@
 import type { ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
 import { carryFace } from "../../../animation/cardCarry.ts";
 import { anonymousDrawKey } from "../../../animation/cardDrawFlights.ts";
+import { skipsDrawMotion } from "../../../animation/cardFlightTiming.ts";
 import { CARD_ASPECT } from "../../../constants/ui.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -25,6 +26,7 @@ import { cardImageDecoded } from "../../card/DecodedCardImage.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { hasUnclippedAnchor } from "../../../utils/visibleRect.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
+import { stillPendingCastId } from "../../../viewmodel/pendingCast.ts";
 import type { CardFlightRoute, FlightDestination } from "./cardFlightSpecs.ts";
 
 /** A card's on-screen pose in canvas-local CSS px: centre, laid-out size with
@@ -202,6 +204,10 @@ export const CARD_SURFACE_IDENTITY_ATTRIBUTES = [
   "data-graveyard-pile",
   "data-exile-pile",
   "data-stack-entry",
+  "data-pending-cast-hold",
+  "data-held-hand-card",
+  "data-drawer-card",
+  "data-command-card",
   "data-player-hud",
   "data-card-hover",
   "data-card-preview",
@@ -501,10 +507,12 @@ function measureDrawHandPoses(ownerId: PlayerId, anonymous: boolean): ReadonlyMa
   const local = drawer !== null || container.hasAttribute("data-player-hand");
   const waiting = post.waiting_for;
   const casting = waiting?.type === "TargetSelection" ? waiting.data.pending_cast.object_id : null;
-  const sort = usePreferencesStore.getState().handSort;
+  const { handSort: sort, animationSpeedMultiplier } = usePreferencesStore.getState();
+  // With motion on the targeted card keeps its place in the hand until the cast is confirmed.
+  const stillPendingId = skipsDrawMotion() || animationSpeedMultiplier <= 0 ? stillPendingCastId(waiting) : null;
   const filter = useUiStore.getState().handFilter;
   const ids = anonymous ? null : local
-    ? organizeCards(player.hand.filter((id) => post.objects[id] && id !== casting), post.objects, {
+    ? organizeCards(player.hand.filter((id) => post.objects[id] && id !== stillPendingId), post.objects, {
         sort,
         filter,
         group: "none",
