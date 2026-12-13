@@ -116,6 +116,12 @@ export function OpponentSeatPane({
           onKickPlayer={onKickPlayer}
         />
       </div>
+      <div
+        data-opponent-draw-host={playerId}
+        aria-hidden
+        className="pointer-events-none absolute inset-0 z-[35]"
+        style={{ clipPath: "inset(calc(0.25rem + var(--game-seat-header-height, 2.25rem)) 0 0)" }}
+      />
       {/* 1fr/auto/1fr grid keeps the hand fan dead-center regardless of the
           waiting chip: the chip anchors top-left in the left track (below the
           header, clear of the global menu cluster that overlays the first

@@ -10,6 +10,9 @@ import { reportStructuredActionRejection } from "./actionRejectionReporter";
 import { attemptOwnedStateRehydrate, attemptStateRehydrate, handleOwnedLocalEngineFailure, isEnginePanic, notifyEngineLost, routePanic } from "./engineRecovery";
 import { normalizeEvents } from "../animation/eventNormalizer";
 import { director } from "../animation/director";
+import { inferAnonymousDraws } from "../animation/cardDrawFlights";
+import { skipsDrawMotion } from "../animation/cardFlightTiming";
+import { discardPresentationTail, waitForPresentationTail } from "../animation/presentationTail";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { getPlayerId } from "../hooks/usePlayerId";
 import { audioManager } from "../audio/AudioManager";
@@ -29,6 +32,7 @@ import {
   claimLocalInstallation,
   commitLocalGameSnapshot,
   getLocalGameBinding,
+  hasRemoteHumans,
   isAuthorityRemote,
   isLocalGameBindingCurrent,
   localMutationRejection,
@@ -749,7 +753,7 @@ async function runAction(
     throw error;
   };
   if (!isDispatchContextCurrent(generation, session)) return lost();
-  const { adapter, gameState } = useGameStore.getState();
+  const { adapter, gameState, gameMode } = useGameStore.getState();
   if (!adapter || !gameState) {
     debugLog("processAction called with no adapter or gameState");
     throw new Error("Game not initialized");
@@ -768,7 +772,7 @@ async function runAction(
   //    d) Actor is not an AI seat — machine passes would fill the ring with
   //       states the AI loop instantly re-applies, so undo would land nowhere.
   //    e) Not loop-automated (auto-pass) — same re-application one beat later.
-  const { gameMode, aiSeatIds } = useGameStore.getState();
+  const { aiSeatIds } = useGameStore.getState();
   const shouldSaveHistory =
     UNDOABLE_ACTIONS.has(action.type) &&
     !isAuthorityRemote(gameMode) &&
@@ -1066,6 +1070,10 @@ async function runAction(
         // `gameState` was read before the action was submitted and the new
         // snapshot (`newState`) is still uncommitted: this is the pre-event state.
         preEventState: gameState,
+        postEventState: newState,
+        skipDrawMotion: skipsDrawMotion(),
+        drawObserver: hasRemoteHumans(gameMode) && result.delivery === undefined
+          && useGameStore.getState().gameState === gameState ? getPlayerId() : undefined,
       });
 
   // 7. Play animations through the Director, which owns the one clock. It
@@ -1073,7 +1081,10 @@ async function runAction(
   //    before the last beat of this action), plays each beat's SFX when that
   //    beat starts, and handles speed 0 and a hidden tab by queueing nothing.
   if (steps.length > 0) {
-    await director.play({ steps, snapshotSeq: snapshotResult.seq, state: newState });
+    await director.play({
+      steps, snapshotSeq: snapshotResult.seq, state: newState,
+      legalActionsByObject: snapshotResult.legalResult.legalActionsByObject,
+    });
   }
 
   // 8. Commit the snapshot captured in step 3b — the pair, together.
@@ -1091,11 +1102,21 @@ async function runAction(
     if (canPresentTyped()) {
       publishLocalMutation(binding, receipt, snapshotResult, turnCheckpoint?.kind === "captured" ? turnCheckpoint : undefined);
     }
-    return finishTyped(receipt, events);
+    const outcome = await finishTyped(receipt, events);
+    if (outcome.status === "applied" && useGameStore.getState().lastCommittedSeq === snapshotResult.seq) {
+      await waitForPresentationTail(snapshotResult.seq);
+    } else discardPresentationTail(snapshotResult.seq);
+    return outcome;
   } else {
-    if (!isDispatchContextCurrent(generation, session)) return lost();
+    if (!isDispatchContextCurrent(generation, session)) {
+      discardPresentationTail(snapshotResult.seq);
+      return lost();
+    }
     const checkpoint = checkpointPromise ? await checkpointPromise : null;
-    if (!isDispatchContextCurrent(generation, session)) return lost();
+    if (!isDispatchContextCurrent(generation, session)) {
+      discardPresentationTail(snapshotResult.seq);
+      return lost();
+    }
     // The engine applied this command, but this client was handed no board for
     // it: the snapshot read is the adapter's earlier one, so the command's effect
     // is not shown. The void caller still sees the legacy resolution below.
@@ -1129,6 +1150,8 @@ async function runAction(
       : decide({ status: "superseded", cause: "stale-commit" });
     // The legacy terminal audio follows the commit attempt, not its disposition.
     playGameOverStinger(events);
+    if (committed) await waitForPresentationTail(snapshotResult.seq);
+    else discardPresentationTail(snapshotResult.seq);
     return outcome;
   }
 }
@@ -1585,6 +1608,16 @@ export async function dispatchInteraction(
     const snapshot = await adapter.getSnapshot();
     if (!isDispatchContextCurrent(generation, session)) return { status: "stale" };
 
+    // A modal response can resume an instruction that draws for another seat.
+    // Hand that update to the same serialized presentation as a remote action
+    // instead of committing its incoming slots before the flight can veil them.
+    if (hasRemoteHumans(gameMode) && result.delivery === undefined && !isDocumentHidden()
+        && useGameStore.getState().gameState === gameState
+        && inferAnonymousDraws(result.events, gameState, snapshot.state, getPlayerId()).length > 0) {
+      await processRemoteUpdate(snapshot, result.events, result.log_entries);
+      return { status: useGameStore.getState().lastCommittedSeq === snapshot.seq ? "applied" : "stale" };
+    }
+
     const committed = useGameStore.getState().commitEngineSnapshot(snapshot, {
       events: result.events,
       logEntries: result.log_entries ?? [],
@@ -1697,19 +1730,24 @@ async function processRemoteUpdateInner(
   const pacingMultipliers = usePreferencesStore.getState().pacingMultipliers;
   // The store has not committed this update yet (step 5): its gameState is the
   // state before `events`, while `state` is the post-update snapshot.
-  const preEventState = useGameStore.getState().gameState;
+  const { gameState: preEventState, gameMode, lastCommittedSeq } = useGameStore.getState();
   const steps = skipAnimation
     ? []
     : normalizeEvents(events, {
         pacingMultipliers,
         announcementState: announcementStateFor(state),
         preEventState,
+        postEventState: state,
+        skipDrawMotion: skipsDrawMotion(),
+        drawObserver: snapshot.seq > lastCommittedSeq && hasRemoteHumans(gameMode) ? getPlayerId() : undefined,
       });
 
   // 4. Play animations through the Director (the one clock, paced by speed ×
   //    stack pressure on this remote path too).
   if (steps.length > 0) {
-    await director.play({ steps, snapshotSeq: snapshot.seq, state });
+    await director.play({
+      steps, snapshotSeq: snapshot.seq, state, legalActionsByObject: snapshot.legalResult.legalActionsByObject,
+    });
   }
 
   // 5. Commit the pair after animations complete — revision-gated, so a remote
@@ -1717,7 +1755,10 @@ async function processRemoteUpdateInner(
   //    than clobbering the newer state.
   // A recovery restoring a save owns the board: this update was queued or
   // animated for the one it is replacing.
-  if (!isCurrentDispatchGeneration(generation) || isEngineRecovering(useGameStore.getState())) return;
+  if (!isCurrentDispatchGeneration(generation) || isEngineRecovering(useGameStore.getState())) {
+    discardPresentationTail(snapshot.seq);
+    return;
+  }
   const committed = useGameStore.getState().commitEngineSnapshot(snapshot, {
     events,
     presentEvents: !skipAnimation,
@@ -1732,7 +1773,12 @@ async function processRemoteUpdateInner(
   if (committed && rewindTargets) {
     useGameStore.getState().setRewindTargets(rewindTargets);
   }
-  if (!committed) return;
+  if (!committed) {
+    discardPresentationTail(snapshot.seq);
+    return;
+  }
+  await waitForPresentationTail(snapshot.seq);
+  if (!isCurrentDispatchGeneration(generation)) return;
 
   // 6. Play victory/defeat stinger on GameOver
   const gameOverEvent = events.find((e) => e.type === "GameOver");

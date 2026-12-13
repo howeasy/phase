@@ -1,6 +1,7 @@
 import { CardFoilImage } from "../animation/cardVfx/CardFoilOverlay.tsx";
 import { useMemo } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { anonymousDrawKey } from "../../animation/cardDrawFlights.ts";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { CardBackFallback } from "../card/CardBackFallback.tsx";
 import { useObjectBack } from "../../hooks/useObjectBack.ts";
 
@@ -10,12 +11,15 @@ import { useCardHover } from "../../hooks/useCardHover.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import type { GameObject, ObjectId, PlayerId } from "../../adapter/types.ts";
 import { getOpponentIds, resolveFocusedOpponent } from "../../viewmodel/gameStateView.ts";
 import {
   OPPONENT_HAND_VERTICAL_SCALE,
+  OPPONENT_HAND_BADGE_CLASS,
+  OPPONENT_HAND_BADGE_THRESHOLD,
   handFanGeometry,
   handFanVerticalMetrics,
   opponentHandFanSizingStyle,
@@ -65,7 +69,8 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
   return (
     <div
       data-opponent-hand={opponentId}
-      className={`flex items-start justify-center overflow-visible ${isSplitLayout ? "px-1 pb-0" : "px-4 pb-1"} ${minHeightClass}`}
+      data-draw-hand={opponentId}
+      className={`relative flex items-start justify-center overflow-visible ${isSplitLayout ? "px-1 pb-0" : "px-4 pb-1"} ${minHeightClass}`}
       style={
         {
           perspective: "800px",
@@ -85,6 +90,7 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
             <OpponentHandCard
               key={id}
               id={id}
+              ownerId={opponentId}
               index={i}
               rotation={-fan.rotation(i)}
               arcOffset={arcOffset}
@@ -95,8 +101,8 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
           );
         })}
       </AnimatePresence>
-      {cardCount > 5 && (
-        <span className="ml-2 rounded bg-gray-700 px-1.5 py-0.5 text-xs font-medium text-gray-300">
+      {cardCount > OPPONENT_HAND_BADGE_THRESHOLD && (
+        <span className={OPPONENT_HAND_BADGE_CLASS}>
           {cardCount}
         </span>
       )}
@@ -106,6 +112,7 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
 
 interface OpponentHandCardProps {
   id: ObjectId;
+  ownerId: PlayerId;
   index: number;
   rotation: number;
   arcOffset: number;
@@ -114,18 +121,22 @@ interface OpponentHandCardProps {
   card: GameObject | null;
 }
 
-function OpponentHandCard({ id, index, rotation, arcOffset, y, marginLeft, card }: OpponentHandCardProps) {
-  const flightHidden = useFlightVeil(id);
+function OpponentHandCard({ id, ownerId, index, rotation, arcOffset, y, marginLeft, card }: OpponentHandCardProps) {
+  const flightHidden = useFlightVeil(id, "hand", anonymousDrawKey(ownerId, index));
+  const reduceMotion = useReducedMotion();
+  const instantDraws = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
 
   return (
     <motion.div
-      initial={flightHidden ? false : { opacity: 0, y: -60 }}
+      initial={flightHidden || reduceMotion || instantDraws ? false : { opacity: 0, y: -60 }}
       animate={{ opacity: 1, y, rotate: rotation }}
       exit={{ opacity: 0, y: -60 }}
       transition={{ delay: index * 0.03, duration: 0.25 }}
       style={{ marginLeft, zIndex: index, visibility: flightHidden ? "hidden" : undefined }}
       className="relative"
       data-opponent-hand-card={id}
+      data-draw-hand-card={id}
+      data-draw-hand-slot={index}
       data-hand-rotation={rotation}
       data-hand-arc={arcOffset}
     >

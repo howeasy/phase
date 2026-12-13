@@ -1,0 +1,197 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { drawFaceWithdrawn } from "../../animation/cardDrawFlights.ts";
+import { CLASSIC_DRAW_FLIGHT_MS, DRAW_LANDING_MS } from "../../animation/cardFlightTiming.ts";
+import type { ActiveHandDraw } from "../../animation/presenters/types.ts";
+import { GAME_Z } from "../../constants/ui.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { CardBackFallback } from "../card/CardBackFallback.tsx";
+import { CARD_IMAGE_REVEAL_MAX_MS } from "../card/DecodedCardImage.tsx";
+import { ResolvedAnimationImage } from "./ResolvedAnimationImage.tsx";
+import { anonymousDrawHandSurface, drawFaceReady, drawHandSurface, measureDrawHandCard, type CardPose } from "./cardVfx/cardAnchors.ts";
+
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp = (t: number) => Math.min(1, Math.max(0, t));
+const ease = (t: number) => 1 - (1 - t) ** 3;
+const side = { position: "absolute", inset: 0, backfaceVisibility: "hidden" } as const;
+const fill = { width: "100%", height: "100%", objectFit: "cover" } as const;
+
+function between(from: CardPose, to: CardPose, t: number): CardPose {
+  const turn = ((to.angleDeg - from.angleDeg + 540) % 360) - 180;
+  return {
+    x: lerp(from.x, to.x, t), y: lerp(from.y, to.y, t),
+    w: lerp(from.w, to.w, t), h: lerp(from.h, to.h, t),
+    angleDeg: from.angleDeg + turn * t,
+  };
+}
+
+type DrawFrame = (now: number) => boolean;
+const drawFrames = new Set<DrawFrame>();
+const opponentHosts = new Map<number, HTMLElement>();
+let frame: number | undefined;
+
+function requestDrawFrame() {
+  if (frame === undefined && drawFrames.size > 0) frame = requestAnimationFrame(paintDrawFrame);
+}
+
+function paintDrawFrame(now: number) {
+  // All opponent draws in one seat share this frame's host lookup.
+  for (const draw of drawFrames) {
+    if (!draw(now)) drawFrames.delete(draw);
+  }
+  opponentHosts.clear();
+  frame = undefined;
+  requestDrawFrame();
+}
+
+function addDrawFrame(draw: DrawFrame): () => void {
+  drawFrames.add(draw);
+  requestDrawFrame();
+  return () => {
+    drawFrames.delete(draw);
+    if (drawFrames.size === 0 && frame !== undefined) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+  };
+}
+
+function opponentDrawHost(ownerId: number): HTMLElement {
+  const hand = document.querySelector(`[data-opponent-hand="${ownerId}"]`);
+  return (hand && (
+    document.querySelector<HTMLElement>(`[data-opponent-draw-host="${ownerId}"]`)
+    ?? hand.closest<HTMLElement>('[data-flex-zone="opp-row"]')
+  )) ?? document.body;
+}
+
+/** The projection covers the slot through commit and the first unveiled paint. */
+export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
+  const shell = useRef<HTMLDivElement>(null);
+  const faces = useRef<HTMLDivElement>(null);
+  const departureBack = useRef<HTMLDivElement>(null);
+  // React always portals into this element, even if its seat host is removed.
+  const [portal] = useState(() => document.createElement("div"));
+  const withdrawn = useGameStore((state) => draw.snapshot !== null && drawFaceWithdrawn(state, draw));
+  const [redacted, setRedacted] = useState(false);
+  if (withdrawn && !redacted) setRedacted(true);
+  const snapshot = withdrawn || redacted ? null : draw.snapshot;
+  useLayoutEffect(() => {
+    const node = shell.current;
+    if (!node) return;
+    const { from, to, pace, delayMs, snapshot, startsFaceUp, snapshotSeq, objectId, ownerId } = draw;
+    const launchAt = performance.now() + delayMs;
+    const duration = CLASSIC_DRAW_FLIGHT_MS * pace;
+    const flip = from !== null && snapshot !== null && !startsFaceUp;
+    let host = draw.layer === "opponent" ? opponentDrawHost(ownerId) : document.body;
+    host.append(portal);
+    let committedAt: number | undefined;
+    let landingAt: number | undefined;
+    let missingFrames = 0;
+    let parked = false;
+    let released = false;
+    const paint = (pose: CardPose) => {
+      node.style.width = `${pose.w}px`;
+      node.style.height = `${pose.h}px`;
+      node.style.transform = `translate(${pose.x - pose.w / 2}px, ${pose.y - pose.h / 2}px) rotate(${pose.angleDeg}deg)`;
+    };
+    const tick = (now: number) => {
+      if (released || draw.signal?.aborted) {
+        draw.complete();
+        return false;
+      }
+      if (host !== document.body) {
+        let current = opponentHosts.get(ownerId);
+        if (!current) opponentHosts.set(ownerId, current = opponentDrawHost(ownerId));
+        if (host !== current) {
+          // The old flight path need not fit the new seat's clip. Keep it in
+          // viewport space until it can aim at the real post-commit card.
+          host = document.body;
+          host.append(portal);
+        }
+      }
+      if (now >= launchAt) {
+        node.style.visibility = "visible";
+        const t = clamp((now - launchAt) / duration);
+        if (departureBack.current) departureBack.current.style.visibility = t < 0.5 ? "inherit" : "hidden";
+        if (faces.current && flip) faces.current.style.transform = `rotateY(${180 * (1 - ease(t))}deg)`;
+        if (!from) node.style.opacity = String(ease(t));
+        if (t < 1 || useGameStore.getState().lastCommittedSeq < snapshotSeq) {
+          if (parked) return true;
+          parked = t >= 1;
+          const pose = from ? between(from, to, ease(t)) : to;
+          if (from) {
+            const lift = Math.sin(Math.PI * t);
+            pose.y -= lift * to.h * 0.24;
+            pose.w *= 1 + lift * 0.14;
+            pose.h *= 1 + lift * 0.14;
+          }
+          paint(pose);
+        } else {
+          committedAt ??= now;
+          const target = draw.handIndex === undefined
+            ? drawHandSurface(objectId, ownerId)
+            : anonymousDrawHandSurface(ownerId, draw.handIndex);
+          if (target) {
+            missingFrames = 0;
+            landingAt ??= now;
+            const settle = clamp((now - landingAt) / (DRAW_LANDING_MS * pace));
+            paint(between(to, measureDrawHandCard(target).pose, ease(settle)));
+            released = settle >= 1 && (draw.handIndex !== undefined || drawFaceReady(target)
+              || now - committedAt >= CARD_IMAGE_REVEAL_MAX_MS);
+          } else {
+            released = ++missingFrames >= 3;
+          }
+          if (released) draw.release();
+        }
+      }
+      return true;
+    };
+    const stop = addDrawFrame(tick);
+    return () => {
+      stop();
+      portal.remove();
+    };
+  }, [draw, portal]);
+
+  const back = <CardBackFallback sleeve={draw.endBack ?? draw.startBack} style={fill} />;
+  const flight = (
+    <div
+      ref={shell}
+      data-hand-draw-flight
+      aria-hidden="true"
+      className="rounded-lg shadow-lg"
+      style={{
+        position: "fixed", left: 0, top: 0, pointerEvents: "none", visibility: "hidden",
+        zIndex: draw.layer === "review" ? GAME_Z.modal + 1 : GAME_Z.handDrag,
+      }}
+    >
+      {snapshot ? (
+        <div ref={faces} style={{ ...fill, transformStyle: "preserve-3d" }}>
+          <div className="overflow-hidden rounded-lg" style={side}>
+            <ResolvedAnimationImage
+              snapshot={snapshot}
+              alt=""
+              size="normal"
+              decodingFallback={back}
+              fallback={<div className="flex h-full items-center justify-center bg-slate-800 p-1 text-center text-xs text-white">{snapshot.cardName}</div>}
+              style={fill}
+            />
+          </div>
+          <div className="overflow-hidden rounded-lg" style={{ ...side, transform: "rotateY(180deg)" }}>
+            <CardBackFallback sleeve={draw.startBack} style={fill} />
+          </div>
+        </div>
+      ) : (
+        <div className="h-full overflow-hidden rounded-lg">
+          {back}
+          {draw.from && draw.startBack?.seat !== draw.endBack?.seat && (
+            <div ref={departureBack} style={{ position: "absolute", inset: 0 }}>
+              <CardBackFallback sleeve={draw.startBack} className="rounded-lg" style={fill} />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+  return createPortal(flight, portal);
+}

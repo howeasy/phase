@@ -301,12 +301,25 @@ class AudioManager {
   /**
    * Play SFX for an animation step, consolidating same-type effects
    * into a single slightly louder sound.
+   * Draw cues stay individual and can use the Director's flight clock.
    */
-  playSfxForStep(effects: readonly StepEffect[]): void {
+  playSfxForStep(
+    effects: readonly StepEffect[],
+    scheduleDraw?: (delayMs: number, play: () => void) => void,
+  ): void {
     const typeCounts = new Map<string, number>();
     for (const effect of effects) {
       if (effect.displayOnly) continue;
-      const sfxKey = this.resolveSfxKey(effect.event);
+      const { event } = effect;
+      if (effect.drawSound || event.type === "CardDrawn") {
+        if (this.activeTheme.sfxMap.CardDrawn) {
+          const play = () => this.playSfx("CardDrawn");
+          if (scheduleDraw) scheduleDraw(effect.drawFlight?.delayMs ?? 0, play);
+          else play();
+        }
+        continue;
+      }
+      const sfxKey = this.resolveSfxKey(event);
       typeCounts.set(sfxKey, (typeCounts.get(sfxKey) ?? 0) + 1);
     }
 

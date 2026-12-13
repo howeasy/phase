@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { sleeveAsset } from "../../../services/sleeves";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { anonymousDrawKey } from "../../../animation/cardDrawFlights.ts";
 
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -249,6 +250,18 @@ describe("OpponentHand", () => {
 
       act(() => useAnimationStore.getState().unveilFlight(CARD));
 
+      expect(cardNode(container)!.style.visibility).toBe("");
+      expect(cardNode(container)!.style.opacity).toBe("1");
+    });
+
+    it("veils only the arriving slot in the inferred drawer's fan", () => {
+      const release = useAnimationStore.getState().holdDrawVeil(anonymousDrawKey(1, 0));
+      const { container } = render(<><OpponentHand playerId={1} /><OpponentHand playerId={2} layout="split" /></>);
+      const otherSeat = container.querySelector<HTMLElement>('[data-opponent-hand="2"] [data-draw-hand-slot="0"]');
+      expect(otherSeat).not.toBeNull();
+      expect(otherSeat!.style.visibility).toBe("");
+      expect(cardNode(container)!.style.visibility).toBe("hidden");
+      act(release);
       expect(cardNode(container)!.style.visibility).toBe("");
       expect(cardNode(container)!.style.opacity).toBe("1");
     });
