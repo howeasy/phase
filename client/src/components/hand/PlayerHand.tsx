@@ -44,7 +44,7 @@ import {
   HAND_REORDER_SELECTOR,
 } from "./handInsertionSlot.ts";
 import { useCastableZoneObjects } from "../../hooks/useCastableZoneObjects.ts";
-import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
+import { pendingCastForSeat } from "../../viewmodel/pendingCast.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useStillPendingCast } from "../../hooks/useStillPendingCast.ts";
 import { useRestingHover } from "../../hooks/useRestingHover.ts";
@@ -152,10 +152,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
   const manaPaymentPreviewRequestId = useRef(0);
 
   // Only this seat's own cast locks its hand: another seat's payment is not ours to wait on.
-  const pendingObjectId = useGameStore((s) => {
-    const id = pendingCastObjectId(s.gameState);
-    return id !== null && s.gameState?.objects[id]?.owner === playerId ? id : null;
-  });
+  const pendingObjectId = useGameStore((s) => pendingCastForSeat(s.gameState, playerId));
   const stillPendingId = useStillPendingCast();
 
   const canActForWaitingState = useCanActForWaitingState();

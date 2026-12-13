@@ -21,7 +21,7 @@ import { presentEffect } from "../../animation/choreography/index.ts";
 import { createClassicPresenter, nextDeathCloneId } from "../../animation/presenters/classic.ts";
 import { createCardVfxPresenter } from "../../animation/presenters/cardVfx.ts";
 import { releaseQuietRemovalVeil, veilQuietRemoval } from "../../animation/presenters/quietRemovalVeil.ts";
-import { drawMotionPreference, skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
+import { skipsDrawMotion, subscribeDrawMotion } from "../../animation/cardFlightTiming.ts";
 import type {
   ActiveCastArc,
   CastArc,
@@ -72,12 +72,6 @@ interface AnimationOverlayProps {
 }
 
 const NO_STEP_EFFECTS: readonly StepEffect[] = [];
-
-function subscribeReducedMotion(notify: () => void): () => void {
-  const query = drawMotionPreference();
-  query?.addEventListener("change", notify);
-  return () => query?.removeEventListener("change", notify);
-}
 
 function PendingDeathImage({
   pending,
@@ -150,10 +144,12 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   // One clock, one pace: the Director's speed × stack pressure while its run
   // plays, else the speed preference. The overlay schedules no step timer.
   const speedMultiplier = usePresentationPace();
-  const liveReducedMotion = useSyncExternalStore(subscribeReducedMotion, skipsDrawMotion, () => false);
+  const liveReducedMotion = useSyncExternalStore(subscribeDrawMotion, skipsDrawMotion, () => false);
   const reduceMotion = useReducedMotion();
   const instant = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
-  const motionEnabled = !reduceMotion && !liveReducedMotion && !instant;
+  // The held copy and the hand must agree when the OS setting changes mid-cast.
+  const pendingCastMotionEnabled = !liveReducedMotion && !instant;
+  const motionEnabled = !reduceMotion && pendingCastMotionEnabled;
   const cardAnimationStyle = usePreferencesStore((s) => s.cardAnimationStyle);
   // Style Classic, tier minimal, reduced motion and no WebGL 2 mount no layer,
   // so every effect takes the Classic path and no three.js is loaded.
@@ -530,7 +526,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   return (
     <>
-      <PendingCastHoldCard motionEnabled={motionEnabled} flyingIds={flyingCastIds} spawn={classicPresenter.spawnCastArc} />
+      <PendingCastHoldCard motionEnabled={pendingCastMotionEnabled} flyingIds={flyingCastIds} spawn={classicPresenter.spawnCastArc} />
       <CommanderCastBurstLayer />
       {/* Death clones overlay (z-45) */}
       <div

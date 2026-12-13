@@ -8,7 +8,7 @@ import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { isCardGestureHeld, useUiStore } from "../../../stores/uiStore.ts";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
 import {
-  buildPendingCast, gameStateFactory, manaPaymentWaitingForFactory, playerFactory,
+  buildPendingCast, buildStackEntry, gameStateFactory, manaPaymentWaitingForFactory, playerFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
 import { MobileHandDrawer } from "../MobileHandDrawer.tsx";
@@ -129,19 +129,21 @@ describe("mobile hand drawer reorder", () => {
   });
 
   it.each([
-    { seat: 0, locked: true },
-    { seat: 1, locked: false },
-    { seat: 2, locked: false },
-  ])("locks sort and drag for seat 0 only when seat 0 is casting (caster $seat)", ({ seat, locked }) => {
+    { seat: 0, owner: 0, locked: true },
+    { seat: 1, owner: 1, locked: false },
+    { seat: 2, owner: 2, locked: false },
+    { seat: 0, owner: 1, locked: true },
+  ])("locks sort and drag for seat 0 only when seat 0 is casting (caster $seat, owner $owner)", ({ seat, owner, locked }) => {
     const state = useGameStore.getState().gameState!;
     const spell = gameObjectFactory.creature().withId(21).named("Spell").params({
-      zone: "Stack", owner: seat, controller: seat,
+      zone: "Stack", owner, controller: seat,
     }).build();
     setGameStoreForTest({
       gameState: {
         ...state,
         players: [...state.players, playerFactory.withId(2).build()],
         objects: { ...state.objects, [spell.id]: spell },
+        stack: owner === seat ? state.stack : [buildStackEntry({ id: spell.id, source_id: spell.id, controller: seat })],
         has_pending_cast: true,
         pending_cast: buildPendingCast({ object_id: spell.id }),
         waiting_for: manaPaymentWaitingForFactory.forPlayer(seat).build(),

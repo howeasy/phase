@@ -1,6 +1,7 @@
 import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useAnimationStore } from "../../stores/animationStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { objectAnchorSelector } from "../../utils/objectAnchorSelector.ts";
 import { visibleRect } from "../../utils/visibleRect.ts";
@@ -46,6 +47,7 @@ export function StackTargetArcs({
 }: StackTargetArcsProps) {
   const vfxQuality = usePreferencesStore((s) => s.vfxQuality);
   const isMinimal = vfxQuality === "minimal";
+  const veiledIds = useAnimationStore((s) => s.flightVeiledObjectIds);
 
   const uid = useId();
   const glowId = `stack-arc-glow-${uid}`;
@@ -123,6 +125,7 @@ export function StackTargetArcs({
         </marker>
       </defs>
       {arcData.map((arc) => {
+        if (veiledIds.has(arc.stackEntryId)) return null;
         const pos = positions.get(arc.key);
         if (!pos) return null;
         const isActive = arc.stackEntryId === activeEntryId;

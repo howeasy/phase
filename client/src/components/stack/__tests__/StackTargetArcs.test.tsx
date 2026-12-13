@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { StackEntry, StackEntryDisplay } from "../../../adapter/types.ts";
+import { holdFlightVeil } from "../../../animation/presenters/flightVeilHold.ts";
 import { StackPanelLeavingContext } from "../stackPanelLeaving.ts";
 import { StackTargetArcs } from "../StackTargetArcs.tsx";
 
@@ -36,6 +37,24 @@ describe("StackTargetArcs", () => {
     cleanup();
     vi.useRealTimers();
     document.body.innerHTML = "";
+  });
+
+  it("suppresses the arrow while its stack source is veiled and restores it on reveal", () => {
+    anchor("data-stack-entry", "7", 500);
+    anchor("data-object-id", "42", 100);
+    render(arcs(false));
+    act(() => { vi.advanceTimersByTime(400); });
+    const resting = path();
+    expect(resting).toBeTruthy();
+
+    let release: (() => void) | undefined;
+    try {
+      act(() => { release = holdFlightVeil(7); });
+      expect(path()).toBeUndefined();
+    } finally {
+      act(() => release?.());
+    }
+    expect(path()).toBe(resting);
   });
 
   it.each([[false, true], [true, false]])(

@@ -1,4 +1,4 @@
-import type { GameState, ObjectId, PendingCast, WaitingFor } from "../adapter/types.ts";
+import type { GameState, ObjectId, PendingCast, PlayerId, WaitingFor } from "../adapter/types.ts";
 /** With no held flight, the stack preview alone represents the targeted card. */
 export function stillPendingCastId(waiting: WaitingFor | null | undefined): ObjectId | null {
   return waiting?.type === "TargetSelection" ? waiting.data.pending_cast.object_id : null;
@@ -54,4 +54,15 @@ export function pendingCastObjectId(state: {
   if (!pending || pending.activation_ability_index != null) return null;
   const object = state.objects[pending.object_id];
   return object && object.zone !== "Battlefield" && !object.is_token ? object.id : null;
+}
+
+/** The cast locks the caster's hand, even if the card belongs to another seat. */
+export function pendingCastForSeat(state: GameState | null | undefined, playerId: PlayerId): ObjectId | null {
+  const id = pendingCastObjectId(state);
+  if (!state || id === null) return null;
+  const waiting = state.waiting_for;
+  const caster = state.stack.find((entry) => entry.id === id)?.controller
+    ?? (waiting.type === "AssistPayment" ? waiting.data.caster
+      : "player" in waiting.data ? waiting.data.player : undefined);
+  return caster === playerId ? id : null;
 }

@@ -1,4 +1,4 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import type { RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,12 +15,13 @@ import {
 } from "../../../animation/types.ts";
 import { takeCardLanding } from "../../../animation/cardLanding.ts";
 import { currentSnapshot } from "../../../hooks/useGameDispatch.ts";
+import { useStillPendingCast } from "../../../hooks/useStillPendingCast.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { buildEngineAdapterMock } from "../../../test/factories/engineAdapterFactory.ts";
 import { buildObjectMap, gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildLegalActionsResult, buildManaPaymentWaitingFor, buildPendingCast, buildStackEntry } from "../../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildLegalActionsResult, buildManaPaymentWaitingFor, buildPendingCast, buildStackEntry, targetSelectionWaitingForFactory } from "../../../test/factories/gameStateFactory.ts";
 import { AnimationOverlay } from "../AnimationOverlay.tsx";
 import { CARD_KNOCKBACK_MS } from "../CardSlamAnimation.tsx";
 import { CastArcAnimation } from "../CastArcAnimation.tsx";
@@ -472,6 +473,34 @@ describe("AnimationOverlay step timing under both styles", () => {
 });
 
 describe("pending cast hold", () => {
+  it("hands off the targeted card between the stack and the held copy on live OS preference changes", () => {
+    const media = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => media);
+    motion.reduced = true; // Framer's mount-time result doesn't follow these changes.
+    const waiting = targetSelectionWaitingForFactory.withData({ pending_cast: buildPendingCast({ object_id: X }) }).build();
+    const pending = { ...pendingCastState(elves.inHand().build()), waiting_for: waiting };
+    useGameStore.setState({ gameState: pending, waitingFor: waiting });
+    const { result } = renderHook(useStillPendingCast);
+    renderOverlay();
+    const held = () => document.querySelector(`[data-pending-cast-hold="${X}"]`);
+    expect(result.current).toBe(X);
+    expect(held()).toBeNull();
+
+    act(() => {
+      media.matches = false;
+      media.dispatchEvent(new Event("change"));
+    });
+    expect(result.current).toBeNull();
+    expect(held()).not.toBeNull();
+
+    act(() => {
+      media.matches = true;
+      media.dispatchEvent(new Event("change"));
+    });
+    expect(result.current).toBe(X);
+    expect(held()).toBeNull();
+  });
+
   it("keeps the engine's pending spell represented during payment, then clears it on session change", () => {
     const pending = buildGameState({
       objects: buildObjectMap(elves.inHand().params({ display_visible_to_viewer: false }).build()),

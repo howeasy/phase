@@ -10,7 +10,7 @@ import { useBackFaceSpellCost } from "../../hooks/useBackFaceSpellCost.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { useStillPendingCast } from "../../hooks/useStillPendingCast.ts";
-import { pendingCastObjectId } from "../../viewmodel/pendingCast.ts";
+import { pendingCastForSeat } from "../../viewmodel/pendingCast.ts";
 import { hoverOwner, useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
@@ -24,7 +24,7 @@ import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
-import type { CardPrinting, GameObject, GameState, ManaCost, ObjectId, PlayerId } from "../../adapter/types.ts";
+import type { CardPrinting, GameObject, ManaCost, ObjectId } from "../../adapter/types.ts";
 import {
   collectObjectActions,
   isPlayOrCastAction,
@@ -48,12 +48,6 @@ import {
 // organizer's filter memo with a fresh `{}` each render.
 const EMPTY_OBJECTS: Record<string, GameObject> = {};
 const EMPTY_STORM_COUNTS: Record<string, number> = {};
-
-// Match the drawer's sort lock, both when rendering and when a gesture submits.
-function pendingCastForSeat(state: GameState | null, playerId: PlayerId): ObjectId | null {
-  const id = pendingCastObjectId(state);
-  return id !== null && state?.objects[id]?.owner === playerId ? id : null;
-}
 
 interface MobileHandDrawerProps {
   interactionDisabled?: boolean;

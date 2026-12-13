@@ -26,7 +26,7 @@ import { cardImageDecoded } from "../../card/DecodedCardImage.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { hasUnclippedAnchor } from "../../../utils/visibleRect.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
-import { pendingCastObjectId, stillPendingCastId } from "../../../viewmodel/pendingCast.ts";
+import { pendingCastForSeat, stillPendingCastId } from "../../../viewmodel/pendingCast.ts";
 import type { CardFlightRoute, FlightDestination } from "./cardFlightSpecs.ts";
 
 /** A card's on-screen pose in canvas-local CSS px: centre, laid-out size with
@@ -522,8 +522,7 @@ function measureDrawHandPoses(ownerId: PlayerId, anonymous: boolean): ReadonlyMa
   if (drawer && ids) {
     let reorderStrip: HTMLElement | null = null;
     // The drawer's own lock: only this seat's cast hides its reorder strip.
-    const pendingId = pendingCastObjectId(post);
-    const locked = pendingId !== null && post.objects[pendingId]?.owner === ownerId;
+    const locked = pendingCastForSeat(post, ownerId) !== null;
     if (!locked && drawerOrderIsEditable(sort, filter, ids.length)) {
       reorderStrip = document.createElement("div");
       reorderStrip.className = DRAWER_REORDER_STRIP_CLASS;
