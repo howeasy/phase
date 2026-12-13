@@ -22,10 +22,8 @@ export function resolveChromeLayout(input: GameLayoutInputs, demand: PhaseDemand
   const { mobile, compact, portrait } = input;
   const { phaseGroups, combatGroups, phaseChip, railWithoutCombat } = demand;
   const statusPresentation = !mobile ? "full" : portrait ? "portrait" : compact ? "compact" : "full";
-  // Probe the same inline budget before and after the bar unmounts.
   const wantsBar = !mobile && !compact;
   let plan = resolveGameLayout({ ...input, reserveBarWidth: wantsBar });
-  if (wantsBar && !plan.barFits) plan = resolveGameLayout({ ...input, reserveBarWidth: false, barHeight: 0 });
   let phasePresentation: PhasePresentation = "chip";
   let phaseRect: LayoutRect | null = null;
 

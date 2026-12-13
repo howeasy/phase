@@ -1,11 +1,12 @@
 import { useLayoutEffect, type RefObject } from "react";
 
-/** The horizontal offset a transform adds to the element (a screen shake), so
- *  a box measured from it follows the board's layout, not a frame of its shake. */
-function translateX(element: HTMLElement): number {
-  const transform = getComputedStyle(element).transform;
-  if (!transform || transform === "none" || typeof DOMMatrixReadOnly === "undefined") return 0;
-  return new DOMMatrixReadOnly(transform).m41;
+/** Portal geometry stays in layout coordinates throughout a transient screen shake. */
+export function boardTranslation(element: HTMLElement) {
+  const column = element.closest<HTMLElement>("[data-game-board-column]") ?? element;
+  const transform = getComputedStyle(column).transform;
+  if (!transform || transform === "none" || typeof DOMMatrixReadOnly === "undefined") return { x: 0, y: 0 };
+  const matrix = new DOMMatrixReadOnly(transform);
+  return { x: matrix.m41, y: matrix.m42 };
 }
 
 /**
@@ -17,7 +18,7 @@ function translateX(element: HTMLElement): number {
 export function boardColumnInsets(element: HTMLElement): { left: number; right: number } {
   const box = element.getBoundingClientRect();
   if (!box.width) return { left: 0, right: 0 };
-  const shift = translateX(element.closest<HTMLElement>("[data-game-board-column]") ?? element);
+  const shift = boardTranslation(element).x;
   return { left: box.left - shift, right: window.innerWidth - (box.right - shift) };
 }
 

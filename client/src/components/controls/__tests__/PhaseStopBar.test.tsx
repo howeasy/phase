@@ -97,9 +97,6 @@ describe("PhaseStopBar", () => {
   });
 
   it("names only the current step and widens only its tile", () => {
-    // Layout B: the current tile carries its short step name; every other tile
-    // keeps the 32px box. `data-phase-current` is still the single marker the
-    // amber phase tick follows.
     useGameStore.setState({ gameState: buildGameState({ phase: "DeclareAttackers" }) });
 
     render(
@@ -409,38 +406,28 @@ describe("PhaseTick", () => {
     vi.unstubAllGlobals();
   });
 
-  it("stays where the player sees the phase while the seat is measured at another size", () => {
+  it("marks only the eligible inline tile across phase changes, never a seat or popover copy", () => {
     useGameStore.setState({ gameState: buildGameState({ phase: "Draw" }) });
     usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
     const { container } = render(
       <>
         <div data-testid="seat"><PhaseIndicatorLeft /></div>
-        <PhaseTick><PhaseIndicatorLeft /></PhaseTick>
+        <div data-testid="inline"><PhaseTick><PhaseIndicatorLeft /></PhaseTick></div>
         <div data-testid="popover"><PhaseIndicatorLeft /></div>
       </>,
     );
-    const seat = screen.getByTestId("seat");
-    const hidden = seat.querySelector<HTMLElement>("[data-phase-current]")!;
-    const measure = vi.spyOn(hidden, "getBoundingClientRect");
     const tick = () => container.querySelector(".phase-tick");
-    const original = tick();
-    expect(container.querySelectorAll(".phase-tick")).toHaveLength(1);
-    expect(original?.parentElement).toHaveAttribute("data-phase-current", "true");
-    expect(seat).not.toContainElement(original);
-    expect(screen.getByTestId("popover")).not.toContainElement(original);
-
-    seat.setAttribute("data-seat-held", "");
-    measure.mockReturnValue(new DOMRect(300, 200, 20, 15));
-    fireEvent(window, new Event("resize"));
-    expect(tick()).toBe(original);
+    const expectInline = (name: RegExp) => {
+      expect(container.querySelectorAll("[data-phase-current]")).toHaveLength(3);
+      expect(container.querySelectorAll(".phase-tick")).toHaveLength(1);
+      const current = screen.getByTestId("inline").querySelector("[data-phase-current]");
+      expect(current).toHaveAccessibleName(name);
+      expect(tick()?.parentElement).toBe(current);
+      for (const copy of ["seat", "popover"]) expect(screen.getByTestId(copy)).not.toContainElement(tick());
+    };
+    expectInline(/Draw step/);
     act(() => useGameStore.setState({ gameState: buildGameState({ phase: "PreCombatMain" }) }));
-    expect(tick()?.parentElement).toHaveAccessibleName(/First main phase/);
-    expect(seat).not.toContainElement(tick());
-    expect(measure).not.toHaveBeenCalled();
-    const next = tick();
-    seat.removeAttribute("data-seat-held");
-    fireEvent(window, new Event("resize"));
-    expect(tick()).toBe(next);
+    expectInline(/First main phase/);
     act(() => useGameStore.setState({ gameState: buildGameState({ phase: "Untap" }) }));
     expect(tick()).toBeNull();
   });
@@ -449,7 +436,11 @@ describe("PhaseTick", () => {
     const media = Object.assign(new EventTarget(), { matches: false });
     vi.stubGlobal("matchMedia", () => media);
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(40);
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 40, 30));
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const draw = this.getAttribute("aria-label")?.includes("Draw step");
+      const shifted = this.parentElement?.firstElementChild?.hasAttribute("data-phase-current");
+      return new DOMRect(draw ? (shifted ? 180 : 100) : 20, 50, 40, 30);
+    });
     const cancel = vi.fn();
     const animate = vi.fn(() => ({ cancel }));
     const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
@@ -460,6 +451,13 @@ describe("PhaseTick", () => {
       const view = render(<PhaseTick><PhaseIndicatorLeft /></PhaseTick>);
       act(() => useGameStore.setState({ gameState: buildGameState({ phase: "Draw" }) }));
       expect(animate).toHaveBeenCalledTimes(1);
+      act(() => useGameStore.setState({ gameState: buildGameState({ phase: "Upkeep" }) }));
+      expect(animate).toHaveBeenLastCalledWith([
+        { transform: "translate(80px, 0px)" },
+        expect.anything(),
+        { transform: "translate(0, 0)" },
+      ], expect.anything());
+      cancel.mockClear();
       view.rerender(<PhaseTick enabled={false}><PhaseIndicatorLeft /></PhaseTick>);
       expect(cancel).toHaveBeenCalled();
       expect(view.container.querySelector(".phase-tick")).toBeNull();
@@ -469,7 +467,7 @@ describe("PhaseTick", () => {
       media.matches = true;
       act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 1 }));
       act(() => useGameStore.setState({ gameState: buildGameState({ phase: "Draw" }) }));
-      expect(animate).toHaveBeenCalledTimes(1);
+      expect(animate).toHaveBeenCalledTimes(2);
     } finally {
       if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
       else Reflect.deleteProperty(HTMLElement.prototype, "animate");

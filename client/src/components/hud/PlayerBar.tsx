@@ -125,6 +125,7 @@ function findBarSlot(frame: HTMLElement): HTMLElement | null {
 }
 
 interface PlayerBarProps {
+  inlinePhases?: boolean;
   playerId: PlayerId;
   /** Display name, used by the avatar's hover preview and accessible name. */
   label: string;
@@ -166,6 +167,7 @@ interface PlayerBarProps {
  * wider arrangements.
  */
 export function PlayerBar({
+  inlinePhases = true,
   playerId,
   label,
   tone,
@@ -481,20 +483,20 @@ export function PlayerBar({
         {!tight && <span aria-hidden className="h-[30px] w-px shrink-0 bg-white/14" />}
         {/* Wide: every step tile, in three groups. */}
         <div
-          className={`${layout === "full" ? "flex" : "hidden"} shrink-0 items-center gap-[10px]`}
+          className={`${inlinePhases && layout === "full" ? "flex" : "hidden"} shrink-0 items-center gap-[10px]`}
         >
           {stepChip}
-          <PhaseTick enabled={layout === "full"}><PhaseBarTiles /></PhaseTick>
+          <PhaseTick enabled={inlinePhases && layout === "full"}><PhaseBarTiles /></PhaseTick>
         </div>
         {/* Narrow: the current step alone, named while there is room. Its
             group never shrinks below the 28px tile face. */}
         <div
-          className={`${layout === "full" ? "hidden" : "flex"} ${
+          className={`${!inlinePhases || layout === "full" ? "hidden" : "flex"} ${
             tight ? `${hasTile ? "min-w-7" : "min-w-0"} shrink` : "shrink-0"
           } items-center gap-[6px] touch-tablet:mr-[10px]`}
         >
           {stepChip}
-          <PhaseTick enabled={layout !== "full"}>
+          <PhaseTick enabled={inlinePhases && layout !== "full"}>
             {step.phase != null && hasTile ? <PhaseCurrentTile phase={step.phase} /> : null}
           </PhaseTick>
         </div>
@@ -502,7 +504,7 @@ export function PlayerBar({
             every arrangement and hidden by class, so an arrangement change
             never remounts the popover; the collapsed arrangement carries the
             stops inside the "more" popover instead. */}
-        <div className={`${layout === "compact" ? "flex" : "hidden"} shrink-0 items-center`}>
+        <div className={`${inlinePhases && layout === "compact" ? "flex" : "hidden"} shrink-0 items-center`}>
           <PopoverMenu
             ariaLabel={t("phaseStop.chipAria", { phase: step.step })}
             menuWidthPx={248}
@@ -561,9 +563,11 @@ export function PlayerBar({
                   {mana}
                   {trailing}
                 </div>
-                <div data-testid="bar-phase-stops" className="flex flex-wrap gap-1">
-                  <PhaseBarTiles className="flex-wrap" />
-                </div>
+                {inlinePhases && (
+                  <div data-testid="bar-phase-stops" className="flex flex-wrap gap-1">
+                    <PhaseBarTiles className="flex-wrap" />
+                  </div>
+                )}
               </div>
             )}
           </PopoverMenu>

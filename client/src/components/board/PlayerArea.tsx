@@ -847,6 +847,7 @@ export function PlayerArea({
     >
       <div
         ref={seatContentRef}
+        data-seat-content=""
         data-tap-through={mode === "full" ? "" : undefined}
         className={`flex min-h-0 min-w-0 flex-1 flex-col px-1 ${areaGap} ${verticalPlacement}`}
       >

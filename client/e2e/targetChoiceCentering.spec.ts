@@ -219,6 +219,14 @@ test("the live choice row follows asymmetric safe edges and the scrolled battlef
   }, { actionRow, bottomHud });
   const safe = { inset: true, aligned: true, clear: true, reachable: true };
   await expect.poll(read).toEqual(safe);
+  // An invalidation during a board shake must not leave the portal displaced.
+  const beforeShake = await page.locator(actionRow).boundingBox();
+  await page.locator("[data-game-board-column]").evaluate((column) => {
+    (column as HTMLElement).style.transform = "translate(8px, 4px)";
+    column.querySelector("[data-board-grid]")!.parentElement!.dispatchEvent(new Event("scroll"));
+  });
+  expect(await page.locator(actionRow).boundingBox()).toEqual(beforeShake);
+  await page.locator("[data-game-board-column]").evaluate((column) => (column as HTMLElement).style.removeProperty("transform"));
   // Give the frame scroll range without changing the resolver's hand or field inputs.
   await page.locator("[data-board-grid]").evaluate((grid) => {
     const frame = grid.parentElement!;

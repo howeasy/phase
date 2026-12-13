@@ -2,7 +2,7 @@ import { choiceBottom, resolveChromeLayout } from "../chromeLayout.ts";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useGameLayout } from "../../../hooks/useGameLayout.ts";
-import { resolveGameLayout, type GameLayoutInputs, type LayoutRect } from "../gameLayout.ts";
+import { BAR_END_PADDING, resolveGameLayout, type GameLayoutInputs, type LayoutRect } from "../gameLayout.ts";
 
 function inputs(width: number, height: number): GameLayoutInputs {
   const mobile = width < 1024;
@@ -96,7 +96,7 @@ describe("game column reservations", () => {
   it("fits the scaled bar, piles and fan in a log-narrowed desktop column", () => {
     const p = resolveGameLayout({ ...inputs(1024, 768), width: 704, railScale: 2 });
     expect(p.railScale).toBeLessThan(2);
-    expect(p.hand.width - 190 - 8).toBeGreaterThanOrEqual(265);
+    expect(p.hand.width - p.pileWidth - BAR_END_PADDING).toBeGreaterThanOrEqual(265);
     expect(p.fanWidth + 190 + p.rail.width).toBeLessThanOrEqual(704);
   });
 
@@ -155,6 +155,7 @@ describe("phase tracks and board choices", () => {
         const plan = resolveChromeLayout({ ...base, barHeight }, demand);
         expect(plan.phasePresentation).toBe(delta < 0 ? "chip" : "bar");
         expect(plan.phaseTickAnchor).toBe(delta < 0 ? null : "bar");
+        expect(plan.fanAnchor).toBe(resolveGameLayout({ ...base, barHeight }).fanAnchor);
       }
     }
   });
@@ -184,14 +185,21 @@ describe("phase tracks and board choices", () => {
     const base = inputs(812, 375);
     for (const delta of [-1, 0, 1]) {
       const combatGroups = { ...demand.combatGroups, width: 270 + delta };
-      for (const railHeight of [154, 214]) {
-        const plan = resolveChromeLayout({ ...base, railHeight }, { ...demand, combatGroups });
-        expect(plan.phasePresentation).toBe(delta > 0 ? "chip" : "chip-combat");
-        expect(plan.statusPresentation).toBe("compact");
-        expect(plan.phaseTickAnchor).toBe(delta > 0 ? null : "combat");
-      }
+      const plan = resolveChromeLayout(base, { ...demand, combatGroups });
+      expect(plan.phasePresentation).toBe(delta > 0 ? "chip" : "chip-combat");
+      expect(plan.statusPresentation).toBe("compact");
+      expect(plan.phaseTickAnchor).toBe(delta > 0 ? null : "combat");
+
+      // A mounted strip can make the measured rail taller than the bare body.
+      // At 375 high, 12px padding and the 60px strip leave 303px for the body.
+      const railWithoutCombat = 303 + delta;
+      const measured = resolveChromeLayout(
+        { ...base, railHeight: railWithoutCombat + demand.combatGroups.height },
+        { ...demand, railWithoutCombat },
+      );
+      expect(measured.phasePresentation).toBe(delta > 0 ? "chip" : "chip-combat");
+      if (delta <= 0) expect(measured.rail.height).toBe(375 + delta);
     }
-    expect(resolveChromeLayout(base, { ...demand, railWithoutCombat: 360 }).phasePresentation).toBe("chip");
     expect(resolveChromeLayout(inputs(375, 812), demand)).toMatchObject({
       phasePresentation: "chip", statusPresentation: "portrait", phaseTickAnchor: null,
     });
@@ -204,9 +212,9 @@ describe("phase tracks and board choices", () => {
           ...inputs(width, height), stackSide, stackWidth: 240, heldReach: 210,
           split: true, pileScale: scale, railScale: scale, scale: width / 1920 > 1 ? 2 : 1,
         }, demand);
-        expect(plan.choiceBoundaryY).toBe(plan.battlefield.y + plan.battlefield.height);
-        expect(plan.choiceBoundaryY).toBeLessThanOrEqual(plan.hand.y);
-        if (plan.stack.y > 0) expect(plan.choiceBoundaryY).toBe(plan.stack.y);
+        const firstReservedRow = plan.stack.y > 0 ? plan.stack.y : plan.hand.y;
+        expect(plan.choiceBoundaryY).toBe(firstReservedRow);
+        expect(plan.frameHeight - firstReservedRow).toBeGreaterThanOrEqual(210);
       }
     }
   });

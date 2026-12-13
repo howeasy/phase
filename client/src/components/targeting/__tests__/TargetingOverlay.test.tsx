@@ -59,6 +59,52 @@ describe("TargetingOverlay", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps the same frame subscription across equivalent plans and follows committed seat zoom", async () => {
+    const gameState = createGameState();
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for });
+    const frame = document.createElement("div");
+    const frameRef = { current: frame };
+    const seat = document.createElement("div");
+    seat.dataset.seatContent = "";
+    const plate = document.createElement("div");
+    seat.append(plate);
+    const listen = vi.spyOn(frame, "addEventListener");
+    const detach = vi.spyOn(frame, "removeEventListener");
+    let height = 600;
+    vi.spyOn(frame, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, 800, height));
+    let top = 500;
+    vi.spyOn(plate, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top, 200, 40));
+    const overlay = (choiceBoundaryY: number) => (
+      <TargetingOverlay frameRef={frameRef} playerHud={plate} plan={{ choiceBoundaryY }} />
+    );
+    const view = render(overlay(450));
+    const row = view.container.querySelector<HTMLElement>("[data-board-choice-actions]")!;
+    const offset = () => row.parentElement!.style.getPropertyValue("--game-board-choice-bottom");
+    expect(offset()).toBe(`${window.innerHeight - 450 + 8}px`);
+    const count = listen.mock.calls.length;
+    expect(count).toBeGreaterThan(0);
+    view.rerender(overlay(450));
+    expect(listen).toHaveBeenCalledTimes(count);
+    expect(detach).not.toHaveBeenCalled();
+    view.rerender(overlay(400));
+    expect(offset()).toBe(`${window.innerHeight - 400 + 8}px`);
+
+    seat.setAttribute("data-seat-held", "");
+    top = 220;
+    fireEvent.scroll(frame);
+    expect(offset()).toBe(`${window.innerHeight - 400 + 8}px`);
+    top = 320;
+    seat.removeAttribute("data-seat-held");
+    await waitFor(() => expect(offset()).toBe(`${window.innerHeight - 320 + 8}px`));
+    top = 340;
+    seat.style.setProperty("--seat-zoom", "0.85");
+    await waitFor(() => expect(offset()).toBe(`${window.innerHeight - 340 + 8}px`));
+    height = 0;
+    fireEvent.scroll(frame);
+    expect(offset()).toBe("");
+    expect(row.style.bottom).toContain("--game-player-row-height");
+  });
+
   // This inverts a shipped decision. The overlay used to render NO player target
   // controls, leaving the PlayerHud/OpponentHud seat glow as the only way to
   // commit one — so a player asked for a player target had nothing to click

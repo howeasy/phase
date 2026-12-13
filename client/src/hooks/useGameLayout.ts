@@ -35,7 +35,6 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
     phaseChip: { width: sizes.chipW, height: sizes.chipH },
     railWithoutCombat: sizes.railWithoutCombat,
   }), [sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock, pileScale]);
-  const hasBar = plan.phasePresentation === "bar";
   useLayoutEffect(() => {
     const frame = root.current;
     if (!frame) return;
@@ -63,7 +62,7 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     for (const el of [frame, rail, piles, bar, groups, combat, chip, body]) if (el) observer?.observe(el);
     return () => { stop(); observer?.disconnect(); };
-  }, [mobile, compact, hasBar]);
+  }, [mobile, compact]);
 
   // AnimatePresence keeps departing cards in the DOM. Grow immediately, but
   // release the old envelope only once the lift/layout/exit tween has settled.

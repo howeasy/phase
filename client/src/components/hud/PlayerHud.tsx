@@ -31,7 +31,7 @@ import { PlayerLatency } from "./PlayerLatency.tsx";
 import { useTurnStepText } from "./turnStepText.ts";
 
 interface PlayerHudProps {
-  slimBar?: boolean;
+  inlinePhases?: boolean;
   /** The HUD's root node. The action rail measures it, together with the
    *  `data-player-hud-side-controls` column, to keep its status row clear of
    *  the plate and Undo on short landscape screens. */
@@ -109,7 +109,7 @@ function useMovableNode(target: HTMLElement | null | undefined) {
   return node;
 }
 
-export function PlayerHud({ ref, slimBar: resolvedBar, sideControlsHost, railMaxScale = Infinity }: PlayerHudProps) {
+export function PlayerHud({ ref, inlinePhases, sideControlsHost, railMaxScale = Infinity }: PlayerHudProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
   // CR 805.4a: the engine's turn owner, resolved by the one display model, so a
@@ -140,8 +140,8 @@ export function PlayerHud({ ref, slimBar: resolvedBar, sideControlsHost, railMax
   // Decided from the model, not the element: a seat with no bar (∞, Horde, no published
   // starting total) must not reserve the bar row or the plate's bar minimum width.
   const { model: lifeBarModelForSeat } = useLifeBarModel(playerId);
-  const slimBar = resolvedBar ?? (!isMobile && !isCompactHeight);
-  const compact = !slimBar;
+  const compact = isMobile || isCompactHeight;
+  const slimBar = !compact;
 
   const canActForWaitingState = useCanActForWaitingState();
   // CR 115.1: the engine's legal set can name this seat. `getWaitingForPlayerChoiceIds`
@@ -274,6 +274,7 @@ export function PlayerHud({ ref, slimBar: resolvedBar, sideControlsHost, railMax
       {slimBar ? (
         <>
           <PlayerBar
+            inlinePhases={inlinePhases}
             playerId={playerId}
             label={label}
             tone={hudTone}

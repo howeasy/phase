@@ -434,32 +434,40 @@ function TileMark({ phase, speed }: { phase: Phase; speed: number }) {
     const node = marker.current;
     if (!node || !prior) return;
     const tile = node.parentElement!;
-    const home = () => {
+    const track = tile.closest("[data-phase-track], [data-flex-zone]");
+    // Save the active tile before a later commit can expand an earlier sibling.
+    // Coordinates relative to the track travel with a dragged or scrolled HUD.
+    const remember = () => {
       const rect = tile.getBoundingClientRect();
-      return { phase, x: rect.left + rect.width / 2, y: rect.top, scale: rect.width / tile.offsetWidth };
+      const origin = track?.getBoundingClientRect();
+      const scale = rect.width / tile.offsetWidth;
+      prior.current = rect.height > 0 && scale > 0 && Number.isFinite(scale)
+        ? { phase, x: (rect.left + rect.width / 2 - (origin?.left ?? 0)) / scale, y: (rect.top - (origin?.top ?? 0)) / scale }
+        : null;
+      return prior.current;
     };
-    const previous = prior.current;
+    const previous: Anchor | null = prior.current;
+    const next = remember();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(remember);
+    observer?.observe(tile);
+    if (track) observer?.observe(track);
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     let flight: Animation | undefined;
-    if (previous && previous.phase !== phase && speed > 0 && !reduced?.matches) {
-      const next = home();
-      if (next.scale > 0) {
-        const x = (previous.x - next.x) / next.scale;
-        const y = (previous.y - next.y) / next.scale;
-        flight = node.animate?.([
-          { transform: `translate(${x}px, ${y}px)` },
-          { transform: `translate(${x / 2}px, ${Math.min(y, 0) - 26}px)`, offset: 0.5 },
-          { transform: "translate(0, 0)" },
-        ], { duration: 420 * speed, easing: "cubic-bezier(.3,.7,.3,1)" });
-      }
+    if (previous && next && previous.phase !== phase && speed > 0 && !reduced?.matches) {
+      const x = previous.x - next.x;
+      const y = previous.y - next.y;
+      flight = node.animate?.([
+        { transform: `translate(${x}px, ${y}px)` },
+        { transform: `translate(${x / 2}px, ${Math.min(y, 0) - 26}px)`, offset: 0.5 },
+        { transform: "translate(0, 0)" },
+      ], { duration: 420 * speed, easing: "cubic-bezier(.3,.7,.3,1)" });
     }
     const cancel = () => flight?.cancel();
     reduced?.addEventListener?.("change", cancel);
     return () => {
       cancel();
       reduced?.removeEventListener?.("change", cancel);
-      const last = home();
-      prior.current = last.scale > 0 ? last : null;
+      observer?.disconnect();
     };
   }, [phase, prior, speed]);
   return prior ? <span ref={marker} aria-hidden className="phase-tick" /> : null;

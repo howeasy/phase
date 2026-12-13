@@ -57,6 +57,7 @@ import { useLocalizedCardContent } from "../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../components/card/CardTextReference.tsx";
 import { useGameViewportLock } from "../hooks/useGameViewportLock.ts";
 import { FlexEditOverlay } from "../components/flexlayout/FlexEditOverlay.tsx";
+import { BAR_END_PADDING } from "../components/flexlayout/gameLayout.ts";
 import { DraggableWidget } from "../components/flexlayout/DraggableWidget.tsx";
 import { BetweenGamesSideboardModal } from "../components/multiplayer/BetweenGamesSideboardModal.tsx";
 import { audioManager } from "../audio/AudioManager.ts";
@@ -1298,7 +1299,8 @@ function GamePageContent({
     !multiplayerSplitLayoutNudgeDismissed;
   const layout = useGameLayout(splitBoardActive, isMobile, isCompactHeight);
   const { plan } = layout;
-  const slimBar = plan.phaseTickAnchor === "bar";
+  const slimBar = !isMobile && !isCompactHeight;
+  const inlinePhases = plan.phaseTickAnchor === "bar";
   const portraitStatus = plan.statusPresentation === "portrait";
   usePublishBoardInsets(layout.battlefield, overlayRootRef, plan.battlefield.x);
   const { gridTemplateRows, gridTemplateColumns, stack, rail } = plan;
@@ -1359,8 +1361,8 @@ function GamePageContent({
   const railMaxScale = plan.railScale;
   const railGap = isCompactHeight ? 6 : 12;
   const playerHud = useMemo(
-    () => <PlayerHud slimBar={slimBar} ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
-    [sideControlsHost, railMaxScale, slimBar],
+    () => <PlayerHud inlinePhases={inlinePhases} ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
+    [sideControlsHost, railMaxScale, inlinePhases],
   );
 
   useAudioContext("battlefield");
@@ -1828,6 +1830,7 @@ function GamePageContent({
         )}
         {plan.phaseRect && (
           <div
+            data-phase-track=""
             data-testid="hud-phase-row"
             className="absolute z-30 flex justify-center"
             style={{ left: plan.phaseRect.x, top: plan.phaseRect.y, width: plan.phaseRect.width, height: plan.phaseRect.height }}
@@ -1992,7 +1995,7 @@ function GamePageContent({
                 // This container's content width excludes only the piles and
                 // action rail; the side buttons reserve nothing in it.
                 paddingLeft: "var(--hand-piles-reserve, 0px)",
-                paddingRight: 8,
+                paddingRight: BAR_END_PADDING,
                 zIndex: GAME_Z.slimBar,
               }}
             >

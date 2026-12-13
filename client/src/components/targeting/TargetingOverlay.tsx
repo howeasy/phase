@@ -5,6 +5,7 @@ import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
+import { boardTranslation } from "../../hooks/boardColumnInsets";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -134,7 +135,7 @@ function useBoardChoiceAnchor(
   actionsRef: RefObject<HTMLDivElement | null>,
   promptRef: RefObject<HTMLDivElement | null>,
   frameRef: RefObject<HTMLDivElement | null> | undefined,
-  plan: ChromeLayout | undefined,
+  choiceBoundaryY: number | undefined,
   plate: HTMLElement | null | undefined,
   visible: boolean,
 ) {
@@ -143,17 +144,29 @@ function useBoardChoiceAnchor(
     const prompt = promptRef.current;
     const frame = frameRef?.current;
     const portal = actions?.parentElement;
-    if (!visible || !actions || !portal || !frame || !plan) return;
+    if (!visible || !actions || !portal || !frame || choiceBoundaryY === undefined) return;
     const widget = plate?.closest('[data-flex-zone="playerHud"]');
+    const seat = plate?.closest("[data-seat-content]");
     let pending = 0;
     let last = Number.NaN;
+    let plateOffset: number | undefined;
     const measure = () => {
       const bounds = frame.getBoundingClientRect();
-      if (!bounds.height) return;
-      const hud = plate?.getBoundingClientRect();
+      if (!bounds.height) {
+        portal.style.removeProperty("--game-board-choice-bottom");
+        last = Number.NaN;
+        return;
+      }
+      const { y } = boardTranslation(frame);
+      const origin = bounds.top - frame.scrollTop;
+      if (!seat?.hasAttribute("data-seat-held")) {
+        const hud = plate?.getBoundingClientRect();
+        plateOffset = hud?.height ? hud.top - origin : undefined;
+      }
       const bottom = choiceBottom(
-        window.innerHeight, bounds, frame.scrollTop, plan.choiceBoundaryY,
-        hud?.height ? hud.top : undefined, prompt?.getBoundingClientRect().bottom ?? 0, actions.offsetHeight,
+        window.innerHeight, { top: bounds.top - y, bottom: bounds.bottom - y }, frame.scrollTop, choiceBoundaryY,
+        plateOffset === undefined ? undefined : origin + plateOffset - y,
+        prompt?.getBoundingClientRect().bottom ?? 0, actions.offsetHeight,
       );
       if (last === bottom) return;
       last = bottom;
@@ -169,18 +182,22 @@ function useBoardChoiceAnchor(
     measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     for (const element of [frame, actions, prompt, plate]) if (element) observer?.observe(element);
+    // Seat zoom can move a stacked plate without changing its intrinsic size.
+    const zoom = seat ? new MutationObserver(afterMotion) : null;
+    if (seat) zoom?.observe(seat, { attributeFilter: ["style", "data-seat-held"] });
     window.addEventListener("resize", measure);
     frame.addEventListener("scroll", measure);
     widget?.addEventListener("phase:hud-move", afterMotion);
     return () => {
       observer?.disconnect();
+      zoom?.disconnect();
       window.removeEventListener("resize", measure);
       frame.removeEventListener("scroll", measure);
       widget?.removeEventListener("phase:hud-move", afterMotion);
       cancelAnimationFrame(pending);
       portal.style.removeProperty("--game-board-choice-bottom");
     };
-  }, [actionsRef, promptRef, frameRef, plan, plate, visible]);
+  }, [actionsRef, promptRef, frameRef, choiceBoundaryY, plate, visible]);
 }
 
 export function TargetingOverlay({
@@ -189,7 +206,7 @@ export function TargetingOverlay({
   playerHud,
 }: {
   frameRef?: RefObject<HTMLDivElement | null>;
-  plan?: ChromeLayout;
+  plan?: Pick<ChromeLayout, "choiceBoundaryY">;
   playerHud?: HTMLElement | null;
 }) {
   const { t } = useTranslation(["game", "common"]);
@@ -355,7 +372,7 @@ export function TargetingOverlay({
     isChooseTokenHost || isChooseObjectsSinglePick || isRetargetChoice || isTapCreatureChoice || isBoardChoice);
   const actionsRef = useRef<HTMLDivElement>(null);
   const promptBlockRef = useRef<HTMLDivElement | null>(null);
-  useBoardChoiceAnchor(actionsRef, promptBlockRef, frameRef, plan, playerHud, showOverlay);
+  useBoardChoiceAnchor(actionsRef, promptBlockRef, frameRef, plan?.choiceBoundaryY, playerHud, showOverlay);
   // Offer the disclosure only when the collapsed caption actually clips. This
   // keeps short engine descriptions from presenting a control with no visible
   // effect, while measuring the live line preserves the existing truncation
@@ -808,7 +825,7 @@ export function TargetingOverlay({
           ref={actionsRef}
           data-board-choice-actions
           className="game-board-x absolute flex flex-wrap justify-center gap-4 px-2"
-          style={{ bottom: "var(--game-board-choice-bottom, var(--game-safe-bottom, 0px))" }}
+          style={{ bottom: "var(--game-board-choice-bottom, calc(var(--game-safe-bottom, 0px) + var(--game-player-row-height, 0px) + var(--game-mobile-hand-lift, 0px) + 0.75rem))" }}
         >
           {legalPlayerTargets.map((targetPlayerId) => {
             const seatColor = getSeatColor(targetPlayerId, seatOrder);

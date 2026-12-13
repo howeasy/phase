@@ -52,21 +52,22 @@ const database = {
   },
 };
 
-async function loadControl(page: Page, seats = 2, logPanelLastChoice?: "open" | "closed"): Promise<Locator> {
+async function loadControl(page: Page, seats = 2, logPanelLastChoice?: "open" | "closed", dismissHints = false): Promise<Locator> {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
-  await page.addInitScript((logPanelLastChoice) => {
+  await page.addInitScript(({ logPanelLastChoice, dismissHints }) => {
     localStorage.setItem("phase-preferences", JSON.stringify({
       version: 41,
       state: {
         language: "en", nativeEngineEnabled: false, animationSpeedMultiplier: 0, masterVolume: 0,
         sfxVolume: 0, musicVolume: 0, priorityPassingMode: "FullControl", cardPreviewMode: "side", boardBackground: "none",
+        ...(dismissHints ? { dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true } : {}),
         ...(logPanelLastChoice ? { logPanelLastChoice } : {}),
       },
     }));
-  }, logPanelLastChoice);
+  }, { logPanelLastChoice, dismissHints });
   await page.goto("/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
   await page.getByRole("textbox").fill(JSON.stringify(stateFor(seats)));
@@ -248,3 +249,40 @@ for (const [width, height] of [[1440, 900], [1920, 1080]] as const) {
     expect(missed).toBe(0);
   });
 }
+
+test.describe("measured phase surfaces", () => {
+  test.use({ hasTouch: true });
+  for (const [width, height, probe, selector, count] of [
+    [1024, 450, "groups", '[data-testid="hud-phase-groups"]', 11],
+    [812, 375, "combat", '[data-flex-zone="actionRail"] [data-combat-phase-indicator]', 5],
+  ] as const) {
+    test(`${probe} at ${width}x${height} yields to the chip and returns as its demand changes`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await loadControl(page, 2, "closed", true);
+      const track = page.locator(selector);
+      const chip = page.getByRole("button", { name: /^Current phase:/ });
+      const demand = page.locator(`[data-phase-probe="${probe}"]`);
+      await expect(track).toBeVisible();
+      await expect(track.getByRole("button")).toHaveCount(count);
+      await expect(chip).toHaveCount(probe === "groups" ? 0 : 1);
+      await expect(page.locator(".phase-tick")).toHaveCount(probe === "groups" ? 1 : 0);
+      await expect.poll(() => track.evaluate((row) => {
+        const field = document.querySelector('[data-flex-zone="battlefield"]')!.getBoundingClientRect();
+        return [...row.querySelectorAll("button")].every((button) => {
+          const box = button.getBoundingClientRect();
+          return box.width >= 44 && box.height >= 44 &&
+            (box.top >= field.bottom - 1 || box.left >= field.right - 1) &&
+            button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        });
+      })).toBe(true);
+      // Cross the fit boundary without changing the viewport or mounting another control.
+      await demand.evaluate((node) => { (node as HTMLElement).style.minWidth = "200vw"; });
+      await expect(track).toHaveCount(0);
+      await expect(chip).toBeVisible();
+      await expect(page.locator(".phase-tick")).toHaveCount(0);
+      await demand.evaluate((node) => (node as HTMLElement).style.removeProperty("min-width"));
+      await expect(track).toBeVisible();
+      await expect(chip).toHaveCount(probe === "groups" ? 0 : 1);
+    });
+  }
+});

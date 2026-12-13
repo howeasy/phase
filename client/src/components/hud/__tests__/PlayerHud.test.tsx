@@ -284,10 +284,22 @@ describe("PlayerHud", () => {
     expect(document.querySelector("[data-life-bar]")).toBeNull();
   });
 
+  it("keeps the slim HUD and priority controls mounted when the rail takes phase stops", () => {
+    const { container, rerender } = render(<PlayerHud />);
+    const bar = container.querySelector("[data-player-bar-layout]");
+    expect(bar).toBeInTheDocument();
+    const mode = screen.getByTestId("bar-mode-chip");
+    rerender(<PlayerHud inlinePhases={false} />);
+    expect(container.querySelector("[data-player-bar-layout]")).toBe(bar);
+    expect(screen.getByTestId("bar-mode-chip")).toBe(mode);
+    expect(container.querySelector(".phase-tick")).toBeNull();
+    expect(screen.getByTestId("bar-phase-tiles").parentElement).toHaveClass("hidden");
+    rerender(<PlayerHud />);
+    expect(container.querySelector("[data-player-bar-layout]")).toBe(bar);
+    expect(container.querySelector(".phase-tick")).toBeInTheDocument();
+  });
+
   it("puts every phase tile in the docked bar, with the current one named", () => {
-    // The desktop slim bar replaces the stacked label/tiles/plate: one 50px row
-    // with the tiles between the life block and the plate's content. The amber
-    // tick follows the same `data-phase-current` marker as before.
     useGameStore.setState({ gameState: buildGameState({ derived: { turn: { owner: { type: "Individual", data: 0 } } } }) });
     render(<PlayerHud />);
 
@@ -306,8 +318,8 @@ describe("PlayerHud", () => {
     // The turn-owner line is the bar's own block, and no step name lives on it.
     expect(bar).toHaveTextContent("Your turn");
     expect(bar).not.toHaveTextContent("Main 1 ·");
-    // The old floating row and its three groups are gone on the normal desktop.
-    expect(screen.queryByTestId("hud-phase-row")).toBeNull();
+    expect(current.querySelector(".phase-tick")).toBeInTheDocument();
+    expect(bar?.querySelectorAll(".phase-tick")).toHaveLength(1);
   });
 
   it("brings the badges back inline when a new board needs less room", () => {

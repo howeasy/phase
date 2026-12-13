@@ -51,6 +51,7 @@ export interface LayoutPlan {
   gridTemplateRows: string;
 }
 
+export const BAR_END_PADDING = 8;
 const MIN_FAN_WIDTH = 128;
 const FAN_GUTTER = 16;
 
@@ -68,7 +69,7 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
   // Leave the narrowest complete bar (265 HUD px) and the actual pile cluster.
   const requestedPileWidth = Math.ceil(piles.width * input.pileScale);
   const barMinimum = 265 * scale;
-  const spare = width - requestedPileWidth - (bar || input.reserveBarWidth ? barMinimum : 160) - 2 * gap - 8;
+  const spare = width - requestedPileWidth - (bar || input.reserveBarWidth ? barMinimum : 160) - 2 * gap - BAR_END_PADDING;
   // Preserve a usable ribbon and the piles at their minimum preference
   // before granting the rail any space. Portrait has a separate rail row.
   const railRoom = width - MIN_FAN_WIDTH - FAN_GUTTER - Math.ceil(piles.width / 2) - 2 * gap;
@@ -143,7 +144,7 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
   const railRunway = sideDock && (!stackSharesRail || !stackWidth) ? rail.y
     : portrait ? 0 : Math.max(0, rail.y - (frameHeight - bottom));
   return {
-    barFits: handWidth - pileWidth - 8 >= barMinimum,
+    barFits: handWidth - pileWidth - BAR_END_PADDING >= barMinimum,
     battlefield, stack, rail, sideDock, railScale, railInline, railRunway, frameHeight,
     frameScroll: frameHeight > height,
     bandLimits: { top: { min: topMin, max: topMax, compact }, bottom: { min: bottomMin, max: bottomMax, compact } },
