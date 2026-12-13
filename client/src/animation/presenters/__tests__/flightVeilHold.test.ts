@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
+import { buildGameObject } from "../../../test/factories/gameObjectFactory.ts";
 import { holdFlightVeil, releaseFlightVeilOnCommit } from "../flightVeilHold.ts";
 import { releaseQuietRemovalVeil, veilQuietRemoval } from "../quietRemovalVeil.ts";
 
@@ -45,6 +47,30 @@ describe("quiet removal veils", () => {
     source.remove();
     vi.advanceTimersByTime(16);
     expect(isVeiled()).toBe(false);
+  });
+
+  it("unveils a reanimated permanent without waiting for a graveyard surface", () => {
+    const original = useGameStore.getState().gameState;
+    const permanent = buildGameObject({ id: OBJECT, zone: "Battlefield" });
+    const gameState = buildGameState({ objects: { [OBJECT]: permanent } });
+    useGameStore.setState({ gameState });
+    const release = veilQuietRemoval(OBJECT);
+    const cancel = releaseQuietRemovalVeil(OBJECT, "graveyard", SEQ, release, { waitForGraveyardSurface: true });
+    try {
+      expect(isVeiled()).toBe(true);
+      useGameStore.setState({
+        gameState: { ...gameState, objects: { [OBJECT]: { ...permanent, zone: "Graveyard" } } },
+        lastCommittedSeq: SEQ,
+      });
+      expect(isVeiled()).toBe(true);
+
+      useGameStore.setState({ gameState, lastCommittedSeq: SEQ + 1 });
+      expect(isVeiled()).toBe(false);
+    } finally {
+      cancel();
+      release();
+      useGameStore.setState({ gameState: original });
+    }
   });
 
   it.each(["abandonment", "session", "undo", "abort"] as const)("releases during a mount wait on %s", (reason) => {

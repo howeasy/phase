@@ -44,13 +44,19 @@ export function releaseQuietRemovalVeil(
   options: QuietRemovalVeilOptions = {},
 ): () => void {
   const grouped = `[data-grouped-ids~="${objectId}"]`;
+  const waitForPile = look === "graveyard" && options.waitForGraveyardSurface;
   return releaseFlightVeilOnCommit(snapshotSeq, release, {
     signal: options.signal,
     // The old card must start its exit while still veiled. A graveyard can
     // be empty until commit; its pile's group includes even buried cards.
     removedSelector: departureSurface(options.departingZone, objectId, options.departingIncarnation),
-    mountedSelector: look === "graveyard" && options.waitForGraveyardSurface
+    mountedSelector: waitForPile
       ? `[data-graveyard-pile]${grouped}, [data-zone-fan-card="Graveyard"][data-object-id="${objectId}"]`
       : undefined,
+    shouldRelease: waitForPile ? (state) => {
+      const object = state?.objects[objectId];
+      // A later commit can reanimate the card before the pile ever mounts.
+      return object !== undefined && object.zone !== "Graveyard";
+    } : undefined,
   });
 }

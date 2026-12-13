@@ -1,3 +1,4 @@
+import type { GameState } from "../../adapter/types.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 
@@ -28,6 +29,7 @@ export function holdFlightVeil(objectId: number): () => void {
 interface FlightVeilHoldOptions {
   mountedSelector?: string;
   removedSelector?: string;
+  shouldRelease?: (state: GameState | null) => boolean;
   signal?: AbortSignal;
 }
 
@@ -38,7 +40,7 @@ interface FlightVeilHoldOptions {
 export function releaseFlightVeilOnCommit(
   snapshotSeq: number,
   release: () => void,
-  { mountedSelector, removedSelector, signal }: FlightVeilHoldOptions = {},
+  { mountedSelector, removedSelector, shouldRelease, signal }: FlightVeilHoldOptions = {},
 ): () => void {
   const initial = useGameStore.getState();
   let settled = false;
@@ -68,7 +70,12 @@ export function releaseFlightVeilOnCommit(
       finish();
       return;
     }
-    if (game.lastCommittedSeq < snapshotSeq || timer !== undefined) return;
+    if (game.lastCommittedSeq < snapshotSeq) return;
+    if (shouldRelease?.(game.gameState)) {
+      finish();
+      return;
+    }
+    if (timer !== undefined) return;
     const ready = typeof document === "undefined" || (
       (!mountedSelector || document.querySelector(mountedSelector) !== null)
       && (!removedSelector || document.querySelector(removedSelector) === null)
