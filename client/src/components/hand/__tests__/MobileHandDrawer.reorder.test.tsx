@@ -143,10 +143,11 @@ describe("mobile hand drawer reorder", () => {
         ...state,
         players: [...state.players, playerFactory.withId(2).build()],
         objects: { ...state.objects, [spell.id]: spell },
-        stack: owner === seat ? state.stack : [buildStackEntry({ id: spell.id, source_id: spell.id, controller: seat })],
+        stack: [buildStackEntry({ id: spell.id, source_id: spell.id, controller: seat })],
         has_pending_cast: true,
         pending_cast: buildPendingCast({ object_id: spell.id }),
-        waiting_for: manaPaymentWaitingForFactory.forPlayer(seat).build(),
+        // Another seat answers the prompt: the stack entry's controller still names the caster.
+        waiting_for: manaPaymentWaitingForFactory.forPlayer((seat + 1) % 3).build(),
       },
     });
     render(<MobileHandDrawer />);

@@ -474,22 +474,14 @@ describe("AnimationOverlay step timing under both styles", () => {
 
 describe("pending cast hold", () => {
   it("hands off the targeted card between the stack and the held copy on live OS preference changes", () => {
-    const media = Object.assign(new EventTarget(), { matches: true });
+    const media = Object.assign(new EventTarget(), { matches: false });
     vi.stubGlobal("matchMedia", () => media);
-    motion.reduced = true; // Framer's mount-time result doesn't follow these changes.
     const waiting = targetSelectionWaitingForFactory.withData({ pending_cast: buildPendingCast({ object_id: X }) }).build();
     const pending = { ...pendingCastState(elves.inHand().build()), waiting_for: waiting };
     useGameStore.setState({ gameState: pending, waitingFor: waiting });
     const { result } = renderHook(useStillPendingCast);
     renderOverlay();
     const held = () => document.querySelector(`[data-pending-cast-hold="${X}"]`);
-    expect(result.current).toBe(X);
-    expect(held()).toBeNull();
-
-    act(() => {
-      media.matches = false;
-      media.dispatchEvent(new Event("change"));
-    });
     expect(result.current).toBeNull();
     expect(held()).not.toBeNull();
 
@@ -499,6 +491,24 @@ describe("pending cast hold", () => {
     });
     expect(result.current).toBe(X);
     expect(held()).toBeNull();
+
+    act(() => {
+      media.matches = false;
+      media.dispatchEvent(new Event("change"));
+    });
+    expect(result.current).toBeNull();
+    expect(held()).not.toBeNull();
+  });
+
+  it("keeps the hand and the held copy agreed when motion was reduced at mount", () => {
+    vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
+    motion.reduced = true; // Framer's mount-time result doesn't follow OS changes.
+    const waiting = targetSelectionWaitingForFactory.withData({ pending_cast: buildPendingCast({ object_id: X }) }).build();
+    useGameStore.setState({ gameState: { ...pendingCastState(elves.inHand().build()), waiting_for: waiting }, waitingFor: waiting });
+    const { result } = renderHook(useStillPendingCast);
+    renderOverlay();
+    expect(result.current).toBe(X);
+    expect(document.querySelector(`[data-pending-cast-hold="${X}"]`)).toBeNull();
   });
 
   it("keeps the engine's pending spell represented during payment, then clears it on session change", () => {

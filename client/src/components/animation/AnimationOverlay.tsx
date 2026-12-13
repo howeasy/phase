@@ -147,9 +147,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const liveReducedMotion = useSyncExternalStore(subscribeDrawMotion, skipsDrawMotion, () => false);
   const reduceMotion = useReducedMotion();
   const instant = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
-  // The held copy and the hand must agree when the OS setting changes mid-cast.
-  const pendingCastMotionEnabled = !liveReducedMotion && !instant;
-  const motionEnabled = !reduceMotion && pendingCastMotionEnabled;
+  const motionEnabled = !reduceMotion && !liveReducedMotion && !instant;
   const cardAnimationStyle = usePreferencesStore((s) => s.cardAnimationStyle);
   // Style Classic, tier minimal, reduced motion and no WebGL 2 mount no layer,
   // so every effect takes the Classic path and no three.js is loaded.
@@ -526,7 +524,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
   return (
     <>
-      <PendingCastHoldCard motionEnabled={pendingCastMotionEnabled} flyingIds={flyingCastIds} spawn={classicPresenter.spawnCastArc} />
+      <PendingCastHoldCard motionEnabled={motionEnabled} flyingIds={flyingCastIds} spawn={classicPresenter.spawnCastArc} />
       <CommanderCastBurstLayer />
       {/* Death clones overlay (z-45) */}
       <div

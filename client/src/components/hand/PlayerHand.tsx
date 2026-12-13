@@ -182,6 +182,9 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
     () => (player?.hand ?? []).filter((id) => objects?.[id] && id !== stillPendingId),
     [player?.hand, objects, stillPendingId],
   );
+  // A card left out of the fan shifts every slot after it, so a drop would name the wrong place.
+  const reorderLocked = pendingObjectId != null
+    || (stillPendingId != null && (player?.hand.includes(stillPendingId) ?? false));
 
   useEffect(() => {
     const interactionBegan = interactionDisabled && !interactionWasDisabledRef.current;
@@ -445,7 +448,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         info.point.y <= bounds.bottom;
       const show =
         !isMobile &&
-        pendingObjectId == null &&
+        !reorderLocked &&
         !organizeActive &&
         marker != null &&
         insideHand &&
@@ -465,7 +468,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         draggingIndexMV.set(-1);
       }
     },
-    [isMobile, pendingObjectId, organizeActive, arrowXRaw, arrowYRaw, arrowRotateRaw, arrowOpacity, insertionSlotMV, draggingIndexMV, cardHeightMV, exileCards.length, graveyardCards.length, companionCount],
+    [isMobile, reorderLocked, organizeActive, arrowXRaw, arrowYRaw, arrowRotateRaw, arrowOpacity, insertionSlotMV, draggingIndexMV, cardHeightMV, exileCards.length, graveyardCards.length, companionCount],
   );
 
   // The hand's release rule. The pointer decides (never the trailing card):
@@ -484,12 +487,12 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         source: "hand",
         offset,
         insideHand,
-        reorderAllowed: hand != null && pendingObjectId == null && !organizeActive,
+        reorderAllowed: hand != null && !reorderLocked && !organizeActive,
         eligible: hasPriority && playableObjectIds.has(objectId),
         disabled: interactionDisabled,
       });
     },
-    [hand, pendingObjectId, organizeActive, hasPriority, playableObjectIds, interactionDisabled],
+    [hand, reorderLocked, organizeActive, hasPriority, playableObjectIds, interactionDisabled],
   );
 
   const commitHandReorder = useCallback(
@@ -506,7 +509,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         hand,
         objectId as ObjectId,
         targetSlot,
-        pendingObjectId != null || organizeActive,
+        reorderLocked || organizeActive,
       );
       // Re-read the hand at drop time and drop the gesture when it no longer
       // matches, rather than replaying a slot index chosen against the old
@@ -528,7 +531,7 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false }: Pla
         dispatchAction({ type: "ReorderHand", data: { order: nextOrder } }, playerId);
       }
     },
-    [hand, playerId, pendingObjectId, organizeActive],
+    [hand, playerId, reorderLocked, organizeActive],
   );
 
   const handleCardClick = useCallback(
