@@ -81,7 +81,11 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
 
   const waitingForType = useGameStore((s) => s.waitingFor?.type);
 
-  const pendingObjectId = useGameStore((s) => pendingCastObjectId(s.gameState));
+  // Only this seat's own cast locks its hand: another seat's payment is not ours to wait on.
+  const pendingObjectId = useGameStore((s) => {
+    const id = pendingCastObjectId(s.gameState);
+    return id !== null && s.gameState?.objects[id]?.owner === playerId ? id : null;
+  });
   const stillPendingId = useStillPendingCast();
 
   useEffect(() => {

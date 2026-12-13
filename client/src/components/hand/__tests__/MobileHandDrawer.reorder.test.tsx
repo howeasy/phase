@@ -126,6 +126,26 @@ describe("mobile hand drawer reorder", () => {
     expect(isCardGestureHeld(useUiStore.getState())).toBe(false);
   });
 
+  it.each([
+    { seat: 0, locked: true },
+    { seat: 1, locked: false },
+    { seat: 2, locked: false },
+  ])("locks the sort control for seat 0 only when seat 0 is casting (caster $seat)", ({ seat, locked }) => {
+    const state = useGameStore.getState().gameState!;
+    const spell = gameObjectFactory.creature().withId(21).named("Spell").inHand().build();
+    useGameStore.setState({
+      gameState: {
+        ...state,
+        objects: { ...state.objects, 21: { ...spell, owner: seat, controller: seat } },
+        waiting_for: { type: "TargetSelection", data: { pending_cast: { object_id: 21 } } } as never,
+      },
+    });
+    render(<MobileHandDrawer />);
+    const sort = screen.getAllByRole("combobox")[0];
+    if (locked) expect(sort).toBeDisabled();
+    else expect(sort).not.toBeDisabled();
+  });
+
   it.each(["sorted", "filtered", "pending cast"])("does not reorder a %s hand", (mode) => {
     if (mode === "sorted") usePreferencesStore.setState({ handSort: "name" });
     if (mode === "filtered") useUiStore.setState({ handFilter: "creatures" });
