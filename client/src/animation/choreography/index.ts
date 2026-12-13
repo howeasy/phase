@@ -167,9 +167,9 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   const stackExit = event.type === "ZoneChanged" && event.data.from === "Stack";
   const counter = stackExit || event.type === "SpellCountered"
     ? counterTravel(context, useGameStore.getState().gameState) : undefined;
-  if (isBoardFlightEvent(event)) {
+  const post = useAnimationStore.getState().animationNewState;
+  if (isBoardFlightEvent(event, post)) {
     const pre = useGameStore.getState().gameState;
-    const post = useAnimationStore.getState().animationNewState;
     // Reduced motion zeroes the dispatcher's board pacing so nothing travels; the spec still has to
     // exist for an arrival's still highlight, which presentBoardFlight is the one to choose.
     const still = context.reduceMotion || skipsDrawMotion() || context.vfxQuality === "minimal";
@@ -223,7 +223,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   const specFor = ({ event }: StepEffect) => context.cardVfx.available
     ? cardVfxSpecFor(event, {
         pre: useGameStore.getState().gameState,
-        post: useAnimationStore.getState().animationNewState,
+        post,
         pace: context.pace,
         owningStepMs: context.owningStepMs,
         snapshotSeq: context.snapshotSeq,

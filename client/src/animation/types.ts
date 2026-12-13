@@ -89,7 +89,7 @@ export interface StepEffect {
   reportedBattlefieldExit?: Zone | null;
   /** Category pacing for an uncovered departure; zero means commit without motion. */
   quietRemovalPacing?: number;
-  /** Presentation-only pace of a cast, stack exit or hand-to-board landing. */
+  /** Presentation-only pace of a cast, stack exit or board landing. */
   boardFlightPacing?: number;
   /** Cue a reported draw/deal or a count-inferred draw. */
   drawSound?: true;

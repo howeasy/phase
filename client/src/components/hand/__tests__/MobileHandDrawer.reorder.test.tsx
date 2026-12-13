@@ -7,7 +7,9 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { isCardGestureHeld, useUiStore } from "../../../stores/uiStore.ts";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
-import { gameStateFactory, playerFactory } from "../../../test/factories/gameStateFactory.ts";
+import {
+  buildPendingCast, gameStateFactory, manaPaymentWaitingForFactory, playerFactory,
+} from "../../../test/factories/gameStateFactory.ts";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
 import { MobileHandDrawer } from "../MobileHandDrawer.tsx";
 
@@ -130,29 +132,41 @@ describe("mobile hand drawer reorder", () => {
     { seat: 0, locked: true },
     { seat: 1, locked: false },
     { seat: 2, locked: false },
-  ])("locks the sort control for seat 0 only when seat 0 is casting (caster $seat)", ({ seat, locked }) => {
+  ])("locks sort and drag for seat 0 only when seat 0 is casting (caster $seat)", ({ seat, locked }) => {
     const state = useGameStore.getState().gameState!;
-    const spell = gameObjectFactory.creature().withId(21).named("Spell").inHand().build();
-    useGameStore.setState({
+    const spell = gameObjectFactory.creature().withId(21).named("Spell").params({
+      zone: "Stack", owner: seat, controller: seat,
+    }).build();
+    setGameStoreForTest({
       gameState: {
         ...state,
-        objects: { ...state.objects, 21: { ...spell, owner: seat, controller: seat } },
-        waiting_for: { type: "TargetSelection", data: { pending_cast: { object_id: 21 } } } as never,
+        players: [...state.players, playerFactory.withId(2).build()],
+        objects: { ...state.objects, [spell.id]: spell },
+        has_pending_cast: true,
+        pending_cast: buildPendingCast({ object_id: spell.id }),
+        waiting_for: manaPaymentWaitingForFactory.forPlayer(seat).build(),
       },
     });
     render(<MobileHandDrawer />);
     const sort = screen.getAllByRole("combobox")[0];
-    if (locked) expect(sort).toBeDisabled();
-    else expect(sort).not.toBeDisabled();
+    const handle = screen.queryByRole("button", { name: "Drag First to reorder" });
+    if (locked) {
+      expect(sort).toBeDisabled();
+      expect(handle).not.toBeInTheDocument();
+      return;
+    }
+    expect(sort).not.toBeDisabled();
+    const second = document.querySelector('[data-drawer-slot="9"]');
+    vi.spyOn(document, "elementFromPoint").mockReturnValue(second);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Drag First to reorder" }), contact);
+    fireEvent.pointerMove(window, { ...contact, clientX: 200 });
+    fireEvent.pointerUp(window, { ...contact, clientX: 200 });
+    expect(dispatchAction).toHaveBeenCalledExactlyOnceWith({ type: "ReorderHand", data: { order: [9, 7, 11] } }, 0);
   });
 
-  it.each(["sorted", "filtered", "pending cast"])("does not reorder a %s hand", (mode) => {
+  it.each(["sorted", "filtered"])("does not reorder a %s hand", (mode) => {
     if (mode === "sorted") usePreferencesStore.setState({ handSort: "name" });
     if (mode === "filtered") useUiStore.setState({ handFilter: "creatures" });
-    if (mode === "pending cast") {
-      const { gameState } = useGameStore.getState();
-      useGameStore.setState({ gameState: { ...gameState!, has_pending_cast: true } });
-    }
     render(<MobileHandDrawer />);
     expect(screen.queryByRole("button", { name: "Move First later" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Drag First to reorder" })).not.toBeInTheDocument();

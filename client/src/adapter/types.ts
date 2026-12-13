@@ -2103,6 +2103,8 @@ export interface GameObject {
   /** CR 400.7: engine counter bumped on every zone change, so a card that left
    *  and came back under the same id is told apart. Omitted while it is 0. */
   incarnation?: number;
+  /** Engine-stamped origin of a played land, retained until it leaves the battlefield. */
+  played_from_zone?: Zone;
   entered_battlefield_turn: number | null;
   /** CR 111.10: engine-provided printed rules text for predefined tokens
    *  (Lander, etc.). Used as alt-text / aria-label when the Scryfall token

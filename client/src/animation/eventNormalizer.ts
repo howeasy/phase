@@ -1155,7 +1155,7 @@ export function normalizeEvents(
     }
     if (event.type === "LandPlayed") {
       // Preserve the engine's land-play sound, not an empty beat before the
-      // stamped ZoneChanged can land on the committed board.
+      // paired ZoneChanged can land on the committed board.
       const audible: StepEffect = { event, duration: 0 };
       const step = openStep();
       if (step) step.effects.push(audible);
@@ -1169,7 +1169,7 @@ export function normalizeEvents(
     }
 
     const effect = toEffect(event, index, pacingMultipliers, strikeBands.get(event));
-    if (isBoardFlightEvent(event)) {
+    if (isBoardFlightEvent(event, options?.postEventState)) {
       const pace = options?.skipBoardMotion ? 0 : pacingMultipliers.effects;
       effect.boardFlightPacing = pace;
       const cue = stackSlideCue([effect]);

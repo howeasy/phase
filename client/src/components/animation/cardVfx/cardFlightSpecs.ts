@@ -231,7 +231,9 @@ function castOf(objectId: ObjectId, pre: GameState | null, post: GameState | nul
 function zoneChangeOf(event: AnimationEvent, post: GameState | null): RoutedObject | null {
   if (event.type !== "ZoneChanged" || event.data.from === null) return null;
   const { object_id: objectId, from } = event.data;
-  const to = FLIGHT_ZONE_CHANGES[from]?.find((destination) => destination === event.data.to);
+  const to = from === "Command" && isBoardFlightEvent(event, post)
+    ? "Battlefield"
+    : FLIGHT_ZONE_CHANGES[from]?.find((destination) => destination === event.data.to);
   const owner = post?.objects[objectId]?.owner;
   return to && owner !== undefined ? { objectId, sourceId: objectId, route: { from, to, ownerId: owner } } : null;
 }
@@ -332,7 +334,7 @@ export function cardFlightSpecFor(event: AnimationEvent, context: CardFlightSpec
   const batch = drawTiming ? null : batchIndex(event, stepEvents);
   if ((drawTiming?.slotIndex ?? batch?.index ?? 0) >= FLIGHT_BATCH_MAX || drawTiming?.pace === 0) return null;
   const { objectId } = routed;
-  const boardMode = isBoardFlightEvent(event) ? boardFlightMode(routed.route) : null;
+  const boardMode = isBoardFlightEvent(event, post) ? boardFlightMode(routed.route) : null;
   const endObject = post?.objects[objectId];
   const endFace = (boardMode && routed.route.to === "Library") ||
     ((quiet || (boardMode && routed.route.to !== "Stack")) && endObject?.zone !== routed.route.to)

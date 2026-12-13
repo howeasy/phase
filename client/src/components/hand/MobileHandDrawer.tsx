@@ -15,7 +15,6 @@ import { hoverOwner, useUiStore } from "../../stores/uiStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { useCardHover } from "../../hooks/useCardHover.ts";
-import { useFlightVeil } from "../../hooks/useFlightVeil.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
 import { skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
@@ -25,7 +24,7 @@ import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { dispatchAction } from "../../game/dispatch.ts";
-import type { CardPrinting, GameObject, ManaCost, ObjectId } from "../../adapter/types.ts";
+import type { CardPrinting, GameObject, GameState, ManaCost, ObjectId, PlayerId } from "../../adapter/types.ts";
 import {
   collectObjectActions,
   isPlayOrCastAction,
@@ -49,6 +48,12 @@ import {
 // organizer's filter memo with a fresh `{}` each render.
 const EMPTY_OBJECTS: Record<string, GameObject> = {};
 const EMPTY_STORM_COUNTS: Record<string, number> = {};
+
+// Match the drawer's sort lock, both when rendering and when a gesture submits.
+function pendingCastForSeat(state: GameState | null, playerId: PlayerId): ObjectId | null {
+  const id = pendingCastObjectId(state);
+  return id !== null && state?.objects[id]?.owner === playerId ? id : null;
+}
 
 interface MobileHandDrawerProps {
   interactionDisabled?: boolean;
@@ -77,15 +82,8 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
   const hasPriority = useGameStore((s) =>
     canActForWaitingState && s.waitingFor?.type === "Priority",
   );
-  const hasPendingCast = useGameStore((s) => s.gameState?.has_pending_cast);
-
   const waitingForType = useGameStore((s) => s.waitingFor?.type);
-
-  // Only this seat's own cast locks its hand: another seat's payment is not ours to wait on.
-  const pendingObjectId = useGameStore((s) => {
-    const id = pendingCastObjectId(s.gameState);
-    return id !== null && s.gameState?.objects[id]?.owner === playerId ? id : null;
-  });
+  const pendingObjectId = useGameStore((s) => pendingCastForSeat(s.gameState, playerId));
   const stillPendingId = useStillPendingCast();
 
   useEffect(() => {
@@ -140,7 +138,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
     filter: { value: handFilter, onChange: setHandFilter },
   });
   const reorderHand = player?.hand;
-  const reorderEnabled = !hasPendingCast && pendingObjectId == null
+  const reorderEnabled = pendingObjectId === null
     && drawerOrderIsEditable(handSort, handFilter, handCardIds.length);
   const moveCard = useCallback((objectId: ObjectId, targetSlot: number) => {
     const ui = useUiStore.getState();
@@ -148,7 +146,7 @@ export function MobileHandDrawer({ interactionDisabled = false }: MobileHandDraw
     const game = useGameStore.getState();
     const liveHand = game.gameState?.players[playerId]?.hand;
     // A slot is relative to the rendered order, not just its membership.
-    if (game.pendingUndoId !== null || game.gameState?.has_pending_cast
+    if (game.pendingUndoId !== null || pendingCastForSeat(game.gameState, playerId) !== null
       || !liveHand || liveHand.length !== reorderHand.length || liveHand.some((id, index) => id !== reorderHand[index])) return;
     const order = computeReorderedHand(reorderHand, objectId, targetSlot, false);
     if (order) return dispatchAction({ type: "ReorderHand", data: { order } }, playerId);
@@ -429,7 +427,6 @@ const DrawerCard = memo(function DrawerCard({
   const { handlers, firedRef } = useCardHover(objectId, "playerHand");
   const { rose: refusalRose, nudge, roseShadow } = useUnplayableNudge();
   const cardRef = useRef<HTMLButtonElement>(null);
-  const flightHidden = useFlightVeil(objectId, "hand");
 
   const handleClick = useCallback(
     (e: React.MouseEvent) => {

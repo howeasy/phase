@@ -1,3 +1,4 @@
+import type { GameState } from "../adapter/types.ts";
 import type { AnimationEvent, StepEffect } from "./types.ts";
 import type { CardPose } from "../components/animation/cardVfx/cardAnchors.ts";
 
@@ -40,12 +41,18 @@ export function boardFlightMs(mode: BoardFlightMode): number {
   }
 }
 
-export function isBoardFlightEvent(event: AnimationEvent): boolean {
+export function isBoardFlightEvent(event: AnimationEvent, post?: GameState | null): boolean {
   if (event.type === "SpellCast" || event.type === "StackPushed") return true;
   if (event.type !== "ZoneChanged") return false;
-  const { from, to, record } = event.data;
+  const { object_id, from, to, record } = event.data;
   if (from === "Stack") return to === "Battlefield" || to === "Graveyard" || to === "Exile" || to === "Hand" || to === "Library" || to === "Command";
-  return from !== null && to === "Battlefield" && (from === "Hand" || record?.played_from_zone === from);
+  if (from === null || to !== "Battlefield") return false;
+  // Hand arrivals use the same set-down even when an effect put the card there.
+  if (from === "Hand") return true;
+  // The move record describes departure; the engine stamps a played land on arrival.
+  const entrant = post?.objects[object_id];
+  return entrant?.zone === to && entrant.played_from_zone === from
+    && record?.entered_incarnation != null && entrant.incarnation === record.entered_incarnation;
 }
 
 /** Reserve space in the stack's own layout, without mounting the incoming card. */

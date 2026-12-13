@@ -26,7 +26,7 @@ import { cardImageDecoded } from "../../card/DecodedCardImage.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { hasUnclippedAnchor } from "../../../utils/visibleRect.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
-import { stillPendingCastId } from "../../../viewmodel/pendingCast.ts";
+import { pendingCastObjectId, stillPendingCastId } from "../../../viewmodel/pendingCast.ts";
 import type { CardFlightRoute, FlightDestination } from "./cardFlightSpecs.ts";
 
 /** A card's on-screen pose in canvas-local CSS px: centre, laid-out size with
@@ -506,7 +506,6 @@ function measureDrawHandPoses(ownerId: PlayerId, anonymous: boolean): ReadonlyMa
   if (!container || !onScreen(container)) return poses;
   const local = drawer !== null || container.hasAttribute("data-player-hand");
   const waiting = post.waiting_for;
-  const casting = waiting?.type === "TargetSelection" ? waiting.data.pending_cast.object_id : null;
   const { handSort: sort, animationSpeedMultiplier } = usePreferencesStore.getState();
   // With motion on the targeted card keeps its place in the hand until the cast is confirmed.
   const stillPendingId = skipsDrawMotion() || animationSpeedMultiplier <= 0 ? stillPendingCastId(waiting) : null;
@@ -522,7 +521,10 @@ function measureDrawHandPoses(ownerId: PlayerId, anonymous: boolean): ReadonlyMa
     : player.hand;
   if (drawer && ids) {
     let reorderStrip: HTMLElement | null = null;
-    if (!post.has_pending_cast && casting === null && drawerOrderIsEditable(sort, filter, ids.length)) {
+    // The drawer's own lock: only this seat's cast hides its reorder strip.
+    const pendingId = pendingCastObjectId(post);
+    const locked = pendingId !== null && post.objects[pendingId]?.owner === ownerId;
+    if (!locked && drawerOrderIsEditable(sort, filter, ids.length)) {
       reorderStrip = document.createElement("div");
       reorderStrip.className = DRAWER_REORDER_STRIP_CLASS;
       for (let control = 0; control < 3; control++) {

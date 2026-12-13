@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { GameEvent, GameState, StackEntry } from "../../adapter/types";
+import { buildGameObject } from "../../test/factories/gameObjectFactory";
 import { buildGameState, buildPlayers, buildStackEntry, gameStateFactory } from "../../test/factories/gameStateFactory";
 import type { AnimationStep } from "../types";
 import { normalizeEvents } from "../eventNormalizer";
@@ -511,6 +512,24 @@ describe("normalizeEvents", () => {
     expect(steps[0].effects).toHaveLength(2);
     expect(steps[0].duration).toBe(340);
   });
+
+  it.each(["Library", "Graveyard", "Exile", "Command"] as const)(
+    "uses board pacing for a land played from %s only on its matching entry",
+    (from) => {
+      const entry = { type: "ZoneChanged", data: {
+        object_id: 7, from, to: "Battlefield", record: { entered_incarnation: 3 },
+      } } as const;
+      const earlierEntry = { ...entry, data: { ...entry.data, record: { entered_incarnation: 1 } } };
+      const leave = { type: "ZoneChanged", data: { object_id: 7, from: "Battlefield", to: from } } as const;
+      const play = { type: "LandPlayed", data: { object_id: 7, from_zone: from, player_id: 0 } } as const;
+      const object = buildGameObject({ id: 7, zone: "Battlefield", incarnation: 3, played_from_zone: from });
+      const effects = normalizeEvents([earlierEntry, leave, entry, play], {
+        postEventState: buildGameState({ objects: { 7: object } }),
+      }).flatMap((step) => step.effects);
+      expect(effects.find((effect) => effect.event === earlierEntry)?.duration).toBe(EVENT_DURATIONS.ZoneChanged);
+      expect(effects.find((effect) => effect.event === entry)?.duration).toBe(0);
+    },
+  );
 
   it("does not add a quiet-removal beat before the last spell travels to exile", () => {
     const exile = { type: "ZoneChanged", data: { object_id: 1, from: "Stack", to: "Exile" } } as const;

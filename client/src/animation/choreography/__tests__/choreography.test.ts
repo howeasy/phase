@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { act, createElement } from "react";
 
@@ -622,6 +622,47 @@ describe("DamageDealt under reduced motion", () => {
 });
 
 describe("commit-owned spell landing", () => {
+  it.each([
+    { from: "Library", anchor: "data-library-pile", key: "0" },
+    { from: "Command", anchor: "data-command-card", key: String(X) },
+  ] as const)("lands a land played from $from after the matching commit", ({ from, anchor, key }) => {
+    const before = { ...boardObject(X, from), incarnation: 1 };
+    const after: GameObject = { ...before, zone: "Battlefield", incarnation: 2, played_from_zone: from };
+    const pre = gameState(before);
+    const post = gameState(after);
+    seed(pre, post);
+    const pile = document.createElement("div");
+    pile.setAttribute(anchor, key);
+    pile.getBoundingClientRect = () => new DOMRect(125, 230, 80, 112);
+    Object.defineProperty(pile, "offsetWidth", { value: 80 });
+    Object.defineProperty(pile, "offsetHeight", { value: 112 });
+    document.body.appendChild(pile);
+    onTestFinished(() => pile.remove());
+    const event = { type: "ZoneChanged", data: {
+      object_id: X, from, to: "Battlefield", record: { entered_incarnation: 2 },
+    } } as const;
+    const [step] = normalizeEvents([event], { preEventState: pre, postEventState: post });
+    const spawnCastArc = vi.fn<ClassicPresenter["spawnCastArc"]>();
+    presentEffect(step.effects[0], {
+      stepEffects: step.effects, owningStepMs: step.duration, snapshotSeq: 5, pace: 1,
+      vfxQuality: "full", reduceMotion: false,
+      classic: { ...recordingClassic([]), spawnCastArc },
+      cardVfx: createCardVfxPresenter(() => null),
+    });
+    expect(spawnCastArc).not.toHaveBeenCalled();
+    const surface = document.createElement("div");
+    onTestFinished(() => surface.remove());
+    surface.getBoundingClientRect = () => new DOMRect(330, 180, 63, 88);
+    Object.defineProperty(surface, "offsetWidth", { value: 63 });
+    Object.defineProperty(surface, "offsetHeight", { value: 88 });
+    document.body.appendChild(surface);
+    useGameStore.getState().commitEngineSnapshot({
+      state: post, seq: 5, legalResult: buildLegalActionsResult(),
+    }, { presentedEvents: [event] });
+    takeCardLanding(X, 2, useGameStore.getState().gameSessionGeneration, 5, surface);
+    expect(spawnCastArc.mock.calls[0]?.[0]).toMatchObject({ x: 165, y: 286 });
+  });
+
   it("launches a dragged land from the release pose, not its old hand slot", () => {
     // Forest — “{T}: Add {G}.”
     const before = { ...boardObject(X, "Hand"), name: "Forest", incarnation: 1 };

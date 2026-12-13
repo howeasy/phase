@@ -224,7 +224,7 @@ describe("cardFlightSpecFor", () => {
     }
   });
 
-  it("V7-1: a land played from the hand lands on the battlefield face up", () => {
+  it("V7-1: a creature put onto the battlefield from hand lands face up", () => {
     const pre = stateWith(visible(card.inHand().build()));
     const post = stateWith(visible(card.onBattlefield().build()));
 
