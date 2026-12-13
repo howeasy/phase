@@ -254,16 +254,34 @@ describe("OpponentHand", () => {
       expect(cardNode(container)!.style.opacity).toBe("1");
     });
 
-    it("veils only the arriving slot in the inferred drawer's fan", () => {
-      const release = useAnimationStore.getState().holdDrawVeil(anonymousDrawKey(1, 0));
+    it("veils only the arriving slot in the inferred drawer's committed fan", () => {
+      const { lastCommittedSeq, gameState } = useGameStore.getState();
+      const seq = lastCommittedSeq + 1;
+      const release = useAnimationStore.getState().holdDrawVeil(anonymousDrawKey(1, 0), seq);
       const { container } = render(<><OpponentHand playerId={1} /><OpponentHand playerId={2} layout="split" /></>);
-      const otherSeat = container.querySelector<HTMLElement>('[data-opponent-hand="2"] [data-draw-hand-slot="0"]');
-      expect(otherSeat).not.toBeNull();
-      expect(otherSeat!.style.visibility).toBe("");
-      expect(cardNode(container)!.style.visibility).toBe("hidden");
-      act(release);
-      expect(cardNode(container)!.style.visibility).toBe("");
-      expect(cardNode(container)!.style.opacity).toBe("1");
+      try {
+        expect(cardNode(container)!.style.visibility).toBe("");
+        const drawn = cardObject(33, 1, "Drawn Card");
+        act(() => useGameStore.setState({
+          lastCommittedSeq: seq,
+          gameState: {
+            ...gameState!,
+            players: gameState!.players.map((player) => player.id === 1 ? { ...player, hand: [drawn.id] } : player),
+            objects: { ...gameState!.objects, [drawn.id]: drawn },
+          },
+        }));
+        const arriving = container.querySelector<HTMLElement>('[data-opponent-hand-card="33"]')!;
+        const otherSeat = container.querySelector<HTMLElement>('[data-opponent-hand="2"] [data-draw-hand-slot="0"]')!;
+        expect(cardNode(container)?.hasAttribute("data-draw-hand-slot") ?? false).toBe(false);
+        expect(otherSeat.style.visibility).toBe("");
+        expect(arriving.style.visibility).toBe("hidden");
+        act(release);
+        expect(arriving.style.visibility).toBe("");
+        expect(arriving.style.opacity).toBe("1");
+      } finally {
+        act(() => useGameStore.setState({ lastCommittedSeq }));
+        act(release);
+      }
     });
 
     it("stays hidden through an exit that began while veiled", () => {

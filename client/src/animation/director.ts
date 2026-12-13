@@ -157,7 +157,6 @@ function handleStepChange(): void {
       timing.skipDraw = true;
       timing.durationMs = withoutDraw;
       cancelDrawCues();
-      cancelPresentationTails();
       const remaining = withoutDraw * timing.pace - (performance.now() - timing.startMs);
       if (timing.presented) armPresentedStep(step, remaining);
       else armStepTimer(remaining > 0 ? remaining + grace : 0);

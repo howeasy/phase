@@ -206,7 +206,9 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
   const spawnHandDraw = useCallback((draw: HandDrawRequest) => {
     if (draw.signal?.aborted) return;
     const id = ++nextDrawId.current;
-    const release = useAnimationStore.getState().holdDrawVeil(draw.objectId);
+    const release = useAnimationStore.getState().holdDrawVeil(
+      draw.objectId, draw.handIndex === undefined ? undefined : draw.snapshotSeq,
+    );
     const complete = () => {
       if (drawsByObject.current.get(draw.objectId) !== complete) return;
       drawsByObject.current.delete(draw.objectId);

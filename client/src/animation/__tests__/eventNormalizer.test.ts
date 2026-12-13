@@ -176,6 +176,26 @@ describe("normalizeEvents", () => {
     expect(effects.map(({ drawFlight, drawSound }) => [drawFlight?.delayMs, drawSound])).toEqual([[0, true], [0, true], [120, true]]);
   });
 
+  it("animates only the new slot when a public discard and draw leave an opponent's hand size unchanged", () => {
+    const players = buildPlayers([0, 1]);
+    players[1].hand = [30, 31];
+    players[1].library = [33, 34];
+    const pre = buildGameState({ players });
+    const post = {
+      ...pre,
+      players: [players[0], { ...players[1], hand: [31, 33], library: [34], graveyard: [30] }],
+    };
+    const discard: GameEvent[] = [
+      { type: "ZoneChanged", data: { from: "Hand", to: "Graveyard", object_id: 30, record: { owner: 1 } } },
+      { type: "Discarded", data: { object_id: 30, player_id: 1 } },
+    ];
+
+    expect(hiddenDrawSteps(discard, pre, post)).toEqual([]);
+    expect(hiddenDrawSteps([...discard, drawAction(1)], pre, post)).toMatchObject([
+      { event: { type: "AnonymousDraw", data: { player_id: 1, handIndex: 1 } }, drawSound: true },
+    ]);
+  });
+
   it("suppresses public non-draw transfers, but not an unclassified private transfer", () => {
     const players = buildPlayers([0, 1]);
     players[1].library = [33, 34];

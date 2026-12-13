@@ -400,8 +400,7 @@ class CardVfxController {
   private presentFlight(scene: CardVfxScene, spec: CardFlightSpec, presentClassic: () => void) {
     const { objectId } = spec;
     if (spec.draw?.signal?.aborted) return;
-    // The opponent row clips below the nameplate; opening review layers above
-    // its modal. Classic owns those lanes, not the shared board canvas.
+    // Classic owns clipped opponent rows and modal hands above the canvas.
     if (spec.draw && (!spec.draw.anchors.from || spec.draw.anchors.layer !== "board")) {
       presentClassic();
       return;

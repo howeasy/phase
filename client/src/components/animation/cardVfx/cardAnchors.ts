@@ -1,12 +1,17 @@
 import type { ObjectId, PlayerId, Zone } from "../../../adapter/types.ts";
 import { carryFace } from "../../../animation/cardCarry.ts";
 import { anonymousDrawKey } from "../../../animation/cardDrawFlights.ts";
+import { CARD_ASPECT } from "../../../constants/ui.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { selectCastableZoneObjects } from "../../../hooks/useCastableZoneObjects.ts";
 import { isCompactHeightViewport } from "../../../hooks/useIsCompactHeight.ts";
 import {
+  DRAWER_CARD_BOX_CLASS,
+  DRAWER_REORDER_BUTTON_BOX_CLASS,
+  DRAWER_REORDER_STRIP_CLASS,
+  drawerOrderIsEditable,
   handFanGeometry,
   handFanVerticalMetrics,
   MULLIGAN_REVIEW_OVERLAP,
@@ -19,7 +24,6 @@ import { organizeCards } from "../../modal/cardChoice/gridSelection.ts";
 import { cardImageDecoded } from "../../card/DecodedCardImage.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { resolvePileSeat } from "../../../viewmodel/gameStateView.ts";
-import { CARD_ASPECT } from "./cardFlight.ts";
 import type { CardFlightRoute, FlightDestination } from "./cardFlightSpecs.ts";
 
 /** A card's on-screen pose in canvas-local CSS px: centre, laid-out size with
@@ -68,9 +72,9 @@ function nodeLinear(style: CSSStyleDeclaration): DOMMatrixReadOnly | null {
 
 /** Measures `el` relative to `origin` (the overlay canvas rect). The centre
  *  comes from the viewport rect; size and angle come from layout size and the
- *  2D linear part of every transform from `el` up to the root, so a fanned,
- *  tapped, scaled or slamming card reports its own geometry rather than its
- *  bounding box.
+ *  accumulated zoom and the 2D linear part of every transform from `el` up
+ *  to the root, so a fanned, tapped, scaled or slamming card reports its own
+ *  geometry rather than its bounding box.
  *  `opacity` is the product of every node's computed opacity from `el` up. */
 export function measureSurface(
   el: HTMLElement,
@@ -89,6 +93,7 @@ export function measureSurface(
   let b = 0;
   let c = 0;
   let d = 1;
+  let zoom = 1;
   let opacity = 1;
   let selfStyle: CSSStyleDeclaration | null = null;
   for (let node: Element | null = el; node; node = node.parentElement) {
@@ -96,6 +101,10 @@ export function measureSurface(
     if (!selfStyle) selfStyle = style;
     // An empty value is the initial value (1), as an empty transform is `none`.
     opacity *= style.opacity === "" ? 1 : Number(style.opacity);
+    // CSS zoom changes the layout's viewport scale, not its transform matrix.
+    const cssZoom = style.getPropertyValue("zoom");
+    const factor = parseFloat(cssZoom);
+    if (factor > 0) zoom *= cssZoom.endsWith("%") ? factor / 100 : factor;
     const m = nodeLinear(style);
     if (!m) continue;
     [a, b, c, d] = [m.a * a + m.c * b, m.b * a + m.d * b, m.a * c + m.c * d, m.b * c + m.d * d];
@@ -132,8 +141,8 @@ export function measureSurface(
     pose: {
       x: rect.left + rect.width / 2 - origin.left,
       y: rect.top + rect.height / 2 - origin.top,
-      w: layoutW * Math.hypot(a, b),
-      h: layoutH * Math.hypot(c, d),
+      w: layoutW * zoom * Math.hypot(a, b),
+      h: layoutH * zoom * Math.hypot(c, d),
       angleDeg: (Math.atan2(b, a) * 180) / Math.PI,
     },
     opacity,
@@ -330,11 +339,31 @@ function onScreen(el: HTMLElement): boolean {
 
 const reviewHandSelector = (ownerId: PlayerId) =>
   `[data-mulligan-panel="open"] [data-draw-review-hand="${ownerId}"]`;
+const drawerHandSelector = (ownerId: PlayerId) => `[data-draw-drawer-hand="${ownerId}"]`;
+
+function drawerHand(ownerId: PlayerId): HTMLElement | null {
+  if (!useUiStore.getState().mobileHandOpen) return null;
+  const grid = firstRendered(drawerHandSelector(ownerId));
+  return grid && onScreen(grid) ? grid : null;
+}
+
+function inDrawerViewport(card: HTMLElement, grid: HTMLElement): boolean {
+  const box = card.getBoundingClientRect();
+  const clip = grid.getBoundingClientRect();
+  return box.bottom > clip.top && box.top < clip.bottom && box.right > clip.left && box.left < clip.right;
+}
 
 export function drawHandSurface(id: ObjectId, ownerId: PlayerId): HTMLElement | null {
-  const surface = firstRendered(`${reviewHandSelector(ownerId)} [data-draw-hand-card="${id}"]`)
-    ?? firstRendered(`[data-draw-hand="${ownerId}"] [data-draw-hand-card="${id}"]`);
-  return surface && onScreen(surface) && !surface.closest("[data-hand-held-source]") ? surface : null;
+  const selector = `[data-draw-hand-card="${id}"]`;
+  const review = firstRendered(`${reviewHandSelector(ownerId)} ${selector}`);
+  if (review && onScreen(review)) return review;
+  const drawer = drawerHand(ownerId);
+  if (drawer) {
+    const card = firstRendered(`${drawerHandSelector(ownerId)} ${selector}`);
+    return card && onScreen(card) && inDrawerViewport(card, drawer) ? card : null;
+  }
+  const fan = firstRendered(`[data-draw-hand="${ownerId}"] ${selector}`);
+  return fan && onScreen(fan) && !fan.closest("[data-hand-held-source]") ? fan : null;
 }
 
 export function anonymousDrawHandSurface(ownerId: PlayerId, handIndex: number): HTMLElement | null {
@@ -383,7 +412,41 @@ function measureReviewHand(ownerId: PlayerId, ids: readonly ObjectId[], poses: M
   return true;
 }
 
-/** The predicted committed fan, measured without touching the live cards or
+/** Project the organized hand into the live drawer grid's width and scroll position. */
+function measureDrawerHand(
+  grid: HTMLElement, ids: readonly ObjectId[], reorderStrip: HTMLElement | null, poses: Map<ObjectId, CardPose>,
+): void {
+  const projected = grid.cloneNode(false) as HTMLElement;
+  projected.removeAttribute("data-draw-drawer-hand");
+  projected.removeAttribute("data-aim-scroll");
+  projected.inert = true;
+  Object.assign(projected.style, { position: "absolute", top: "0", left: "0", right: "0", visibility: "hidden" });
+  const cards = ids.map(() => {
+    const slot = document.createElement("div");
+    slot.className = "min-w-0";
+    const card = document.createElement("div");
+    card.className = DRAWER_CARD_BOX_CLASS;
+    slot.append(card);
+    if (reorderStrip) slot.append(reorderStrip.cloneNode(true));
+    projected.append(slot);
+    return card;
+  });
+  grid.append(projected);
+  // The drawer may gain another row at commit, so the panel bounds the
+  // prediction rather than the still-short pre-commit grid.
+  const panel = grid.parentElement ?? grid;
+  try {
+    for (const [i, card] of cards.entries()) {
+      if (onScreen(card) && inDrawerViewport(card, panel)) {
+        poses.set(ids[i], measureCardPose(card, viewportOrigin));
+      }
+    }
+  } finally {
+    projected.remove();
+  }
+}
+
+/** The predicted committed hand, measured without touching the live cards or
  * their pointer capture. The inert row stays in the seat's own CSS context. */
 export function measureDrawHand(ownerId: PlayerId): ReadonlyMap<ObjectId, CardPose> {
   return measureDrawHandPoses(ownerId, false);
@@ -398,20 +461,37 @@ function measureDrawHandPoses(ownerId: PlayerId, anonymous: boolean): ReadonlyMa
   const { animationNewState: post, animationLegalActionsByObject: actions } = useAnimationStore.getState();
   const player = post?.players[ownerId];
   if (!post || !player || (!anonymous && measureReviewHand(ownerId, player.hand, poses))) return poses;
-  const container = firstRendered(anonymous ? `[data-opponent-hand="${ownerId}"]` : `[data-draw-hand="${ownerId}"]`);
+  const drawer = anonymous ? null : drawerHand(ownerId);
+  const container = drawer ?? firstRendered(anonymous ? `[data-opponent-hand="${ownerId}"]` : `[data-draw-hand="${ownerId}"]`);
   if (!container || !onScreen(container)) return poses;
-  const local = container.hasAttribute("data-player-hand");
+  const local = drawer !== null || container.hasAttribute("data-player-hand");
   const waiting = post.waiting_for;
   const casting = waiting?.type === "TargetSelection" ? waiting.data.pending_cast.object_id : null;
+  const sort = usePreferencesStore.getState().handSort;
+  const filter = useUiStore.getState().handFilter;
   const ids = anonymous ? null : local
     ? organizeCards(player.hand.filter((id) => post.objects[id] && id !== casting), post.objects, {
-        sort: usePreferencesStore.getState().handSort,
-        filter: useUiStore.getState().handFilter,
+        sort,
+        filter,
         group: "none",
         query: "",
         playableIds: new Set(Object.keys(actions ?? {}).map(Number)),
       }).ordered
     : player.hand;
+  if (drawer && ids) {
+    let reorderStrip: HTMLElement | null = null;
+    if (!post.has_pending_cast && casting === null && drawerOrderIsEditable(sort, filter, ids.length)) {
+      reorderStrip = document.createElement("div");
+      reorderStrip.className = DRAWER_REORDER_STRIP_CLASS;
+      for (let control = 0; control < 3; control++) {
+        const button = document.createElement("div");
+        button.className = DRAWER_REORDER_BUTTON_BOX_CLASS;
+        reorderStrip.append(button);
+      }
+    }
+    measureDrawerHand(drawer, ids, reorderStrip, poses);
+    return poses;
+  }
   const handCount = ids?.length ?? player.hand.length;
   if (handCount === 0) return poses;
   const wings = [
@@ -493,7 +573,7 @@ function measureDrawHandPoses(ownerId: PlayerId, anonymous: boolean): ReadonlyMa
 export interface DrawAnchors {
   from: CardPose | null;
   to: CardPose;
-  layer: "board" | "opponent" | "review";
+  layer: "board" | "opponent" | "review" | "drawer";
 }
 
 /** Use the actual library pile (including the engine's shared pile seat).
@@ -505,7 +585,8 @@ export function drawAnchors(route: CardFlightRoute, id: ObjectId, to: CardPose):
   return {
     from: source && onScreen(source) ? measureCardPose(source, viewportOrigin) : null,
     to,
-    layer: review && onScreen(review) ? "review" : root?.hasAttribute("data-opponent-hand") ? "opponent" : "board",
+    layer: review && onScreen(review) ? "review" : drawerHand(route.ownerId) ? "drawer"
+      : root?.hasAttribute("data-opponent-hand") ? "opponent" : "board",
   };
 }
 

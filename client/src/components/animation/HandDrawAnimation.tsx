@@ -70,7 +70,11 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
   const faces = useRef<HTMLDivElement>(null);
   const departureBack = useRef<HTMLDivElement>(null);
   // React always portals into this element, even if its seat host is removed.
-  const [portal] = useState(() => document.createElement("div"));
+  const [portal] = useState(() => {
+    const host = document.createElement("div");
+    host.style.position = "absolute"; // Never take a track in the split hand's grid.
+    return host;
+  });
   const withdrawn = useGameStore((state) => draw.snapshot !== null && drawFaceWithdrawn(state, draw));
   const [redacted, setRedacted] = useState(false);
   if (withdrawn && !redacted) setRedacted(true);
@@ -95,7 +99,8 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
       node.style.transform = `translate(${pose.x - pose.w / 2}px, ${pose.y - pose.h / 2}px) rotate(${pose.angleDeg}deg)`;
     };
     const tick = (now: number) => {
-      if (released || draw.signal?.aborted) {
+      const committedSeq = useGameStore.getState().lastCommittedSeq;
+      if (released || draw.signal?.aborted || (draw.handIndex !== undefined && committedSeq > snapshotSeq)) {
         draw.complete();
         return false;
       }
@@ -112,10 +117,15 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
       if (now >= launchAt) {
         node.style.visibility = "visible";
         const t = clamp((now - launchAt) / duration);
+        if (t >= 1 && host.hasAttribute("data-opponent-draw-host") && portal.parentElement === host) {
+          // Travel can cross the seat below the header; the parked and landing
+          // card must paint only inside the same peek window as the real fan.
+          host.parentElement?.querySelector(`[data-opponent-draw-landing="${ownerId}"]`)?.append(portal);
+        }
         if (departureBack.current) departureBack.current.style.visibility = t < 0.5 ? "inherit" : "hidden";
         if (faces.current && flip) faces.current.style.transform = `rotateY(${180 * (1 - ease(t))}deg)`;
         if (!from) node.style.opacity = String(ease(t));
-        if (t < 1 || useGameStore.getState().lastCommittedSeq < snapshotSeq) {
+        if (t < 1 || committedSeq < snapshotSeq) {
           if (parked) return true;
           parked = t >= 1;
           const pose = from ? between(from, to, ease(t)) : to;
@@ -162,7 +172,8 @@ export function HandDrawAnimation({ draw }: { draw: ActiveHandDraw }) {
       className="rounded-lg shadow-lg"
       style={{
         position: "fixed", left: 0, top: 0, pointerEvents: "none", visibility: "hidden",
-        zIndex: draw.layer === "review" ? GAME_Z.modal + 1 : GAME_Z.handDrag,
+        zIndex: draw.layer === "drawer" ? GAME_Z.mobileHandDrawer + 1
+          : draw.layer === "review" ? GAME_Z.modal + 1 : GAME_Z.handDrag,
       }}
     >
       {snapshot ? (

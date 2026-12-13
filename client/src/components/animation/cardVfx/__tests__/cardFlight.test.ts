@@ -1,12 +1,12 @@
 import { type Mesh, PerspectiveCamera, Scene, type ShaderMaterial, Texture, Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 
+import { CARD_ASPECT } from "../../../../constants/ui.ts";
 import type { Aim, CardPose } from "../cardAnchors.ts";
 import {
   ABANDON_FADE_MS,
   ABSENT_FRAMES_AFTER_COMMIT,
   type BoardSurface,
-  CARD_ASPECT,
   CARD_FLIGHT_MAX_AWAIT_MS,
   CAST_FLIGHT_MS,
   createCardFlight,

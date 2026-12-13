@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { anonymousDrawKey } from "../../../animation/cardDrawFlights.ts";
 import type { ActiveHandDraw } from "../../../animation/presenters/types.ts";
-import { discardPresentationTail, trackFlight, waitForPresentationTail } from "../../../animation/presentationTail.ts";
+import { commitPresentationTail, discardPresentationTail, trackFlight } from "../../../animation/presentationTail.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
@@ -39,14 +39,15 @@ function drawFrames() {
   return { request, advance: (now: number) => act(() => { pending?.(now); }) };
 }
 
-it.each([false, true])("lands on the committed seat slot and releases its tail (anonymous=%s)", async (anonymous) => {
+it.each([false, true])("lands on the committed seat slot and releases its tail (anonymous=%s)", (anonymous) => {
   const previousSeq = useGameStore.getState().lastCommittedSeq;
   const seq = previousSeq + 1;
   const cancel = vi.fn();
   const finish = trackFlight(seq, cancel);
   const { advance } = drawFrames();
+  const complete = vi.fn(finish);
   const draw = drawFixture({
-    snapshotSeq: seq, complete: vi.fn(finish),
+    snapshotSeq: seq, complete,
     ...(anonymous && { objectId: anonymousDrawKey(4, 1), handIndex: 1 }),
   });
   const { unmount, container } = render(<>
@@ -66,17 +67,14 @@ it.each([false, true])("lands on the committed seat slot and releases its tail (
     expect(flight).toHaveStyle({ transform: "translate(370px, 58px) rotate(-180deg)" });
 
     useGameStore.setState({ lastCommittedSeq: seq });
-    const tail = waitForPresentationTail(seq)!;
-    const done = vi.fn();
-    void tail.then(done);
+    commitPresentationTail(seq);
     advance(520);
     advance(680);
     expect(flight).toHaveStyle({ transform: "translate(460px, 60px) rotate(180deg)" });
     expect(draw.release).toHaveBeenCalledTimes(1);
-    expect(done).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
     advance(700);
-    await tail;
-    expect(done).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(1);
     expect(cancel).not.toHaveBeenCalled();
   } finally {
     unmount();
@@ -151,19 +149,40 @@ it("keeps the same painted flight when switching from a focused to a split seat 
   }
 });
 
-it("releases a rejected snapshot's wait and cancels only that snapshot's projections", async () => {
+it("parks a split-seat draw inside the fan's peek clip without moving its viewport pose", () => {
+  const { advance } = drawFrames();
+  const draw = drawFixture({ layer: "opponent" });
+  const { unmount, container } = render(<>
+    <section>
+      <div data-opponent-draw-host="4" />
+      <div data-opponent-draw-landing="4"><div data-opponent-hand="4" /></div>
+    </section>
+    <HandDrawAnimation draw={draw} />
+  </>);
+  try {
+    advance(150);
+    const flight = container.querySelector("[data-opponent-draw-host] [data-hand-draw-flight]");
+    expect(flight).toBeVisible();
+    advance(500);
+    expect(container.querySelector("[data-opponent-draw-landing] [data-hand-draw-flight]")).toBe(flight);
+    expect(flight).toHaveStyle({ transform: "translate(370px, 58px) rotate(-180deg)" });
+  } finally {
+    unmount();
+  }
+});
+
+it("cancels only the rejected snapshot's projections", () => {
   const first = vi.fn();
   const second = vi.fn();
   const retireFirst = trackFlight(100, first);
   const retireSecond = trackFlight(101, second);
-  const tail = waitForPresentationTail(100);
   try {
     discardPresentationTail(100);
-    await tail;
     retireFirst();
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).not.toHaveBeenCalled();
-    expect(waitForPresentationTail(101)).toBeDefined();
+    discardPresentationTail(101);
+    expect(second).toHaveBeenCalledTimes(1);
   } finally {
     retireSecond();
   }

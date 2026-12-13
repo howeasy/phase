@@ -1,7 +1,7 @@
 import { CardFoilImage } from "../animation/cardVfx/CardFoilOverlay.tsx";
 import { useMemo } from "react";
 import { anonymousDrawKey } from "../../animation/cardDrawFlights.ts";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { motion, AnimatePresence, useIsPresent, useReducedMotion } from "framer-motion";
 import { CardBackFallback } from "../card/CardBackFallback.tsx";
 import { useObjectBack } from "../../hooks/useObjectBack.ts";
 
@@ -35,6 +35,7 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
   const isCompactHeight = useIsCompactHeight();
   const focusedOpponent = useUiStore((s) => s.focusedOpponent);
   const gameState = useGameStore((s) => s.gameState);
+  const snapshotSeq = useGameStore((s) => s.lastCommittedSeq);
   const players = useGameStore((s) => s.gameState?.players);
   const opponents = useMemo(() => {
     return getOpponentIds(gameState ?? null, myId);
@@ -91,6 +92,7 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
               key={id}
               id={id}
               ownerId={opponentId}
+              snapshotSeq={snapshotSeq}
               index={i}
               rotation={-fan.rotation(i)}
               arcOffset={arcOffset}
@@ -113,6 +115,7 @@ export function OpponentHand({ playerId, layout = "default" }: OpponentHandProps
 interface OpponentHandCardProps {
   id: ObjectId;
   ownerId: PlayerId;
+  snapshotSeq: number;
   index: number;
   rotation: number;
   arcOffset: number;
@@ -121,8 +124,9 @@ interface OpponentHandCardProps {
   card: GameObject | null;
 }
 
-function OpponentHandCard({ id, ownerId, index, rotation, arcOffset, y, marginLeft, card }: OpponentHandCardProps) {
-  const flightHidden = useFlightVeil(id, "hand", anonymousDrawKey(ownerId, index));
+function OpponentHandCard({ id, ownerId, snapshotSeq, index, rotation, arcOffset, y, marginLeft, card }: OpponentHandCardProps) {
+  const isPresent = useIsPresent();
+  const flightHidden = useFlightVeil(id, "hand", isPresent ? anonymousDrawKey(ownerId, index) : undefined, snapshotSeq);
   const reduceMotion = useReducedMotion();
   const instantDraws = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
 
@@ -136,7 +140,7 @@ function OpponentHandCard({ id, ownerId, index, rotation, arcOffset, y, marginLe
       className="relative"
       data-opponent-hand-card={id}
       data-draw-hand-card={id}
-      data-draw-hand-slot={index}
+      data-draw-hand-slot={isPresent ? index : undefined}
       data-hand-rotation={rotation}
       data-hand-arc={arcOffset}
     >

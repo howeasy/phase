@@ -189,6 +189,28 @@ describe("director", () => {
     }
   });
 
+  it("cancels the outstanding draw handoff when reduced motion changes after the last beat", async () => {
+    const motion = new EventTarget();
+    Object.defineProperty(motion, "matches", { value: false });
+    vi.stubGlobal("matchMedia", () => motion);
+    const release = useAnimationStore.getState().holdDrawVeil(7);
+    const finish = trackFlight(1, release);
+    try {
+      const run = director.play({ steps: [drawStep()], snapshotSeq: 1, state: stateWithStack() });
+      await vi.runAllTimersAsync();
+      await run;
+      expect(useAnimationStore.getState().activeStep).toBeNull();
+      expect(useAnimationStore.getState().drawVeils.has(7)).toBe(true);
+
+      motion.dispatchEvent(Object.assign(new Event("change"), { matches: true }));
+      expect(useAnimationStore.getState().drawVeils.has(7)).toBe(false);
+    } finally {
+      release();
+      finish();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("queues nothing when the tab is hidden at entry", async () => {
     setDocumentHidden(true);
     const sfx = vi.spyOn(audioManager, "playSfxForStep");

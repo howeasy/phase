@@ -22,6 +22,7 @@ import {
 import type { ObjectId } from "../../../adapter/types.ts";
 import type { VfxQuality } from "../../../animation/types.ts";
 import { DRAW_FLIGHT_MS, DRAW_LANDING_MS } from "../../../animation/cardFlightTiming.ts";
+import { CARD_ASPECT } from "../../../constants/ui.ts";
 import { CARD_IMAGE_REVEAL_MAX_MS } from "../../card/DecodedCardImage.tsx";
 import type { Aim, CardPose } from "./cardAnchors.ts";
 import type { CardFlightRoute, FlightDestination, RippleLook } from "./cardFlightSpecs.ts";
@@ -61,8 +62,6 @@ export const ABANDON_FADE_MS = 150;
 export const LANDING_CROSSFADE_MS = 150;
 /** Frames after the engine commit on which a missing own node abandons. */
 export const ABSENT_FRAMES_AFTER_COMMIT = 2;
-/** Card width over height (63 × 88 mm). */
-export const CARD_ASPECT = 63 / 88;
 /** A target within this of the card aspect is a full-card slot. */
 export const FULL_CARD_ASPECT_TOLERANCE = 0.05;
 

@@ -30,6 +30,7 @@ import type {
 } from "../../adapter/types";
 import { nextSnapshotSeq } from "../../adapter/types";
 import { normalizeEvents } from "../../animation/eventNormalizer";
+import { trackFlight } from "../../animation/presentationTail";
 import { audioManager } from "../../audio/AudioManager";
 import { useAnimationStore } from "../../stores/animationStore";
 import { useGameStore } from "../../stores/gameStore";
@@ -272,6 +273,30 @@ describe("processRemoteUpdate queue coalescing", () => {
     expect(sfx.mock.calls.filter(([cue]) => cue === "CardDrawn")).toHaveLength(2);
     expect(useGameStore.getState().gameState).toBe(after.state);
     expect(useGameStore.getState().eventHistory).toEqual(events);
+  });
+
+  it("commits a queued update while a drawn card's art still owns the previous handoff", async () => {
+    useGameStore.setState({ gameMode: "online" });
+    usePreferencesStore.setState({ pacingMultipliers: { effects: 1, combat: 1, banners: 1 } });
+    const { before, after } = drawSnapshots();
+    await processRemoteUpdate(before, []);
+    const cancel = vi.fn();
+    const releaseVeil = useAnimationStore.getState().holdDrawVeil(21);
+    const finishTail = trackFlight(after.seq, cancel);
+    const draw = processRemoteUpdate(after, [{ type: "PlayerPerformedAction", data: { player_id: 2, action: "Draw" } }]);
+    const following = snapshot(3);
+    const next = processRemoteUpdate(following, []);
+    try {
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(useGameStore.getState().gameState).toBe(following.state);
+      expect(isDispatchIdle()).toBe(true);
+      expect(cancel).not.toHaveBeenCalled();
+      expect(useAnimationStore.getState().drawVeils.has(21)).toBe(true);
+    } finally {
+      releaseVeil();
+      finishTail();
+      await Promise.all([draw, next]);
+    }
   });
 
   it("commits a same-turn undo with draw-like counts without a flight or cue", async () => {

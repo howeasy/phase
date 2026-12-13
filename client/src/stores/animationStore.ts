@@ -47,8 +47,9 @@ interface AnimationStoreState {
   positionRegistry: Map<number, DOMRect>;
   animationNewState: GameState | null;
   animationLegalActionsByObject: LegalActionsResult["legalActionsByObject"];
-  /** Draw replacements veil only hand surfaces, never a later zone's card. */
-  drawVeils: ReadonlyMap<ObjectId, number>;
+  /** Draw replacements veil only hand surfaces, never a later zone's card.
+   * An anonymous slot belongs only to the snapshot that assigned its index. */
+  drawVeils: ReadonlyMap<ObjectId, { snapshotSeq?: number }>;
   displayedLife: DisplayedLifeTotals | null;
   /**
    * Objects the active step presents itself — e.g. the two cards a meld forge
@@ -98,7 +99,7 @@ interface AnimationStoreActions {
   registerPosition: (objectId: number, rect: DOMRect) => void;
   getPosition: (objectId: number) => DOMRect | undefined;
   setAnimationNewState: (state: GameState | null, actions?: LegalActionsResult["legalActionsByObject"]) => void;
-  holdDrawVeil: (id: ObjectId) => () => void;
+  holdDrawVeil: (id: ObjectId, snapshotSeq?: number) => () => void;
   /** Record an engine-reported life total whose hit has just landed on screen. */
   recordDisplayedLife: (
     members: readonly number[],
@@ -124,7 +125,6 @@ interface AnimationStoreActions {
 export type AnimationStore = AnimationStoreState & AnimationStoreActions;
 
 const NO_VEILED_OBJECTS: ReadonlySet<number> = new Set();
-let nextDrawVeil = 0;
 
 export const useAnimationStore = create<AnimationStore>()((set, get) => ({
   queue: [],
@@ -222,11 +222,11 @@ export const useAnimationStore = create<AnimationStore>()((set, get) => ({
 
   setAnimationNewState: (state, actions) => set({ animationNewState: state, animationLegalActionsByObject: actions }),
 
-  holdDrawVeil: (id) => {
-    const token = ++nextDrawVeil;
-    set((state) => ({ drawVeils: new Map(state.drawVeils).set(id, token) }));
+  holdDrawVeil: (id, snapshotSeq) => {
+    const veil = { snapshotSeq };
+    set((state) => ({ drawVeils: new Map(state.drawVeils).set(id, veil) }));
     return () => set((state) => {
-      if (state.drawVeils.get(id) !== token) return state;
+      if (state.drawVeils.get(id) !== veil) return state;
       const drawVeils = new Map(state.drawVeils);
       drawVeils.delete(id);
       return { drawVeils };

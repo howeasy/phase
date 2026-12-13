@@ -12,7 +12,7 @@ import { normalizeEvents } from "../animation/eventNormalizer";
 import { director } from "../animation/director";
 import { inferAnonymousDraws } from "../animation/cardDrawFlights";
 import { skipsDrawMotion } from "../animation/cardFlightTiming";
-import { discardPresentationTail, waitForPresentationTail } from "../animation/presentationTail";
+import { commitPresentationTail, discardPresentationTail } from "../animation/presentationTail";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { getPlayerId } from "../hooks/usePlayerId";
 import { audioManager } from "../audio/AudioManager";
@@ -1104,7 +1104,7 @@ async function runAction(
     }
     const outcome = await finishTyped(receipt, events);
     if (outcome.status === "applied" && useGameStore.getState().lastCommittedSeq === snapshotResult.seq) {
-      await waitForPresentationTail(snapshotResult.seq);
+      commitPresentationTail(snapshotResult.seq);
     } else discardPresentationTail(snapshotResult.seq);
     return outcome;
   } else {
@@ -1150,7 +1150,7 @@ async function runAction(
       : decide({ status: "superseded", cause: "stale-commit" });
     // The legacy terminal audio follows the commit attempt, not its disposition.
     playGameOverStinger(events);
-    if (committed) await waitForPresentationTail(snapshotResult.seq);
+    if (committed) commitPresentationTail(snapshotResult.seq);
     else discardPresentationTail(snapshotResult.seq);
     return outcome;
   }
@@ -1777,7 +1777,7 @@ async function processRemoteUpdateInner(
     discardPresentationTail(snapshot.seq);
     return;
   }
-  await waitForPresentationTail(snapshot.seq);
+  commitPresentationTail(snapshot.seq);
   if (!isCurrentDispatchGeneration(generation)) return;
 
   // 6. Play victory/defeat stinger on GameOver

@@ -10,10 +10,11 @@ import { useAnimationStore } from "../stores/animationStore.ts";
  *  surface that mounts with this true skips its entrance: framer reads
  *  `initial` only at mount, so gating `initial` on this value suppresses the
  *  entrance for a veiled mount only. */
-export function useFlightVeil(objectId: ObjectId, surface?: "hand", handSlotKey?: number): boolean {
+export function useFlightVeil(objectId: ObjectId, surface?: "hand", handSlotKey?: number, snapshotSeq?: number): boolean {
   const veiled = useAnimationStore((s) => s.flightVeiledObjectIds.has(objectId)
     || (surface === "hand" && (s.drawVeils.has(objectId)
-      || (handSlotKey !== undefined && s.drawVeils.has(handSlotKey)))));
+      || (handSlotKey !== undefined && snapshotSeq !== undefined
+        && s.drawVeils.get(handSlotKey)?.snapshotSeq === snapshotSeq))));
   const isPresent = useIsPresent();
   // A surface leaving while veiled stays hidden for its whole exit animation,
   // even if the flight lands first; otherwise it would flash back into view.
