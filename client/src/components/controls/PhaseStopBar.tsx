@@ -1,8 +1,7 @@
 import type { ParseKeys, TFunction } from "i18next";
 import type { Phase, PhaseStop, PhaseStopScope } from "../../adapter/types";
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createContext, Fragment, memo, type ReactNode, type RefObject, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useGameStore } from "../../stores/gameStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
@@ -170,10 +169,9 @@ export function usePhaseStopCycle(phase: Phase): {
 
 /**
  * One phase tile. Two densities share the same read:
- * - `row`: the landscape-phone combat group behind the action rail's "more"
- *   control; the current tile widens to name its step.
- * - `bar`: the desktop slim bar's ten tiles (28px); the current one widens to
- *   name its step, and the single global `PhaseTick` draws the amber mark.
+ * - `row`: reserved groups or landscape combat controls.
+ * - `bar`: the desktop slim bar's eleven tiles (28px); the current one widens to
+ *   name its step, and the inline `PhaseTick` draws the amber mark.
  *
  * Progress (mock-up `progress`): a tile is filled with a thin underline only
  * when the engine's own `steps_started_this_turn` tally reports that step
@@ -218,17 +216,13 @@ function PhaseDot({
   const flash = usePhaseFlash(isActive, speed);
   const tooltip = getPhaseTooltip(t, phase, stop?.scope, isActive);
 
-  // The slim bar uses 28px tiles (mock-up `.tile`); the row density stays the
-  // landscape phone's larger, tap-friendlier size.
   const sizing = density === "bar"
     // On a touch tablet the tap area is 44px both ways: the tiles spread to give
     // each its own half of the gap beside it, and the drawn tile stays 28px.
     // The lit tile is one width for every step name, so the bar does not move
     // as the turn goes on.
     ? `h-7 rounded-[7px] p-0 before:absolute before:-inset-[3px] before:content-[''] touch-tablet:before:-inset-[9px] ${isActive ? "w-[6.5rem] min-w-0 gap-1.5 px-2 touch-tablet:min-w-7" : "w-7"}`
-    : `h-6 w-6 gap-1.5 rounded-[7px] lg:h-8 lg:p-1 ${
-        isActive ? "lg:w-auto lg:min-w-8 lg:px-2" : "lg:w-8"
-      }`;
+    : rowTile(isActive);
   const fill = isActive
     ? "bg-cyan-950/82 text-white"
     : isDone
@@ -262,6 +256,7 @@ function PhaseDot({
       className={`group relative flex items-center justify-center border transition-colors duration-150 ${sizing} ${border} ${fill} ${dimmed} ${flash ? "phase-tile-flash" : ""}`}
       style={flash ? { animationDuration: `${PHASE_FLASH_MS * speed}ms` } : undefined}
     >
+      {isActive && <TileMark key={phase} phase={phase} speed={speed} />}
       <PhaseIconFor phase={phase} className={iconClass} />
       {isActive && (
         <span
@@ -296,12 +291,58 @@ function PhaseDot({
   );
 }
 
-/** Upkeep, Draw, Main1 — the left group of the compact-height desktop's
- *  stacked row above the plate (below `lg`, and on a short desktop window, the
- *  layout is unchanged). */
+const GROUP = "flex w-max items-center gap-0.5 rounded-[10px] border border-white/10 bg-slate-950/88 px-1 py-1 lg:px-1.5";
+const GROUPS = "flex w-max items-center gap-1.5 py-1";
+
+function rowTile(active: boolean) {
+  return `h-6 w-6 gap-1.5 rounded-[7px] lg:h-8 lg:p-1 pointer-coarse:min-h-11 pointer-coarse:min-w-11 ${
+    active ? "lg:w-auto lg:min-w-8 lg:px-2 lg:pointer-coarse:min-w-11" : "lg:w-8"
+  }`;
+}
+
+/** One active label can occur anywhere in the strip. Stack translations in
+ * one grid cell so the probe reserves the widest without subscribing to play. */
+export const PhaseStripProbe = memo(function PhaseStripProbe({ combat }: { combat: boolean }) {
+  const { t } = useTranslation("game");
+  const group = (phases: readonly Phase[], labels?: readonly Phase[]) => (
+    <div className={GROUP}>
+      {phases.map((phase, index) => {
+        const active = index === 0 ? labels : undefined;
+        return (
+          <span key={phase} className={`flex items-center border ${rowTile(!!active)}`}>
+            <span className="h-3 w-3 shrink-0 lg:h-4 lg:w-4" />
+            {active && (
+              <span className="hidden whitespace-nowrap text-[11px] font-bold lg:grid">
+                {active.map((name) => <span key={name} className="[grid-area:1/1]">{t(`phaseShortName.${name}`)}</span>)}
+              </span>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+  return combat ? (
+    <div data-phase-probe="combat" className="w-max pb-1.5">{group(COMBAT_PHASES, COMBAT_PHASES)}</div>
+  ) : (
+    <div data-phase-probe="groups" className={GROUPS}>
+      {group(LEFT_PHASES, PHASE_TILE_ORDER)}{group(COMBAT_PHASES)}{group(RIGHT_PHASES)}
+    </div>
+  );
+});
+
+export function PhaseGroups() {
+  return (
+    <div data-testid="hud-phase-groups" className={GROUPS}>
+      <PhaseIndicatorLeft />
+      <CombatPhaseIndicator />
+      <PhaseIndicatorRight />
+    </div>
+  );
+}
+
 export function PhaseIndicatorLeft() {
   return (
-    <div className="hidden items-center gap-0.5 rounded-[10px] border border-white/10 bg-slate-950/88 px-1 py-1 lg:flex lg:px-1.5">
+    <div className={GROUP}>
       {LEFT_PHASES.map((phase) => (
         <PhaseDot key={phase} phase={phase} />
       ))}
@@ -309,10 +350,10 @@ export function PhaseIndicatorLeft() {
   );
 }
 
-/** Main2, End — the right group of the compact-height desktop's stacked row. */
+/** Main2, End, Cleanup — the right group of the compact-height desktop's stacked row. */
 export function PhaseIndicatorRight() {
   return (
-    <div className="hidden items-center gap-0.5 rounded-[10px] border border-white/10 bg-slate-950/88 px-1 py-1 lg:flex lg:px-1.5">
+    <div className={GROUP}>
       {RIGHT_PHASES.map((phase) => (
         <PhaseDot key={phase} phase={phase} />
       ))}
@@ -320,7 +361,7 @@ export function PhaseIndicatorRight() {
   );
 }
 
-/** The ten tiles, in step order, on the desktop slim bar. The three groups the
+/** The eleven tiles, in step order, on the desktop slim bar. The three groups the
  *  old stacked row split into stay visually grouped: 3px between tiles and a
  *  5px spacer before Begin Combat and before the second main (mock-up
  *  `tiles`). */
@@ -350,7 +391,7 @@ export function PhaseBarTiles({ className = "" }: { className?: string } = {}) {
 /**
  * The one phase tile the slim bar keeps when the hand area is too narrow for
  * all ten. It still carries its own stop control; the bar's overflow popover
- * exposes the other nine steps' stops.
+ * exposes the other ten steps' stops.
  */
 export function PhaseCurrentTile({ phase }: { phase: Phase }) {
   return <PhaseDot phase={phase} density="bar" />;
@@ -359,12 +400,8 @@ export function PhaseCurrentTile({ phase }: { phase: Phase }) {
 /** BeginCombat through EndCombat — landscape phones keep this copy in the
  *  action rail; the desktop bar renders every phase itself. */
 export function CombatPhaseIndicator() {
-  const isCompactHeight = useIsCompactHeight();
   return (
-    <div
-      data-combat-phase-indicator
-      className={`${isCompactHeight ? "hidden lg:flex" : "flex"} items-center gap-0.5 rounded-[10px] border border-white/10 bg-slate-950/88 px-1 py-1 lg:px-1.5`}
-    >
+    <div data-combat-phase-indicator className={GROUP}>
       {COMBAT_PHASES.map((phase) => (
         <PhaseDot key={phase} phase={phase} />
       ))}
@@ -372,89 +409,58 @@ export function CombatPhaseIndicator() {
   );
 }
 
-/**
- * One amber tick that glides between the three phase groups. The groups live
- * in different widgets (left of the plate, beside the action dock, right of
- * the plate), so the mark is measured from whichever tile carries
- * `data-phase-current`. The measured arc plays once per phase; the coarse
- * poll only picks up geometry changes the HUD's observers cannot see.
- */
-export function PhaseTick() {
-  const phase = useGameStore((s) => s.gameState?.phase);
-  const speed = usePreferencesStore((s) => s.animationSpeedMultiplier);
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
-  const marker = useRef<HTMLDivElement>(null);
-  const prior = useRef<{ phase: Phase; left: number; top: number } | null>(null);
+/** Only an inline track provides a tick. Overflow panels render plain tiles. */
+type Anchor = { phase: Phase; x: number; y: number };
+const TickContext = createContext<RefObject<Anchor | null> | null>(null);
 
-  useEffect(() => {
-    if (!phase) {
-      setPosition(null);
-      prior.current = null;
-      return;
-    }
-    const measure = () => {
-      // The slim bar renders the wide and narrow tile sets together and lets a
-      // container query pick one; only the displayed tile has a layout box, so
-      // skip hidden candidates instead of giving up on the first.
-      let rect: DOMRect | null = null;
-      for (const tile of document.querySelectorAll<HTMLElement>(
-        '[data-phase-current="true"]',
-      )) {
-        // A seat being measured at another size (useFitSeatZoom) lays its tiles out unpainted behind a still copy: the tick stays
-        // where the player sees it until the seat is back.
-        if (tile.closest("[data-seat-held]")) return;
-        const candidate = tile.getBoundingClientRect();
-        if (candidate.width > 0 && candidate.height > 0) {
-          rect = candidate;
-          break;
-        }
-      }
-      if (!rect) {
-        setPosition(null);
-        return;
-      }
-      const box = rect;
-      const next = { left: box.left + box.width / 2, top: box.top - 5 };
-      const previous = prior.current;
-      prior.current = { phase, ...next };
-      if (previous && previous.phase !== phase && speed > 0 &&
-        !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-        marker.current?.animate?.([
-          { left: `${previous.left}px`, top: `${previous.top}px` },
-          { left: `${(previous.left + next.left) / 2}px`, top: `${Math.min(previous.top, next.top) - 26}px`, offset: 0.5 },
-          { left: `${next.left}px`, top: `${next.top}px` },
+export function PhaseTick({ children, enabled = true, combatOnly = false }: {
+  children: ReactNode;
+  enabled?: boolean;
+  combatOnly?: boolean;
+}) {
+  const prior = useRef<Anchor | null>(null);
+  const phase = useGameStore((s) => s.gameState?.phase);
+  useLayoutEffect(() => {
+    const tiles = combatOnly ? COMBAT_PHASES : PHASE_TILE_ORDER;
+    if (!enabled || !phase || !tiles.includes(phase)) prior.current = null;
+  }, [enabled, phase, combatOnly]);
+  return <TickContext.Provider value={enabled ? prior : null}>{children}</TickContext.Provider>;
+}
+
+function TileMark({ phase, speed }: { phase: Phase; speed: number }) {
+  const prior = useContext(TickContext);
+  const marker = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const node = marker.current;
+    if (!node || !prior) return;
+    const tile = node.parentElement!;
+    const home = () => {
+      const rect = tile.getBoundingClientRect();
+      return { phase, x: rect.left + rect.width / 2, y: rect.top, scale: rect.width / tile.offsetWidth };
+    };
+    const previous = prior.current;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    let flight: Animation | undefined;
+    if (previous && previous.phase !== phase && speed > 0 && !reduced?.matches) {
+      const next = home();
+      if (next.scale > 0) {
+        const x = (previous.x - next.x) / next.scale;
+        const y = (previous.y - next.y) / next.scale;
+        flight = node.animate?.([
+          { transform: `translate(${x}px, ${y}px)` },
+          { transform: `translate(${x / 2}px, ${Math.min(y, 0) - 26}px)`, offset: 0.5 },
+          { transform: "translate(0, 0)" },
         ], { duration: 420 * speed, easing: "cubic-bezier(.3,.7,.3,1)" });
       }
-      setPosition((previous) =>
-        previous
-        && Math.abs(previous.left - next.left) < 0.5
-        && Math.abs(previous.top - next.top) < 0.5
-          ? previous
-          : next,
-      );
-    };
-
-    measure();
-    const frame = requestAnimationFrame(measure);
-    const interval = window.setInterval(measure, 500);
-    window.addEventListener("resize", measure);
+    }
+    const cancel = () => flight?.cancel();
+    reduced?.addEventListener?.("change", cancel);
     return () => {
-      cancelAnimationFrame(frame);
-      clearInterval(interval);
-      window.removeEventListener("resize", measure);
+      cancel();
+      reduced?.removeEventListener?.("change", cancel);
+      const last = home();
+      prior.current = last.scale > 0 ? last : null;
     };
-  }, [phase, speed]);
-
-  if (!position) return null;
-  return (
-    <div
-      aria-hidden
-      ref={marker}
-      className="phase-tick"
-      style={{
-        left: `${position.left}px`,
-        top: `${position.top}px`,
-      }}
-    />
-  );
+  }, [phase, prior, speed]);
+  return prior ? <span ref={marker} aria-hidden className="phase-tick" /> : null;
 }

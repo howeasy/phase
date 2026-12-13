@@ -1,3 +1,4 @@
+import { choiceBottom, resolveChromeLayout } from "../chromeLayout.ts";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useGameLayout } from "../../../hooks/useGameLayout.ts";
@@ -135,5 +136,86 @@ describe("game column reservations", () => {
     expect(side.railInline).toBe(bottom.railInline);
     expect(side.fanWidth).toBe(bottom.fanWidth);
     expect(side.battlefield.width).toBeLessThan(bottom.battlefield.width);
+  });
+});
+
+describe("phase tracks and board choices", () => {
+  const demand = {
+    phaseGroups: { width: 520, height: 50 },
+    combatGroups: { width: 238, height: 60 },
+    phaseChip: { width: 94, height: 44 },
+    railWithoutCombat: 154,
+  };
+
+  it("hands off at the bar's functional minimum even with the log open", () => {
+    // 224 rail, 190 piles, 8 end padding, 265 minimum bar.
+    for (const delta of [-1, 0, 1]) {
+      const base = { ...inputs(1024, 768), width: 687 + delta };
+      for (const barHeight of [0, 54]) {
+        const plan = resolveChromeLayout({ ...base, barHeight }, demand);
+        expect(plan.phasePresentation).toBe(delta < 0 ? "chip" : "bar");
+        expect(plan.phaseTickAnchor).toBe(delta < 0 ? null : "bar");
+      }
+    }
+  });
+
+  it("reserves only space that clears a held fan and the field minimum", () => {
+    const base = { ...inputs(1280, 450), barHeight: 0, heldReach: 190 };
+    const home = resolveGameLayout(base);
+    const available = home.bandLimits.bottom.max - home.bandLimits.bottom.min;
+    for (const delta of [-1, 0, 1]) {
+      for (const axis of ["width", "height"] as const) {
+        const size = { ...demand.phaseGroups, [axis]: (axis === "width" ? home.hand.width : available) + delta };
+        const plan = resolveChromeLayout(base, { ...demand, phaseGroups: size });
+        expect(plan.phasePresentation).toBe(delta > 0 ? "chip" : "groups");
+        expect(plan.frameScroll).toBe(false);
+        if (delta > 0) expect(plan.phaseRect).toBeNull();
+        else {
+          const strip = plan.phaseRect!;
+          expect(strip.y + strip.height).toBeLessThanOrEqual(plan.frameHeight - base.heldReach);
+          expect(intersects(strip, plan.battlefield)).toBe(false);
+          expect(intersects(strip, plan.rail)).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("fits landscape combat independently of the mounted rail and keeps portrait on the chip", () => {
+    const base = inputs(812, 375);
+    for (const delta of [-1, 0, 1]) {
+      const combatGroups = { ...demand.combatGroups, width: 270 + delta };
+      for (const railHeight of [154, 214]) {
+        const plan = resolveChromeLayout({ ...base, railHeight }, { ...demand, combatGroups });
+        expect(plan.phasePresentation).toBe(delta > 0 ? "chip" : "chip-combat");
+        expect(plan.statusPresentation).toBe("compact");
+        expect(plan.phaseTickAnchor).toBe(delta > 0 ? null : "combat");
+      }
+    }
+    expect(resolveChromeLayout(base, { ...demand, railWithoutCombat: 360 }).phasePresentation).toBe("chip");
+    expect(resolveChromeLayout(inputs(375, 812), demand)).toMatchObject({
+      phasePresentation: "chip", statusPresentation: "portrait", phaseTickAnchor: null,
+    });
+  });
+
+  it("projects the field edge once, even with a stack row, held fan and scaled piles", () => {
+    for (const [width, height] of [[375, 812], [812, 375], [1024, 768], [3840, 2160]]) {
+      for (const stackSide of ["left", "right"] as const) for (const scale of [0.5, 2]) {
+        const plan = resolveChromeLayout({
+          ...inputs(width, height), stackSide, stackWidth: 240, heldReach: 210,
+          split: true, pileScale: scale, railScale: scale, scale: width / 1920 > 1 ? 2 : 1,
+        }, demand);
+        expect(plan.choiceBoundaryY).toBe(plan.battlefield.y + plan.battlefield.height);
+        expect(plan.choiceBoundaryY).toBeLessThanOrEqual(plan.hand.y);
+        if (plan.stack.y > 0) expect(plan.choiceBoundaryY).toBe(plan.stack.y);
+      }
+    }
+  });
+
+  it("accounts for frame scroll, safe edges, a moving plate and an expanding prompt", () => {
+    const frame = { top: 40, bottom: 760 };
+    expect(choiceBottom(800, frame, 60, 600, undefined, 84, 44)).toBe(228);
+    expect(choiceBottom(800, frame, 0, 900, undefined, 84, 44)).toBe(48);
+    expect(choiceBottom(800, frame, 0, 600, 400, 84, 44)).toBe(408);
+    expect(choiceBottom(800, frame, 0, 600, 40, 164, 44)).toBe(584);
   });
 });

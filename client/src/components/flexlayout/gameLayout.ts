@@ -19,6 +19,7 @@ export interface GameLayoutInputs extends Size {
   piles: Size;
   pileScale: number;
   barHeight: number;
+  reserveBarWidth?: boolean;
   hand: HandDemand;
   heldReach: number;
   stackWidth: number;
@@ -31,6 +32,7 @@ export interface LayoutPlan {
   hand: LayoutRect;
   rail: LayoutRect;
   stack: LayoutRect;
+  barFits: boolean;
   sideDock: boolean;
   railScale: number;
   railInline: number;
@@ -65,7 +67,8 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
     : (mobile ? 270 : width < 1120 ? 200 : 344) * cornerZoom;
   // Leave the narrowest complete bar (265 HUD px) and the actual pile cluster.
   const requestedPileWidth = Math.ceil(piles.width * input.pileScale);
-  const spare = width - requestedPileWidth - (bar ? 265 * scale : 160) - 2 * gap - 8;
+  const barMinimum = 265 * scale;
+  const spare = width - requestedPileWidth - (bar || input.reserveBarWidth ? barMinimum : 160) - 2 * gap - 8;
   // Preserve a usable ribbon and the piles at their minimum preference
   // before granting the rail any space. Portrait has a separate rail row.
   const railRoom = width - MIN_FAN_WIDTH - FAN_GUTTER - Math.ceil(piles.width / 2) - 2 * gap;
@@ -140,6 +143,7 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
   const railRunway = sideDock && (!stackSharesRail || !stackWidth) ? rail.y
     : portrait ? 0 : Math.max(0, rail.y - (frameHeight - bottom));
   return {
+    barFits: handWidth - pileWidth - 8 >= barMinimum,
     battlefield, stack, rail, sideDock, railScale, railInline, railRunway, frameHeight,
     frameScroll: frameHeight > height,
     bandLimits: { top: { min: topMin, max: topMax, compact }, bottom: { min: bottomMin, max: bottomMax, compact } },

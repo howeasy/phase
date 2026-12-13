@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { motion, useTransform } from "framer-motion";
 
 import {
@@ -66,6 +67,12 @@ export function DraggableWidget({
     y,
     scale,
   } = useDraggableWidget(target, offsetBounds, maxScale);
+  useLayoutEffect(() => {
+    const widget = ref.current;
+    if (flexZone !== "playerHud" || !widget) return;
+    return y.on("change", () => widget.dispatchEvent(new Event("phase:hud-move")));
+  }, [flexZone, ref, y]);
+
   // A temporary home request takes effect only after the pointer releases.
   const useHomeOffset = offsetMode === "home" && !dragging;
   const dragEnabled = !useHomeOffset && drag;

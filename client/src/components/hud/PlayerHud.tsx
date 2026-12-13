@@ -21,7 +21,6 @@ import { LifeBarTrack } from "../controls/LifeBar.tsx";
 import { useLifeBarModel } from "../../hooks/useLifeBar.ts";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import { ManaPoolSummary } from "./ManaPoolSummary.tsx";
-import { PhaseIndicatorLeft, PhaseIndicatorRight, CombatPhaseIndicator } from "../controls/PhaseStopBar.tsx";
 import { CityBlessingBadge, ConditionBadge, CounterBadge, DungeonBadge, EnduringStoryBadge, InitiativeBadge, MonarchBadge, PendingSpellBadge, PoisonCounterBadge, RingBenefitsBadge, StatusBadge, UnboundedBadge } from "./HudBadges.tsx";
 import { EnchantmentsBadge } from "./EnchantmentsBadge.tsx";
 import { HudPlate } from "./HudPlate.tsx";
@@ -32,6 +31,7 @@ import { PlayerLatency } from "./PlayerLatency.tsx";
 import { useTurnStepText } from "./turnStepText.ts";
 
 interface PlayerHudProps {
+  slimBar?: boolean;
   /** The HUD's root node. The action rail measures it, together with the
    *  `data-player-hud-side-controls` column, to keep its status row clear of
    *  the plate and Undo on short landscape screens. */
@@ -109,7 +109,7 @@ function useMovableNode(target: HTMLElement | null | undefined) {
   return node;
 }
 
-export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: PlayerHudProps) {
+export function PlayerHud({ ref, slimBar: resolvedBar, sideControlsHost, railMaxScale = Infinity }: PlayerHudProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
   // CR 805.4a: the engine's turn owner, resolved by the one display model, so a
@@ -140,7 +140,8 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   // Decided from the model, not the element: a seat with no bar (∞, Horde, no published
   // starting total) must not reserve the bar row or the plate's bar minimum width.
   const { model: lifeBarModelForSeat } = useLifeBarModel(playerId);
-  const compact = isMobile || isCompactHeight;
+  const slimBar = resolvedBar ?? (!isMobile && !isCompactHeight);
+  const compact = !slimBar;
 
   const canActForWaitingState = useCanActForWaitingState();
   // CR 115.1: the engine's legal set can name this seat. `getWaitingForPlayerChoiceIds`
@@ -167,9 +168,6 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   const seatColor = useSeatColor(playerId);
   const avatarIdentity = useMultiplayerStore((s) => s.playerAvatars.get(playerId) ?? null);
   const stepText = useTurnStepText();
-  // Below `lg`, and on a compact-height desktop, the stacked HUD is unchanged.
-  // Only the normal-height desktop gets the docked slim bar.
-  const slimBar = !compact;
   const [sideControlsAnchor, setSideControlsAnchor] = useState<HTMLDivElement | null>(null);
   const sideControlsDocked = useSideControlsDock(sideControlsAnchor, sideControlsHost);
   const sideControlsNode = useMovableNode(
@@ -295,20 +293,6 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
         </>
       ) : (
         <>
-          {/* The compact-height desktop keeps the old stacked row: the phase
-              groups narrow to the current step on their own (lg: classes). */}
-          {!isMobile && (
-            <div
-              data-testid="hud-phase-row"
-              className={`absolute bottom-full left-1/2 z-30 mb-1 hidden -translate-x-1/2 flex-col items-center gap-1 lg:flex`}
-            >
-              <div data-testid="hud-phase-groups" className="flex items-center gap-1.5">
-                <PhaseIndicatorLeft />
-                <CombatPhaseIndicator />
-                <PhaseIndicatorRight />
-              </div>
-            </div>
-          )}
           <HudPlate
             label={label}
             tone={hudTone}

@@ -87,8 +87,8 @@ import { isFocusTargetAvailable } from "../components/ui/focusTarget.ts";
 import { ActionButton } from "../components/board/ActionButton.tsx";
 import { ActionRailStatusRow } from "../components/board/ActionRailStatusRow.tsx";
 import { PriorityModeChip } from "../components/controls/PriorityModeChip.tsx";
-import { CombatPhaseIndicator, PhaseTick } from "../components/controls/PhaseStopBar.tsx";
-import { MobilePhaseChip } from "../components/controls/MobilePhaseChip.tsx";
+import { CombatPhaseIndicator, PhaseGroups, PhaseStripProbe, PhaseTick } from "../components/controls/PhaseStopBar.tsx";
+import { MobilePhaseChip, PhaseChipProbe } from "../components/controls/MobilePhaseChip.tsx";
 import { MayTriggerAutoChoiceList } from "../components/board/MayTriggerAutoChoiceList.tsx";
 import { PriorityYieldList } from "../components/board/PriorityYieldList.tsx";
 import { OpponentHand } from "../components/hand/OpponentHand.tsx";
@@ -1106,9 +1106,6 @@ function GamePageContent({
   const dispatch = useGameDispatch();
   const isMobile = useIsMobile();
   const isCompactHeight = useIsCompactHeight();
-  // The docked slim bar is the normal-height desktop HUD. Below `lg`, and on
-  // compact-height desktops, the stacked HUD stays in the board.
-  const slimBar = !isMobile && !isCompactHeight;
   useGameViewportLock();
   const gameState = useGameStore((s) => s.gameState);
   const isBestOfThree = gameState?.match_config?.match_type === "Bo3";
@@ -1301,6 +1298,8 @@ function GamePageContent({
     !multiplayerSplitLayoutNudgeDismissed;
   const layout = useGameLayout(splitBoardActive, isMobile, isCompactHeight);
   const { plan } = layout;
+  const slimBar = plan.phaseTickAnchor === "bar";
+  const portraitStatus = plan.statusPresentation === "portrait";
   usePublishBoardInsets(layout.battlefield, overlayRootRef, plan.battlefield.x);
   const { gridTemplateRows, gridTemplateColumns, stack, rail } = plan;
   // The table wash is painted in the battlefield row's box and starts at the
@@ -1360,8 +1359,8 @@ function GamePageContent({
   const railMaxScale = plan.railScale;
   const railGap = isCompactHeight ? 6 : 12;
   const playerHud = useMemo(
-    () => <PlayerHud ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
-    [sideControlsHost, railMaxScale],
+    () => <PlayerHud slimBar={slimBar} ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
+    [sideControlsHost, railMaxScale, slimBar],
   );
 
   useAudioContext("battlefield");
@@ -1757,7 +1756,7 @@ function GamePageContent({
     >
       <SpectatorChrome />
       <BattlefieldBackground key={`${boardBackground}-${playerId}`} />
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col [margin:env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)]">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col [margin:var(--game-safe-top)_var(--game-safe-right)_var(--game-safe-bottom)_var(--game-safe-left)]">
 
       {/* Persistent Sandbox banner — visible to all players whenever the
           game's format_config has debug actions enabled. Not dismissible. */}
@@ -1808,7 +1807,6 @@ function GamePageContent({
       )}
 
       <DebugModeBanner />
-      <PhaseTick />
 
       <FlexEditOverlay bandHeight={plan.bandHeight} bandLimits={plan.bandLimits} />
       {/* The log, safe edges, banners and edit toolbar are outside this frame.
@@ -1822,6 +1820,21 @@ function GamePageContent({
         className={`relative ${boardChoiceLayerActive && !isReconnecting ? GAME_Z_LAYER.boardChoiceGrid : GAME_Z_LAYER.board} grid min-h-0 min-w-0 flex-1${isReconnecting ? " pointer-events-none [--tap-through-events:none]" : ""}`}
         style={{ gridTemplateRows, gridTemplateColumns, height: plan.frameHeight }}
       >
+        {(isCompactHeight || isMobile) && (
+          <div inert aria-hidden className="invisible pointer-events-none absolute inset-0 overflow-clip">
+            <PhaseStripProbe combat={isMobile} />
+            {isMobile && <PhaseChipProbe />}
+          </div>
+        )}
+        {plan.phaseRect && (
+          <div
+            data-testid="hud-phase-row"
+            className="absolute z-30 flex justify-center"
+            style={{ left: plan.phaseRect.x, top: plan.phaseRect.y, width: plan.phaseRect.width, height: plan.phaseRect.height }}
+          >
+            <PhaseTick enabled={plan.phaseTickAnchor === "groups"}><PhaseGroups /></PhaseTick>
+          </div>
+        )}
         {/* Background layer for the table wash: the battlefield row's own box,
             painted under every row, so the wash sits behind the hand, the slim
             bar and all controls. Absolute, so it takes no grid track. */}
@@ -2053,11 +2066,11 @@ function GamePageContent({
             className="pointer-events-none flex w-0 flex-col items-end empty:hidden"
           />
         )}
-        {!isSpectatorMode && (
+        {!isSpectatorMode && portraitStatus && (
           <div
             data-mobile-action-left
             data-tap-through
-            className="hidden flex-col gap-1 max-lg:portrait:flex max-lg:portrait:min-w-0"
+            className="flex min-w-0 flex-col gap-1"
           >
             <div data-tap-through className="flex flex-col gap-1 max-lg:gap-1">
               <div data-tap-through className="flex items-center gap-1.5">
@@ -2073,6 +2086,11 @@ function GamePageContent({
             </div>
           </div>
         )}
+        {plan.phasePresentation === "chip-combat" && (
+          <div data-tap-through>
+            <PhaseTick combatOnly enabled={plan.phaseTickAnchor === "combat"}><CombatPhaseIndicator /></PhaseTick>
+          </div>
+        )}
         <div
           data-mobile-action-right
           data-corner-controls=""
@@ -2082,11 +2100,6 @@ function GamePageContent({
           {railNudge === "flow" && <FlowHelpNudge />}
           {railNudge === "sandbox" && <SandboxToolsNudge />}
           {railNudge === "report" && <ReportCardNudge />}
-          {/* Combat steps live on the slim bar (or beside the stacked plate on a
-              short desktop); only landscape phones keep this copy in the rail. */}
-          <div data-tap-through className="hidden max-lg:landscape:block">
-            <CombatPhaseIndicator />
-          </div>
           {isSpectatorMode ? (
             <div data-tap-through className="flex flex-row items-center gap-1.5">
               <TurnStatusLine />
@@ -2094,10 +2107,11 @@ function GamePageContent({
             </div>
           ) : (
             <>
-              <div data-tap-through className="hidden max-lg:portrait:block max-lg:portrait:w-full">
-                <TurnStatusLine />
-              </div>
-              <ActionRailStatusRow />
+              <ActionRailStatusRow
+                statusPresentation={plan.statusPresentation}
+                phasePresentation={plan.phasePresentation}
+                showMode={isMobile}
+              />
               <div
                 ref={actionColumnRef}
                 data-testid="action-column"
@@ -2388,7 +2402,7 @@ function GamePageContent({
           <DialogHost>
             {waitingFor != null &&
               isClickThroughWaitingFor(waitingFor, objects) &&
-              canActForWaitingState && <TargetingOverlay boardRef={layout.battlefield} playerHud={playerHudElement} />}
+              canActForWaitingState && <TargetingOverlay frameRef={layout.root} plan={plan} playerHud={playerHudElement} />}
             {waitingFor != null &&
               MANA_PAYMENT_WAITING_FOR_TYPES.has(waitingFor.type) &&
               canActForWaitingState && <ManaPaymentUI />}
@@ -2870,7 +2884,7 @@ function MulliganPanel({
         animate={{ opacity: peeked ? 0 : 1 }}
         transition={{ duration: 0.24, ease: "easeOut" }}
       />
-      <div className="relative flex min-h-full items-center justify-center pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
+      <div className="relative flex min-h-full items-center justify-center [padding:var(--game-safe-top)_var(--game-safe-right)_var(--game-safe-bottom)_var(--game-safe-left)]">
         {/* Grow with the card row so a whole hand shows without scrolling when
             the viewport fits it, with a minimum of 72rem before scaling.
             Below that, cap the dialog at the viewport and scroll the row. */}

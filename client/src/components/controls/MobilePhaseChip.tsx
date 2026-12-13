@@ -1,5 +1,5 @@
 import type { ParseKeys } from "i18next";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { Phase, PhaseStopScope } from "../../adapter/types";
@@ -32,10 +32,27 @@ const SCOPE_PILL_CLASS: Record<PhaseStopScope, string> = {
   OpponentsTurns: "border-rose-400/40 bg-rose-400/10 text-rose-300",
 };
 
+function chipStyle(compact: boolean) {
+  return `relative flex shrink-0 pointer-coarse:min-h-11 pointer-coarse:min-w-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-400/20 bg-slate-950/64 py-1 text-[10px] font-semibold text-slate-300 ring-1 ring-cyan-400/15 backdrop-blur-xl transition-all duration-200 hover:border-cyan-300/40 hover:text-white hover:ring-cyan-300/30 ${compact ? "px-2 tracking-wide" : "px-3 uppercase tracking-[0.18em]"}`;
+}
+
+export const PhaseChipProbe = memo(function PhaseChipProbe() {
+  const { t } = useTranslation("game");
+  return (
+    <span data-phase-probe="chip" className={`w-max ${chipStyle(true)}`}>
+      <span className="h-1.5 w-1.5" />
+      <span className="h-3 w-3" />
+      <span className="grid">
+        {(["Untap", ...PHASE_TILE_ORDER] as const).map((phase) => (
+          <span key={phase} className="[grid-area:1/1]">{t(`phaseShortName.${phase}`)}</span>
+        ))}
+      </span>
+    </span>
+  );
+});
+
 /**
- * Compact persistent phase display for mobile, where the desktop PhaseDot
- * strips are hidden (their 24px stop-toggle targets are untappable and crowd
- * the HUD). Splits the dots' two jobs across a disclosure: the chip shows the
+ * Compact phase disclosure for boards without an inline strip. It shows the
  * current phase (icon + name, seat-color dot for whose turn), and tapping it
  * opens the phase-stop sheet with full-size per-step stop controls.
  *
@@ -79,7 +96,7 @@ export function MobilePhaseChip({
         aria-label={t("phaseStop.chipAria", { phase: phaseLabel })}
         aria-haspopup="dialog"
         aria-expanded={sheetOpen}
-        className={`relative flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-cyan-400/20 bg-slate-950/64 py-1 text-[10px] font-semibold text-slate-300 ring-1 ring-cyan-400/15 backdrop-blur-xl transition-all duration-200 hover:border-cyan-300/40 hover:text-white hover:ring-cyan-300/30 ${compact ? "px-2 tracking-wide" : "px-3 uppercase tracking-[0.18em]"} ${className ?? ""}`}
+        className={`${chipStyle(compact)} ${className ?? ""}`}
       >
         {/* Seat-color dot: whose turn it is, mirroring the HUD plate's
             dot+label identity convention. */}

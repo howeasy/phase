@@ -1,10 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { resolveGameLayout } from "../components/flexlayout/gameLayout.ts";
+import { resolveChromeLayout } from "../components/flexlayout/chromeLayout.ts";
 import { HAND_STAGGER_SECONDS, HAND_TWEEN_SECONDS, type HandDemand } from "../components/hand/handFanPresentation.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
 
-/** The frame is sized only by its parent. The three observed children have
+/** The frame is sized only by its parent. The observed children have
  * intrinsic block sizes; never observe the tracks that consume those sizes. */
 export function useGameLayout(split: boolean, mobile: boolean, compact: boolean) {
   const root = useRef<HTMLDivElement>(null);
@@ -18,18 +18,42 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
   const [sizes, setSizes] = useState(() => ({
     width: window.innerWidth, height: window.innerHeight, scale: screenScale(),
     portrait: window.innerWidth <= window.innerHeight,
+    groupsW: 0, groupsH: 0, combatW: 0, combatH: 0, chipW: 0, chipH: 0, railWithoutCombat: 0,
     railHeight: 0, pileWidth: 0, pileHeight: 0, barHeight: 0,
   }));
+  const [held, setHeld] = useState({ reach: 0, count: 0, width: 0, height: 0 });
+  // A different column (rotation, log, edit toolbar) has a different origin
+  // and card budget. Never carry a tall portrait reservation into landscape.
+  const heldReach = sizes.width === held.width && sizes.height === held.height ? held.reach : 0;
+  const [previousSideDock, setPreviousSideDock] = useState(false);
+  const plan = useMemo(() => resolveChromeLayout({
+    ...sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock,
+    piles: { width: sizes.pileWidth, height: sizes.pileHeight }, pileScale,
+  }, {
+    phaseGroups: { width: sizes.groupsW, height: sizes.groupsH },
+    combatGroups: { width: sizes.combatW, height: sizes.combatH },
+    phaseChip: { width: sizes.chipW, height: sizes.chipH },
+    railWithoutCombat: sizes.railWithoutCombat,
+  }), [sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock, pileScale]);
+  const hasBar = plan.phasePresentation === "bar";
   useLayoutEffect(() => {
     const frame = root.current;
     if (!frame) return;
     const rail = frame.querySelector<HTMLElement>('[data-flex-zone="actionRail"]');
     const piles = frame.querySelector<HTMLElement>('[data-flex-zone="playerPiles"]');
     const bar = frame.querySelector<HTMLElement>("[data-player-bar-slot]");
+    const groups = frame.querySelector<HTMLElement>('[data-phase-probe="groups"]');
+    const combat = frame.querySelector<HTMLElement>('[data-phase-probe="combat"]');
+    const chip = frame.querySelector<HTMLElement>('[data-phase-probe="chip"]');
+    const body = rail?.querySelector<HTMLElement>("[data-mobile-action-right]");
     const measure = () => {
       const next = {
         width: frame.clientWidth || window.innerWidth, height: frame.clientHeight || window.innerHeight,
         portrait: window.innerWidth <= window.innerHeight, scale: screenScale(),
+        groupsW: groups?.offsetWidth ?? 0, groupsH: groups?.offsetHeight ?? 0,
+        combatW: combat?.offsetWidth ?? 0, combatH: combat?.offsetHeight ?? 0,
+        chipW: chip?.offsetWidth ?? 0, chipH: chip?.offsetHeight ?? 0,
+        railWithoutCombat: body?.offsetHeight ?? 0,
         railHeight: rail?.offsetHeight ?? 0, barHeight: bar?.offsetHeight ?? 0,
         pileWidth: piles?.offsetWidth ?? 0, pileHeight: piles?.offsetHeight ?? 0,
       };
@@ -37,19 +61,10 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
     };
     const stop = observeViewportSize(measure);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    for (const el of [frame, rail, piles, bar]) if (el) observer?.observe(el);
+    for (const el of [frame, rail, piles, bar, groups, combat, chip, body]) if (el) observer?.observe(el);
     return () => { stop(); observer?.disconnect(); };
-  }, [mobile, compact]);
+  }, [mobile, compact, hasBar]);
 
-  const [held, setHeld] = useState({ reach: 0, count: 0, width: 0, height: 0 });
-  // A different column (rotation, log, edit toolbar) has a different origin
-  // and card budget. Never carry a tall portrait reservation into landscape.
-  const heldReach = sizes.width === held.width && sizes.height === held.height ? held.reach : 0;
-  const [previousSideDock, setPreviousSideDock] = useState(false);
-  const plan = useMemo(() => resolveGameLayout({
-    ...sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock,
-    piles: { width: sizes.pileWidth, height: sizes.pileHeight }, pileScale,
-  }), [sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock, pileScale]);
   // AnimatePresence keeps departing cards in the DOM. Grow immediately, but
   // release the old envelope only once the lift/layout/exit tween has settled.
   useLayoutEffect(() => {

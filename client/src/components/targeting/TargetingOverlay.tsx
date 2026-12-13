@@ -1,3 +1,4 @@
+import { choiceBottom, type ChromeLayout } from "../flexlayout/chromeLayout.ts";
 import { AnimatePresence, motion } from "framer-motion";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
@@ -132,59 +133,63 @@ const COPY_RETARGET_KEEP_LABEL_KEY = {
 function useBoardChoiceAnchor(
   actionsRef: RefObject<HTMLDivElement | null>,
   promptRef: RefObject<HTMLDivElement | null>,
-  boardRef: RefObject<HTMLDivElement | null> | undefined,
+  frameRef: RefObject<HTMLDivElement | null> | undefined,
+  plan: ChromeLayout | undefined,
   plate: HTMLElement | null | undefined,
   visible: boolean,
 ) {
   useLayoutEffect(() => {
     const actions = actionsRef.current;
     const prompt = promptRef.current;
-    const column = boardRef?.current;
-    if (!visible || !actions || !column) return;
-    let frame = 0;
-    let left = -1;
-    let right = -1;
-    let clearance = -1;
+    const frame = frameRef?.current;
+    const portal = actions?.parentElement;
+    if (!visible || !actions || !portal || !frame || !plan) return;
+    const widget = plate?.closest('[data-flex-zone="playerHud"]');
+    let pending = 0;
+    let last = Number.NaN;
     const measure = () => {
-      const board = column.getBoundingClientRect();
+      const bounds = frame.getBoundingClientRect();
+      if (!bounds.height) return;
       const hud = plate?.getBoundingClientRect();
-      const nextLeft = board.width ? Math.round(board.left) : 0;
-      const nextRight = board.width ? Math.round(window.innerWidth - board.right) : 0;
-      // A plate dragged to the top edge must not push the choices off screen
-      // or over the instruction: the row stays below the prompt's bottom edge.
-      const promptBottom = prompt?.getBoundingClientRect().bottom ?? 0;
-      const boundary = hud?.height ? Math.min(board.bottom, hud.top) : board.bottom;
-      const nextClearance = Math.max(0, Math.min(
-        Math.ceil(window.innerHeight - boundary) + 8,
-        window.innerHeight - actions.offsetHeight - 8 - Math.max(promptBottom, 0),
-      ));
-      if (nextLeft !== left) {
-        actions.style.left = `${nextLeft}px`;
-        if (prompt) prompt.style.left = `${nextLeft}px`;
-      }
-      if (nextRight !== right) {
-        actions.style.right = `${nextRight}px`;
-        if (prompt) prompt.style.right = `${nextRight}px`;
-      }
-      if (nextClearance !== clearance) actions.style.bottom = `${nextClearance}px`;
-      left = nextLeft;
-      right = nextRight;
-      clearance = nextClearance;
-      // A band resize, a reflow in an adjacent row, or a HUD drag can move the
-      // plate without resizing it. Follow the rendered position while choices
-      // are mounted, without rerendering the prompt on each frame.
-      frame = requestAnimationFrame(measure);
+      const bottom = choiceBottom(
+        window.innerHeight, bounds, frame.scrollTop, plan.choiceBoundaryY,
+        hud?.height ? hud.top : undefined, prompt?.getBoundingClientRect().bottom ?? 0, actions.offsetHeight,
+      );
+      if (last === bottom) return;
+      last = bottom;
+      portal.style.setProperty("--game-board-choice-bottom", `${bottom}px`);
+    };
+    // MotionValue changes precede Framer's transform write.
+    const afterMotion = () => {
+      if (!pending) pending = requestAnimationFrame(() => {
+        pending = 0;
+        measure();
+      });
     };
     measure();
-    return () => cancelAnimationFrame(frame);
-  }, [actionsRef, promptRef, boardRef, plate, visible]);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    for (const element of [frame, actions, prompt, plate]) if (element) observer?.observe(element);
+    window.addEventListener("resize", measure);
+    frame.addEventListener("scroll", measure);
+    widget?.addEventListener("phase:hud-move", afterMotion);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+      frame.removeEventListener("scroll", measure);
+      widget?.removeEventListener("phase:hud-move", afterMotion);
+      cancelAnimationFrame(pending);
+      portal.style.removeProperty("--game-board-choice-bottom");
+    };
+  }, [actionsRef, promptRef, frameRef, plan, plate, visible]);
 }
 
 export function TargetingOverlay({
-  boardRef,
+  frameRef,
+  plan,
   playerHud,
 }: {
-  boardRef?: RefObject<HTMLDivElement | null>;
+  frameRef?: RefObject<HTMLDivElement | null>;
+  plan?: ChromeLayout;
   playerHud?: HTMLElement | null;
 }) {
   const { t } = useTranslation(["game", "common"]);
@@ -350,7 +355,7 @@ export function TargetingOverlay({
     isChooseTokenHost || isChooseObjectsSinglePick || isRetargetChoice || isTapCreatureChoice || isBoardChoice);
   const actionsRef = useRef<HTMLDivElement>(null);
   const promptBlockRef = useRef<HTMLDivElement | null>(null);
-  useBoardChoiceAnchor(actionsRef, promptBlockRef, boardRef, playerHud, showOverlay);
+  useBoardChoiceAnchor(actionsRef, promptBlockRef, frameRef, plan, playerHud, showOverlay);
   // Offer the disclosure only when the collapsed caption actually clips. This
   // keeps short engine descriptions from presenting a control with no visible
   // effect, while measuring the live line preserves the existing truncation
@@ -684,8 +689,8 @@ export function TargetingOverlay({
         <div
           ref={attachPromptBlock}
           data-targeting-prompt
-          className="absolute left-0 right-0 flex flex-col items-center gap-1 px-2"
-          style={{ top: "var(--game-targeting-prompt-top, 0.25rem)" }}
+          className="game-board-x absolute flex flex-col items-center gap-1 px-2"
+          style={{ top: "calc(var(--game-safe-top, 0px) + var(--game-targeting-prompt-top, 0.25rem))" }}
         >
           {/* `min(48rem, 100%)` rather than a plain `max-w-3xl`: the caption
               line does not wrap, so the bar's min-content width runs past any
@@ -802,8 +807,8 @@ export function TargetingOverlay({
         <div
           ref={actionsRef}
           data-board-choice-actions
-          className="absolute inset-x-0 flex flex-wrap justify-center gap-4 px-2"
-          style={{ bottom: "var(--game-board-choice-bottom)" }}
+          className="game-board-x absolute flex flex-wrap justify-center gap-4 px-2"
+          style={{ bottom: "var(--game-board-choice-bottom, var(--game-safe-bottom, 0px))" }}
         >
           {legalPlayerTargets.map((targetPlayerId) => {
             const seatColor = getSeatColor(targetPlayerId, seatOrder);

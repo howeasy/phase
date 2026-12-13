@@ -190,3 +190,45 @@ test("choices stay clear of the prompt when the plate is dragged to sit level wi
   const { clearOfPrompt, promptCentered, fullAndClickable, choiceCount } = await placement(page);
   expect({ clearOfPrompt, promptCentered, fullAndClickable, choiceCount }).toEqual({ clearOfPrompt: true, promptCentered: true, fullAndClickable: true, choiceCount: 4 });
 });
+
+test("the live choice row follows asymmetric safe edges and the scrolled battlefield", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loadTargetChoice(page, save, "focused");
+  await page.addStyleTag({ content: `
+    :root { --game-safe-top: 24px; --game-safe-right: 20px; --game-safe-bottom: 32px; --game-safe-left: 68px; }
+  ` });
+  const read = () => page.evaluate(({ actionRow, bottomHud }) => {
+    const grid = document.querySelector<HTMLElement>("[data-board-grid]")!;
+    const frame = grid.parentElement!.getBoundingClientRect();
+    const field = grid.querySelector('[data-flex-zone="battlefield"]')!.getBoundingClientRect();
+    const hud = grid.querySelector(bottomHud)!.getBoundingClientRect();
+    const prompt = document.querySelector("[data-targeting-prompt]")!.getBoundingClientRect();
+    const row = document.querySelector(actionRow)!;
+    const box = row.getBoundingClientRect();
+    const bottom = Math.min(field.bottom, frame.bottom, hud.top) - 8;
+    const buttons = Array.from(row.querySelectorAll("button"));
+    return {
+      inset: frame.left >= 67 && frame.right <= innerWidth - 19 && frame.bottom <= innerHeight - 31,
+      aligned: [box, prompt].every((rect) => Math.abs(rect.left - field.left) < 1 && Math.abs(rect.right - field.right) < 1),
+      clear: prompt.top >= 24 && box.top >= prompt.bottom + 7 && Math.abs(box.bottom - bottom) <= 1,
+      reachable: buttons.length >= 4 && buttons.every((button) => {
+        const rect = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }),
+    };
+  }, { actionRow, bottomHud });
+  const safe = { inset: true, aligned: true, clear: true, reachable: true };
+  await expect.poll(read).toEqual(safe);
+  // Give the frame scroll range without changing the resolver's hand or field inputs.
+  await page.locator("[data-board-grid]").evaluate((grid) => {
+    const frame = grid.parentElement!;
+    frame.style.overflowY = "auto";
+    frame.style.scrollbarWidth = "none";
+    const tail = document.createElement("div");
+    tail.style.height = "80px";
+    frame.append(tail);
+    frame.scrollTop = 48;
+  });
+  await expect.poll(() => page.locator("[data-board-grid]").evaluate((grid) => grid.parentElement!.scrollTop)).toBe(48);
+  await expect.poll(read).toEqual(safe);
+});

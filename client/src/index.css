@@ -397,9 +397,10 @@
   --game-player-row-height: min(calc(0.18 * (100dvh - var(--game-top-overlay-offset, 0px))), calc(150px * var(--screen-scale)));
   --hand-fan-width-budget: 92vw;
   --player-bar-bottom: 0px;
-  --game-board-choice-bottom: calc(
-    env(safe-area-inset-bottom) + var(--game-player-row-height) + var(--game-mobile-hand-lift) + 0.75rem
-  );
+  --game-safe-top: env(safe-area-inset-top, 0px);
+  --game-safe-right: env(safe-area-inset-right, 0px);
+  --game-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --game-safe-left: env(safe-area-inset-left, 0px);
   --card-base: clamp(4rem, calc((7vw + 11vh) / 2), 6.75rem);
   --card-w: calc(var(--card-base) * var(--card-size-scale) * var(--card-viewport-scale));
   --card-h: calc(var(--card-w) * 1.4);
@@ -1532,7 +1533,9 @@ select.select-dark option {
 /* The amber tick that glides between the phase tiles, and the one-shot flash
    of a tile that has just become current (mock-up `.flash`). Display only. */
 .phase-tick {
-  position: fixed;
+  position: absolute;
+  left: 50%;
+  top: -6px;
   z-index: 40;
   width: 12px;
   height: 4px;
