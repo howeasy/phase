@@ -295,6 +295,28 @@ describe("useHandScrubPreview", () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it("scrubs past a draw-veiled card until it becomes visible", () => {
+    vi.useFakeTimers();
+    render(<ScrubHarness onOpen={vi.fn()} />);
+    const hand = screen.getByTestId("hand");
+    screen.getByTestId("card-11").getBoundingClientRect = () => rect(0, 100);
+    const second = screen.getByTestId("card-12");
+    second.getBoundingClientRect = () => rect(70, 170);
+    second.style.visibility = "hidden";
+
+    const contact = { button: 0, clientY: 100, isPrimary: true, pointerId: 7, pointerType: "touch" };
+    fireEvent.pointerDown(hand, { ...contact, clientX: 40 });
+    act(() => vi.advanceTimersByTime(400));
+
+    fireEvent.pointerMove(hand, { ...contact, clientX: 95 });
+    expect(useUiStore.getState().inspectedObjectId).toBe(11);
+
+    second.style.removeProperty("visibility");
+    fireEvent.pointerMove(hand, { ...contact, clientX: 96 });
+    expect(useUiStore.getState().inspectedObjectId).toBe(12);
+    fireEvent.pointerUp(hand, { ...contact, clientX: 96 });
+  });
+
   it("allows a deliberate tap after consuming a held preview's delayed click", () => {
     vi.useFakeTimers();
     const onOpen = vi.fn();
