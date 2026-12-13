@@ -170,9 +170,12 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
   if (isBoardFlightEvent(event)) {
     const pre = useGameStore.getState().gameState;
     const post = useAnimationStore.getState().animationNewState;
+    // Reduced motion zeroes the dispatcher's board pacing so nothing travels; the spec still has to
+    // exist for an arrival's still highlight, which presentBoardFlight is the one to choose.
+    const still = context.reduceMotion || skipsDrawMotion() || context.vfxQuality === "minimal";
     const boardFlight = cardFlightSpecFor(event, {
       pre, post,
-      pace: context.pace * (effect.boardFlightPacing ?? 1),
+      pace: context.pace * (still ? 1 : effect.boardFlightPacing ?? 1),
       snapshotSeq: context.snapshotSeq,
       owningStepMs: context.owningStepMs,
       stepEvents: stepEventsOf(context.stepEffects),

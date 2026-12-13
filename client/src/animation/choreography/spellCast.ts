@@ -3,6 +3,7 @@ import {
 } from "../../components/animation/cardVfx/cardAnchors.ts";
 import { boardFlightMode } from "../../components/animation/cardVfx/cardFlightSpecs.ts";
 import { flashCardArrival, playCardLanding, rememberCardLanding } from "../cardLanding.ts";
+import { skipsDrawMotion } from "../cardFlightTiming.ts";
 import { takeReleaseOrigin } from "../releaseOrigin.ts";
 import { pendingCastHoldPose, stackCardPose } from "../stackAnchor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -19,7 +20,7 @@ export const presentBoardFlight: Choreography = (effect, context) => {
   const release = takeReleaseOrigin(objectId);
   if (!mode || !(spec.pace > 0)) return;
   // No travel where motion is reduced or quality is minimal; an arriving permanent still gets a cue.
-  const still = context.reduceMotion || context.vfxQuality === "minimal";
+  const still = context.reduceMotion || skipsDrawMotion() || context.vfxQuality === "minimal";
   if (still && (mode !== "resolve-permanent" || effect.event.type !== "ZoneChanged")) return;
   const state = useGameStore.getState();
   const event = effect.event;

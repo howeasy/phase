@@ -667,7 +667,8 @@ describe("commit-owned spell landing", () => {
     const event = { type: "ZoneChanged", data: {
       object_id: X, from: "Hand", to: "Battlefield", record: { entered_incarnation: 2 },
     } } as const;
-    const effect = effectFor(event);
+    // Reduced motion reaches here with the board pacing the dispatcher zeroes.
+    const effect = { ...effectFor(event), boardFlightPacing: reduceMotion ? 0 : 1 };
     const spawnCastArc = vi.fn<ClassicPresenter["spawnCastArc"]>();
     presentEffect(effect, {
       stepEffects: [effect], owningStepMs: 0, snapshotSeq: 5, pace: 1,
