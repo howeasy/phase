@@ -536,3 +536,11 @@ My Decks text/precon dialogs, lobby server picker), not gameplay overlays.
 gesture in capture and stop propagation before overlay/gameplay routing.
 Other audited listeners handle activation, modifiers, Tab, debug bounds,
 attention or audio, not Escape dismissal.
+
+**2 — confirmed, standalone ability chooser.** `GamePage.tsx:2461-2463`
+assigns `dialog:ability` independently of `waitingFor`. On the base,
+`DialogHost.tsx:29-31,182-196` excluded Priority from the engine role and
+then incorrectly required that role for chooser recovery. A pending chooser
+now selects its own recovery role directly. `GamePage.abilityChoiceKeyboard.test.tsx`
+seeds a hidden offscreen placement during Priority, activates Resume and
+checks that the real option gets focus without dispatch or a saved change.

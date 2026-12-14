@@ -193,7 +193,7 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
   const peekable = anchored && (!clickThrough || isManaPayment);
   const showPeekTab = peeked && peekable;
   const recovery = useDecisionRecovery(
-    widgetRole && choicePending ? "dialog:ability" : widgetRole,
+    choicePending ? "dialog:ability" : widgetRole,
     choicePending ? abilityChoicePromptSeq : promptIdentity,
     peeked,
   );

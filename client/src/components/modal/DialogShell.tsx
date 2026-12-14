@@ -160,7 +160,11 @@ export function DialogShell({
     if (recovery?.id !== role || !recovery?.atHome) return;
     x.jump(0);
     y.jump(0);
-  }, [recovery, role, x, y]);
+    // A hidden chooser could not receive initial focus. Hand it back on
+    // explicit Resume, never on an unsolicited viewport change.
+    if (focusTrapped && document.activeElement?.closest("[data-peek-restore]")
+      && !constraintsRef.current?.closest("[inert]")) initialFocusRef?.current?.focus();
+  }, [recovery, role, x, y, focusTrapped, initialFocusRef]);
   const layer = role === "dialog:ability" ? "chooser" : role?.startsWith("drawer:") ? "viewer" : "prompt";
   useOverlayOwner(!trapFocus && !peek?.peeked ? layer : undefined, constraintsRef, onClose);
 

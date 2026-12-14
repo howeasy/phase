@@ -789,6 +789,35 @@ describe("GamePage — ability chooser keyboard handoff", () => {
     await waitFor(() => expect(fallback).toHaveFocus());
   });
 
+  it("recovers a stranded standalone Priority chooser without answering it or changing placement", async () => {
+    seedChooser();
+    const { flexLayout, setWidgetOverride } = usePreferencesStore.getState();
+    const saved = {
+      placement: { kind: "floating", anchor: { x: 1.5, y: 0 }, pivot: { x: 0, y: 0 } },
+      width: 320, height: 180, visibility: "hidden",
+    } as const;
+    try {
+      setWidgetOverride("dialog:ability", saved);
+      render(gamePageElement());
+      expect(useGameStore.getState().waitingFor?.type).toBe("Priority");
+      const resume = screen.getByRole("button", { name: "Pending decision / Resume" });
+      const panel = document.querySelector('[data-widget-id="dialog:ability"]');
+      expect(panel).toHaveAttribute("data-widget-floating");
+      expect(panel).not.toBeVisible();
+      resume.focus();
+      fireEvent.click(resume);
+      expect(panel).not.toHaveAttribute("data-widget-floating");
+      expect(await focusedChooserOption()).toBeVisible();
+      expect(usePreferencesStore.getState().flexLayout.overrides["dialog:ability"]).toEqual(saved);
+      expect(useUiStore.getState().pendingAbilityChoice).not.toBeNull();
+      expect(dispatchActionMock).not.toHaveBeenCalled();
+      expect(dispatchMock).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      usePreferencesStore.setState({ flexLayout });
+    }
+  });
+
   it("cancels the chooser on Escape", async () => {
     seedChooser();
     render(gamePageElement());
