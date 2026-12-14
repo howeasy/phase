@@ -1,86 +1,55 @@
 import { useLayoutEffect, useState } from "react";
 
-/** The dock where `main` draws it, in the focused opponent's own rows. */
-const INLINE_DOCK = '[data-focused-opponent] [data-command-dock="opponent"]';
-
-interface Seen {
+export interface StripRoom {
+  /** The strip's narrowest width; 0 without a seat strip (1v1, split). */
   need: number;
+  /** The width of the strip's zone. */
   room: number;
-  viewport: string;
-  half: number;
+  /** How far in from the zone's right edge the pile row reaches, where it hangs into the strip's band. */
   reach: number;
-  inline: string;
 }
 
-interface Answer {
-  at: string;
-  /** The raised dock's width as last measured; 0 while unknown, so the dock is drawn to find out. */
-  live: number;
-  /** The inline size being tried, so the width it leads to is remembered under it. */
-  trying: string;
-  known: Readonly<Record<string, number>>;
-}
-
-const UNSEEN: Seen = { need: 0, room: 0, viewport: "", half: 0, reach: 0, inline: "" };
+const NONE: StripRoom = { need: 0, room: 0, reach: 0 };
 
 /**
  * Whether the opponent seat strip can give up the width of the corner raised over it: the dock under
- * the piles, and the pile row where that reaches down into the strip's band (`reach`). The strip's tabs
- * stop shrinking at their minimum width and then spill under whatever the strip gave way to, so where
- * they cannot fit beside the corner, the dock stays in the opponent's row and nothing is raised.
- *
- * Everything is read from what is drawn. The raised dock's width is only known while it is raised, so it
- * is kept for as long as `at` stays the same (`scope`, the strip, the room, the window and the
- * opponent's half). While the dock is inline, its own size is what says it changed (an emblem regrouped,
- * another attacker's damage): a size not seen before is drawn raised once, before paint, and the width
- * it leads to is remembered, so each size is tried only once. Call `noteDockWidth` with the measured
- * width on every render. Without a seat strip (1v1, split) there is always room.
+ * the piles, and the pile row where that reaches further. The strip's tabs stop shrinking at their
+ * minimum width and then spill under whatever the strip gave way to, so where they cannot fit beside
+ * the corner, the dock stays in the opponent's row. 8px is the gap the strip keeps (`GameBoard`).
  */
-export function useStripRoom(scope: string): {
-  at: string;
-  fits: boolean;
-  reach: number;
-  noteDockWidth: (width: number) => void;
-} {
-  const [seen, setSeen] = useState<Seen>(UNSEEN);
-  const [answer, setAnswer] = useState<Answer>({ at: "", live: 0, trying: "", known: {} });
+export function stripFits({ need, room, reach }: StripRoom, dockWidth: number): boolean {
+  return need === 0 || need + Math.max(dockWidth, reach) + 8 <= room;
+}
+
+/**
+ * What the seat strip and the pile row take, read from what is drawn: again when either resizes, the
+ * window resizes, the strip's content changes, or `scope` changes (which covers a move that resizes
+ * nothing, such as other grid rows). Neither depends on where the dock is drawn.
+ */
+export function useStripRoom(scope: string): StripRoom {
+  const [seen, setSeen] = useState<StripRoom>(NONE);
 
   useLayoutEffect(() => {
     const query = () => [
       document.querySelector<HTMLElement>('[data-flex-zone="opponentHud"]'),
-      document.querySelector<HTMLElement>("[data-focused-opponent]"),
       document.querySelector<HTMLElement>('[data-flex-zone="opponentPiles"] [data-pile-row]'),
-      document.querySelector<HTMLElement>(INLINE_DOCK),
     ];
     let watched: (HTMLElement | null)[] = [];
     const read = () => {
-      const [zone, half, piles, inline] = watched;
+      const [zone, piles] = watched;
       const strip = zone?.querySelector<HTMLElement>("[data-opponent-strip]");
-      let need = 0;
-      let room = 0;
-      let reach = 0;
+      let next = NONE;
       if (zone && strip) {
         const width = strip.style.width;
         strip.style.width = "min-content";
-        need = Math.ceil(strip.getBoundingClientRect().width);
+        const need = Math.ceil(strip.getBoundingClientRect().width);
         strip.style.width = width;
         const box = zone.getBoundingClientRect();
-        room = Math.floor(box.width);
         const pile = piles?.getBoundingClientRect();
-        if (pile && pile.width > 0 && pile.bottom > box.top && pile.top < box.bottom) reach = Math.ceil(box.right - pile.left);
+        const hangs = pile != null && pile.width > 0 && pile.bottom > box.top && pile.top < box.bottom;
+        next = { need, room: Math.floor(box.width), reach: hangs ? Math.ceil(box.right - pile.left) : 0 };
       }
-      const drawn = inline?.getBoundingClientRect();
-      const next: Seen = {
-        need,
-        room,
-        reach,
-        // The half's height bounds the raised dock, so it decides whether that one scrolls.
-        half: Math.floor(half?.getBoundingClientRect().height ?? 0),
-        inline: drawn && drawn.width > 0 ? `${Math.ceil(drawn.width)}x${Math.ceil(drawn.height)}` : "",
-        // Card sizes follow the window's height too, which moves neither the strip nor the room.
-        viewport: `${window.innerWidth}x${window.innerHeight}`,
-      };
-      setSeen((prev) => (Object.entries(next).every(([name, value]) => prev[name as keyof Seen] === value) ? prev : next));
+      setSeen((prev) => (prev.need === next.need && prev.room === next.room && prev.reach === next.reach ? prev : next));
     };
     const resize = typeof ResizeObserver !== "undefined" ? new ResizeObserver(read) : null;
     const attach = () => {
@@ -106,25 +75,5 @@ export function useStripRoom(scope: string): {
     };
   }, [scope]);
 
-  const at = `${scope}:${seen.need}:${seen.room}:${seen.viewport}:${seen.half}`;
-  const now: Answer = answer.at === at ? answer : { at, live: 0, trying: "", known: {} };
-  // 8px is the gap the strip keeps beside the corner (`GameBoard`).
-  const fits = seen.need === 0 || seen.need + Math.max(now.live, seen.reach) + 8 <= seen.room;
-
-  useLayoutEffect(() => {
-    const size = seen.inline;
-    if (!size) return;
-    const width = now.known[size];
-    if (width === undefined) {
-      if (now.trying !== size || now.live !== 0) setAnswer({ ...now, live: 0, trying: size });
-    } else if (width !== now.live) {
-      setAnswer({ ...now, live: width, trying: size });
-    }
-  });
-
-  const noteDockWidth = (width: number) => {
-    if (width <= 0 || (answer.at === at && now.live === width && now.trying === "")) return;
-    setAnswer({ at, live: width, trying: "", known: now.trying ? { ...now.known, [now.trying]: width } : now.known });
-  };
-  return { at, fits, reach: seen.reach, noteDockWidth };
+  return seen;
 }

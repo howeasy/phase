@@ -32,6 +32,8 @@ interface CommandDockProps {
   /** Draw the inline cluster at the larger opponent scale: the page's dock
    *  under the focused opponent's piles, which has the room. */
   large?: boolean;
+  /** Drawn only to be measured: the compact popover stays shut. */
+  measureOnly?: boolean;
 }
 
 /** Card-size CSS vars the dock's children read (`CommanderCardZone` → --card-*,
@@ -60,7 +62,7 @@ const POPOVER_SCALE = 0.82;
  *  - **compact**: a collapsed pile (commander thumbnail + emblem/damage badges)
  *    that expands to a popover on hover/click.
  */
-export function CommandDock({ playerId, isMirrored, splitOverview = false, large = false }: CommandDockProps) {
+export function CommandDock({ playerId, isMirrored, splitOverview = false, large = false, measureOnly = false }: CommandDockProps) {
   const { t } = useTranslation("game");
   const mode = useResolvedCommandZoneDisplay();
   const gameState = useGameStore((s) => s.gameState);
@@ -139,6 +141,7 @@ export function CommandDock({ playerId, isMirrored, splitOverview = false, large
       damageEntries={damageEntries}
       label={t("zone.commandZone")}
       dockRole={isMirrored ? "opponent" : "player"}
+      measureOnly={measureOnly}
     >
       {fullContent(false)}
     </CompactCommandDock>
@@ -154,6 +157,7 @@ interface CompactCommandDockProps {
   emblemCount: number;
   damageEntries: CommanderDamageEntry[];
   label: string;
+  measureOnly: boolean;
   children: React.ReactNode;
 }
 
@@ -166,6 +170,7 @@ function CompactCommandDock({
   emblemCount,
   damageEntries,
   label,
+  measureOnly,
   children,
 }: CompactCommandDockProps) {
   const [open, setOpen] = useState(false);
@@ -322,7 +327,7 @@ function CompactCommandDock({
           {totalDamage}
         </span>
       )}
-      {open && popoverPos && createPortal(
+      {open && !measureOnly && popoverPos && createPortal(
         <div
           ref={popoverRef}
           className="fixed z-50 rounded-lg border border-white/15 bg-black/85 p-2 shadow-xl backdrop-blur-md"

@@ -55,7 +55,8 @@ import { useIsMobile } from "../hooks/useIsMobile.ts";
 import { useIsCompactHeight } from "../hooks/useIsCompactHeight.ts";
 import { useDockRoom, useReachesRow } from "../hooks/useDockRoom.ts";
 import { useMeasuredChild } from "../hooks/useMeasuredChild.ts";
-import { useStripRoom } from "../hooks/useStripRoom.ts";
+import { useHiddenIdentity } from "../hooks/useHiddenIdentity.ts";
+import { stripFits, useStripRoom } from "../hooks/useStripRoom.ts";
 import { seatClockText } from "../hooks/useHordeClock.ts";
 import { useLocalizedCardContent } from "../hooks/useLocalizedCardContent.ts";
 import { CardTextReference } from "../components/card/CardTextReference.tsx";
@@ -1299,31 +1300,36 @@ function GamePageContent({
     [s.flexLayout.widgets.opponentPiles, s.flexLayout.opponentHudByTableSize[seatCount === 2 ? "oneVsOne" : "multiplayer"]]
       .every((offset) => !offset || (offset.dx === 0 && offset.dy === 0)));
   // And where the seat strip cannot give up the raised corner's width (many seats on a narrow board).
-  const stripRoom = useStripRoom([activeOpponentId, seatCount, effectiveMultiplayerBoardLayout, slimBar].join(":"));
-  const opponentDockPlayerId =
-    renderFocusedOpponentTopRow && slimBar && opponentAnchorsHome && !gameState?.derived?.archenemy && stripRoom.fits
-      ? activeOpponentId : null;
-  // Its measured width is what the board holds back for it, as right padding on the seat strip and
-  // on the opponent's rows the dock reaches; their own command cell is left empty.
+  const stripRoom = useStripRoom(
+    [activeOpponentId, seatCount, effectiveMultiplayerBoardLayout, slimBar, focusedGridTemplateRows].join(":"),
+  );
+  const opponentDockHostId =
+    renderFocusedOpponentTopRow && slimBar && opponentAnchorsHome && !gameState?.derived?.archenemy ? activeOpponentId : null;
+  // The host under the piles is mounted whether or not the dock is drawn there, so its width is always
+  // measured and the choice of where to draw cannot feed back into what it is chosen from.
   const [opponentDockHost, setOpponentDockHost] = useState<HTMLElement | null>(null);
-  const opponentDockBox = useMeasuredChild(opponentDockHost, `${opponentDockPlayerId}:${stripRoom.at}`);
-  const opponentDockDrawn = opponentDockPlayerId != null && opponentDockBox.w > 0;
+  const opponentDockBox = useMeasuredChild(opponentDockHost, opponentDockHostId);
   // A dock taller than what is left of the opponent's half (many commander-damage badges, a short
   // window) scrolls inside that room, where `main`'s dock sat, instead of running off the board.
   // The half's height does not follow its cards, so an empty board does not squeeze the dock.
-  const opponentDockRoom = useDockRoom(opponentDockHost, `[data-play-surface="${opponentDockPlayerId}"]`, opponentDockPlayerId);
+  const opponentDockRoom = useDockRoom(opponentDockHost, `[data-play-surface="${opponentDockHostId}"]`, opponentDockHostId);
   // The width the strip will be asked for, scrollbar included.
-  stripRoom.noteDockWidth(opponentDockBox.w > 0 ? opponentDockBox.w + (opponentDockRoom?.scrollbar ?? 0) : 0);
+  const opponentDockWidth = opponentDockBox.w > 0 ? opponentDockBox.w + (opponentDockRoom?.scrollbar ?? 0) : 0;
+  const opponentDockPlayerId = stripFits(stripRoom, opponentDockWidth) ? opponentDockHostId : null;
+  const opponentDockHidden = opponentDockPlayerId == null;
+  const opponentDockDrawn = !opponentDockHidden && opponentDockWidth > 0;
+  useHiddenIdentity(opponentDockHost, opponentDockHidden);
   // Its creature row lies under the bottom of a tall dock; only then does that row give up the width too.
-  const opponentDockReachesCreatures = useReachesRow(opponentDockHost, `[data-play-surface="${opponentDockPlayerId}"] [data-creature-row]`, opponentDockPlayerId);
+  const opponentDockReachesCreatures = useReachesRow(opponentDockHost, `[data-play-surface="${opponentDockHostId}"] [data-creature-row]`, opponentDockHostId);
   // The raised corner's footprint, which the board keeps clear: the dock's width, or the pile row's
-  // where that reaches further into the seat strip. One object until the measurements change: the
-  // board is memoized.
+  // where that reaches further into the seat strip. Its measured width is held back as right padding
+  // on the seat strip and on the opponent's rows the dock reaches; their own command cell is left
+  // empty. One object until the measurements change: the board is memoized.
   const commandReserve = useMemo(() => ({
     ...opponentDockBox,
-    w: opponentDockBox.w > 0 ? Math.max(opponentDockBox.w + (opponentDockRoom?.scrollbar ?? 0), stripRoom.reach) : 0,
+    w: opponentDockDrawn ? Math.max(opponentDockWidth, stripRoom.reach) : 0,
     reachesCreatures: opponentDockReachesCreatures,
-  }), [opponentDockBox, opponentDockRoom?.scrollbar, opponentDockReachesCreatures, stripRoom.reach]);
+  }), [opponentDockBox, opponentDockDrawn, opponentDockWidth, opponentDockReachesCreatures, stripRoom.reach]);
   const handleToggleMultiplayerBoardLayout = useCallback(() => {
     setMultiplayerBoardLayout(
       resolvedMultiplayerBoardLayout === "split" ? "focused" : "split",
@@ -2086,19 +2092,21 @@ function GamePageContent({
                       />
                     )}
                     </div>
-                    {opponentDockPlayerId != null && (
+                    {opponentDockHostId != null && (
                       // The margin keeps the pile row's count badges clear of the dock's "Commander" ribbon.
                       // The action rail's first-run hint keeps clear of the dock as of an opponent's cards.
                       // While it scrolls, the padding keeps the ribbon above the card and the badge beside it
                       // inside the scroll box, which ends at the board column's edge so its scrollbar shows.
-                      <div
-                        ref={setOpponentDockHost}
-                        data-opponent-cards=""
-                        className={`mt-[calc(0.5rem*var(--screen-scale))] flex flex-col items-end${opponentDockRoom == null ? " mr-[calc(0.25rem*(var(--screen-scale,1)-1))]" : " thin-scrollbar -mr-1 touch-pan-y overflow-y-auto overscroll-contain pl-2 pr-1 pt-[calc(1rem*var(--screen-scale))]"}${opponentDockRoom?.more ? " [mask-image:linear-gradient(to_bottom,black_calc(100%_-_1.5rem*var(--screen-scale)),transparent)]" : ""}`}
-                        style={opponentDockRoom == null ? undefined : { maxHeight: opponentDockRoom.height }}
-                        {...(opponentDockRoom == null ? {} : { role: "region", tabIndex: 0, "aria-label": t("zone.commandZone") })}
-                      >
-                        <CommandDock playerId={opponentDockPlayerId} isMirrored large />
+                      <div className={opponentDockHidden ? "invisible h-0" : "contents"} inert={opponentDockHidden}>
+                        <div
+                          ref={setOpponentDockHost}
+                          data-opponent-cards={opponentDockHidden ? undefined : ""}
+                          className={`mt-[calc(0.5rem*var(--screen-scale))] flex flex-col items-end${opponentDockRoom == null ? " mr-[calc(0.25rem*(var(--screen-scale,1)-1))]" : " thin-scrollbar -mr-1 touch-pan-y overflow-y-auto overscroll-contain pl-2 pr-1 pt-[calc(1rem*var(--screen-scale))]"}${opponentDockRoom?.more ? " [mask-image:linear-gradient(to_bottom,black_calc(100%_-_1.5rem*var(--screen-scale)),transparent)]" : ""}`}
+                          style={opponentDockRoom == null ? undefined : { maxHeight: opponentDockRoom.height }}
+                          {...(opponentDockRoom == null || opponentDockHidden ? {} : { role: "region", tabIndex: 0, "aria-label": t("zone.commandZone") })}
+                        >
+                          <CommandDock playerId={opponentDockHostId} isMirrored large measureOnly={opponentDockHidden} />
+                        </div>
                       </div>
                     )}
                   </>

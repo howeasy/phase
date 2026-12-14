@@ -4206,9 +4206,15 @@ for (const [name, bands] of [
     await loadBoard(page, {
       seats: 8, layout: "focused", bands, ...dockScenes, restoredState: state, dismissedHints: ["flow", "sandbox", "report"],
     });
-    await expect(page.locator("[data-command-dock='opponent']")).toHaveCount(1);
+    // The case is the raised corner: the dock under the piles, the pile row wider than it, and strip controls beside them.
+    const dock = page.locator('[data-flex-zone="opponentPiles"] [data-command-dock="opponent"]');
+    await expect(dock).toHaveCount(1);
     await page.waitForTimeout(700);
-    const covered = await page.locator('[data-flex-zone="opponentHud"] button:visible').evaluateAll((buttons) => buttons.filter((button) => {
+    expect((await page.locator('[data-flex-zone="opponentPiles"] [data-pile-row]').boundingBox())!.width,
+      "the pile row reaches further than the dock").toBeGreaterThan((await dock.boundingBox())!.width);
+    const strip = page.locator('[data-flex-zone="opponentHud"] button:visible');
+    expect(await strip.count(), "the strip has controls").toBeGreaterThan(0);
+    const covered = await strip.evaluateAll((buttons) => buttons.filter((button) => {
       const box = button.getBoundingClientRect();
       return !button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
     }).map((button) => button.getAttribute("aria-label") ?? button.textContent));
