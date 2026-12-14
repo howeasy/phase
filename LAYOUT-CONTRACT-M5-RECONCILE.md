@@ -552,3 +552,31 @@ not the click on Dock. The row's propagation guard at
 `AttachmentFan.tsx:225-230` cannot catch a sibling click. The fan backdrop
 now closes only for a direct hit; `AttachmentFan.test.tsx` checks Dock,
 keyboard detach and an actual backdrop click in sequence.
+
+## Review round 3: seat identity (base 7a58bc9765)
+
+**Confirmed wrong-seat reuse, not evidence of unbounded IDs.**
+`hooks/usePlayerId.ts:23-55,229-234` distinguishes wire-assigned seats
+from the board perspective. `GameBoard.tsx:69-80,304-309` indexes
+`getAllOpponentIds(gameState, myId)` for the split HUD and piles.
+`viewmodel/gameStateView.ts:60-88` rotates `seat_order` (or the players
+fallback) clockwise after the perspective seat, retaining eliminated seats.
+This is a stable physical slot, not an index into the shrinking live grid.
+
+`OpponentSeatPane.tsx:122-123,159-172` uses that slot for chrome but passes
+the engine ID to `PlayerArea`, as do the focused and local paths in
+`GameBoard.tsx:268-276,342-365`. All three render the same overflow drawer.
+Likewise `GamePage.tsx:1645-1654,2551-2555` passes the pile's seat and
+`PlayerEnchantmentsDialog.tsx:21-43` passes the Aura host's seat unchanged.
+The previous drawer keys used those raw IDs.
+
+`useDrawerSeat` now uses the same perspective and full opponent order for
+all three drawer families. `self` and `opponent:<zero-based slot>` keep
+storage distinct from the old numeric keys. There is no safe conversion
+from a provisional numeric override without its original perspective and
+seat order; those keys are not consulted. An unresolved seat cannot write a
+slot `-1`. Shared libraries/graveyards use `shared` independently of launcher
+or storage seat (`getSharedPileHolder`, `gameStateView.ts:193-219`); exile
+remains per-seat. No change to card lookup or gameplay identity.
+`BattlefieldZoneOverflow.test.tsx` and `ZoneViewer.test.tsx` cover reseating,
+clockwise wrap, eliminations, changed perspective, and shared pile launchers.

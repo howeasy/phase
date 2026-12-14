@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { ObjectId, PlayerId } from "../../adapter/types.ts";
+import { useDrawerSeat } from "../../hooks/useDrawerSeat.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getPlayerDisplayName } from "../../stores/multiplayerStore.ts";
 import { DialogShell } from "../modal/DialogShell.tsx";
@@ -47,6 +48,7 @@ const ATTACHMENT_W_PX = 220;
 export function AttachmentsDialog({ isOpen, onClose, host, attachmentIds }: Props) {
   const { t } = useTranslation("game");
   const hostName = useHostName(host);
+  const seat = useDrawerSeat(host.type === "player" ? host.playerId : null);
 
   if (!isOpen) return null;
 
@@ -58,7 +60,7 @@ export function AttachmentsDialog({ isOpen, onClose, host, attachmentIds }: Prop
 
   return (
     <DialogWidgetContext.Provider value={host.type === "player"
-      ? `drawer:attachments:player:${host.playerId}` : "drawer:attachments:object"}>
+      ? seat && `drawer:attachments:player:${seat}` : "drawer:attachments:object"}>
       <DialogShell eyebrow={eyebrow} title={title} subtitle={subtitle} size="lg" onClose={onClose}>
       <div className="flex flex-wrap content-start justify-center gap-3 px-4 py-4 lg:px-6 lg:py-5">
         {attachmentIds.map((id) => (

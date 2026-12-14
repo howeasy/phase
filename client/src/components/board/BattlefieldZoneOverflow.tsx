@@ -3,14 +3,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
-import type { GameObject, ManaColor, ObjectId } from "../../adapter/types.ts";
+import type { GameObject, ManaColor, ObjectId, PlayerId } from "../../adapter/types.ts";
+import { useDrawerSeat } from "../../hooks/useDrawerSeat.ts";
 import { manaPipToDisplayColors } from "../card/cardFrame.ts";
 import { ManaSymbol } from "../mana/ManaSymbol.tsx";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import type { DrawerWidgetId, OverflowZone, ZoneCollapseMode } from "../../stores/preferencesStore.ts";
+import type { OverflowZone, ZoneCollapseMode } from "../../stores/preferencesStore.ts";
 import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
@@ -26,7 +27,7 @@ import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 type DrawerSide = "left" | "right";
 
 interface BattlefieldZoneOverflowProps {
-  playerId: number;
+  playerId: PlayerId;
   /** Number of legible inline groups the allocated seat track can hold. */
   capacity?: number;
   groups: GroupedPermanent[];
@@ -179,7 +180,7 @@ export function BattlefieldZoneOverflow({
       )}
       {open && createPortal(
         <BattlefieldZoneDrawer
-          drawer={`drawer:overflow:${playerId}:${zone}`}
+          playerId={playerId}
           panelRef={panelRef}
           groups={groups}
           zone={zone}
@@ -850,7 +851,7 @@ function SupportCounts({ counts }: { counts: SupportTypeCounts }) {
 }
 
 interface BattlefieldZoneDrawerProps {
-  drawer: DrawerWidgetId;
+  playerId: PlayerId;
   groups: GroupedPermanent[];
   zone: OverflowZone;
   side: DrawerSide;
@@ -861,7 +862,7 @@ interface BattlefieldZoneDrawerProps {
 }
 
 function BattlefieldZoneDrawer({
-  drawer,
+  playerId,
   groups,
   zone,
   side,
@@ -872,6 +873,7 @@ function BattlefieldZoneDrawer({
 }: BattlefieldZoneDrawerProps) {
   const { t } = useTranslation("game");
   const objectCount = groups.reduce((total, group) => total + group.count, 0);
+  const seat = useDrawerSeat(playerId);
   const overlayRef = useRef<HTMLDivElement>(null);
   useOverlayOwner("overflow", overlayRef, onClose);
 
@@ -883,7 +885,7 @@ function BattlefieldZoneDrawer({
         className="absolute inset-0 bg-black/45"
         onClick={onClose}
       />
-      <DialogWidget drawer={drawer}
+      <DialogWidget drawer={seat && `drawer:overflow:${seat}:${zone}`}
         className={`absolute top-0 h-full w-[min(22rem,85vw)] ${side === "left" ? "left-0" : "right-0"}`}>
       <div
         ref={panelRef}

@@ -167,7 +167,7 @@ describe("DungeonBadge map panel", () => {
     const view = (open: boolean) => (
       <>
         <DungeonBadge room={lostMine()} />
-        {open && <ModalPanelShell drawer="drawer:zone:0:graveyard" overlayClassName="z-[60]"
+        {open && <ModalPanelShell drawer="drawer:zone:self:graveyard" overlayClassName="z-[60]"
           title="Graveyard" onClose={close}>Cards</ModalPanelShell>}
       </>
     );

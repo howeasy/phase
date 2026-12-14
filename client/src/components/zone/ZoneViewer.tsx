@@ -3,7 +3,8 @@ import { AbilityChoiceRing } from "../card/AbilityChoiceRing.tsx";
 import { useCallback, useMemo, useRef, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { GameAction, GameObject } from "../../adapter/types.ts";
+import type { GameAction, GameObject, PlayerId } from "../../adapter/types.ts";
+import { useDrawerSeat } from "../../hooks/useDrawerSeat.ts";
 import { CardImage } from "../card/CardImage.tsx";
 import { objectImageProps } from "../../services/cardImageLookup.ts";
 import { ModalPanelShell } from "../ui/ModalPanelShell.tsx";
@@ -17,6 +18,7 @@ import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.t
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import {
   getPlayerZoneIds,
+  getSharedPileHolder,
   getWaitingForObjectChoiceIds,
   isFaceDownExileCardVisibleToViewer,
   isLibraryCardRevealedToViewer,
@@ -35,7 +37,7 @@ import { CounterTooltip } from "../ui/CounterTooltip.tsx";
 
 interface ZoneViewerProps {
   zone: "graveyard" | "exile" | "library";
-  playerId: number;
+  playerId: PlayerId;
   onClose: () => void;
   onPrepareActionClose?: () => void;
   returnFocusRef?: RefObject<HTMLElement | SVGElement | null>;
@@ -74,6 +76,9 @@ export function ZoneViewer({
   const dispatchAction = useGameDispatch();
   const canActForWaitingState = useCanActForWaitingState();
   const viewerId = usePlayerId();
+  // A shared pile's storage seat and the seat that opened it can differ.
+  const sharedZone = zone !== "exile" && getSharedPileHolder(gameState, zone) != null ? zone : null;
+  const seat = useDrawerSeat(sharedZone ? null : playerId);
   const zoneIds = useMemo(
     () => getPlayerZoneIds(gameState, zone, playerId),
     [gameState, playerId, zone],
@@ -138,7 +143,7 @@ export function ZoneViewer({
 
   return (
     <ModalPanelShell
-      drawer={`drawer:zone:${playerId}:${zone}`}
+      drawer={sharedZone ? `drawer:zone:shared:${sharedZone}` : seat && `drawer:zone:${seat}:${zone}`}
       title={t("zone.zoneTitle", { zone: t(ZONE_TITLE_KEYS[zone]), count: cards.length })}
       onClose={onClose}
       returnFocusRef={returnFocusRef}

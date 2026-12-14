@@ -9,7 +9,7 @@ import type { DrawerWidgetId } from "../../stores/preferencesStore.ts";
 import type { OverlayLayer } from "../../hooks/useOverlayOwner.ts";
 
 interface ModalPanelShellProps {
-  drawer?: DrawerWidgetId;
+  drawer?: DrawerWidgetId | null;
   overlayLayer?: OverlayLayer;
   /** When false, runs the exit animation before removing portal content. */
   open?: boolean;
@@ -48,7 +48,7 @@ export function ModalPanelShell({
   return (
     <FocusScope
       active={open}
-      overlayLayer={drawer ? "zone" : overlayLayer}
+      overlayLayer={drawer !== undefined ? "zone" : overlayLayer}
       containerRef={panelRef}
       ownerRef={overlayRef}
       returnFocusRef={returnFocusRef}

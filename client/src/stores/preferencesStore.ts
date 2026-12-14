@@ -181,10 +181,13 @@ export interface WidgetOverride {
 /** Prompt roles are stable across prompt instances and game sessions. */
 export type DialogWidgetId = `dialog:${Uncapitalize<WaitingFor["type"]> | "ability" | "chooseAmount"}`;
 export type OverflowZone = "lands" | "support" | "creatures";
+/** The perspective seat or the zero-based clockwise slot used by split HUDs. */
+export type DrawerSeat = "self" | `opponent:${number}`;
 export type DrawerWidgetId =
-  | `drawer:zone:${number}:${"graveyard" | "exile" | "library"}`
-  | `drawer:overflow:${number}:${OverflowZone}`
-  | `drawer:attachments:player:${number}`
+  | `drawer:zone:${DrawerSeat}:${"graveyard" | "exile" | "library"}`
+  | `drawer:zone:shared:${"graveyard" | "library"}`
+  | `drawer:overflow:${DrawerSeat}:${OverflowZone}`
+  | `drawer:attachments:player:${DrawerSeat}`
   | "drawer:attachments:object"
   | "drawer:fan";
 export type SplitSeatWidgetId = `${"opponentHud" | "opponentPiles"}:split:${number}`;

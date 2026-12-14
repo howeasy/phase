@@ -83,6 +83,7 @@ function makeCreature(id: number, power = 2, toughness = 2): GameObject {
 }
 
 function renderOverflow(options: {
+  playerId?: number;
   capacity?: number;
   groups?: GroupedPermanentType[];
   includePreview?: boolean;
@@ -118,7 +119,7 @@ function renderOverflow(options: {
       }}
     >
       <BattlefieldZoneOverflow
-        playerId={0}
+        playerId={options.playerId ?? 0}
         groups={groups}
         zone={options.zone ?? "lands"}
         capacity={capacity}
@@ -185,6 +186,35 @@ describe("BattlefieldZoneOverflow", () => {
     cleanup();
     restoreEnvironment();
     vi.clearAllMocks();
+  });
+
+  it("keeps overflow placement with the same clockwise slot across games and eliminations", () => {
+    usePreferencesStore.getState().setWidgetOverride("drawer:overflow:opponent:1:lands", {
+      placement: { kind: "floating", anchor: { x: 0.3, y: 0.2 }, pivot: { x: 0, y: 0 } },
+      width: 320, height: 250,
+    });
+    // Slot 1 can belong to different players. Eliminating slot 0 must not
+    // shift this preference to the next live opponent.
+    for (const [viewer, playerId, order, eliminated, placed] of [
+      [2, 0, [0, 3, 2, 1], [1], true],
+      [0, 3, [0, 2, 3, 1], [], true],
+      [1, 0, [1, 0, 3, 2], [], false],
+      [0, 0, [1, 0, 3, 2], [], false],
+    ] as const) {
+      const view = renderOverflow({ playerId });
+      act(() => {
+        useMultiplayerStore.setState({ activePlayerId: viewer });
+        useGameStore.setState((s) => ({
+          gameMode: "online",
+          gameState: { ...s.gameState!, players: buildPlayers([0, 1, 2, 3]), seat_order: [...order],
+            eliminated_players: [...eliminated], turn_decision_controller: undefined },
+        }));
+      });
+      fireEvent.click(screen.getByRole("button", { name: /open lands drawer/i }));
+      const panel = screen.getByRole("dialog", { name: /lands/i });
+      expect(!!panel.closest("[data-widget-floating]")).toBe(placed);
+      view.unmount();
+    }
   });
 
   it("keeps a small row reachable through its drawer when the allocated track is full", () => {
@@ -304,7 +334,7 @@ describe("BattlefieldZoneOverflow", () => {
 
     it("keeps the floating drawer modal and consumes Escape before auto-pass", () => {
       mountPriorityKeyboard(true);
-      usePreferencesStore.getState().setWidgetOverride("drawer:overflow:0:lands", {
+      usePreferencesStore.getState().setWidgetOverride("drawer:overflow:self:lands", {
         placement: { kind: "floating", anchor: { x: 0.2, y: 0.3 }, pivot: { x: 0, y: 0 } },
         width: 320, height: 250,
       });

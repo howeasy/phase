@@ -232,15 +232,15 @@ describe("ZoneViewer", () => {
     );
     try {
       const { setWidgetOverride } = usePreferencesStore.getState();
-      setWidgetOverride("drawer:attachments:player:1", { placement, width: 340, height: 200 });
+      setWidgetOverride("drawer:attachments:player:opponent:0", { placement, width: 340, height: 200 });
       const view = render(stack(true));
       const zone = screen.getByRole("dialog", { name: /Graveyard/ });
-      const viewer = document.querySelector('[data-widget-id="drawer:attachments:player:1"]')!;
+      const viewer = document.querySelector('[data-widget-id="drawer:attachments:player:opponent:0"]')!;
       expect(viewer.closest("[inert]")).not.toBeNull();
       expect(viewer).toHaveAttribute("data-widget-floating");
       expect(viewer.querySelector("[data-trapped-dialog]")).toBeNull();
       await waitFor(() => expect(zone).toHaveFocus());
-      act(() => setWidgetOverride("drawer:zone:0:graveyard", { placement, width: 360, height: 300 }));
+      act(() => setWidgetOverride("drawer:zone:self:graveyard", { placement, width: 360, height: 300 }));
       expect(zone).toHaveFocus();
       expect(zone).toHaveAttribute("aria-modal", "true");
       expect(zone.closest("[data-widget-floating]")).not.toBeNull();
@@ -253,6 +253,64 @@ describe("ZoneViewer", () => {
       expect(viewer.closest("[inert]")).toBeNull();
       fireEvent.keyDown(window, { key: "Escape" });
       expect(closeAttachments).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      restore();
+    }
+  });
+
+  it("moves pile and attachment placements with the board perspective, not the wire seat", () => {
+    const restore = snapshotShortcutEnvironment();
+    const placement = { kind: "floating", anchor: { x: 0.2, y: 0.3 }, pivot: { x: 0, y: 0 } } as const;
+    try {
+      const { setWidgetOverride } = usePreferencesStore.getState();
+      setWidgetOverride("drawer:zone:self:graveyard", { placement, width: 360, height: 300 });
+      setWidgetOverride("drawer:attachments:player:opponent:0", { placement, width: 340, height: 200 });
+      const layout = usePreferencesStore.getState().flexLayout;
+      for (const [viewer, perspective, pile, aura, placed] of [
+        [0, 0, 0, 1, true],
+        [2, 2, 2, 0, true],
+        [2, 2, 0, 1, false],
+        [2, 1, 1, 2, true],
+      ] as const) {
+        useMultiplayerStore.setState({ activePlayerId: viewer });
+        useGameStore.setState((s) => ({
+          gameMode: "online",
+          gameState: { ...s.gameState!, players: buildPlayers([0, 1, 2]), seat_order: [0, 1, 2],
+            active_player: perspective, turn_decision_controller: viewer },
+        }));
+        const view = render(<>
+          <ZoneViewer zone="graveyard" playerId={pile} onClose={vi.fn()} />
+          <AttachmentsDialog isOpen host={{ type: "player", playerId: aura }}
+            onClose={vi.fn()} attachmentIds={[]} />
+        </>);
+        for (const kind of ["zone", "attachments"]) {
+          const surface = document.querySelector(`[data-widget-id^="drawer:${kind}:"]`)!;
+          expect(surface.hasAttribute("data-widget-floating")).toBe(placed);
+        }
+        view.unmount();
+      }
+      expect(usePreferencesStore.getState().flexLayout).toBe(layout);
+    } finally {
+      cleanup();
+      restore();
+    }
+  });
+
+  it.each(["library", "graveyard"] as const)("uses one shared %s placement from either launcher", (zone) => {
+    const restore = snapshotShortcutEnvironment();
+    try {
+      useGameStore.setState((s) => ({ gameState: { ...s.gameState!, derived: { shared_piles: { library: 0, graveyard: 0 } } } }));
+      usePreferencesStore.getState().setWidgetOverride(`drawer:zone:shared:${zone}`, {
+        placement: { kind: "floating", anchor: { x: 0.1, y: 0.2 }, pivot: { x: 0, y: 0 } },
+        width: 350, height: 300,
+      });
+      const view = render(<ZoneViewer zone={zone} playerId={0} onClose={vi.fn()} />);
+      expect(screen.getByRole("dialog").closest("[data-widget-floating]")).not.toBeNull();
+      view.rerender(<ZoneViewer zone={zone} playerId={1} onClose={vi.fn()} />);
+      expect(screen.getByRole("dialog").closest("[data-widget-floating]")).not.toBeNull();
+      view.rerender(<ZoneViewer zone="exile" playerId={1} onClose={vi.fn()} />);
+      expect(screen.getByRole("dialog").closest("[data-widget-floating]")).toBeNull();
     } finally {
       cleanup();
       restore();
