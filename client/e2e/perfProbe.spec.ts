@@ -735,7 +735,6 @@ test("PERF PROBE: 4-seat commander checkpoint and vfx geometry cost", async ({ p
   await loadBoard(page, { seats: 4, motion: "normal", restoredState: state });
   await page.waitForTimeout(3000);
   await page.evaluate(() => { (window as unknown as { __probe: { on: boolean } }).__probe.on = true; });
-  const pass = page.getByRole("button", { name: /^(Pass|Pass priority|Pass turn|OK|Done|No blocks|Skip|Resolve|Confirm|Continue|Keep)$/ });
   const started = Date.now();
   const durationMs = Number(process.env.PROBE_MS ?? 60_000);
   const cdp = await page.context().newCDPSession(page);
@@ -768,18 +767,19 @@ test("PERF PROBE: 4-seat commander checkpoint and vfx geometry cost", async ({ p
   while (Date.now() - started < durationMs) {
     lastProgress = Date.now();
     if (!(await heartbeat())) break;
-    const count = await pass.count();
-    let clicked = false;
-    for (let index = 0; index < count; index++) {
-      const button = pass.nth(index);
-      if (await button.isVisible().catch(() => false) && await button.isEnabled().catch(() => false)) {
-        const label = (await button.textContent().catch(() => "")) ?? "";
-        await button.click({ timeout: 2000 }).catch(() => {});
-        await page.evaluate((label) => { (window as unknown as { __probe: { clicks: string[] } }).__probe.clicks.push(label); }, label);
-        clicked = true;
-        break;
+    const label = await page.evaluate(() => {
+      const names = /^(Pass|Pass priority|Pass turn|OK|Done|No blocks|Skip|Resolve|Confirm|Continue|Keep)$/;
+      for (const button of document.querySelectorAll("button")) {
+        const name = (button.getAttribute("aria-label") ?? button.textContent ?? "").trim();
+        if (!button.disabled && names.test(name) && button.offsetParent !== null) {
+          button.click();
+          (window as unknown as { __probe: { clicks: string[] } }).__probe.clicks.push(name);
+          return name;
+        }
       }
-    }
+      return null;
+    });
+    const clicked = label !== null;
     await page.waitForTimeout(clicked ? 300 : 500);
   }
   clearInterval(watchdog);
