@@ -1593,3 +1593,20 @@ test("768x1024 split, eight seats: an expanded pile stays in the row, and regrou
   await expect(pane.getByRole("button", { name: /^Expand .* group$/ }).first()).toBeVisible();
   await expect.poll(() => pileFace(page)).toBeGreaterThanOrEqual(grouped - 1);
 });
+
+// A pile in a pane too narrow or too short for a card beside its button: red proofs are BattlefieldRow.tsx's `stacked` on a
+// tablet (the card shrinks to nothing and the label is cut) and its `buttonOnly` threshold on a phone (an unreadable card).
+for (const [width, height, seats] of [[568, 320, 4], [768, 1024, 8]] as const) {
+  test(`${width}x${height} ${seats} seats split: every opposing pile's button reads whole and its card can be read`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await loadBoard(page, { seats, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 8, tapped: "none" });
+    for (let seat = 1; seat < seats; seat++) {
+      const area = page.getByTestId(`player-area-${seat}`);
+      const launcher = area.locator("[data-creature-pile-launcher]");
+      await expect(launcher).toBeVisible();
+      await expect.poll(() => launcher.evaluate((button) => button.scrollWidth - button.clientWidth), "the button's text is whole").toBeLessThanOrEqual(1);
+      await expect.poll(() => area.locator('[data-battlefield-row="creatures"] [data-permanent-card]').evaluateAll((cards) => cards
+        .map((card) => Math.round(card.getBoundingClientRect().height)).filter((face) => face < 43)), "no card too small to read").toEqual([]);
+    }
+  });
+}

@@ -973,8 +973,8 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     const faceIn = (width: number, height: number) =>
       Math.min((width - m.extraWidth) / m.widthFactor, (height - m.extraHeight) / (m.heightFactor + 2 * m.spill));
     const beside = faceIn(lane.width - PILE_BUTTON_PX - 8, lane.height);
-    const stacked = isPhone && faceIn(lane.width, lane.height - (regroup ? 2 : 1) * (44 + 8)) > beside;
-    const buttonOnly = isPhone && !stacked && beside < MIN_FITTED_FACE_PX / 2;
+    const stacked = faceIn(lane.width, lane.height - (regroup ? 2 : 1) * (44 + 8)) > beside;
+    const buttonOnly = isPhone && !stacked && beside < MIN_FITTED_FACE_PX;
     return <>{ruler}<div ref={rowRef} data-expanded-groups={expandedCount} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined}
       data-pile-layout={buttonOnly ? "button" : stacked ? "stacked" : "beside"}
       className={`relative flex w-full min-w-0 items-center gap-2 ${stacked || buttonOnly ? "flex-col justify-center" : ""}`}
@@ -997,7 +997,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
           </TokenFamily>
         </div>
       </div>}
-      <div className={`relative z-20 min-w-0 ${stacked || buttonOnly ? "flex max-w-full shrink-0 flex-col items-center gap-2" : "max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2"}`}>{overflow}{regroup}</div>
+      <div className={`relative z-20 min-w-0 ${stacked || buttonOnly ? "flex max-w-full shrink-0 flex-col items-center gap-2" : "max-w-[max(50%,88px)] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2"}`}>{overflow}{regroup}</div>
     </div></>;
   }
   const h = fit?.height;
