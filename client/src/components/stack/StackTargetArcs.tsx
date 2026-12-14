@@ -150,6 +150,10 @@ export function StackTargetArcs({
 
 // ── RAF position polling (specialized for heterogeneous selectors) ───────
 
+/** Movement between two frames below this is rest. It stays small because a slow
+ *  settle adds up over frames: a coarser step leaves the arrow short of its end. */
+const STILL_PX = 0.05;
+
 function useStackArcPositions(arcs: ArcDatum[], frozen: boolean): Map<string, ArcPosition> {
   const [positions, setPositions] = useState<Map<string, ArcPosition>>(new Map());
   const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
@@ -181,10 +185,10 @@ function useStackArcPositions(arcs: ArcDatum[], frozen: boolean): Map<string, Ar
           const prev = prevRectsRef.current.get(selector);
           if (
             !prev ||
-            Math.abs(prev.left - rect.left) > 0.5 ||
-            Math.abs(prev.top - rect.top) > 0.5 ||
-            Math.abs(prev.width - rect.width) > 0.5 ||
-            Math.abs(prev.height - rect.height) > 0.5
+            Math.abs(prev.left - rect.left) > STILL_PX ||
+            Math.abs(prev.top - rect.top) > STILL_PX ||
+            Math.abs(prev.width - rect.width) > STILL_PX ||
+            Math.abs(prev.height - rect.height) > STILL_PX
           ) {
             changed = true;
           }

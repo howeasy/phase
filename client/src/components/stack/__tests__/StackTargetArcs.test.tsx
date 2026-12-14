@@ -57,6 +57,26 @@ describe("StackTargetArcs", () => {
     expect(path()).toBe(resting);
   });
 
+  it("follows a target that settles slower than half a pixel a frame", () => {
+    anchor("data-stack-entry", "7", 500);
+    const target = anchor("data-object-id", "42", 100);
+    let x = 100;
+    target.getBoundingClientRect = () => new DOMRect(x, 100, 10, 10);
+    render(arcs(false));
+    for (let frame = 0; frame < 30; frame++) {
+      act(() => { vi.advanceTimersToNextFrame(); });
+      if (frame < 10) x += 0.4;
+    }
+    act(() => { vi.advanceTimersByTime(400); });
+    const settled = path();
+
+    cleanup();
+    render(arcs(false));
+    act(() => { vi.advanceTimersByTime(400); });
+
+    expect(settled).toBe(path());
+  });
+
   it.each([[false, true], [true, false]])(
     "with the panel leaving = %s, follows a target that moves to a pile = %s",
     (leaving, follows) => {
