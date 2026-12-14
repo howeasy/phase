@@ -268,7 +268,7 @@ test.describe("measured phase surfaces", () => {
       await expect(page.locator(".phase-tick")).toHaveCount(probe === "groups" ? 1 : 0);
       await expect.poll(() => track.evaluate((row) => {
         const field = document.querySelector('[data-flex-zone="battlefield"]')!.getBoundingClientRect();
-        return [...row.querySelectorAll("button")].every((button) => {
+        return Array.from(row.querySelectorAll("button")).every((button) => {
           const box = button.getBoundingClientRect();
           return box.width >= 44 && box.height >= 44 &&
             (box.top >= field.bottom - 1 || box.left >= field.right - 1) &&

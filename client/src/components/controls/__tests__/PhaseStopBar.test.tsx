@@ -416,7 +416,7 @@ describe("PhaseTick", () => {
         <div data-testid="popover"><PhaseIndicatorLeft /></div>
       </>,
     );
-    const tick = () => container.querySelector(".phase-tick");
+    const tick = () => container.querySelector<HTMLElement>(".phase-tick");
     const expectInline = (name: RegExp) => {
       expect(container.querySelectorAll("[data-phase-current]")).toHaveLength(3);
       expect(container.querySelectorAll(".phase-tick")).toHaveLength(1);
