@@ -634,7 +634,7 @@ async function changeCardSize(page: Page, cardSize: CardSizePreference) {
 
 // ---- PERF PROBE (throwaway, not for commit) ----
 const PROBE_CARDS = [
-  "wurmcoil engine", "serra angel", "baylen, the haymaker", "nightveil specter",
+  "wurmcoil engine", "serra angel", "nightveil specter",
   "llanowar elves", "birds of paradise", "sol ring",
   "lightning bolt", "grizzly bears", "pithing needle", "wild growth", "progenitus", "song of the dryads",
   "forest", "island", "swamp", "plains", "mountain",
