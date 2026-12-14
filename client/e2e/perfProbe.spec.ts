@@ -635,7 +635,7 @@ async function changeCardSize(page: Page, cardSize: CardSizePreference) {
 // ---- PERF PROBE (throwaway, not for commit) ----
 const PROBE_CARDS = [
   "wurmcoil engine", "serra angel", "baylen, the haymaker", "nightveil specter",
-  "llanowar elves", "birds of paradise", "sol ring", "pacifism", "invasion of kamigawa",
+  "llanowar elves", "birds of paradise", "sol ring",
   "lightning bolt", "grizzly bears", "pithing needle", "wild growth", "progenitus", "song of the dryads",
   "forest", "island", "swamp", "plains", "mountain",
 ] as const;
@@ -674,7 +674,7 @@ function bigCommanderState(perLibrary: number, perBattlefield: number) {
 
 test("PERF PROBE: 4-seat commander checkpoint and vfx geometry cost", async ({ page }) => {
   test.setTimeout(600_000);
-  const perLibrary = Number(process.env.PROBE_LIBRARY ?? 400);
+  const perLibrary = Number(process.env.PROBE_LIBRARY ?? 620);
   const perBattlefield = Number(process.env.PROBE_BATTLEFIELD ?? 25);
   const state = bigCommanderState(perLibrary, perBattlefield);
   console.log(`PROBE input-state-bytes ${JSON.stringify(state).length}`);
