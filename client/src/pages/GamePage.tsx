@@ -1275,6 +1275,8 @@ function GamePageContent({
   const storeGameMode = useGameStore((s) => s.gameMode);
   const focusedOpponent = useUiStore((s) => s.focusedOpponent);
   const setFocusedOpponent = useUiStore((s) => s.setFocusedOpponent);
+  const followActiveOpponent = usePreferencesStore((s) => s.followActiveOpponent);
+  const setFollowActiveOpponent = usePreferencesStore((s) => s.setFollowActiveOpponent);
   const opponents = useMemo(() => {
     return getOpponentIds(gameState, perspectivePlayerId);
   }, [gameState, perspectivePlayerId]);
@@ -1308,7 +1310,16 @@ function GamePageContent({
       // `viewportSize` comment above and LAYOUT-CONTRACT-M4-RECONCILE.md.
       bounds: { width: viewportSize.width, height: 56 },
       focused: activeOpponentId,
-      pinned: [],
+      // Every opponent is pinned here, not just the focused one: this call
+      // decides whether the roster can stay reachable at all without
+      // dropping into the full split board, so no seat may be allowed to
+      // fall to `overflow` for THIS decision (Sol review magi-ff6a0732
+      // finding 1 — with only one protected seat, the planner evicted every
+      // other seat to `overflow` one at a time and `forceSplit` almost never
+      // fired, defeating COORDINATION item 97). `overflow` as a real "View
+      // more" bucket is still fine inside the split board itself, which
+      // computes its own plan below with its own protections.
+      pinned: opponents,
       previouslyExpanded: [],
       compact: isMobile,
     });
@@ -1321,9 +1332,17 @@ function GamePageContent({
     seatCount,
   );
   const handleViewSeat = useCallback((playerId: PlayerId) => {
+    // Mirrors OpponentHud's own `handleSelectFocus`: an explicit seat choice
+    // must win over "follow active opponent", or OpponentHud's own
+    // follow-active effect snaps focus straight back to the active seat on
+    // the very next render, and "View seat" silently does nothing (Sol
+    // review magi-ff6a0732 finding 4).
+    if (followActiveOpponent && playerId !== activeOpponentId) {
+      setFollowActiveOpponent(false);
+    }
     setFocusedOpponent(playerId);
     setMultiplayerBoardLayout("focused");
-  }, [setFocusedOpponent, setMultiplayerBoardLayout]);
+  }, [activeOpponentId, followActiveOpponent, setFocusedOpponent, setFollowActiveOpponent, setMultiplayerBoardLayout]);
   const handleToggleMultiplayerBoardLayout = useCallback(() => {
     setMultiplayerBoardLayout(
       resolvedMultiplayerBoardLayout === "split" ? "focused" : "split",

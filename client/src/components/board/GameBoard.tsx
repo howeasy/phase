@@ -7,6 +7,7 @@ import { type MultiplayerBoardLayout, usePreferencesStore } from "../../stores/p
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { getOpponentDisplayName } from "../../stores/multiplayerStore.ts";
 import { sortCreaturesForBlockers } from "../../viewmodel/blockerSorting.ts";
 import { deriveActivationAffordances } from "../../viewmodel/cardActionChoice.ts";
@@ -106,9 +107,23 @@ export const GameBoard = memo(function GameBoard({
   // for this planner to decide. `previouslyExpandedRef` carries last plan's
   // detail-tier seats forward so a seat already shown in full doesn't get
   // reshuffled by a one-seat change elsewhere (addendum Part 3).
+  // CR-adjacent interaction safety, not just layout (Sol review
+  // magi-ff6a0732 finding 3): a multiplayer untap choice can require
+  // clicking a specific permanent on ANY opposing seat's board, and a
+  // compact/summary/icon tile never renders permanents at all. Rather than
+  // trying to single out which seat the live choice needs (a future choice
+  // type could need any of them), skip Milestone 4's tiering entirely for
+  // the whole duration of a forced-untap split and fall back to the
+  // pre-Milestone-4 full-detail grid (still bounded by the existing
+  // `crowdedSplit` scrollable fallback below) — the addendum's own
+  // recommendation not to retire that override until the seat navigator is
+  // complete.
+  const untapForcedSplit =
+    canActForWaitingState
+    && getBoardChoiceView(waitingFor, gameState?.objects, gameState?.allows_cancel_cast)?.intent === "untap";
   const previouslyExpandedRef = useRef<PlayerId[]>([]);
   const seatPlan: SeatPlan | null = useMemo(() => {
-    if (!splitBoardActive || !bounds) return null;
+    if (!splitBoardActive || !bounds || untapForcedSplit) return null;
     return planSeatLayout({
       seats: opponents,
       bounds,
@@ -117,7 +132,7 @@ export const GameBoard = memo(function GameBoard({
       previouslyExpanded: previouslyExpandedRef.current,
       compact: bounds.width < 700,
     });
-  }, [splitBoardActive, bounds, opponents]);
+  }, [splitBoardActive, bounds, opponents, untapForcedSplit]);
   useEffect(() => {
     if (seatPlan) previouslyExpandedRef.current = seatPlan.detail.map((slot) => slot.seatId);
   }, [seatPlan]);
@@ -376,6 +391,7 @@ export const GameBoard = memo(function GameBoard({
                             key={seatId}
                             type="button"
                             onClick={() => onViewSeat?.(seatId)}
+                            onKeyDown={keepActivationKeysLocal}
                             className="rounded-sm px-1 text-[10px] font-semibold text-slate-200 underline decoration-dotted hover:text-white"
                           >
                             {t("board.seatSummary.viewSeat", { name: getOpponentDisplayName(seatId) })}

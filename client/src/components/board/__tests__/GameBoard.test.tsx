@@ -344,6 +344,64 @@ describe("GameBoard seat-overflow perf (Milestone 4, layout-contract)", () => {
     expect(opponentCallCount).toBe(2);
     expect(screen.queryAllByTestId(/^seat-summary-tile-/)).toHaveLength(0);
   });
+
+  it("never compacts any opposing seat while a live untap choice is waiting for an answer, even at crowded bounds", () => {
+    // Sol review magi-ff6a0732 finding 3: the existing forced-untap safety
+    // net must not be defeated by Milestone 4's tiering — a compact/summary/
+    // icon tile never renders permanents, so an opponent's permanent that an
+    // active untap choice needs clicked (here, seat 1's) must never be
+    // compacted away, no matter how narrow the bounds are.
+    const seatIds = [0, 1, 2, 3, 4, 5, 6, 7];
+    const candidateObjectId = 21;
+    const objects = seatIds.flatMap((controller) =>
+      Array.from({ length: 2 }, (_, member) =>
+        buildGameObjectWithCoreTypes(["Creature"], {
+          id: controller * 10 + member + 1,
+          name: "Alpha", owner: controller, controller, zone: "Battlefield",
+          printed_ref: { oracle_id: ORACLE, face_name: "Alpha" },
+          display_visible_to_viewer: true,
+          printing: { set_code: "own", collector_number: "1" },
+        })));
+    const untapWaitingFor = {
+      type: "UntapChoice" as const,
+      data: { player: 0 as const, candidates: [candidateObjectId] },
+    };
+    const state = buildGameState({
+      players: buildPlayers(seatIds.map((id) => ({ id, life: 40 }))),
+      waiting_for: untapWaitingFor,
+      seat_order: seatIds,
+      eliminated_players: [],
+    });
+    state.objects = buildObjectMap(...objects);
+    state.battlefield = objects.map((object) => object.id);
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: state,
+      waitingFor: untapWaitingFor,
+      legalActionsByObject: {},
+    });
+    useUiStore.setState({ focusedOpponent: null, blockerAssignments: new Map() });
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
+    usePreferencesStore.setState({ multiplayerBoardLayout: "split" });
+
+    const buildSpy = vi.spyOn(gameStateView, "buildPlayerBattlefieldView");
+
+    render(
+      <GameBoard
+        effectiveMultiplayerBoardLayout="split"
+        bounds={{ x: 0, y: 0, width: 500, height: 600 }}
+        oppHud={<div />}
+        playerHud={<div />}
+      />,
+    );
+
+    // Bounds this narrow would normally compact most of the 7 opponents to
+    // summary/icon tier (as the earlier test in this block proves) — but not
+    // while the untap choice is live.
+    expect(screen.queryAllByTestId(/^seat-summary-tile-/)).toHaveLength(0);
+    const opponentCallCount = buildSpy.mock.calls.filter(([, playerId]) => playerId !== 0).length;
+    expect(opponentCallCount).toBe(seatIds.length - 1);
+  });
 });
 
 describe("GameBoard table wash under turn control (CR 723.5)", () => {

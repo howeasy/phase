@@ -2,11 +2,14 @@ import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { formatLifeReadout, type LifeReadout } from "../../hooks/useDisplayedLife.ts";
+import { useHordeClock } from "../../hooks/useHordeClock.ts";
+import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useTurnStatus } from "../../hooks/useTurnStatus.ts";
 import { getOpponentDisplayName } from "../../stores/multiplayerStore.ts";
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import { HordeClockReadout } from "../controls/HordeClockReadout.tsx";
 
 interface SeatSummaryTileProps {
   playerId: PlayerId;
@@ -41,6 +44,12 @@ export function SeatSummaryTile({ playerId, presentation, life, creatureCount, o
   const isWaitingOnThisPlayer = waitingSeatId === playerId;
   const label = getOpponentDisplayName(playerId);
   const viewSeatLabel = t("board.seatSummary.viewSeat", { name: label });
+  // CR 104.3c-adjacent display concern, not a rule itself: a seat with no
+  // life total (the Horde) must show its real library/creature clock, never
+  // the frozen `life` field a heart icon would otherwise read as a true
+  // total (Sol review magi-ff6a0732 finding 6) — the same authority every
+  // other seat surface already uses (`HordeClockReadout`, OpponentHud.tsx).
+  const { hasNoLifeTotal } = useHordeClock(playerId);
 
   return (
     <button
@@ -48,6 +57,7 @@ export function SeatSummaryTile({ playerId, presentation, life, creatureCount, o
       data-testid={`seat-summary-tile-${playerId}`}
       data-seat-presentation={presentation}
       onClick={() => onViewSeat(playerId)}
+      onKeyDown={keepActivationKeysLocal}
       aria-label={viewSeatLabel}
       title={t("board.seatSummary.viewSeatTooltip", { name: label })}
       className={`relative flex min-w-0 shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md border px-1.5 py-1 text-center transition hover:brightness-110 ${
@@ -66,12 +76,16 @@ export function SeatSummaryTile({ playerId, presentation, life, creatureCount, o
           {label}
         </span>
       ) : null}
-      <span className="flex items-center gap-1 text-xs font-bold tabular-nums text-rose-100">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className="h-2.5 w-2.5 text-rose-400/90">
-          <path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z" />
-        </svg>
-        {formatLifeReadout(life)}
-      </span>
+      {hasNoLifeTotal ? (
+        <HordeClockReadout playerId={playerId} size="sm" />
+      ) : (
+        <span className="flex items-center gap-1 text-xs font-bold tabular-nums text-rose-100">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className="h-2.5 w-2.5 text-rose-400/90">
+            <path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z" />
+          </svg>
+          {formatLifeReadout(life)}
+        </span>
+      )}
       {presentation === "summary" ? (
         <span className="text-[9px] font-medium text-slate-300">
           {t("board.seatSummary.creatureCount", { count: creatureCount })}
