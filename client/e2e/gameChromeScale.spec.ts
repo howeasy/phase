@@ -4191,7 +4191,21 @@ for (const [name, bands] of [
 ] as const) {
   test(`opponent command dock: the raised pile row leaves the seat strip its taps on a short desktop, ${name}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 520 });
-    await loadBoard(page, { seats: 8, layout: "focused", bands, ...dockScenes, dismissedHints: ["flow", "sandbox", "report"] });
+    // Every opponent has a graveyard and an exile pile, so the pile row is wider than the dock.
+    const state = boardState(8, false, "commanders") as unknown as {
+      objects: Record<number, unknown>; players: Array<{ graveyard: number[] }>; exile: number[]; next_object_id: number;
+    };
+    for (let seat = 1; seat < 8; seat++) {
+      const dead = 900 + seat, gone = 920 + seat;
+      state.objects[dead] = boardObject("forest", dead, seat, "Graveyard");
+      state.objects[gone] = boardObject("forest", gone, seat, "Exile");
+      state.players[seat]!.graveyard = [dead];
+      state.exile.push(gone);
+      state.next_object_id = Math.max(state.next_object_id, gone + 1);
+    }
+    await loadBoard(page, {
+      seats: 8, layout: "focused", bands, ...dockScenes, restoredState: state, dismissedHints: ["flow", "sandbox", "report"],
+    });
     await expect(page.locator("[data-command-dock='opponent']")).toHaveCount(1);
     await page.waitForTimeout(700);
     const covered = await page.locator('[data-flex-zone="opponentHud"] button:visible').evaluateAll((buttons) => buttons.filter((button) => {
@@ -4210,7 +4224,7 @@ test("opponent command dock: the compact thumbnail's badges stay on the board at
   // The badges hang off the thumbnail's corners, and the screen's zoom scales what they hang by.
   const past = await dock.evaluate((node) => {
     const edge = node.closest("[data-game-board-column]")!.getBoundingClientRect().right;
-    return [...node.querySelectorAll(":scope > span")].map((badge) => badge.getBoundingClientRect().right - edge);
+    return Array.from(node.querySelectorAll(":scope > span"), (badge) => badge.getBoundingClientRect().right - edge);
   });
   expect(past.length, "the thumbnail carries a damage badge").toBeGreaterThan(0);
   expect(Math.max(...past), "no badge is cut by the board's edge").toBeLessThanOrEqual(0.5);
