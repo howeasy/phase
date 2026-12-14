@@ -351,3 +351,82 @@ adjacent to but not identical to the hand's exception rationale.
 This section will need a final pass once M2 actually merges (or this
 branch rebases onto its final head) to confirm no API shape changed
 underneath it.
+
+## Update 2026-12-13 (later): Howard's decisions (COORDINATION item 106)
+
+Relayed by lead, matching Astra's recommendations on all three:
+
+(a) **Modal vs modeless (Q1): keep modal by default.** Viewers (zone
+viewer, attachments) stay one-fully-active-at-a-time. Promoting any viewer
+to true simultaneous modeless is a separate future decision, not assumed
+now.
+(b) **Stranded-prompt recovery (Q2): auto-recover only when a layout
+change itself made a pending decision genuinely unreachable.** Never
+force-reopen something deliberately moved away from or peeked past on
+purpose.
+(c) **Session dialogs (Q4): shared stacking/focus/recovery only, no
+persisted custom placement per dialog** — too rare and short-lived to
+justify the extra state.
+
+Lead also said the multiple-independent-Escape-listeners finding (Q5-B
+above) must actually be fixed as part of M5 implementation, not just
+documented — free-placement stacking with user-controlled z-order is
+exactly what turns that latent issue into a live bug.
+
+## Update 2026-12-13 (later still): M2 already shipped real dialog-widget wiring
+
+Before starting implementation, merged `feat/layout-contract-m2`'s current
+head (`d66d89739b`) into this branch as the provisional base (per the
+Slice2/Slice1 precedent, COORDINATION item 100) and found M2's Astra
+implementer had already wired the **engine-dialog category** into free
+placement — live, not scaffolding:
+
+- `DialogWidgetId = \`dialog:${Uncapitalize<WaitingFor["type"]> | "ability" | "enchantments" | "chooseAmount"}\`` (`stores/preferencesStore.ts`) —
+  **every** `waitingFor` type automatically gets its own placement role.
+  This already resolves the Q1 finding about the ability-chooser-over-
+  mana-payment scenario better than my own spec above (one shared
+  `dialog:engine` role) — each gets independently placed, which is more
+  correct given they really are two concurrent interactive panels.
+- `components/flexlayout/DialogWidget.tsx` — generic wrapper, reads the
+  role from `DialogWidgetContext`, renders inert (`<div>`) if no context
+  value, otherwise wraps in `DraggableWidget`. Used inside `DialogShell.tsx`,
+  `ChoiceOverlay.tsx`, `ManaPaymentUI.tsx`, `ChooseXValueUI.tsx`,
+  `AssistPaymentUI.tsx`, `PayAmountChoiceUI.tsx` (confirmed by grep — these
+  are the real call sites, not a test double).
+- `DialogHost.tsx` provides `DialogWidgetContext` and is called with
+  `layoutWidgets` (bare, i.e. `true`) at the real production call site
+  (`pages/GamePage.tsx:2390`) — **this is live**, not behind a disabled
+  flag.
+- **My original `WidgetId`/`widgetRegistry.ts` spec above (the one shared
+  `"dialog:engine"` role) is superseded by this finer-grained, already-
+  shipped design. Do not apply my spec's `dialog:engine`/`drawer:zoneViewer`/
+  `drawer:attachments` entries verbatim — `dialog:engine` conflicts with
+  what's already there; the drawer entries are still needed but should
+  follow `DialogWidgetId`'s per-type-role pattern, not a single generic
+  role per drawer category, where a drawer can have more than one live
+  instance (see the open sub-question below, still applicable).**
+
+**Confirmed NOT yet wired** (grepped for `DialogWidget`/`widgetRegistry`/
+`useWidgetSurface` references — zero hits): `ZoneViewer.tsx`,
+`AttachmentsDialog.tsx`, `PlayerEnchantmentsDialog.tsx`,
+`BattlefieldZoneOverflow.tsx`. These remain genuinely open M5 work.
+
+**Remaining real M5 scope, now narrower than originally thought:**
+1. Wire the drawer category (zone viewer, attachments, battlefield
+   overflow) into the registry, following the per-instance-role pattern
+   `DialogWidgetId` already established rather than one shared role.
+2. Fix the Escape-listener single-owner problem for real (lead's explicit
+   instruction, not optional).
+3. Verify Q1 (modal-by-default) still holds after dialogs became
+   placement widgets — `DialogWidget` only touches position/size, not
+   `trapFocus`/`FocusScope`, so this should already be intact, but needs
+   verification rather than assumption.
+4. Build Q2's recovery contract (auto-recover only on involuntary
+   unreachability) — not built for dialogs or drawers yet.
+5. Build Q4's session-dialog integration (shared stacking/focus/recovery,
+   explicitly no persisted placement) for takeback/concession/disconnect,
+   which the existing `DialogWidget` wiring does not touch at all.
+
+Reported this finding to lead before proceeding further, since "M2 already
+built a real chunk of M5" seemed worth a second pair of eyes before
+committing more implementation time on top of it.
