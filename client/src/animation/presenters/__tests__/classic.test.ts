@@ -8,12 +8,13 @@ vi.mock("../../../components/animation/ScreenShake.tsx", () => ({
 import { audioManager } from "../../../audio/AudioManager.ts";
 import { createClassicPresenter } from "../classic.ts";
 
-function presenter(reduceMotion: boolean | null = false, board?: DOMRect) {
+function presenter(reduceMotion: boolean | null = false, board?: DOMRect, shakeRoot?: HTMLDivElement) {
   const container = document.createElement("div");
   if (board) container.getBoundingClientRect = () => board;
   document.body.appendChild(container);
   return createClassicPresenter({
     containerRef: { current: container },
+    shakeRef: shakeRoot ? { current: shakeRoot } : undefined,
     particleRef: { current: null },
     pace: 1,
     vfxQuality: "full",
@@ -72,6 +73,12 @@ describe("screen shake under reduced motion", () => {
     presenter(true).screenShake("heavy");
 
     expect(screenShake.apply).not.toHaveBeenCalled();
+  });
+
+  it("shakes the shared layer instead of transforming the board column", () => {
+    const root = document.createElement("div");
+    presenter(false, undefined, root).screenShake("heavy");
+    expect(screenShake.apply).toHaveBeenCalledExactlyOnceWith(root, "heavy", 1);
   });
 
   it("still shakes when motion is allowed", () => {

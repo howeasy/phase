@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DialogShell } from "../DialogShell.tsx";
 import { DialogHost } from "../DialogHost.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { DialogWidgetContext } from "../../flexlayout/dialogWidgetContext.ts";
 
 describe("DialogShell", () => {
   afterEach(() => {
@@ -35,6 +37,40 @@ describe("DialogShell", () => {
 
     expect(dialog).toHaveAttribute("aria-labelledby", heading.id);
     expect(heading.id).not.toBe("");
+  });
+
+  it("contains Tab after the dialog leaves its dock", () => {
+    const saved = usePreferencesStore.getState().flexLayout;
+    const onClose = vi.fn();
+    try {
+      render(
+        <DialogWidgetContext.Provider value="dialog:ability">
+          <DialogShell title="Choose ability" onClose={onClose} trapFocus>
+            <button>First choice</button>
+            <button>Last choice</button>
+          </DialogShell>
+        </DialogWidgetContext.Provider>,
+      );
+      const last = screen.getByRole("button", { name: "Last choice" });
+      last.focus();
+      expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(false);
+      expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+
+      act(() => usePreferencesStore.getState().setWidgetOverride("dialog:ability", {
+        placement: { kind: "floating", anchor: { x: 0.4, y: 0.4 }, pivot: { x: 0, y: 0 } },
+        width: 320, height: 180,
+      }));
+      const floating = screen.getByRole("button", { name: "Last choice" });
+      expect(floating.closest("[data-widget-floating]")).not.toBeNull();
+      floating.focus();
+      expect(fireEvent.keyDown(floating, { key: "Tab" })).toBe(false);
+      expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally {
+      cleanup();
+      usePreferencesStore.setState({ flexLayout: saved });
+    }
   });
 
   it("renders default eyebrow when none is provided", () => {

@@ -53,6 +53,7 @@ type DeathReadinessOutcome =
 
 interface AnimationOverlayProps {
   containerRef: RefObject<HTMLDivElement | null>;
+  shakeRef?: RefObject<HTMLDivElement | null>;
 }
 
 const NO_STEP_EFFECTS: readonly StepEffect[] = [];
@@ -94,7 +95,7 @@ function PendingDeathImage({
   );
 }
 
-export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
+export function AnimationOverlay({ containerRef, shakeRef = containerRef }: AnimationOverlayProps) {
   const activeStep = useAnimationStore((s) => s.activeStep);
   const activeGeneration = useAnimationStore((s) => s.activeGeneration);
   const gameSessionGeneration = useGameStore((s) => s.gameSessionGeneration);
@@ -198,6 +199,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
     () =>
       createClassicPresenter({
         containerRef,
+        shakeRef,
         particleRef,
         pace: speedMultiplier,
         vfxQuality,
@@ -216,6 +218,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
       }),
     [
       containerRef,
+      shakeRef,
       speedMultiplier,
       vfxQuality,
       reduceMotion,

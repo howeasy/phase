@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -225,6 +225,30 @@ export const GameBoard = memo(function GameBoard({
     };
   }, [canActForWaitingState, gameState, legalActionsByObject, stateDisplay.priorityPauseLit, waitingFor]);
 
+  // A split seat needs its three piles and header even with no permanents.
+  // Keep those lanes reachable rather than painting one over the next.
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const hasBounds = bounds !== undefined;
+  const minSplitWidth = 144 * opponents.length + 4;
+  const [liveCrowdedSplit, setLiveCrowdedSplit] = useState<boolean>();
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || !splitBoardActive || !hasBounds) return;
+    const measure = () => {
+      const width = viewport.clientWidth;
+      const height = viewport.clientHeight;
+      if (width && height) setLiveCrowdedSplit(width < minSplitWidth || height < 400);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [splitBoardActive, hasBounds, minSplitWidth]);
+  // Read the real viewport during a resize preview, before a size is saved.
+  // Only a threshold crossing needs a React render.
+  const crowdedSplit = bounds && (liveCrowdedSplit ?? (bounds.width < minSplitWidth || bounds.height < 400));
+
   if (!gameState) {
     return (
       <div className="flex flex-1 items-center justify-center">
@@ -238,9 +262,6 @@ export const GameBoard = memo(function GameBoard({
   // 3+ player game into the 1v1 inline-pill layout and cram the multi-tab
   // OpponentHud rail into PlayerArea's small `hud` slot.
   const is1v1 = isOneOnOne(gameState);
-  // A split seat needs its three piles and header even with no permanents.
-  // Keep those lanes reachable rather than painting one over the next.
-  const crowdedSplit = bounds && (bounds.width < 144 * opponents.length + 4 || bounds.height < 400);
   // The table wash shows who the game is waiting on. It is decoration only, and
   // an ordinary priority window waits for the shared pause. When the page hands
   // over its backdrop it is painted there, behind the hand row and the docked
@@ -260,7 +281,7 @@ export const GameBoard = memo(function GameBoard({
 
   return (
     <BoardInteractionContext.Provider value={boardInteractionState}>
-      <div data-tap-through className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${bounds ? "overflow-clip" : ""}`}>
+      <div ref={viewportRef} data-tap-through className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${bounds ? "overflow-clip" : ""}`}>
         {tableWashHost === null ? tableWash : createPortal(tableWash, tableWashHost)}
         <PlanechasePanel />
         <ArchenemyPanel />

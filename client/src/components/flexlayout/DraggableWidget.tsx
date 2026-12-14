@@ -21,6 +21,8 @@ interface DraggableWidgetProps {
   id: WidgetId;
   inert?: boolean;
   surfaceRef?: (node: HTMLDivElement | null) => void;
+  /** Measures intrinsic dock demand, never the detached preview. */
+  dockSurfaceRef?: (node: HTMLDivElement | null) => void;
   /** Interactive viewport and dialog surfaces expose only the dedicated move grip. */
   dockGesture?: "surface" | "handle";
   /** `data-flex-zone` value so {@link FlexEditOverlay} can anchor its outline. */
@@ -72,6 +74,7 @@ function PlaceableWidget(props: DraggableWidgetProps & { id: Exclude<WidgetId, "
   const { preview, begin, commitPlacement } = useFreeWidgetGesture(id, editing, surface, definition.minSize, paintScale);
   const controls = editing && !preview ? (
     <WidgetGestureControls label={definition.label} canMove={definition.capabilities.move}
+      insetMoveGrip={id === "battlefield" && !floating}
       canResize={canResize} floating={!!floating} begin={begin}
       detach={() => {
         const rect = surface.current?.getBoundingClientRect();
@@ -109,6 +112,7 @@ function MovableWidgetSurface({
   controls,
   useCornerGrips,
   inert,
+  dockSurfaceRef,
 }: DraggableWidgetProps & { attach: (node: HTMLDivElement | null) => void; controls: React.ReactNode; useCornerGrips: boolean }) {
   const {
     ref,
@@ -129,7 +133,8 @@ function MovableWidgetSurface({
   const register = useCallback((node: HTMLDivElement | null) => {
     ref.current = node;
     attach(node);
-  }, [attach, ref]);
+    dockSurfaceRef?.(node);
+  }, [attach, dockSurfaceRef, ref]);
   const scaleKey = sizing.kind === "box-scale" || sizing.kind === "content-scale" ? sizing.scaleKey : undefined;
   // A temporary home request takes effect only after the pointer releases.
   const useHomeOffset = offsetMode === "home" && !dragging;

@@ -307,18 +307,22 @@ function migrateWidgetOverrides(layout: object) {
     scales?: Partial<Record<"stack" | Exclude<FlexScaleKey, "stackPanel">, number>>;
     overrides?: FlexLayoutConfig["overrides"];
   };
-  const overrides: FlexLayoutConfig["overrides"] = {};
+  // A rolled-back client can carry the new map through a shallow spread.
+  // Its legacy fields are the newer edits; preserve other override fields.
+  const overrides: FlexLayoutConfig["overrides"] = { ...current };
   for (const [id, offset] of Object.entries(widgets ?? {})) {
-    overrides[id as AdjustableWidgetId] = { placement: { kind: "docked", offset } };
+    const key = id as AdjustableWidgetId;
+    overrides[key] = { ...overrides[key], placement: { kind: "docked", offset } };
   }
   for (const [size, offset] of Object.entries(opponentHudByTableSize ?? {})) {
-    overrides[`opponentHud:${size}` as AdjustableWidgetId] = { placement: { kind: "docked", offset } };
+    const key = `opponentHud:${size}` as AdjustableWidgetId;
+    overrides[key] = { ...overrides[key], placement: { kind: "docked", offset } };
   }
   for (const [key, scale] of Object.entries(scales ?? {})) {
     const id = key === "stack" ? "stackPanel" : key as FlexScaleKey;
     overrides[id] = { ...overrides[id], scale };
   }
-  return { ...rest, overrides: current ?? overrides };
+  return { ...rest, overrides };
 }
 
 export function dockedWidgetOffset(placement: WidgetPlacement | undefined): WidgetOffset | undefined {

@@ -31,6 +31,24 @@ describe("preferencesStore", () => {
       for (const legacyField of ["widgets", "opponentHudByTableSize", "scales"]) {
         expect(layout).not.toHaveProperty(legacyField);
       }
+
+      const saved = JSON.parse(localStorage.getItem(key)!);
+      // The v42 setter spread the existing layout before updating its map,
+      // carrying forward the v43 overrides even though it could not read them.
+      saved.version = 42;
+      saved.state.flexLayout = {
+        ...saved.state.flexLayout,
+        widgets: { stackPanel: { dx: 81, dy: -22 } },
+        scales: { actionRail: 0.75 },
+        activePreset: "custom",
+      };
+      localStorage.setItem(key, JSON.stringify(saved));
+      await usePreferencesStore.persist.rehydrate();
+      expect(usePreferencesStore.getState().flexLayout.overrides).toEqual({
+        ...layout.overrides,
+        actionRail: { scale: 0.75 },
+        stackPanel: { placement: { kind: "docked", offset: { dx: 81, dy: -22 } }, scale: 1.25 },
+      });
     } finally {
       usePreferencesStore.setState(initial);
       if (previous === null) localStorage.removeItem(key);

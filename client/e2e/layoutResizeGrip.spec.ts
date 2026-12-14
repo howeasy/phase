@@ -45,22 +45,23 @@ function boardState(seats: number) {
   };
 }
 
-async function editLayout(page: Page, seats: number, scale = 1) {
+async function editLayout(page: Page, seats: number, scale = 1, split = false) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: { forest } }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
-  await page.addInitScript((scale) => {
+  await page.addInitScript(({ scale, split }) => {
     localStorage.setItem("phase-preferences", JSON.stringify({ version: 42, state: {
       language: "en", multiplayerSplitLayoutNudgeDismissed: true, animationSpeedMultiplier: 0,
       masterVolume: 0, sfxVolume: 0, musicVolume: 0, boardBackground: "none", nativeEngineEnabled: false,
       priorityPassingMode: "FullControl", logPanelLastChoice: "closed",
+      ...(split ? { multiplayerBoardLayout: "split" } : {}),
       ...(scale === 1 ? {} : { flexLayout: {
         activePreset: "custom", widgets: {}, opponentHudByTableSize: {},
         scales: { actionRail: scale, playerPiles: scale },
       } }),
     } }));
-  }, scale);
+  }, { scale, split });
   await page.goto("/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
   await page.getByRole("textbox").fill(JSON.stringify(boardState(seats)));
@@ -260,6 +261,38 @@ test("dragging the action rail itself still moves it", async ({ page }) => {
   expect(after.offset.dx).toBeLessThan(before.offset.dx - 150);
   expect(after.offset.dy).toBeLessThan(before.offset.dy - 50);
   expect(after.scale).toBe(before.scale);
+});
+
+test("the docked battlefield move grip is reachable below the top band separator", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await editLayout(page, 2);
+  const battlefield = page.locator('[data-widget-id="battlefield"]');
+  const grip = battlefield.getByRole("button", { name: "Move Battlefield freely" });
+  const from = await centre(grip);
+  await mouseDrag(page, from, 122, 60);
+  await expect(battlefield).toHaveAttribute("data-widget-floating");
+  await battlefield.getByRole("button", { name: "Dock Battlefield", exact: true }).click();
+  await expect(battlefield).not.toHaveAttribute("data-widget-floating");
+});
+
+test("split seats start scrolling during a corner preview, before release", async ({ page }) => {
+  test.skip(process.env.VITE_LAYOUT_FREE_RESIZE !== "1", "requires the opt-in resize build");
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await editLayout(page, 4, 1, true);
+  const seats = page.locator("[data-split-seats]");
+  await expect(seats).not.toHaveClass(/overflow-auto/);
+  const battlefield = page.locator('[data-widget-id="battlefield"]');
+  const from = await centre(battlefield.getByRole("button", { name: "Resize Battlefield (se)" }));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const before = (await battlefield.boundingBox())!;
+  await page.mouse.move(from.x - before.width + 320, from.y, { steps: 10 });
+  await expect(battlefield).toHaveAttribute("data-widget-floating");
+  await expect(seats).toHaveClass(/overflow-auto/);
+  await page.keyboard.press("Escape");
+  await expect(battlefield).not.toHaveAttribute("data-widget-floating");
+  await expect(seats).not.toHaveClass(/overflow-auto/);
+  await page.mouse.up();
 });
 
 test("a free rail drag leaves the board clip before saving, then docks again", async ({ page }) => {

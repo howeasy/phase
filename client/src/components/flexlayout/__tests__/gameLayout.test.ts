@@ -26,11 +26,22 @@ describe("game column reservations", () => {
   it.each([[375, 812], [812, 375], [1440, 900]])(
     "allocates no rail or stack width, row, or gutter to detached widgets at %i × %i", (width, height) => {
       const input = inputs(width, height);
+      const dockedInput = { ...input, railHeight: 900, stackWidth: 800 };
+      const docked = resolveGameLayout(dockedInput);
       const floating = resolveGameLayout({
-        ...input, railHeight: 900, stackWidth: 800,
+        ...dockedInput,
         railReservation: { kind: "none" }, stackReservation: { kind: "none" },
       });
       const absent = resolveGameLayout({ ...input, railReservation: { kind: "none" } });
+      expect(docked.rail.width).toBeGreaterThan(0);
+      expect(docked.rail.height).toBeGreaterThan(0);
+      expect(docked.stack.width).toBeGreaterThan(0);
+      expect(floating.hand.width - docked.hand.width).toBe(input.portrait ? 0 : docked.rail.width);
+      expect(floating.fanWidth - docked.fanWidth).toBe(floating.hand.width - docked.hand.width);
+      expect(floating).toMatchObject({
+        fanAnchor: docked.fanAnchor, fanReach: docked.fanReach,
+        pileWidth: docked.pileWidth, pileScale: docked.pileScale,
+      });
       expect(floating.battlefield).toEqual(absent.battlefield);
       expect(floating.hand).toEqual(absent.hand);
       expect(floating.gridTemplateRows).toBe(absent.gridTemplateRows);
@@ -148,6 +159,25 @@ describe("game column reservations", () => {
     expect(p.railScale).toBeLessThan(2);
     expect(p.hand.width - 190 - 8).toBeGreaterThanOrEqual(265);
     expect(p.fanWidth + 190 + p.rail.width).toBeLessThanOrEqual(704);
+  });
+
+  it("keeps dock demand during a preview and remeasures the replacement node after cancel", () => {
+    const { result, unmount } = renderHook(() => useGameLayout(false, true, false));
+    try {
+      result.current.root.current = document.createElement("div");
+      const initialRail = document.createElement("div");
+      const returnedRail = document.createElement("div");
+      Object.defineProperty(initialRail, "offsetHeight", { value: 60 });
+      Object.defineProperty(returnedRail, "offsetHeight", { value: 125 });
+      act(() => result.current.setRail(initialRail));
+      const original = result.current.plan.rail.height;
+      act(() => result.current.setRail(null));
+      expect(result.current.plan.rail.height).toBe(original);
+      act(() => result.current.setRail(returnedRail));
+      expect(result.current.plan.rail.height).toBe(original + 65);
+    } finally {
+      unmount();
+    }
   });
 
   it("holds the earlier higher envelope until the last staggered exit", () => {

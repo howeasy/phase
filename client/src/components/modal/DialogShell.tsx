@@ -141,9 +141,8 @@ export function DialogShell({
   const dragControls = useDragControls();
   const constraintsRef = useRef<HTMLDivElement>(null);
   const startHeaderDrag = (event: ReactPointerEvent) => dragControls.start(event);
-  // The wrapper (card + peek tab) is the focus container; the overlay is the
-  // owner, so the backdrop cannot hold focus either.
-  const dialogRef = useRef<HTMLDivElement>(null);
+  // Keep the focus owner stable and contain both the docked card and its local
+  // floating host, so moving the card does not invalidate scope registration.
   // Release containment while peeked; restore focus to the first row on return.
   const focusTrapped = trapFocus && peek?.peeked !== true;
 
@@ -208,6 +207,7 @@ export function DialogShell({
         exit={{ opacity: 0 }}
         transition={{ duration: 0.2 }}
         onKeyDown={onKeyDown}
+        tabIndex={trapFocus ? -1 : undefined}
       >
         <div
           className="absolute inset-0 bg-black/60"
@@ -215,10 +215,9 @@ export function DialogShell({
           aria-hidden="true"
         />
 
-        <DialogWidget className={wrapperClass} contentClassName="relative flex min-w-0 flex-col [height:var(--floating-widget-height,auto)]"
+        <DialogWidget localHost={trapFocus} className={wrapperClass} contentClassName="relative flex min-w-0 flex-col [height:var(--floating-widget-height,auto)]"
           render={(surfaceClass) => (
         <motion.div
-          ref={dialogRef}
           className={surfaceClass}
           role="dialog"
           // Marks the focus-trapped chooser for the keyboard hook, which must
@@ -280,8 +279,7 @@ export function DialogShell({
   return (
     <FocusScope
       active={focusTrapped}
-      containerRef={dialogRef}
-      ownerRef={constraintsRef}
+      containerRef={constraintsRef}
       initialFocusRef={initialFocusRef}
       returnFocusRef={returnFocusRef}
       onEscape={() => onClose?.()}

@@ -37,18 +37,20 @@ function GestureHandle({ gesture, label, className, children, begin, onActivate 
   );
 }
 
-export function WidgetGestureControls({ label, canMove, canResize, floating, begin, detach, dock }: {
+export function WidgetGestureControls({ label, canMove, canResize, floating, insetMoveGrip, begin, detach, dock }: {
   label: string;
   canMove: boolean;
   canResize: boolean;
   floating: boolean;
+  insetMoveGrip: boolean;
   begin: (event: PointerEvent, gesture: WidgetGesture) => void;
   detach: () => void;
   dock: () => void;
 }) {
   return (
     <div data-widget-controls="" className="pointer-events-none absolute inset-0 z-50">
-      {canMove && <GestureHandle gesture="move" label={`Move ${label} freely`} className="left-1/2 top-0 -translate-x-1/2 cursor-move"
+      {canMove && <GestureHandle gesture="move" label={`Move ${label} freely`}
+        className={`left-1/2 -translate-x-1/2 cursor-move ${insetMoveGrip ? "top-6" : "top-0"}`}
         begin={begin} onActivate={floating ? undefined : detach}>✥</GestureHandle>}
       {floating && <button type="button" aria-label={`Dock ${label}`} onClick={dock}
         className="pointer-events-auto absolute left-1/2 top-8 -translate-x-1/2 rounded border border-sky-200/70 bg-slate-950 px-1 text-xs text-sky-100">

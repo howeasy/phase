@@ -1091,6 +1091,7 @@ function GamePageContent({
   const { t } = useTranslation("game");
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
+  const shakeRef = useRef<HTMLDivElement>(null);
   // The body portal below spans the window; the board column is narrower when
   // the game log docks beside it. Board cues centre on the column through the
   // edges published on this wrapper (`game-board-x`, `game-board-center-x`).
@@ -1728,6 +1729,7 @@ function GamePageContent({
 
   return (
     <div
+      ref={shakeRef}
       data-widget-game=""
       className={`game-no-select flex h-[100dvh] w-full flex-col bg-gray-950 lg:flex-row${showDebugBounds ? " debug-bounds" : ""}`}
     >
@@ -1931,6 +1933,7 @@ function GamePageContent({
           <DraggableWidget
             id="playerPiles"
             flexZone="playerPiles"
+            dockSurfaceRef={layout.setPiles}
             maxScale={plan.pileScale}
             className="pointer-events-none absolute left-0 bottom-0 z-10 flex w-fit flex-col items-start justify-end gap-0.5 p-1 lg:gap-1 lg:p-3 [&>*]:pointer-events-auto [&>div>*]:pointer-events-auto"
             // Anchor box-scale to the bottom-left dock corner. No left-rail
@@ -2022,6 +2025,7 @@ function GamePageContent({
       <DraggableWidget
         id="actionRail"
         flexZone="actionRail"
+        dockSurfaceRef={layout.setRail}
         inert={isReconnecting}
         maxScale={railMaxScale}
         // The reversed scrollport can reveal overflow above its start, not
@@ -2355,7 +2359,7 @@ function GamePageContent({
           <DebugLibraryViewer returnFocusRef={gameMenuTriggerRef} />
 
           {/* Animation overlay (above board, below modals) */}
-          <AnimationOverlay containerRef={containerRef} />
+          <AnimationOverlay containerRef={containerRef} shakeRef={shakeRef} />
           {/* Committed triggered-ability tags on their battlefield sources */}
           <TriggerTagLayer />
           {/* Multi-card top-of-library reveal (CR 701.20b), e.g. Lead the Stampede */}

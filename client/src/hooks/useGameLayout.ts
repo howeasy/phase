@@ -12,6 +12,8 @@ const NO_RESERVATION: Reservation = { kind: "none" };
 export function useGameLayout(split: boolean, mobile: boolean, compact: boolean) {
   const root = useRef<HTMLDivElement>(null);
   const battlefield = useRef<HTMLDivElement>(null);
+  const [rail, setRail] = useState<HTMLDivElement | null>(null);
+  const [piles, setPiles] = useState<HTMLDivElement | null>(null);
   const bands = usePreferencesStore((s) => s.flexLayout.gridBands);
   const railScale = usePreferencesStore((s) => s.flexLayout.overrides.actionRail?.scale ?? 1);
   const pileScale = usePreferencesStore((s) => s.flexLayout.overrides.playerPiles?.scale ?? 1);
@@ -30,23 +32,31 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
   useLayoutEffect(() => {
     const frame = root.current;
     if (!frame) return;
-    const rail = frame.querySelector<HTMLElement>('[data-flex-zone="actionRail"]');
-    const piles = frame.querySelector<HTMLElement>('[data-flex-zone="playerPiles"]');
     const bar = frame.querySelector<HTMLElement>("[data-player-bar-slot]");
     const measure = () => {
-      const next = {
+      const viewport = {
         width: frame.clientWidth || window.innerWidth, height: frame.clientHeight || window.innerHeight,
         portrait: window.innerWidth <= window.innerHeight, scale: screenScale(),
-        railHeight: rail?.offsetHeight ?? 0, barHeight: bar?.offsetHeight ?? 0,
-        pileWidth: piles?.offsetWidth ?? 0, pileHeight: piles?.offsetHeight ?? 0,
+        barHeight: bar?.offsetHeight ?? 0,
       };
-      setSizes((prev) => (Object.keys(next) as (keyof typeof next)[]).every((key) => prev[key] === next[key]) ? prev : next);
+      const railHeight = rail?.offsetHeight;
+      const pileWidth = piles?.offsetWidth;
+      const pileHeight = piles?.offsetHeight;
+      setSizes((prev) => {
+        // During a detach preview, the dock still owns its last intrinsic
+        // reservation. Rebind to the new dock node if the gesture is cancelled.
+        const next = {
+          ...viewport, railHeight: railHeight ?? prev.railHeight,
+          pileWidth: pileWidth ?? prev.pileWidth, pileHeight: pileHeight ?? prev.pileHeight,
+        };
+        return (Object.keys(next) as (keyof typeof next)[]).every((key) => prev[key] === next[key]) ? prev : next;
+      });
     };
     const stop = observeViewportSize(measure);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     for (const el of [frame, rail, piles, bar]) if (el) observer?.observe(el);
     return () => { stop(); observer?.disconnect(); };
-  }, [mobile, compact, railFloats, pilesFloat, barFloats]);
+  }, [mobile, compact, rail, piles, barFloats]);
 
   const [held, setHeld] = useState({ reach: 0, count: 0, width: 0, height: 0 });
   // A different column (rotation, log, edit toolbar) has a different origin
@@ -83,5 +93,5 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
     return () => window.clearTimeout(timer);
   }, [plan.fanReach, heldReach, held, hand.count, sizes.width, sizes.height]);
   useLayoutEffect(() => setPreviousSideDock(plan.sideDock), [plan.sideDock]);
-  return { root, battlefield, plan, setHand, setStackWidth };
+  return { root, battlefield, plan, setHand, setStackWidth, setRail, setPiles };
 }

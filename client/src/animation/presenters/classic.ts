@@ -63,6 +63,7 @@ export interface ElementRef<T> {
 
 export interface ClassicPresenterDeps {
   containerRef: ElementRef<HTMLDivElement>;
+  shakeRef?: ElementRef<HTMLDivElement>;
   particleRef: ElementRef<ParticleCanvasHandle>;
   pace: number;
   vfxQuality: VfxQuality;
@@ -107,7 +108,9 @@ export function createClassicPresenter(deps: ClassicPresenterDeps): ClassicPrese
     // Reduced motion leaves the board still; the hit's number, sound and
     // vignette carry the impact instead.
     if (deps.reduceMotion === true) return;
-    const element = deps.containerRef.current;
+    // The board column remains a geometry reference, not a transform layer:
+    // its hand shares the shake root's stacking context with floating chrome.
+    const element = (deps.shakeRef ?? deps.containerRef).current;
     if (element) applyScreenShake(element, intensity, deps.pace);
   };
 
