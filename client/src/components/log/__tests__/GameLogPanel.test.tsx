@@ -486,6 +486,16 @@ describe("GameLogPanel", () => {
     expect(screen.queryByRole("button", { name: /dock game log/i })).not.toBeInTheDocument();
   });
 
+  it("keeps the sheet closed at session start and out of the side column on a wide tablet", () => {
+    setViewportWidth(1366);
+    render(<GameLogPanel sheet />);
+    expect(useUiStore.getState().logPanelOpen).toBe(false);
+    act(() => useUiStore.getState().setLogPanelOpen(true));
+    const panel = screen.getByRole("region", { name: "Game log panel" });
+    expect(panel).toHaveClass("h-[min(50dvh,28rem)]", "w-full");
+    expect(panel).not.toHaveClass("lg:w-80");
+  });
+
   it("uses a separate bottom row on narrow screens", () => {
     setViewportWidth(800);
     usePreferencesStore.setState({ logDockSide: "left" });

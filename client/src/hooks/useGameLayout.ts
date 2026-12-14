@@ -1,13 +1,16 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { resolveGameLayout } from "../components/flexlayout/gameLayout.ts";
 import { HAND_STAGGER_SECONDS, HAND_TWEEN_SECONDS, type HandDemand } from "../components/hand/handFanPresentation.ts";
-import { usePreferencesStore } from "../stores/preferencesStore.ts";
-import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
+import { usePreferencesStore, type FlexTableSize } from "../stores/preferencesStore.ts";
+import { screenScale } from "../utils/screenScale.ts";
+import { useGameDeviceProfile } from "./useGameDeviceProfile.ts";
 
 /** The frame is sized only by its parent. The three observed children have
  * intrinsic block sizes; never observe the tracks that consume those sizes. */
-export function useGameLayout(split: boolean, mobile: boolean, compact: boolean) {
+export function useGameLayout(split: boolean, mobile: boolean, compact: boolean, tableSize: FlexTableSize) {
   const root = useRef<HTMLDivElement>(null);
+  const measureFrame = useRef<(() => void) | null>(null);
+  const device = useGameDeviceProfile(measureFrame);
   const battlefield = useRef<HTMLDivElement>(null);
   const bands = usePreferencesStore((s) => s.flexLayout.gridBands);
   const railScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
@@ -35,10 +38,11 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
       };
       setSizes((prev) => (Object.keys(next) as (keyof typeof next)[]).every((key) => prev[key] === next[key]) ? prev : next);
     };
-    const stop = observeViewportSize(measure);
+    measureFrame.current = measure;
+    measure();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     for (const el of [frame, rail, piles, bar]) if (el) observer?.observe(el);
-    return () => { stop(); observer?.disconnect(); };
+    return () => { measureFrame.current = null; observer?.disconnect(); };
   }, [mobile, compact]);
 
   const [held, setHeld] = useState({ reach: 0, count: 0, width: 0, height: 0 });
@@ -47,9 +51,9 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
   const heldReach = sizes.width === held.width && sizes.height === held.height ? held.reach : 0;
   const [previousSideDock, setPreviousSideDock] = useState(false);
   const plan = useMemo(() => resolveGameLayout({
-    ...sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock,
+    ...sizes, device, tableSize, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock,
     piles: { width: sizes.pileWidth, height: sizes.pileHeight }, pileScale,
-  }), [sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock, pileScale]);
+  }), [sizes, device, tableSize, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock, pileScale]);
   // AnimatePresence keeps departing cards in the DOM. Grow immediately, but
   // release the old envelope only once the lift/layout/exit tween has settled.
   useLayoutEffect(() => {
@@ -66,5 +70,5 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
     return () => window.clearTimeout(timer);
   }, [plan.fanReach, heldReach, held, hand.count, sizes.width, sizes.height]);
   useLayoutEffect(() => setPreviousSideDock(plan.sideDock), [plan.sideDock]);
-  return { root, battlefield, plan, setHand, setStackWidth };
+  return { root, battlefield, device, plan, setHand, setStackWidth };
 }

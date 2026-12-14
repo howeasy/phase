@@ -106,6 +106,7 @@ function hoverSkirtPx(card: Element, lift: number) {
 }
 
 interface PlayerHandProps {
+  drawer?: boolean;
   onDemand?: (demand: HandDemand) => void;
   interactionDisabled?: boolean;
   /** The desktop slim bar is docked under this hand: resting cards run on
@@ -119,7 +120,7 @@ type PlayPlan =
   | { readonly kind: "dispatch"; readonly action: ObjectAction }
   | { readonly kind: "choose"; readonly objectId: ObjectId; readonly actions: ObjectAction[] };
 
-export function PlayerHand({ interactionDisabled = false, slimBar = false, onDemand }: PlayerHandProps) {
+export function PlayerHand({ interactionDisabled = false, slimBar = false, onDemand, drawer }: PlayerHandProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
   const handContainerRef = useRef<HTMLDivElement | null>(null);
@@ -139,7 +140,8 @@ export function PlayerHand({ interactionDisabled = false, slimBar = false, onDem
   const requestInspect = useUiStore((s) => s.requestInspect);
   const setPendingAbilityChoice = useUiStore((s) => s.setPendingAbilityChoice);
   const setMobileHandOpen = useUiStore((s) => s.setMobileHandOpen);
-  const isMobile = useIsMobile();
+  const narrow = useIsMobile();
+  const isMobile = drawer ?? narrow;
   const isCompactHeight = useIsCompactHeight();
   const [expanded, setExpanded] = useState(false);
   const [selectedCardId, setSelectedCardId] = useState<number | null>(null);

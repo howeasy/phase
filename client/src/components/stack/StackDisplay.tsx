@@ -5,9 +5,11 @@ import { useTranslation } from "react-i18next";
 import { stackCalloutFitsBeside } from "./stackCalloutArea.ts";
 import { StackEntry } from "./StackEntry.tsx";
 import {
+  COLLAPSED_PEEK_PX,
   STACK_BORDER_PX as PANEL_BORDER_HEIGHT,
   STACK_HEADER_PX as PANEL_HEADER_HEIGHT,
   STACK_MIN_PANEL_PX,
+  STACK_MIN_PANEL_WIDTH_PX,
   STACK_STAGGER_X_PX, STACK_TOGGLE_ROOM_QUERY, stackCalloutToggleBox, stackCalloutToggleHitBox, stackFanStepPx, stackToggleHolesClipPath,
 } from "./stackLayout.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
@@ -68,8 +70,6 @@ const STACK_CALLOUT_HOVER_GRACE_MS = 250;
 /** How long the pointer rests on a covered card before it takes the hover (and is raised). */
 const STACK_COVERED_HOVER_REST_MS = 150;
 const PANEL_PADDING_Y = 14;
-// The entire collapsed tab remains on screen at either dock edge.
-const COLLAPSED_PEEK_PX = 44;
 const STACK_RIGHT_OFFSET_PX = 112;
 // Minimum gap kept between the panel and the top/bottom viewport edges so the
 // header controls never clip off-screen on short windows or deep stacks.
@@ -610,7 +610,7 @@ export function StackDisplay({
 
   const gaps = Math.max(0, displayStack.length - 1);
   const preferredPanelWidth = Math.max(
-    200, preferredCardSize.width + preferredStaggerX * gaps + panelPaddingX * 2 + 2,
+    STACK_MIN_PANEL_WIDTH_PX, preferredCardSize.width + preferredStaggerX * gaps + panelPaddingX * 2 + 2,
   );
   useLayoutEffect(() => {
     if (!hasStack && panelExited) onDockWidth?.(0);

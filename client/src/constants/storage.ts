@@ -108,6 +108,19 @@ export const PREFERENCES_KEY = "phase-preferences";
  */
 export const LLM_ENDPOINTS_KEY = "phase-llm-endpoints";
 
+/**
+ * localStorage key for the manual game-device-tier override (COORDINATION
+ * item 105: "device-local, not portable").
+ *
+ * Deliberately NOT part of {@link isUserOwnedStorageKey}, and deliberately
+ * outside the `phase-preferences` Zustand-persisted blob: this overrides a
+ * *hardware* classification, not a play-style preference, so it must not
+ * travel with the portable profile — forcing desktop on a laptop must not
+ * force desktop on that account's phone after a backup restore or cloud
+ * sync. Re-chosen per device, on purpose, same as {@link LLM_ENDPOINTS_KEY}.
+ */
+export const GAME_DEVICE_OVERRIDE_KEY = "phase-game-device-override";
+
 /** localStorage key for personal draft workspace preferences. */
 export const DRAFT_WORKSPACE_PREFERENCES_KEY = "phase-draft-workspace-preferences";
 

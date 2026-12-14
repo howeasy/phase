@@ -1299,8 +1299,10 @@ function GamePageContent({
     multiplayerBoardLayout === "focused" &&
     !untapForcedSplit &&
     !multiplayerSplitLayoutNudgeDismissed;
-  const layout = useGameLayout(splitBoardActive, isMobile, isCompactHeight);
+  const layout = useGameLayout(splitBoardActive, isMobile, isCompactHeight, seatCount > 2 ? "multiplayer" : "oneVsOne");
   const { plan } = layout;
+  const logSheet = layout.device !== "desktop";
+  const drawerHand = isMobile || !!plan.handDrawer;
   usePublishBoardInsets(layout.battlefield, overlayRootRef, plan.battlefield.x);
   const { gridTemplateRows, gridTemplateColumns, stack, rail } = plan;
   // The table wash is painted in the battlefield row's box and starts at the
@@ -1727,7 +1729,7 @@ function GamePageContent({
 
   return (
     <div
-      className={`game-no-select flex h-[100dvh] w-full flex-col bg-gray-950 lg:flex-row${showDebugBounds ? " debug-bounds" : ""}`}
+      className={`game-no-select flex h-[100dvh] w-full flex-col bg-gray-950${logSheet ? "" : " lg:flex-row"}${showDebugBounds ? " debug-bounds" : ""}`}
     >
       <div
         ref={containerRef}
@@ -1914,7 +1916,7 @@ function GamePageContent({
           data-flex-zone="player-row"
         >
           <div
-            className={`absolute inset-x-0 ${isMobile ? "overflow-clip" : ""}`}
+            className={`absolute inset-x-0 ${drawerHand ? "overflow-clip" : ""}`}
             style={{ bottom: 0, height: plan.fanAnchor }}
           >
             <div
@@ -1922,7 +1924,12 @@ function GamePageContent({
               data-flex-zone="playerHandRow"
               style={{ paddingLeft: "var(--hand-piles-reserve)" }}
             >
-              <PlayerHand interactionDisabled={boardChoiceLayerActive} slimBar={slimBar} onDemand={layout.setHand} />
+              <PlayerHand
+                interactionDisabled={boardChoiceLayerActive}
+                slimBar={slimBar}
+                onDemand={layout.setHand}
+                drawer={drawerHand}
+              />
             </div>
           </div>
           <DraggableWidget
@@ -2778,7 +2785,7 @@ function GamePageContent({
         document.body,
       )}
       </div>
-      <GameLogPanel />
+      <GameLogPanel sheet={logSheet} />
       {/* This is a peer of the board and log columns: a preview opened from a
           log card must not be clipped by the paint-contained board column. */}
       <GameCardPreview />

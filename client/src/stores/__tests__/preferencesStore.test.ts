@@ -2,9 +2,23 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { usePreferencesStore } from "../preferencesStore";
+import { useGameDeviceOverrideStore } from "../gameDeviceOverrideStore";
 import { emptyPoolSelection } from "../../services/randomPoolSelection";
 
 describe("preferencesStore", () => {
+  it("never carries the device-local game-device override in the portable blob (COORDINATION item 105)", () => {
+    const key = "phase-preferences";
+    const initial = useGameDeviceOverrideStore.getState();
+    try {
+      useGameDeviceOverrideStore.getState().setGameDeviceOverride("tablet");
+      usePreferencesStore.getState().setShowFoilEffects(false);
+      const saved = JSON.parse(localStorage.getItem(key)!);
+      expect(saved.state).not.toHaveProperty("gameDeviceOverride");
+    } finally {
+      useGameDeviceOverrideStore.setState(initial);
+    }
+  });
+
   it("persists a profile sleeve and viewer preference and ignores unknown gallery IDs", async () => {
     const store = usePreferencesStore;
     const initial = store.getState();

@@ -19,6 +19,11 @@ const NAME_TAG_PAD_X_RATIO = 7 / 18;
 const NAME_TAG_MAX_WIDTH_BASE_PX = 80;
 export const STACK_NAME_TAG_HIT_PX = 44;
 
+/** The entire collapsed tab remains on screen at either dock edge. */
+export const COLLAPSED_PEEK_PX = 44;
+/** Two 44px controls, border, header padding, tracked title and count badge. */
+export const STACK_MIN_PANEL_WIDTH_PX = 200;
+
 /** A reserved stack needs a scrollable, touch-sized slice of the pile in
  * addition to the header, both borders and the two dock edge gaps. */
 export const STACK_HEADER_PX = 44;

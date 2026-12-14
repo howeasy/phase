@@ -1,12 +1,15 @@
-import type { GridBands } from "../../stores/preferencesStore.ts";
-import type { HandDemand } from "../hand/handFanPresentation.ts";
+import type { FlexTableSize, GridBands } from "../../stores/preferencesStore.ts";
+import type { GameDeviceProfile } from "../../utils/deviceLayout.ts";
+import { handFanVerticalMetrics, type HandDemand } from "../hand/handFanPresentation.ts";
 import { MINI_CARD_H } from "../board/boardSizing.ts";
-import { STACK_MIN_DOCK_PX } from "../stack/stackLayout.ts";
+import { COLLAPSED_PEEK_PX, STACK_MIN_DOCK_PX, STACK_MIN_PANEL_WIDTH_PX } from "../stack/stackLayout.ts";
 import { bandPixels, type BandLimits } from "./gridBandMath.ts";
 
 export interface Size { width: number; height: number }
 export interface LayoutRect extends Size { x: number; y: number }
 export interface GameLayoutInputs extends Size {
+  device: GameDeviceProfile;
+  tableSize: FlexTableSize;
   bands: GridBands;
   split: boolean;
   compact: boolean;
@@ -31,6 +34,12 @@ export interface LayoutPlan {
   hand: LayoutRect;
   rail: LayoutRect;
   stack: LayoutRect;
+  seatNavigator?: LayoutRect;
+  /** Mutually exclusive destinations for the live stack dock. */
+  sheetDock?: LayoutRect;
+  stackIndicator?: LayoutRect;
+  /** Modal expansion bounds, not a second in-flow hand. */
+  handDrawer?: LayoutRect;
   sideDock: boolean;
   railScale: number;
   railInline: number;
@@ -55,7 +64,7 @@ const FAN_GUTTER = 16;
 /** Everything is relative to the safe, in-flow game column (after the log,
  * banners and edit toolbar). Width decisions never depend on measured heights:
  * moving the rail to a side track cannot change its wrapping or the fan width. */
-export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
+export function resolveDesktopLayout(input: GameLayoutInputs): LayoutPlan {
   const { width, height, scale, mobile, compact, hand, piles, stackWidth, stackSide } = input;
   const portrait = mobile && input.portrait;
   const gap = compact ? 6 : 12;
@@ -149,4 +158,102 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
     gridTemplateColumns: `${left}px minmax(0,1fr) ${right}px`,
     gridTemplateRows: `${top}px minmax(0,1fr) ${stackRow}px ${bottom}px ${railBelow}px`,
   };
+}
+
+const TOUCH_TARGET = 44;
+const NAVIGATOR_HEIGHT = TOUCH_TARGET + 2 * 4;
+const NO_INLINE_FAN: HandDemand = { count: 0, cardHeight: 0, reach: 0, organizer: false };
+const CONTENT_ONLY = { pct: 0, pxCap: 0 };
+
+/** Spend row 3 on touch chrome, never an extra side column. Allocate the
+ * remaining frame once, then insert the row between field and hand. */
+function resolveTouchLayout(input: GameLayoutInputs, navigatorHeight: number): LayoutPlan {
+  const portrait = input.device === "tablet-portrait" || input.device === "phone-portrait";
+  const indicator = input.stackWidth === COLLAPSED_PEEK_PX;
+  // A header and one touchable slice at minimum; on taller screens allow
+  // two more slices, but don't take more than a quarter for the sheet.
+  const dockHeight = !input.stackWidth ? 0 : indicator ? STACK_MIN_DOCK_PX
+    : Math.max(STACK_MIN_DOCK_PX, Math.min(Math.floor(input.height / 4), STACK_MIN_DOCK_PX + 2 * TOUCH_TARGET));
+  // Ask the shared allocator for the header's own minimum in the right
+  // track. A scaled-down rail can be narrower. If this would squeeze the
+  // field below its 320px budget, use the sheet row instead.
+  const dockMinimum = indicator ? COLLAPSED_PEEK_PX : STACK_MIN_PANEL_WIDTH_PX;
+  const aboveRail = !portrait && input.compact && dockHeight > 0 && input.width >= 320 + dockMinimum;
+  const rowHeight = navigatorHeight + (aboveRail ? 0 : dockHeight);
+  const plan = resolveDesktopLayout({
+    ...input, mobile: true, portrait, stackSide: "right", stackWidth: aboveRail ? dockMinimum : 0,
+    height: Math.max(0, input.height - rowHeight),
+  });
+  const { battlefield, rail, hand } = plan;
+  const rowY = hand.y;
+  if (rowHeight) {
+    hand.y += rowHeight;
+    rail.y += rowHeight;
+    plan.frameHeight += rowHeight;
+    plan.frameScroll = plan.frameHeight > input.height;
+    if (plan.sideDock) plan.railRunway += rowHeight;
+    const railBelow = portrait ? rail.height : 0;
+    plan.gridTemplateRows = `${battlefield.y}px minmax(0,1fr) ${rowHeight}px ${hand.height}px ${railBelow}px`;
+  }
+  if (navigatorHeight) {
+    plan.seatNavigator = { x: 0, y: rowY, width: battlefield.width, height: navigatorHeight };
+  }
+  if (dockHeight) {
+    // Short landscape: reuse the action runway instead of taking a row
+    // from the field. A tall action list scrolls inside the remaining dock.
+    if (aboveRail) {
+      if (rail.y < dockHeight) {
+        rail.y = dockHeight;
+        rail.height = plan.frameHeight - dockHeight;
+        plan.railScroll = true;
+      }
+      plan.railRunway = rail.y - dockHeight;
+    }
+    const width = aboveRail ? Math.max(rail.width, plan.stack.width) : battlefield.width;
+    const x = aboveRail ? input.width - width : 0;
+    const dock = {
+      x: indicator && input.stackSide === "right" ? x + width - COLLAPSED_PEEK_PX : x,
+      y: aboveRail ? 0 : rowY + navigatorHeight,
+      width: indicator ? COLLAPSED_PEEK_PX : width,
+      height: dockHeight,
+    };
+    plan.stack = dock;
+    if (indicator) plan.stackIndicator = dock;
+    else plan.sheetDock = dock;
+  }
+  return plan;
+}
+
+export function resolveTabletLayout(input: GameLayoutInputs): LayoutPlan {
+  return resolveTouchLayout(input, input.tableSize === "multiplayer" ? NAVIGATOR_HEIGHT : 0);
+}
+
+export function resolvePhoneLayout(input: GameLayoutInputs): LayoutPlan {
+  // Only one touch target of the resting cards peeks above the clip edge.
+  // The drawer, not a full-height inline fan, owns expansion. Budget this
+  // painted envelope (including departing cards) before allocating bands.
+  const bar = input.barHeight ? input.barHeight + 6 : 0;
+  const fanAnchor = bar + TOUCH_TARGET + handFanVerticalMetrics(input.compact).restingY;
+  const fanReach = input.hand.cardHeight ? Math.max(0, fanAnchor + input.hand.reach + 4) : 0;
+  const plan = resolveTouchLayout({
+    ...input, hand: NO_INLINE_FAN, heldReach: Math.max(input.heldReach, fanReach, bar + TOUCH_TARGET + 8),
+    bands: { top: input.bands.top, bottom: CONTENT_ONLY },
+  }, 0);
+  // The fixed ribbon expands in its drawer, not through the shared band
+  // preference. Give ZoneSplitter no drag range in either orientation.
+  plan.bandLimits.bottom.min = plan.bandLimits.bottom.max = plan.hand.height;
+  plan.fanAnchor = fanAnchor;
+  plan.fanReach = fanReach;
+  plan.handDrawer = { x: 0, y: 0, width: input.width, height: input.height };
+  return plan;
+}
+
+export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
+  switch (input.device) {
+    case "desktop": return resolveDesktopLayout(input);
+    case "tablet-portrait":
+    case "tablet-landscape": return resolveTabletLayout(input);
+    case "phone-portrait":
+    case "phone-landscape": return resolvePhoneLayout(input);
+  }
 }
