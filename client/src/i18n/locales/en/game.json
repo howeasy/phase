@@ -272,7 +272,16 @@
     "debugLog": "Debug log",
     "waitingForGame": "Waiting for game...",
     "clickOpponent": "Click an opponent to view their board",
-    "undo": "Undo"
+    "undo": "Undo",
+    "seatSummary": {
+      "viewSeat": "View {{name}}'s board",
+      "viewSeatTooltip": "Open {{name}}'s full board. Does not change any target or selection.",
+      "creatureCount_one": "{{count}} creature",
+      "creatureCount_other": "{{count}} creatures",
+      "overflowLabel": "All seats",
+      "overflowTooltip": "Every opponent is still reachable here, even when their tile doesn't fit on screen.",
+      "forceSplitHint": "Too many seats for this screen size — showing every board at once instead."
+    }
   },
   "battlefieldOverflow": {
     "close": "Close",

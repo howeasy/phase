@@ -25,6 +25,7 @@ import type {
   ObjectAction,
   ObjectId,
   PlayDrawPosition,
+  PlayerId,
   SerializedAbilityCost,
   AiDecisionDiagnosticReceipt,
   TakebackEvent,
@@ -246,6 +247,7 @@ import {
   resolveFocusedOpponent,
   shouldRenderFocusedOpponentTopRow,
 } from "../viewmodel/gameStateView.ts";
+import { seatLayoutRequiresForceSplit } from "../components/board/seatLayout.ts";
 import { gameButtonClass } from "../components/ui/buttonStyles.ts";
 import { GAME_Z, GAME_Z_LAYER } from "../constants/ui.ts";
 
@@ -1109,6 +1111,19 @@ function GamePageContent({
   // The docked slim bar is the normal-height desktop HUD. Below `lg`, and on
   // compact-height desktops, the stacked HUD stays in the board.
   const slimBar = !isMobile && !isCompactHeight;
+  // A cheap, pre-layout viewport read for the seat-overflow auto-split check
+  // below (COORDINATION item 97) — `useGameLayout`'s own measured `plan`
+  // isn't available yet at this point (it depends on `splitBoardActive`,
+  // which this decision feeds), so this uses the same window-size proxy
+  // `useIsMobile`/`useIsCompactHeight` already use, not the final measured
+  // battlefield rect. See LAYOUT-CONTRACT-M4-RECONCILE.md.
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  useEffect(() => observeViewportSize(() => {
+    setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+  }), []);
   useGameViewportLock();
   const gameState = useGameStore((s) => s.gameState);
   const isBestOfThree = gameState?.match_config?.match_type === "Bo3";
@@ -1259,6 +1274,7 @@ function GamePageContent({
   // it cannot answer "is anyone else at this table?".
   const storeGameMode = useGameStore((s) => s.gameMode);
   const focusedOpponent = useUiStore((s) => s.focusedOpponent);
+  const setFocusedOpponent = useUiStore((s) => s.setFocusedOpponent);
   const opponents = useMemo(() => {
     return getOpponentIds(gameState, perspectivePlayerId);
   }, [gameState, perspectivePlayerId]);
@@ -1274,7 +1290,29 @@ function GamePageContent({
     seatCount > 2 &&
     canActForWaitingState &&
     getBoardChoiceView(waitingFor, objects, gameState?.allows_cancel_cast)?.intent === "untap";
-  const effectiveMultiplayerBoardLayout = untapForcedSplit
+  // COORDINATION item 97: once fitting every opposing seat stops being
+  // realistic even with Milestone 4's own expanded/compact/summary/icon
+  // compaction, switch to the existing forced-split board automatically
+  // rather than asking seatLayout.ts's planner to compact past "icon" (no
+  // seat may ever leave the reachable roster, per the addendum's Part 3).
+  // Only evaluated when not already split and there's more than one
+  // opponent to place — a focused 1v1 never needs this.
+  const seatOverflowForcedSplit =
+    !untapForcedSplit &&
+    resolvedMultiplayerBoardLayout !== "split" &&
+    seatCount > 2 &&
+    seatLayoutRequiresForceSplit({
+      seats: opponents,
+      // Pre-layout proxy for the focused-mode opponent navigator's available
+      // row, not the measured rect `useGameLayout` produces later — see the
+      // `viewportSize` comment above and LAYOUT-CONTRACT-M4-RECONCILE.md.
+      bounds: { width: viewportSize.width, height: 56 },
+      focused: activeOpponentId,
+      pinned: [],
+      previouslyExpanded: [],
+      compact: isMobile,
+    });
+  const effectiveMultiplayerBoardLayout = untapForcedSplit || seatOverflowForcedSplit
     ? "split"
     : resolvedMultiplayerBoardLayout;
   const splitBoardActive = isSplitBoardActive(effectiveMultiplayerBoardLayout, seatCount);
@@ -1282,6 +1320,10 @@ function GamePageContent({
     effectiveMultiplayerBoardLayout,
     seatCount,
   );
+  const handleViewSeat = useCallback((playerId: PlayerId) => {
+    setFocusedOpponent(playerId);
+    setMultiplayerBoardLayout("focused");
+  }, [setFocusedOpponent, setMultiplayerBoardLayout]);
   const handleToggleMultiplayerBoardLayout = useCallback(() => {
     setMultiplayerBoardLayout(
       resolvedMultiplayerBoardLayout === "split" ? "focused" : "split",
@@ -1902,6 +1944,7 @@ function GamePageContent({
             playerHud={slimBar ? undefined : playerHud}
             onKickPlayer={isP2PHost ? handleKickPlayer : undefined}
             onViewZone={handleViewZone}
+            onViewSeat={handleViewSeat}
             tableWashHost={tableWashHost}
           />
         </div>

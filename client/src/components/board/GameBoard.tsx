@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -7,6 +7,7 @@ import { type MultiplayerBoardLayout, usePreferencesStore } from "../../stores/p
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { getOpponentDisplayName } from "../../stores/multiplayerStore.ts";
 import { sortCreaturesForBlockers } from "../../viewmodel/blockerSorting.ts";
 import { deriveActivationAffordances } from "../../viewmodel/cardActionChoice.ts";
 import {
@@ -14,12 +15,16 @@ import {
   getBoardChoiceView,
   getBoardOpponentIds,
   getBattlefieldSacrificeChoice,
+  getSeatSummaryCounts,
   getWaitingForObjectChoiceIds,
   getSeatCount,
   isSplitBoardActive,
   isOneOnOne,
   resolveFocusedOpponent,
+  type PlayerBattlefieldView,
 } from "../../viewmodel/gameStateView.ts";
+import { planSeatLayout, type SeatPlan } from "./seatLayout.ts";
+import { SeatSummaryTile } from "./SeatSummaryTile.tsx";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { StateLight } from "../state/StateLight.tsx";
 import { BoardInteractionContext } from "./BoardInteractionContext.tsx";
@@ -42,6 +47,10 @@ interface GameBoardProps {
     playerId: PlayerId,
     launcher: HTMLButtonElement,
   ) => void;
+  /** Opens a collapsed (summary/icon-tier) seat's full board. Its own
+   *  affordance — never the target-submission click (seatLayout.ts /
+   *  SeatSummaryTile.tsx). */
+  onViewSeat?: (playerId: PlayerId) => void;
   /** The page's background layer that the table wash is painted into, so the
    *  wash sits behind the hand, the slim bar and every control (the board row
    *  itself stacks above the hand row). Absent — a bare board in a test or a
@@ -56,6 +65,7 @@ export const GameBoard = memo(function GameBoard({
   playerHud,
   onKickPlayer,
   onViewZone = () => {},
+  onViewSeat,
   tableWashHost = null,
 }: GameBoardProps) {
   const { t } = useTranslation("game");
@@ -84,15 +94,55 @@ export const GameBoard = memo(function GameBoard({
     () => (focusedId == null ? null : buildPlayerBattlefieldView(gameState, focusedId, showOwnerPrintings)),
     [gameState, focusedId, showOwnerPrintings],
   );
-  const opponentBattlefieldViews = useMemo(() => {
-    return new Map(
-      opponents.map((opponentId) => [
-        opponentId,
-        buildPlayerBattlefieldView(gameState, opponentId, showOwnerPrintings),
-      ]),
-    );
-  }, [gameState, opponents, showOwnerPrintings]);
   const splitBoardActive = isSplitBoardActive(effectiveMultiplayerBoardLayout, getSeatCount(gameState));
+
+  // Milestone 4 seat-overflow planner (seatLayout.ts). Only meaningful in
+  // split-board mode, where every opposing seat competes for the same
+  // bounded row — focused mode shows one opponent at a time and has nothing
+  // for this planner to decide. `previouslyExpandedRef` carries last plan's
+  // detail-tier seats forward so a seat already shown in full doesn't get
+  // reshuffled by a one-seat change elsewhere (addendum Part 3).
+  const previouslyExpandedRef = useRef<PlayerId[]>([]);
+  const seatPlan: SeatPlan | null = useMemo(() => {
+    if (!splitBoardActive || !bounds) return null;
+    return planSeatLayout({
+      seats: opponents,
+      bounds,
+      focused: null,
+      pinned: [],
+      previouslyExpanded: previouslyExpandedRef.current,
+      compact: bounds.width < 700,
+    });
+  }, [splitBoardActive, bounds, opponents]);
+  useEffect(() => {
+    if (seatPlan) previouslyExpandedRef.current = seatPlan.detail.map((slot) => slot.seatId);
+  }, [seatPlan]);
+  const detailSeatIds = useMemo(
+    () => (seatPlan ? new Set(seatPlan.detail.map((slot) => slot.seatId)) : null),
+    [seatPlan],
+  );
+  const detailSeats = useMemo(
+    () => (seatPlan ? seatPlan.detail.map((slot) => slot.seatId) : opponents),
+    [seatPlan, opponents],
+  );
+
+  // Perf fix (Codex finding, COORDINATION item 94 part 4 / ROADMAP Phase C):
+  // a collapsed (summary/icon-tier) seat never pays this full render-prep
+  // cost — it reads `getSeatSummaryCounts` instead (life + creature count
+  // only, no grouping/display formatting). Also unused entirely outside
+  // split mode, where only `focusedBattlefieldView` is ever rendered.
+  const opponentBattlefieldViews = useMemo(() => {
+    if (!splitBoardActive) return new Map<PlayerId, PlayerBattlefieldView>();
+    const needsDetail = detailSeatIds ?? new Set(opponents);
+    return new Map(
+      opponents
+        .filter((opponentId) => needsDetail.has(opponentId))
+        .map((opponentId) => [
+          opponentId,
+          buildPlayerBattlefieldView(gameState, opponentId, showOwnerPrintings),
+        ]),
+    );
+  }, [splitBoardActive, detailSeatIds, gameState, opponents, showOwnerPrintings]);
 
   const sortedPlayerCreatures = useMemo(() => {
     if (splitBoardActive || !focusedBattlefieldView) return undefined;
@@ -287,31 +337,76 @@ export const GameBoard = memo(function GameBoard({
             style={{ "--split-face-scale": opponents.length > 3 ? 1 : "var(--screen-scale)" } as React.CSSProperties}
           >
             {opponents.length > 0 ? (
-              <div
-                className={`grid min-h-0 min-w-0 flex-1 items-stretch gap-1 px-1 ${crowdedSplit ? "overflow-auto overscroll-contain thin-scrollbar" : "overflow-visible"}`}
-                data-split-seats
-                data-dense-split={opponents.length > 3 ? "" : undefined}
-                style={{
-                  gridTemplateColumns: `repeat(${opponents.length}, minmax(${crowdedSplit ? "140px" : "0"}, 1fr))`,
-                  // One explicit full-height row: an implicit auto row relies on
-                  // `align-content` stretching to fill the band, which leaves empty
-                  // bands above and below the panes at large viewports.
-                  gridTemplateRows: crowdedSplit ? "minmax(176px, 1fr)" : "minmax(0, 1fr)",
-                }}
-              >
-                {opponents.map((opponentId) => (
-                  <OpponentSeatPane
-                    key={opponentId}
-                    playerId={opponentId}
-                    battlefieldView={
-                      opponentBattlefieldViews.get(opponentId)
-                      ?? buildPlayerBattlefieldView(gameState, opponentId, showOwnerPrintings)
-                    }
-                    onKickPlayer={onKickPlayer}
-                    onViewZone={onViewZone}
-                  />
-                ))}
-              </div>
+              <>
+                {seatPlan && (seatPlan.navigator.length > 0 || seatPlan.overflow.length > 0) ? (
+                  <div
+                    data-seat-navigator
+                    className="flex min-h-0 shrink-0 flex-wrap items-center gap-1 px-1 pb-1"
+                  >
+                    {seatPlan.navigator.map((slot) => {
+                      const counts = getSeatSummaryCounts(gameState, slot.seatId);
+                      return (
+                        <SeatSummaryTile
+                          key={slot.seatId}
+                          playerId={slot.seatId}
+                          presentation={slot.presentation === "icon" ? "icon" : "summary"}
+                          life={counts.life}
+                          creatureCount={counts.creatureCount}
+                          onViewSeat={(playerId) => onViewSeat?.(playerId)}
+                        />
+                      );
+                    })}
+                    {seatPlan.overflow.length > 0 ? (
+                      <div
+                        data-seat-overflow
+                        role="group"
+                        aria-label={t("board.seatSummary.overflowLabel")}
+                        title={t("board.seatSummary.overflowTooltip")}
+                        className="flex flex-wrap items-center gap-1 rounded-md border border-white/10 bg-slate-950/60 px-1.5 py-1"
+                      >
+                        <span className="text-[9px] font-semibold uppercase tracking-[0.08em] text-slate-400">
+                          {t("board.seatSummary.overflowLabel")}
+                        </span>
+                        {seatPlan.overflow.map((seatId) => (
+                          <button
+                            key={seatId}
+                            type="button"
+                            onClick={() => onViewSeat?.(seatId)}
+                            className="rounded-sm px-1 text-[10px] font-semibold text-slate-200 underline decoration-dotted hover:text-white"
+                          >
+                            {t("board.seatSummary.viewSeat", { name: getOpponentDisplayName(seatId) })}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+                <div
+                  className={`grid min-h-0 min-w-0 flex-1 items-stretch gap-1 px-1 ${crowdedSplit ? "overflow-auto overscroll-contain thin-scrollbar" : "overflow-visible"}`}
+                  data-split-seats
+                  data-dense-split={opponents.length > 3 ? "" : undefined}
+                  style={{
+                    gridTemplateColumns: `repeat(${detailSeats.length || 1}, minmax(${crowdedSplit ? "140px" : "0"}, 1fr))`,
+                    // One explicit full-height row: an implicit auto row relies on
+                    // `align-content` stretching to fill the band, which leaves empty
+                    // bands above and below the panes at large viewports.
+                    gridTemplateRows: crowdedSplit ? "minmax(176px, 1fr)" : "minmax(0, 1fr)",
+                  }}
+                >
+                  {detailSeats.map((opponentId) => (
+                    <OpponentSeatPane
+                      key={opponentId}
+                      playerId={opponentId}
+                      battlefieldView={
+                        opponentBattlefieldViews.get(opponentId)
+                        ?? buildPlayerBattlefieldView(gameState, opponentId, showOwnerPrintings)
+                      }
+                      onKickPlayer={onKickPlayer}
+                      onViewZone={onViewZone}
+                    />
+                  ))}
+                </div>
+              </>
             ) : (
               <div className="flex flex-1 items-center justify-center">
                 <span className="text-xs text-gray-600">{t("board.clickOpponent")}</span>

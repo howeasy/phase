@@ -20,6 +20,7 @@ import {
   type GroupedPermanent,
 } from "./battlefieldProps";
 import { getSeatCount } from "./seatCount";
+import { lifeReadout, type LifeReadout } from "../hooks/useDisplayedLife.ts";
 
 export { getSeatCount };
 
@@ -85,6 +86,34 @@ export function getOpponentIds(
   if (!gameState) return [];
   const eliminated = new Set(gameState.eliminated_players ?? []);
   return getAllOpponentIds(gameState, playerId).filter((id) => !eliminated.has(id));
+}
+
+/**
+ * Essentials-only seat summary for a collapsed opponent tile (seatLayout.ts's
+ * "summary"/"icon" tiers — COORDINATION item 89: "life + creature count, not
+ * key threats/mana/hand size"). Deliberately cheaper than
+ * `buildPlayerBattlefieldView`: it reads the engine-published life
+ * projection (`lifeReadout`, the same authority every other life display
+ * uses — CR 119.3 / CR 732.2a, so Horde/shared-life/unbounded seats render
+ * correctly here too, not just a raw `player.life`) and counts creatures
+ * with `partitionByType` instead of building the full grouped/display-
+ * formatted battlefield view, so a seat the board only shows as a tile never
+ * pays that seat's full render-prep cost (layout-contract M4 perf fix for
+ * the collapsed-seat render-cost finding; see LAYOUT-CONTRACT-M4-RECONCILE.md).
+ */
+export function getSeatSummaryCounts(
+  gameState: GameState | null,
+  playerId: PlayerId,
+): { life: LifeReadout; creatureCount: number } {
+  if (!gameState) return { life: { magnitude: "Finite", life: 0 }, creatureCount: 0 };
+  const objects = gameState.battlefield
+    .map((id) => gameState.objects[id])
+    .filter(Boolean)
+    .filter((object) => object.controller === playerId) as GameObject[];
+  return {
+    life: lifeReadout(gameState, playerId),
+    creatureCount: partitionByType(objects).creatures.length,
+  };
 }
 
 /**
