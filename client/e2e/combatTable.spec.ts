@@ -222,11 +222,15 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
     await load(page, 2, "attack", false, "art_crop", true);
     const frames = page.evaluate(async () => {
       const failures: { frame: number; id: string | null }[] = [];
-      let advanced = 0;
+      let excess = 0;
       let tapped = false;
       // What is free ahead of the resting card: the gap to its own area's upper edge, the line between the seats.
-      const room = Math.max(0, document.querySelector('[data-permanent-card="100"]')!.getBoundingClientRect().top
-        - document.querySelector('[data-testid="player-area-0"]')!.getBoundingClientRect().top);
+      const free = () => {
+        const card = document.querySelector<HTMLElement>('[data-permanent-card="100"]')!;
+        const top = card.getBoundingClientRect().top - new DOMMatrixReadOnly(getComputedStyle(card).transform).f;
+        return Math.max(0, top - document.querySelector('[data-testid="player-area-0"]')!.getBoundingClientRect().top);
+      };
+      const room = free();
       for (let frame = 0; frame < 180; frame++) {
         const nextFrame = Promise.withResolvers<void>();
         requestAnimationFrame(() => nextFrame.resolve());
@@ -234,7 +238,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
         const attacker = document.querySelector<HTMLElement>('[data-permanent-card="100"]')!;
         const a = attacker.getBoundingClientRect();
         const matrix = new DOMMatrixReadOnly(getComputedStyle(attacker).transform);
-        advanced = Math.max(advanced, -matrix.f);
+        excess = Math.max(excess, -matrix.f - free());
         tapped ||= Math.abs(matrix.b) > .01;
         let compared = 0;
         for (const opponent of Array.from(document.querySelectorAll<Element>('[data-testid="player-area-1"] [data-permanent-card]'))) {
@@ -251,14 +255,15 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
         }
         if (compared !== 8) failures.push({ frame, id: `expected 8 name bars, measured ${compared}` });
       }
-      return { failures, advanced, room, tapped };
+      return { failures, excess, room, tapped };
     });
     await point(page, card(page, 100));
     await point(page, page.getByRole("button", { name: "Confirm Attackers (1)", exact: true }));
     await page.mouse.move(0, 0);
     const measured = await frames;
     expect(measured.room, "precondition: a full 30px step would cross the line").toBeLessThan(30);
-    expect(measured.advanced).toBeLessThanOrEqual(measured.room + 1);
+    // The spring may run a tenth past a step it is aimed at.
+    expect(measured.excess).toBeLessThanOrEqual(3.5);
     expect(measured.tapped).toBe(true);
     expect(measured.failures).toEqual([]);
     // Incoming attacks advance toward the viewer's TOP name bars. Outgoing
@@ -539,7 +544,8 @@ for (const [width, height, layout] of [[375, 812, "stacked"], [390, 844, "stacke
         const area = page.getByTestId(`player-area-${seat}`);
         const launcher = pile(page, seat);
         await expect(launcher).toBeVisible();
-        expect(await launcher.evaluate((button) => button.scrollWidth <= button.clientWidth), "the button's text is whole").toBe(true);
+        // A pixel is rounding under the counter-zoom; a cut-off label overflows by tens of them.
+        expect(await launcher.evaluate((button) => button.scrollWidth - button.clientWidth), "the button's text is whole").toBeLessThanOrEqual(1);
         await expect(area.locator("[data-pile-layout]")).toHaveAttribute("data-pile-layout", layout);
         const faces = area.locator('[data-battlefield-row="creatures"] [data-permanent-card]');
         await expect(faces).toHaveCount(layout === "button" ? 0 : 1);
