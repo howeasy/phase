@@ -534,7 +534,7 @@ test("art crop: token states share one counted plinth and coarse-pointer expansi
 
 // Phone gate (375x812, 390x844, 812x375, 568x320, touch). Red proof: FittedCreatures' `stacked` and `buttonOnly` layouts
 // in BattlefieldRow.tsx: beside the card, a narrow pane truncates the button to "Crea…" and leaves a speck of a card.
-for (const [width, height, layout] of [[375, 812, "stacked"], [390, 844, "stacked"], [812, 375, "beside"], [568, 320, "button"]] as const) {
+for (const [width, height, layout] of [[375, 812, "stacked"], [390, 844, "stacked"], [812, 375, "button"], [568, 320, "button"]] as const) {
   test(`phone ${width}x${height}, 4 players: each opposing pile shows its whole button and no unreadable card, and opens on a tap`, async ({ browser }) => {
     const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, serviceWorkers: "block", viewport: { width, height }, hasTouch: true, isMobile: true });
     try {

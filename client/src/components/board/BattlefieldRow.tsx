@@ -976,12 +976,12 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     // A tilted front card's corners reach past its upright box. Reserve them above and below, or a pile that fills
     // its lane paints out of the seat and the whole seat is zoomed to bring it back.
     const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor + 2 * m.spill}))`;
-    // A phone's opponent panes can be too narrow to hold a readable face beside the button. The button goes under the card
+    // A narrow pane can leave no readable face beside the button. The button then goes under the card
     // when that leaves the card larger, and a lane too short for any readable face shows the button alone.
     const faceIn = (width: number, height: number) =>
       Math.min((width - m.extraWidth) / m.widthFactor, (height - m.extraHeight) / (m.heightFactor + 2 * m.spill));
     const beside = faceIn(lane.width - PILE_BUTTON_PX - 8, lane.height);
-    const stacked = faceIn(lane.width, lane.height - (regroup ? 2 : 1) * (44 + 8)) > beside;
+    const stacked = beside < MIN_FITTED_FACE_PX && faceIn(lane.width, lane.height - (regroup ? 2 : 1) * (44 + 8)) > beside;
     const buttonOnly = isPhone && !stacked && beside < MIN_FITTED_FACE_PX;
     return <>{ruler}<div ref={rowRef} data-expanded-groups={expandedCount} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined}
       data-pile-layout={buttonOnly ? "button" : stacked ? "stacked" : "beside"}
