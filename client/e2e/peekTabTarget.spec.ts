@@ -564,6 +564,33 @@ for (const height of [375, 498]) {
   });
 }
 
+// A narrow window puts the square restore tab over the open log, whose first view button it already
+// covers in part as drawn. The added bands take no other control.
+test.describe("coarse 600x384 square restore over the open game log", () => {
+  test.use({ viewport: { width: 600, height: 384 }, hasTouch: true });
+
+  test("the added bands take no control the drawn square does not cover", async ({ page }) => {
+    await load(page, named4);
+    await page.getByLabel(PEEK).tap();
+    await page.getByRole("button", { name: "Game menu", exact: true }).tap();
+    await page.getByRole("button", { name: "Open Game Log", exact: true }).tap();
+    await expect(page.getByRole("region", { name: "Game log panel", exact: true })).toBeVisible();
+    await page.waitForTimeout(700);
+    const taken = await page.getByLabel(RESTORE).evaluate((node: HTMLElement) => {
+      const box = node.getBoundingClientRect();
+      const columns = [box.left - 3, box.left + 1, box.left + box.width / 2, box.right - 1, box.right + 3];
+      node.style.pointerEvents = "none";
+      const controls = (xs: number[], ys: number[]) =>
+        xs.flatMap((x) => ys.map((y) => document.elementFromPoint(x, y)?.closest("button, a, input") ?? null));
+      const drawn = controls(columns.slice(1, 4), [box.top + 1, box.top + box.height / 2, box.bottom - 1]);
+      const added = [...controls(columns, [box.top - 3, box.bottom + 3]), ...controls([columns[0]!, columns[4]!], [box.top + box.height / 2])];
+      node.style.pointerEvents = "";
+      return added.filter((control) => control && !drawn.includes(control)).map((control) => control!.outerHTML.slice(0, 120));
+    });
+    expect(taken).toEqual([]);
+  });
+});
+
 // The attack picker draws its restore tab inside the board column, which the open log cuts to half
 // the screen and which clips what hangs below it.
 // On the shorter screen the column cannot hold the tab under the Game Menu button: it stands beside it.
@@ -674,6 +701,8 @@ for (const font of [16, 24]) test.describe(`coarse 812x375 modal spell beside th
     expect(tab.reach.w, "the tab keeps 44px of reach").toBeGreaterThanOrEqual(43.5);
     expect(tab.stolen, "its added area covers no control").toEqual([]);
     expect(row.x + row.width, "the mode ends short of the tab's touch area").toBeLessThanOrEqual(tab.area.left);
+    const cancel = (await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).boundingBox())!;
+    expect(cancel.x + cancel.width, "the footer ends short of the tab's column too").toBeLessThanOrEqual(tab.area.left);
     const point = { x: row.x + row.width - 2, y: (top + bottom) / 2 };
     expect(await mode.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point),
       "the mode itself takes the touch on its right edge").toBe(true);
@@ -710,7 +739,8 @@ async function expectClearOfTab(page: Page, target: Locator) {
   const tab = await probe(page, PEEK);
   const box = (await target.boundingBox())!;
   const top = Math.max(box.y, tab.drawn.top), bottom = Math.min(box.y + box.height, tab.drawn.bottom);
-  expect(bottom - top, "the control is level with the tab").toBeGreaterThan(0);
+  // Enough of it that the probe is clear of the control's rounded corner.
+  expect(bottom - top, "the control is level with the tab").toBeGreaterThan(12);
   expect(box.x + box.width, "it ends short of the tab's touch area").toBeLessThanOrEqual(tab.area.left);
   const point = { x: box.x + box.width - 2, y: (top + bottom) / 2 };
   expect(await target.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point),
@@ -718,17 +748,19 @@ async function expectClearOfTab(page: Page, target: Locator) {
   return point;
 }
 
-test.describe("coarse 812x160 choice header actions beside the open tab", () => {
-  test.use({ viewport: { width: 812, height: 160 }, hasTouch: true });
+for (const viewport of [{ width: 812, height: 160 }, { width: 1280, height: 192 }]) {
+  test.describe(`coarse ${viewport.width}x${viewport.height} choice header actions beside the open tab`, () => {
+    test.use({ viewport, hasTouch: true });
 
-  test("the header's confirm keeps its own right edge", async ({ page }) => {
-    const panics = await load(page, search);
-    await expectClearOfTab(page, page.getByRole("dialog").getByRole("button", { name: /^Confirm/ }));
-    expect(panics, "the engine accepts the scene's state").toEqual([]);
+    test("the header's confirm keeps its own right edge", async ({ page }) => {
+      const panics = await load(page, search);
+      await expectClearOfTab(page, page.getByRole("dialog").getByRole("button", { name: /^Confirm/ }));
+      expect(panics, "the engine accepts the scene's state").toEqual([]);
+    });
   });
-});
+}
 
-test.describe("coarse 812x300 modal spell footer beside the open tab, 24px default font", () => {
+test.describe("coarse 812x220 modal spell footer beside the open tab, 24px default font", () => {
   test.use({ viewport: { width: 812, height: 375 }, hasTouch: true });
 
   test("Cancel keeps its own right edge at the end of the dialog", async ({ page, context }) => {
@@ -736,7 +768,7 @@ test.describe("coarse 812x300 modal spell footer beside the open tab, 24px defau
     await cdp.send("Page.enable");
     const panics = await load(page, abradeModes);
     await cdp.send("Page.setFontSizes", { fontSizes: { standard: 24 } });
-    await page.setViewportSize({ width: 812, height: 300 });
+    await page.setViewportSize({ width: 812, height: 220 });
     await page.waitForTimeout(400);
     const cancel = page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true });
     await cancel.scrollIntoViewIfNeeded();
@@ -1112,6 +1144,14 @@ function checkTabs(scene: Scene, viewport: { width: number; height: number }, to
             const box = node.getBoundingClientRect(), x = box.left + box.width / 2;
             return [box.top - 3, box.bottom + 3].every((y) => node.contains(document.elementFromPoint(x, y)));
           }), `${at} reaches 44px up and down`).toBe(true);
+          // And what the added bands cover is no control of its own.
+          expect(await page.getByLabel(label).evaluate((node: HTMLElement) => {
+            const box = node.getBoundingClientRect(), x = box.left + box.width / 2;
+            node.style.pointerEvents = "none";
+            const under = [box.top - 3, box.bottom + 3].map((y) => document.elementFromPoint(x, y)?.closest("button, a, input"));
+            node.style.pointerEvents = "";
+            return under.filter(Boolean).map((control) => control!.outerHTML.slice(0, 120));
+          }), `${at} added bands cover no control`).toEqual([]);
         }
         if (state === "peeked" && restoreShort) expect(m.drawn.left, `${at} left edge`).toBeCloseTo(0, 0);
         expect(m.reach.w, `${at} sampled reach is the box, give or take the pixel grid`).toBeLessThanOrEqual(45.5);

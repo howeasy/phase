@@ -112,16 +112,17 @@ export const PEEK_TAB_PLACEMENT: Record<PeekTabPlacement, string> = {
 };
 
 /** The clearance contract while the side tab is beside a card: nothing that takes a touch lies under the
- * tab or its touch area. A body is level with the tab's middle, so it keeps clear at every height (a
- * `DialogShell` body's children pad 12px, 20px from `lg`; this adds up to the tab's 36px, 28px). A
- * header's actions and a footer keep clear only on screens short enough for the centred tab to reach
- * them: 13.4375rem, 215px at the default font. A media query's `rem` follows the browser's font, as
- * the tab and the header do. */
+ * tab or its touch area. A `DialogShell` body and footer keep clear at every height, since a stacked
+ * footer scrolls past the tab's middle: each ends the tab's 36px (28px from `lg`) short of the card's
+ * edge (the body's children pad 12px, 20px from `lg`, so the body adds the rest). A choice header's
+ * actions sit still at the top, so they keep clear only on screens short enough for the centred tab to
+ * reach them: 13.4375rem, 215px at the default font (a media query's `rem` follows the browser's font,
+ * as the tab and the header do). */
 export const PEEK_BODY_CLEARANCE = "pointer-coarse:pr-6 lg:pointer-coarse:pr-2";
-export const PEEK_FOOTER_CLEARANCE = "pointer-coarse:[@media(max-height:13.4375rem)]:pr-9";
+export const PEEK_FOOTER_CLEARANCE = "pointer-coarse:pr-9 lg:pointer-coarse:pr-7";
 /** A `ChoiceOverlay` header pads 12px, so this adds up to what its body keeps (36px, plus 8px). */
 export const PEEK_HEADER_ACTIONS_CLEARANCE =
-  "max-lg:[@media(max-height:13.4375rem)]:pr-[calc(2rem_+_env(safe-area-inset-right,0px))]";
+  "[@media(max-height:13.4375rem)]:pr-[calc(2rem_+_env(safe-area-inset-right,0px))]";
 
 /** The restore tab is `fixed`, vertically centred on the right edge, 12px in,
  * 36x96. At 499px of height or less (a phone on its side, `useIsCompactHeight`'s
