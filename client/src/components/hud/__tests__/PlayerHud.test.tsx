@@ -386,7 +386,7 @@ describe("PlayerHud", () => {
     expect(document.querySelector('[data-hud-plate] [data-life-pop-host="0"]')).not.toBeNull();
   });
 
-  it("gives the phase tiles' room back first, then moves the badges into the bar popover", () => {
+  it("tightens the row before giving up phase tiles, then moves the badges into the bar popover", () => {
     const gameState = buildGameState();
     gameState.players[0].speed = 3;
     act(() => useGameStore.setState({ gameState }));
@@ -397,7 +397,7 @@ describe("PlayerHud", () => {
     // the bar can render. A resize is the input that resets the measured ladder,
     // exactly as a window resize or a log toggle would. The row's overflow
     // depends on the chosen arrangement, like the real one: the tiles do not
-    // fit, the current step alone does.
+    // fit at full spacing, and do once the row is tightened.
     const content = document.querySelector<HTMLElement>("[data-hud-bar-content]");
     expect(content).not.toBeNull();
     Object.defineProperty(content!, "clientWidth", { configurable: true, value: 206 });
@@ -409,11 +409,10 @@ describe("PlayerHud", () => {
       window.dispatchEvent(new Event("resize"));
     });
 
-    // The tiles cannot all fit, but the row still can: the current step alone
-    // stays, and the badges stay in the status strip.
+    // Every tile stays, on the tightened row, and the badges stay in the status strip.
     expect(document.querySelector("[data-player-bar-layout]")).toHaveAttribute(
       "data-player-bar-layout",
-      "compact",
+      "snug",
     );
     expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
 

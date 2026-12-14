@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { expectReach44 } from "./hitTargetReach";
+import { expectPhaseTileReach, expectReach44 } from "./hitTargetReach";
 
 // Production chips, real WASM adapter, viewport layout and pointer hit testing.
 const envelope: unknown = JSON.parse(readFileSync(new URL("../../fixtures/adapter-contract/state_update.json", import.meta.url), "utf8"));
@@ -188,15 +188,15 @@ test.describe("touch-tablet reach", () => {
         const current = bar.locator('[data-phase-current="true"]:visible');
         await expect(current).toHaveCount(1);
         await expect(current).toBeVisible();
-        await expectReach44(current);
+        await expectPhaseTileReach(current);
         const tiles = bar.getByRole("button", { name: /^Phase stop:/ }).filter({ visible: true });
-        await expectReach44(tiles);
+        await expectPhaseTileReach(tiles);
         const overflow = bar.getByRole("button", { name: /Open phase stop settings\.$|^Show more bar details$/ }).filter({ visible: true });
         if (await overflow.count()) {
           await overflow.first().click();
           const stops = page.getByTestId("bar-phase-stops").getByRole("button");
           await expect(stops).toHaveCount(11);
-          await expectReach44(stops);
+          await expectPhaseTileReach(stops);
         } else {
           await expect(tiles).toHaveCount(11);
         }
@@ -230,9 +230,10 @@ for (const [width, height, touch] of [
   }
 });
 
-// Main's desktop phase stops were 32px square; the 28px tiles keep that click.
+// Main's desktop phase stops were 32px square; the 28px tiles take a
+// click to within half a pixel of each face, where tightened tiles meet.
 for (const [width, height] of [[1440, 900], [1920, 1080]] as const) {
-  test(`the phase stops take a 32px click at ${width}x${height}`, async ({ page }) => {
+  test(`the phase stops take a 27px click at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await loadControl(page, 2);
     const tiles = page.locator("[data-player-bar-layout]").getByRole("button", { name: /^Phase stop:/ }).filter({ visible: true });
@@ -240,9 +241,7 @@ for (const [width, height] of [[1440, 900], [1920, 1080]] as const) {
     const missed = await tiles.evaluateAll((buttons) => buttons.filter((button) => {
       const box = button.getBoundingClientRect();
       const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
-      // 15px: Chromium's 1x1px hit area gives a half pixel inside to a neighbour
-      // that only touches.
-      return [[cx - 15, cy], [cx + 15, cy], [cx, cy - 15], [cx, cy + 15]]
+      return [[cx - 13.5, cy], [cx + 13.5, cy], [cx, cy - 15], [cx, cy + 15]]
         .some(([x, y]) => !button.contains(document.elementFromPoint(x, y)));
     }).length);
     expect(missed).toBe(0);

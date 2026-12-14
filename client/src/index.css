@@ -10,6 +10,11 @@
   @media (min-width: 1024px) and (max-width: 1439px) {
     [data-log-open] & { @slot; }
   }
+  /* A touch table up to 1366px (iPad Pro 12.9" in landscape): the slim bar's
+     44px phase tiles need the room a full-width panel would take. */
+  @media (pointer: coarse) and (min-width: 1024px) and (max-width: 1366px) and (min-height: 700px) {
+    & { @slot; }
+  }
 }
 
 /* A touch screen of tablet size, in either orientation. Phones are excluded:

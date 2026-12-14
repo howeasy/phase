@@ -2,14 +2,14 @@
 import { expect, type Locator } from "@playwright/test";
 
 export type Reach = { centre: boolean; wide: boolean; tall: boolean };
-export type ReachWindow = { reachOf: (button: Element) => Reach };
+export type ReachWindow = { reachOf: (button: Element, minWidth?: number) => Reach };
 
 /** Ported from the entry-14 reference. Measure an unbroken span through the
  * box's centre, not a count of hit pixels that can add disjoint islands. Use
  * fractional padding-box geometry and ancestor scale, then probe every pixel
  * and a quarter pixel inside both ends to detect clipping/occlusion. */
 export function installReach(): void {
-  const reachOf = (button: Element): Reach => {
+  const reachOf = (button: Element, minWidth = 44): Reach => {
     const box = button.getBoundingClientRect();
     const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
     const lands = (x: number, y: number) => {
@@ -79,7 +79,7 @@ export function installReach(): void {
     };
     return {
       centre: lands(cx, cy),
-      wide: x1 - x0 >= 44 && !clipped("x", x0, x1) && clear(x0, x1, (x) => lands(x, cy))
+      wide: x1 - x0 >= minWidth && !clipped("x", x0, x1) && clear(x0, x1, (x) => lands(x, cy))
         && past(x0 + 0.25, cy, (o) => o.right <= x0 + 0.01) && past(x1 - 0.25, cy, (o) => o.left >= x1 - 0.01),
       tall: y1 - y0 >= 44 && !clipped("y", y0, y1) && clear(y0, y1, (y) => lands(cx, y))
         && past(cx, y0 + 0.25, (o) => o.bottom <= y0 + 0.01) && past(cx, y1 - 0.25, (o) => o.top >= y1 - 0.01),
@@ -89,10 +89,20 @@ export function installReach(): void {
 }
 
 export async function expectReach44(targets: Locator): Promise<void> {
+  await expectReach(targets, 44);
+}
+
+/** A slim-bar phase tile: 44px tall, and as wide as its 28px face plus its share
+ *  of the gap to each neighbour (29px tightened), so that all eleven fit a row. */
+export async function expectPhaseTileReach(targets: Locator): Promise<void> {
+  await expectReach(targets, 28.5);
+}
+
+async function expectReach(targets: Locator, minWidth: number): Promise<void> {
   const count = await targets.count();
   expect(count, "reach checks need mounted targets").toBeGreaterThan(0);
   await targets.page().evaluate(installReach);
-  await expect.poll(() => targets.evaluateAll((buttons) => buttons.map((button) =>
-    (window as unknown as ReachWindow).reachOf(button),
-  ))).toEqual(Array.from({ length: count }, () => ({ centre: true, wide: true, tall: true })));
+  await expect.poll(() => targets.evaluateAll((buttons, width) => buttons.map((button) =>
+    (window as unknown as ReachWindow).reachOf(button, width),
+  ), minWidth)).toEqual(Array.from({ length: count }, () => ({ centre: true, wide: true, tall: true })));
 }

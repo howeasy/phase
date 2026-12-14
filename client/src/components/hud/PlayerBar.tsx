@@ -38,7 +38,7 @@ import type { TurnStepText } from "./turnStepText.ts";
  *  size in every game state: mana and badges live in the status strip above the
  *  bar and never widen it. Where the slot is narrower, the bar takes the slot, as
  *  before, and degrades inside it. */
-const PLAYER_BAR_WIDTH_CLASS = "w-[744px] touch-tablet:w-[912px]";
+const PLAYER_BAR_WIDTH_CLASS = "w-max";
 
 /** How long the status strip waits, once empty, before it slides down. */
 const STATUS_BAR_GRACE_MS = 450;
@@ -51,7 +51,7 @@ const STATUS_BAR_SLIDE_MS = 350;
  *  leaving only the turn owner, life and the current step in the row. Each
  *  step is entered only when the rendered row actually overflows its slot,
  *  never at a fixed width. */
-export type PlayerBarLayout = "full" | "compact" | "collapsed";
+export type PlayerBarLayout = "full" | "snug" | "compact" | "collapsed";
 
 /** One degradation step per measurement pass: overflowing `full` gives the
  *  tiles' room back first (the brief's ordering), then the trailing content
@@ -66,7 +66,8 @@ export function nextBarLayout(
 ): PlayerBarLayout {
   if (contentChanged) return "full";
   if (!overflowing) return layout;
-  if (layout === "full") return "compact";
+  if (layout === "full") return "snug";
+  if (layout === "snug") return "compact";
   if (layout === "compact") return "collapsed";
   return layout;
 }
@@ -184,6 +185,9 @@ export function PlayerBar({
   );
   const frameRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  // The all-tiles group. It can shrink, so its overflow would slide under the
+  // controls after it without widening the row.
+  const tilesRef = useRef<HTMLDivElement>(null);
   // The mana and badges wherever they are mounted (the plate beside the full bar
   // or the compact row); kept mounted while hidden so its emptiness is known.
   const plateContentRef = useRef<HTMLDivElement>(null);
@@ -227,7 +231,9 @@ export function PlayerBar({
   const activeChrome = active ? ` ${HUD_ACTIVE_TURN_CLASSES[tone]}` : "";
   // The seat-colour identity fill never replaces a legal-target lime mark.
   const turnFill = turnActive && tone !== "lime";
-  const tight = layout === "collapsed";
+  // Both drop the avatar and narrow the life block; `snug` keeps every phase tile.
+  const tight = layout === "snug" || layout === "collapsed";
+  const allTiles = layout === "full" || layout === "snug";
   const stepChip = hasTile ? null : (
     <span
       data-testid="bar-step-name"
@@ -251,7 +257,8 @@ export function PlayerBar({
     if (!content) return;
     prevLayoutRef.current = layout;
     // The mana and badges live in the strip above the bar, so only the row itself can overflow.
-    const overflowing = rowOverflows(content);
+    const overflowing =
+      rowOverflows(content) || (tilesRef.current !== null && rowOverflows(tilesRef.current));
     const next = nextBarLayout(layout, overflowing);
     if (next === layout) {
       if (refocusMoreRef.current) {
@@ -276,12 +283,13 @@ export function PlayerBar({
     if (layout !== "collapsed") moreOpenRef.current = false;
   }, [layout]);
 
-  // Collapsed unmounts the trailing content, so nothing here can see it shrink.
   // Each new board gives the widest arrangement a fresh try, and the pass above
-  // steps it down again before paint where it still does not fit. Not while the
-  // popover is open: that would close it under the player.
+  // steps it down again before paint where it still does not fit. Without it a
+  // step taken for a passing state (no step name yet) would stick until the slot
+  // resized. Not while the "more" popover is open: that would close it under the
+  // player.
   useLayoutEffect(() => {
-    if (prevLayoutRef.current !== "collapsed" || moreOpenRef.current) return;
+    if (prevLayoutRef.current === "full" || moreOpenRef.current) return;
     // That try rebuilds the details trigger: keep the keyboard's place on it.
     const focused = document.activeElement;
     if (contentRef.current?.contains(focused) && focused?.getAttribute("aria-label") === t("playerBar.moreAria")) {
@@ -460,7 +468,7 @@ export function PlayerBar({
         <div
           ref={contentRef}
           data-hud-bar-content=""
-          className={`flex h-full min-w-0 flex-1 items-center overflow-x-clip whitespace-nowrap ${tight ? "gap-1 -mr-[4px] pr-[4px] touch-tablet:gap-[6px] touch-tablet:-mr-[11px] touch-tablet:pr-[11px]" : "gap-[10px] -mr-[2px] pr-[2px]"}`}
+          className={`flex h-full min-w-0 flex-1 items-center overflow-x-clip whitespace-nowrap ${tight ? `gap-1 -mr-[4px] pr-[4px] touch-tablet:-mr-[11px] touch-tablet:pr-[11px] ${layout === "collapsed" ? "touch-tablet:gap-[6px]" : ""}` : "gap-[10px] -mr-[2px] pr-[2px]"}`}
         >
         {/* Avatar + turn owner over the life total. While the seat is a legal
             target this whole cluster is the target button the plate used to
@@ -532,15 +540,19 @@ export function PlayerBar({
         {!tight && <span aria-hidden className="h-[30px] w-px shrink-0 bg-white/14" />}
         {/* Wide: every step tile, in three groups. */}
         <div
-          className={`${layout === "full" ? "flex" : "hidden"} shrink-0 items-center gap-[10px]`}
+          ref={tilesRef}
+          // In `snug` the group may shrink, and the lit tile then gives up its name.
+          className={`${allTiles ? "flex" : "hidden"} ${layout === "snug" ? "min-w-0 gap-[6px]" : "shrink-0 gap-[10px]"} items-center`}
         >
           {stepChip}
-          <PhaseBarTiles />
+          {/* `snug` draws the tiles 1px apart with no space between their groups,
+              and trims each tap area to meet its neighbour's in that gap. */}
+          <PhaseBarTiles className={layout === "snug" ? "min-w-0 !gap-x-px [&>span]:hidden [&>button]:before:!-inset-x-[1.5px]" : ""} />
         </div>
         {/* Narrow: the current step alone, named while there is room. Its
             group never shrinks below the 28px tile face. */}
         <div
-          className={`${layout === "full" ? "hidden" : "flex"} ${
+          className={`${allTiles ? "hidden" : "flex"} ${
             tight ? `${hasTile ? "min-w-7" : "min-w-0"} shrink` : "shrink-0"
           } items-center gap-[6px] touch-tablet:mr-[10px]`}
         >

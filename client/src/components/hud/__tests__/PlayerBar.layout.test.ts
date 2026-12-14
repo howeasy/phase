@@ -12,14 +12,15 @@ import {
  */
 describe("PlayerBar measured layout ladder", () => {
   it("keeps the arrangement it is in while its measured row fits", () => {
-    const arrangements: PlayerBarLayout[] = ["full", "compact", "collapsed"];
+    const arrangements: PlayerBarLayout[] = ["full", "snug", "compact", "collapsed"];
     for (const arrangement of arrangements) {
       expect(nextBarLayout(arrangement, false)).toBe(arrangement);
     }
   });
 
   it("degrades one arrangement at a time and stays at the floor", () => {
-    expect(nextBarLayout("full", true)).toBe("compact");
+    expect(nextBarLayout("full", true)).toBe("snug");
+    expect(nextBarLayout("snug", true)).toBe("compact");
     expect(nextBarLayout("compact", true)).toBe("collapsed");
     expect(nextBarLayout("collapsed", true)).toBe("collapsed");
   });

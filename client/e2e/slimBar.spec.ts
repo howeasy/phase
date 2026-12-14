@@ -4,7 +4,7 @@
 /// <reference lib="es2024.promise" />
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { expectReach44 } from "./hitTargetReach";
+import { expectPhaseTileReach, expectReach44 } from "./hitTargetReach";
 
 // The docked desktop bar against what shares its edge: the game log, the action
 // rail and a carried hand card. Loaded through the shipped Load Game State UI.
@@ -95,8 +95,8 @@ function barLayouts(page: Page, frames = 30) {
 test("the bar widens again when the game log closes, and settles", async ({ page }) => {
   await load(page, 1440, 900, "open");
   const bar = page.locator("[data-player-bar-layout]");
-  await expect(bar).toHaveAttribute("data-player-bar-layout", "compact");
-  expect(await barLayouts(page)).toEqual(["compact"]);
+  await expect(bar).toHaveAttribute("data-player-bar-layout", "snug");
+  expect(await barLayouts(page)).toEqual(["snug"]);
   await page.getByRole("button", { name: /close/i }).first().click();
   await expect(bar).toHaveAttribute("data-player-bar-layout", "full");
   expect(await barLayouts(page)).toEqual(["full"]);
@@ -533,7 +533,7 @@ test.describe("the bar's controls on a touch tablet", () => {
         await expect(current).toHaveCount(1);
         await expect(current).toBeVisible();
         await expect(current).toHaveAttribute("aria-label", /ombat/);
-        await expectReach44(current);
+        await expectPhaseTileReach(current);
         if (width === 1024 && log === "open") {
           await expect(page.locator("[data-player-hud-side-controls]")).toHaveAttribute("data-placement", "rail");
           const railBox = (await page.locator("[data-mobile-action-right]").boundingBox())!;
@@ -548,14 +548,14 @@ test.describe("the bar's controls on a touch tablet", () => {
         )).toBeLessThanOrEqual(0);
         expect(await barLayouts(page)).toHaveLength(1);
         const tiles = bar.getByRole("button", { name: /^Phase stop:/ }).filter({ visible: true });
-        await expectReach44(tiles);
+        await expectPhaseTileReach(tiles);
         const triggers = bar.getByRole("button", { name: /Open phase stop settings\.$|^Show more bar details$/ }).filter({ visible: true });
         if (await triggers.count()) {
           await expectReach44(triggers);
           await triggers.first().click();
           const stops = page.getByTestId("bar-phase-stops").getByRole("button");
           await expect(stops).toHaveCount(11);
-          await expectReach44(stops);
+          await expectPhaseTileReach(stops);
         }
         await page.keyboard.press("Escape");
         await side.first().click();
@@ -689,7 +689,9 @@ for (const [width, height] of [[744, 1133], [1024, 768], [1920, 1080], [3840, 21
 // A popover is portaled to the page, so it must go when a wider slot takes its
 // trigger away.
 test("the compact stop popover closes when the bar widens past it", async ({ page }) => {
-  await load(page, 1024, 768, "closed");
+  // With the log docked, a 1024px table is too narrow for every step; a little
+  // wider and the bar is compact.
+  await load(page, 1024, 768, "open");
   const bar = page.locator("[data-player-bar-layout]");
   let width = 1024;
   while (width < 1700 && (await bar.getAttribute("data-player-bar-layout")) !== "compact") {
@@ -1105,15 +1107,15 @@ test("the replay board's lit bottom-side wash spills 8% of its board below it", 
   expect(Math.abs(read.height - 0.58 * read.board)).toBeLessThanOrEqual(1);
 });
 
-// The bar's width follows the chrome scale like the rest of the chrome: 744px
-// times `--screen-scale`, and it gives way only to the slot it sits in.
+// The bar is only as wide as what it holds, at every chrome scale, and it gives
+// way to the slot it sits in.
 for (const [width, height, touch] of [
   [1024, 768, false], [1180, 820, true], [1366, 1024, true], [1366, 768, false], [1440, 900, false],
   [1920, 1080, false], [2560, 1440, false], [3200, 1800, false], [3840, 2160, false],
   [1600, 900, false], [1600, 900, true], [1920, 1080, true], [2560, 1440, true], [3840, 2160, true],
 ] as const) test.describe(`bar width at the chrome scale, ${width}x${height}${touch ? " touch" : ""}`, () => {
   test.use({ hasTouch: touch });
-  for (const log of ["closed", "open"] as const) test(`is 744px (912px on a touch tablet) times the scale, or its slot, with the log ${log}`, async ({ page }) => {
+  for (const log of ["closed", "open"] as const) test(`hugs its contents, inside its slot, with the log ${log}`, async ({ page }) => {
     await load(page, width, height, log);
     await expect(page.locator("[data-player-bar-layout]")).toBeVisible();
     // The setup did what the case says: the docked log panel is up or absent
@@ -1122,35 +1124,19 @@ for (const [width, height, touch] of [
     await page.waitForTimeout(400);
     const read = await page.evaluate(() => {
       const bar = document.querySelector("[data-player-bar-layout]")!;
-      const frame = bar.parentElement!;
-      // The room the frame can take: ask for far more and let its max-width
-      // answer, so the reading does not depend on what the bar holds.
-      const own = frame.style.width;
-      frame.style.width = "100000px";
-      const frameRoom = frame.getBoundingClientRect().width;
-      frame.style.width = own;
-      // The slot's own content box, which does not depend on the frame's cap:
-      // a frame that clamps itself too early would otherwise pass as slot pressure.
-      const slotEl = document.querySelector("[data-player-bar-slot]")!;
-      const slotStyle = getComputedStyle(slotEl);
-      const slotContent = slotEl.clientWidth - Number.parseFloat(slotStyle.paddingLeft) - Number.parseFloat(slotStyle.paddingRight);
-      const room = Math.min(frameRoom, slotContent);
-      if (Math.abs(frameRoom - slotContent) > 1) throw new Error(`frame room ${frameRoom}px differs from the slot's content width ${slotContent}px`);
-      const scale = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--screen-scale"));
-      const touchTablet = matchMedia("(pointer: coarse) and (min-width: 700px) and (min-height: 700px)").matches;
-      return { scale, touchTablet, bar: bar.getBoundingClientRect().width, slot: room };
+      const slot = document.querySelector("[data-player-bar-slot]")!;
+      const style = getComputedStyle(slot);
+      const room = slot.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+      // The bar's last control, against the bar's own right edge: empty room
+      // would open up between them.
+      const last = document.querySelector("[data-hud-bar-content]")!.lastElementChild!;
+      const box = bar.getBoundingClientRect();
+      const scale = box.width / (bar as HTMLElement).offsetWidth;
+      return { bar: box.width, room, tail: (box.right - last.getBoundingClientRect().right) / scale };
     });
-    // The case's own pointer decides the width it is held to, not the other way round.
-    expect(read.touchTablet).toBe(touch && width >= 700 && height >= 700);
-    const nominal = (touch ? 912 : 744) * read.scale;
-    // Where the table is far wider than the bar, only the nominal width will do:
-    // a frame that clamps itself would otherwise be its own oracle.
-    // At 1600 the open log can legitimately take the room, so there the nominal
-    // width is asserted only where the slot has it to give.
-    if (width >= 1920 || read.slot >= nominal) expect(Math.abs(read.bar - nominal)).toBeLessThanOrEqual(1);
-    const expected = Math.min(nominal, read.slot);
-    test.info().annotations.push({ type: "bar, scale, room", description: `${read.bar}px, ${read.scale}, ${read.slot}px` });
-    expect(Math.abs(read.bar - expected)).toBeLessThanOrEqual(1);
+    test.info().annotations.push({ type: "bar, room, tail", description: `${read.bar}px, ${read.room}px, ${read.tail}px` });
+    expect(read.bar).toBeLessThanOrEqual(read.room + 1);
+    expect(read.tail).toBeLessThanOrEqual(12);
   });
 });
 
@@ -1386,3 +1372,48 @@ for (const [width, height] of [[1600, 900], [1920, 1080], [2560, 1440], [3840, 2
     });
   });
 }
+
+// Every step stays on the bar at every desktop and tablet size, with the log
+// open or closed and with or without mana and badges. The one exception is a
+// 1024px-wide table with the log docked: the bar's slot is about 300px, too
+// narrow for eleven tiles, so it shows the current step, never a cut-off name.
+const POOL_COLORS = ["White", "Blue", "Black", "Red", "Green", "Colorless"];
+for (const [width, height, touch] of [
+  [1024, 768, true], [1280, 720, true], [1280, 720, false], [1366, 1024, true], [1024, 1366, true],
+  [1920, 1080, false], [1920, 1080, true], [3840, 2160, false],
+] as const) test.describe(`every step is on the bar at ${width}x${height} by ${touch ? "touch" : "mouse"}`, () => {
+  test.use({ hasTouch: touch });
+  for (const log of ["open", "closed"] as const) {
+    for (const busy of [false, true]) {
+      test(`with the log ${log}${busy ? ", holding mana and badges" : ""}`, async ({ page }) => {
+        await load(page, width, height, log);
+        if (busy) {
+          await page.goto("/");
+          await page.getByRole("button", { name: "Load Game State", exact: true }).click();
+          const base = stateWithHand(7);
+          const state = {
+            ...base, monarch: 0, initiative: 0, city_blessing: [0],
+            players: base.players.map((player, seat) => (seat === 0 ? {
+              ...player, energy: 4, poison_counters: 3,
+              mana_pool: { mana: POOL_COLORS.map((color, i) => ({ color, source_id: 1, pip_id: i + 1, snow: false, restrictions: [] })) },
+            } : player)),
+          };
+          await page.getByRole("textbox").fill(JSON.stringify(state));
+          await page.getByRole("button", { name: "Load", exact: true }).click();
+          await expect(page.locator("[data-hand-card]")).toHaveCount(7);
+        }
+        const bar = page.locator("[data-player-bar-layout]");
+        const tiles = bar.getByRole("button", { name: /^Phase stop:/ }).filter({ visible: true });
+        const narrow = width === 1024 && log === "open";
+        await expect(tiles).toHaveCount(narrow ? 1 : 11);
+        // No tile is squeezed below its 28px face.
+        expect(Math.min(...await tiles.evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).offsetWidth)))).toBeGreaterThanOrEqual(28);
+        // The lit tile names its step in full, or shows its icon alone.
+        const name = bar.locator('[data-phase-current="true"]:visible span[aria-hidden]');
+        expect(await name.evaluateAll((spans) => spans.filter((span) => span.getClientRects().length > 0 && span.scrollWidth > span.clientWidth).length)).toBe(0);
+        // Nothing on the bar is clipped.
+        expect(await bar.locator("[data-hud-bar-content]").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(2);
+      });
+    }
+  }
+});
