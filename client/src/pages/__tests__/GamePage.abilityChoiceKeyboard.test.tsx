@@ -807,7 +807,9 @@ describe("GamePage — ability chooser keyboard handoff", () => {
       resume.focus();
       fireEvent.click(resume);
       expect(panel).not.toHaveAttribute("data-widget-floating");
-      expect(await focusedChooserOption()).toBeVisible();
+      // Focus can arrive before the shell's opacity entrance has painted.
+      const option = await focusedChooserOption();
+      await waitFor(() => expect(option).toBeVisible());
       expect(usePreferencesStore.getState().flexLayout.overrides["dialog:ability"]).toEqual(saved);
       expect(useUiStore.getState().pendingAbilityChoice).not.toBeNull();
       expect(dispatchActionMock).not.toHaveBeenCalled();
