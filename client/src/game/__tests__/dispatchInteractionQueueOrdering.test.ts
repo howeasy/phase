@@ -311,4 +311,79 @@ describe("dispatchInteraction queue ordering (follow-up ledger N14)", () => {
     // interaction's own entry.
     expect(committedSeqs).toEqual([aiSnapshotSeq, firstInteractionSeq, secondInteractionSeq]);
   });
+
+  /**
+   * Matt's second review of #12108 (2026-12-14), F1 still open: the fix
+   * above drains a leading run of queued AI frames AFTER `submitInteraction`
+   * resolves — but `pendingQueue`'s own backlog limit (`MAX_ANIMATED_BACKLOG`,
+   * 4) merges a frame past that depth into the last queued one, so a burst of
+   * 5+ AI moves still collapses its 4th and 5th frame into a single notice
+   * and animation. Fixed by admitting each follow-up straight into the
+   * presentation pipeline as it arrives (`pendingRemoteFollowUp` in
+   * `dispatch.ts`), instead of queuing it at all. This drives a 5-frame
+   * burst — one more than `MAX_ANIMATED_BACKLOG` — fired in the same tick,
+   * before the first frame's own animation has even started (let alone
+   * finished), and checks every one of the five still gets its own commit,
+   * notice and animation, none merged into a neighbor.
+   */
+  it("still presents every frame of a 5+ frame AI burst published during the interaction", async () => {
+    const BURST_SIZE = 5;
+    const aiSnapshotSeqs: number[] = [];
+    let interactionSnapshotSeq = -1;
+    const committedSeqs: number[] = [];
+    const presentedAtCommit: boolean[] = [];
+    let previousCommittedSeq = 0;
+
+    const adapter: EngineAdapter = {
+      ...baseAdapter(),
+      submitAction: vi.fn(async (): Promise<SubmitResult> => ({ events: [], log_entries: [] })),
+      getState: vi.fn(async () => STATE),
+      getLegalActions: vi.fn(async () => LEGAL),
+      submitInteraction: vi.fn(async (): Promise<SubmitResult> => {
+        // `p2p-adapter.ts`'s `runAiLoop`: each AI move's `stateChanged` frame
+        // fires (via `publishHostSnapshot`) before the next move is even
+        // requested, none of them awaited by the `stateChanged` listener
+        // (`GameProvider.tsx`'s `wireP2PEvents`) that forwards them here.
+        for (let i = 0; i < BURST_SIZE; i++) {
+          const seq = nextSnapshotSeq();
+          aiSnapshotSeqs.push(seq);
+          void processRemoteUpdate(
+            { state: STATE, legalResult: LEGAL, seq },
+            [{ type: "LifeChanged", data: { player_id: 1, amount: -1 } }],
+          );
+        }
+        return { events: [], log_entries: [] };
+      }),
+      getSnapshot: vi.fn(async (): Promise<EngineSnapshot> => {
+        interactionSnapshotSeq = nextSnapshotSeq();
+        return { state: STATE, legalResult: LEGAL, seq: interactionSnapshotSeq };
+      }),
+    };
+    seedStore(adapter);
+
+    const unsubscribe = useGameStore.subscribe(() => {
+      const state = useGameStore.getState();
+      if (state.lastCommittedSeq !== previousCommittedSeq) {
+        committedSeqs.push(state.lastCommittedSeq);
+        presentedAtCommit.push(state.eventsPresented);
+        previousCommittedSeq = state.lastCommittedSeq;
+      }
+    });
+
+    const interactionDispatch = dispatchInteraction(SUBMISSION, 0);
+    await vi.runAllTimersAsync();
+    const outcome = await interactionDispatch;
+    unsubscribe();
+
+    expect(outcome).toEqual({ status: "applied" });
+    expect(aiSnapshotSeqs).toHaveLength(BURST_SIZE);
+    expect(interactionSnapshotSeq).toBeGreaterThan(Math.max(...aiSnapshotSeqs));
+    // Every one of the five AI frames got its own commit, in arrival order,
+    // ahead of this interaction's own (later) commit — none merged into a
+    // neighbor past MAX_ANIMATED_BACKLOG (4), and none dropped as stale.
+    expect(committedSeqs).toEqual([...aiSnapshotSeqs, interactionSnapshotSeq]);
+    // ...and every one actually reached presentation (the notice/animation
+    // Matt's F1 asked for), not merely accepted into state.
+    expect(presentedAtCommit).toEqual(new Array(BURST_SIZE + 1).fill(true));
+  });
 });

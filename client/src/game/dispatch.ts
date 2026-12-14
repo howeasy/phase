@@ -1,4 +1,4 @@
-import type { AiActionProposal, EngineAdapter, EngineSnapshot, GameAction, GameEvent, GameLogEntry, GameState, LocalCheckpoint, LocalGamePosition, LocalMutationResult, PersistedGameState, RewindOption, UndoOutcome, WaitingFor } from "../adapter/types";
+import type { AiActionProposal, EngineAdapter, EngineSnapshot, GameAction, GameEvent, GameLogEntry, GameState, LocalCheckpoint, LocalGamePosition, LocalMutationResult, PersistedGameState, RewindOption, SubmitResult, UndoOutcome, WaitingFor } from "../adapter/types";
 import type {
   InteractionPreview,
   InteractionPreviewRequest,
@@ -274,6 +274,26 @@ const pendingQueue: PendingWork[] = [];
  * therefore commits without animation steps or per-event notices.
  */
 const MAX_ANIMATED_BACKLOG = 4;
+
+/**
+ * While set, `processRemoteUpdate` hands an arriving update straight to this
+ * callback instead of queuing it. Set by `runInteraction`'s legacy branch for
+ * the duration of its `adapter.submitInteraction` call: a browser P2P host's
+ * own AI follow-up publishes a `stateChanged` frame for each AI move,
+ * synchronously one after another, while that call is still in flight
+ * (`GameProvider.tsx`'s `wireP2PEvents` forwards each to `processRemoteUpdate`
+ * without awaiting it, and the host doesn't wait for a frame's presentation
+ * before submitting its next AI proposal). Queuing those frames instead would
+ * hit `pendingQueue`'s own `MAX_ANIMATED_BACKLOG` merge once four are queued,
+ * collapsing two distinct AI moves into one notice and animation — this is
+ * what admits each one to the presentation pipeline as it arrives instead
+ * (maintainer review F1). Only one interaction can be in this window at a
+ * time (the mutex it holds keeps any other from starting), so a single
+ * module-level slot, not a stack, is enough.
+ */
+let pendingRemoteFollowUp:
+  | ((snapshot: EngineSnapshot, events: GameEvent[], logEntries: GameLogEntry[] | undefined, rewindTargets: RewindOption[] | undefined) => Promise<void>)
+  | null = null;
 
 /** True while the tab is in the background, where timers are throttled and nobody watches. */
 function isDocumentHidden(): boolean {
@@ -1630,51 +1650,34 @@ async function runInteraction(
         false,
       );
     }
-    const queuedBefore = pendingQueue.length;
-    const result = await adapter.submitInteraction(submission, actor);
-    if (!isDispatchContextCurrent(generation, session)) return { status: "stale" };
-
-    // A browser P2P host's own AI follow-up (the engine playing an AI seat
-    // right after this interaction, e.g. `p2p-adapter.ts`'s `runAiLoop`)
-    // publishes its own `stateChanged` frames while `submitInteraction` above
-    // is still in flight. With this interaction already holding the mutex,
-    // `processRemoteUpdate` queues each one instead of presenting it live.
-    // Drain every "remote" entry in this window now, in arrival order, so
-    // every AI move still gets its own event notice and animation —
-    // otherwise this interaction's own (chronologically later) snapshot
-    // commits first below and the revision gate (`commitEngineSnapshot`)
-    // finds every queued AI frame already superseded, dropping its
-    // presentation silently. Walk forward rather than stopping at the first
-    // non-remote entry: a concurrent local action or a second interaction
-    // (`dispatchInteraction`'s queue branch has no duplicate suppression, so
-    // a double-click queues one readily) can land ahead of the AI's own
-    // frame in this same window, and skipping past it — without removing or
-    // reordering it — still drains the AI frame behind it instead of leaving
-    // this interaction's own commit to supersede it later. The AI's own
-    // mutation already happened on the engine before any still-queued local
-    // action was even submitted, so presenting it first is chronologically
-    // correct either way.
-    let cursor = queuedBefore;
-    while (cursor < pendingQueue.length && isCurrentDispatchGeneration(generation)) {
-      const entry = pendingQueue[cursor];
-      if (entry.kind !== "remote") {
-        cursor += 1;
-        continue;
-      }
-      const followUp = pendingQueue.splice(cursor, 1)[0] as PendingRemoteUpdate;
-      try {
-        await processRemoteUpdateInner(
-          followUp.snapshot,
-          followUp.events,
-          followUp.logEntries,
-          generation,
-          followUp.rewindTargets,
-          followUp.hiddenAtArrival || followUp.merged,
-        );
-        followUp.resolve();
-      } catch (followUpErr) {
-        followUp.reject(followUpErr);
-      }
+    // See `pendingRemoteFollowUp`'s own comment: open the live-admission
+    // window for the whole `submitInteraction` call, so a browser P2P host's
+    // AI follow-up frames (if this submission triggers any) present as they
+    // arrive rather than queuing behind this interaction. `followUpChain`
+    // serializes them onto one `director.play` at a time, in arrival order —
+    // the host can fire several before the first one's presentation finishes,
+    // since it never awaits a frame's presentation before submitting its next
+    // AI proposal. Closed in `finally` once `submitInteraction` settles, after
+    // draining whatever is still chained: both this interaction's own commit
+    // below and a follow-up's commit go through the same seq-gated
+    // `commitEngineSnapshot`, so a follow-up still in flight when this
+    // interaction's own (chronologically later, higher-seq) commit lands
+    // would be rejected as stale and lose its presentation — the exact
+    // failure this whole fix exists to avoid.
+    let followUpChain = Promise.resolve();
+    pendingRemoteFollowUp = (followUpSnapshot, followUpEvents, followUpLogEntries, followUpRewindTargets) => {
+      const admitted = followUpChain.then(() =>
+        processRemoteUpdateInner(followUpSnapshot, followUpEvents, followUpLogEntries, generation, followUpRewindTargets),
+      );
+      followUpChain = admitted.catch(() => {});
+      return admitted;
+    };
+    let result: SubmitResult;
+    try {
+      result = await adapter.submitInteraction(submission, actor);
+    } finally {
+      pendingRemoteFollowUp = null;
+      await followUpChain;
     }
     if (!isDispatchContextCurrent(generation, session)) return { status: "stale" };
 
@@ -1854,6 +1857,12 @@ export async function processRemoteUpdate(
   logEntries?: GameLogEntry[],
   rewindTargets?: RewindOption[],
 ): Promise<void> {
+  // See `pendingRemoteFollowUp`'s own comment: an in-flight interaction's
+  // legacy branch opens this window so a host's AI follow-up frames present
+  // live, each in its own notice and animation, instead of queuing behind it.
+  if (pendingRemoteFollowUp) {
+    return pendingRemoteFollowUp(snapshot, events, logEntries, rewindTargets);
+  }
   if (isAnimating) {
     return enqueueRemoteUpdate(snapshot, events, logEntries, rewindTargets);
   }
