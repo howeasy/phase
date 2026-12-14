@@ -262,8 +262,8 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
     await page.mouse.move(0, 0);
     const measured = await frames;
     expect(measured.room, "precondition: a full 30px step would cross the line").toBeLessThan(30);
-    // The spring may run a tenth past a step it is aimed at.
-    expect(measured.excess).toBeLessThanOrEqual(3.5);
+    // No frame crosses the line: the step is aimed short of it by the spring's first swing.
+    expect(measured.excess).toBeLessThanOrEqual(1);
     expect(measured.tapped).toBe(true);
     expect(measured.failures).toEqual([]);
     // Incoming attacks advance toward the viewer's TOP name bars. Outgoing
