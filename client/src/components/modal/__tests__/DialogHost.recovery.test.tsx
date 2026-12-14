@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { defaultFlexLayout, usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -101,7 +101,7 @@ it("does not reopen a deliberate peek on resize, preset, same prompt refresh or 
   expect(answer).not.toHaveBeenCalled();
 });
 
-it("keeps the chooser's placement and Escape distinct from the payment below it", () => {
+it.each(["window", "Restore"])("keeps the chooser's placement and %s Escape distinct from the payment below it", (source) => {
   useGameStore.setState({ waitingFor: { type: "ManaPayment", data: { player: 0 } } as never });
   useUiStore.setState({ pendingAbilityChoice: { objectId: 12, actions: [] } });
   const cancel = vi.fn();
@@ -114,7 +114,17 @@ it("keeps the chooser's placement and Escape distinct from the payment below it"
   </DialogHost>);
   expect(screen.getByText("Pay").closest("[data-widget-id]")).toHaveAttribute("data-widget-id", "dialog:manaPayment");
   expect(screen.getByText("Choose").closest("[data-widget-floating]")).toHaveAttribute("data-widget-id", "dialog:ability");
-  fireEvent.keyDown(window, { key: "Escape" });
+  if (source === "Restore") {
+    // The live Resume control becomes Restore when the chooser slides away.
+    expect(screen.getByLabelText(resume)).toBeInTheDocument();
+    const chooser = screen.getByRole("dialog", { name: "Ability" });
+    fireEvent.click(within(chooser).getByLabelText("Move dialog out of the way"));
+    const restoreTab = screen.getByLabelText("Restore dialog");
+    restoreTab.focus();
+    fireEvent.keyDown(restoreTab, { key: "Escape" });
+  } else {
+    fireEvent.keyDown(window, { key: "Escape" });
+  }
   expect(cancel).toHaveBeenCalledTimes(1);
   expect(answer).not.toHaveBeenCalled();
 });

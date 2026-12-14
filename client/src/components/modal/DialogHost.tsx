@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { GameObject, ObjectId, WaitingFor } from "../../adapter/types.ts";
@@ -140,6 +140,7 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
   const abilityChoicePromptSeq = useUiStore((s) => s.abilityChoicePromptSeq);
   const promptIdentity = useGameStore((s) => s.gameState?.derived?.waiting_for_identity ?? s.waitingFor);
   const [peeked, setPeeked] = useState(false);
+  const restoreRef = useRef<HTMLButtonElement>(null);
   const shouldReduceMotion = useReducedMotion();
 
   // A fresh snapshot of the same decision must not undo a deliberate peek.
@@ -202,6 +203,7 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
   const ctxValue = useMemo<DialogPeekContext>(
     () => ({
       peeked,
+      restoreRef,
       togglePeek: () => setPeeked((p) => !p),
       setPeeked,
     }),
@@ -260,6 +262,7 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
       </motion.div>
       {showPeekTab || showResume ? (
         <PeekRestoreTab
+          ref={restoreRef}
           direction={isNarrow ? "bottom" : "right"}
           pending={showResume && !showPeekTab}
           onClick={() => {
@@ -273,18 +276,18 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
 }
 
 export function PeekRestoreTab({
+  ref,
   direction,
   onClick,
   pending = false,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   pending?: boolean;
   direction: "right" | "bottom";
   onClick: () => void;
 }) {
   const { t } = useTranslation("game");
-  // Inset by `right-3` / `bottom-3` so all four borders render fully —
-  // flush-to-edge positioning clips the outer border on some browsers
-  // (especially with non-zero safe-area insets).
+  // Keep both Restore and Resume clear of cutouts, with a 0.75rem minimum gutter.
   const positionClass = pending
     ? "right-[max(env(safe-area-inset-right),0.75rem)] bottom-[max(env(safe-area-inset-bottom),0.75rem)] min-h-10 gap-1 rounded-2xl px-2 text-xs font-semibold"
     : direction === "right"
@@ -296,6 +299,7 @@ export function PeekRestoreTab({
 
   return (
     <motion.button
+      ref={ref}
       type="button"
       data-peek-restore=""
       onClick={onClick}

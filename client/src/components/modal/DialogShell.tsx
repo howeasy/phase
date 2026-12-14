@@ -166,7 +166,11 @@ export function DialogShell({
       && !constraintsRef.current?.closest("[inert]")) initialFocusRef?.current?.focus();
   }, [recovery, role, x, y, focusTrapped, initialFocusRef]);
   const layer = role === "dialog:ability" ? "chooser" : role?.startsWith("drawer:") ? "viewer" : "prompt";
-  useOverlayOwner(!trapFocus && !peek?.peeked ? layer : undefined, constraintsRef, onClose);
+  // A peek releases the board and the focus scope. Only Escape originating
+  // on this host's Restore button can still dismiss the hidden shell.
+  const restoreTarget = peek?.peeked ? peek.restoreRef : undefined;
+  const ownsEscape = !focusTrapped && (!restoreTarget || onClose != null);
+  useOverlayOwner(ownsEscape ? layer : undefined, constraintsRef, onClose, restoreTarget);
 
   // While peeked the focus scope is off, so when the chooser goes away with the
   // Restore tab focused, nothing returns focus and it falls to the page. Every

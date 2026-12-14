@@ -1,7 +1,8 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type RefObject } from "react";
 
 export interface DialogPeekContext {
   peeked: boolean;
+  restoreRef: RefObject<HTMLButtonElement | null>;
   togglePeek: () => void;
   setPeeked: (value: boolean) => void;
 }

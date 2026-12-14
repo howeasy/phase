@@ -31,13 +31,19 @@ describe("PeekRestoreTab mobile (direction=bottom)", () => {
   it("anchors the restore cue to the left edge below mid-screen", () => {
     render(<PeekRestoreTab direction="bottom" onClick={() => {}} />);
     const button = screen.getByLabelText("Restore dialog");
-    expect(button.className).toMatch(/left-3/);
-    expect(button.className).toMatch(/top-\[63%\]/);
-    expect(button.className).toMatch(/h-9/);
-    expect(button.className).toMatch(/w-9/);
-    expect(button.className).not.toMatch(/right-3/);
-    expect(button.className).not.toMatch(/left-1\/2/);
-    expect(button.className).not.toMatch(/bottom-3/);
+    expect(button).toHaveClass("left-[max(env(safe-area-inset-left),0.75rem)]", "top-[63%]", "h-9", "w-9");
+    expect(button.className).not.toMatch(/\b(?:right-|bottom-|left-1\/2)/);
+  });
+});
+
+describe("PeekRestoreTab desktop (direction=right)", () => {
+  afterEach(cleanup);
+
+  it("keeps the restore cue centered on the safe right edge", () => {
+    render(<PeekRestoreTab direction="right" onClick={() => {}} />);
+    const button = screen.getByLabelText("Restore dialog");
+    expect(button).toHaveClass("right-[max(env(safe-area-inset-right),0.75rem)]", "top-1/2", "-translate-y-1/2");
+    expect(button.className).not.toMatch(/\b(?:left-|bottom-)/);
   });
 });
 

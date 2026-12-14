@@ -164,6 +164,36 @@ describe("DialogHost restore tab global activation boundary", () => {
     expect(dispatchActionMock.mock.calls).toEqual([[CANCEL_AUTO_PASS]]);
   });
 
+  it("routes Restore Escape to the dismissible shell only after the session yields", () => {
+    setShortcutGameState(gameStateFactory.withPlayers(0, 1).priority(0).build({ auto_pass: ARMED_AUTO_PASS }), storeDispatch);
+    useUiStore.setState({ enchantmentsDialogPlayer: 1 });
+    const close = vi.fn();
+    const decline = vi.fn();
+    const stack = (open: boolean) => (
+      <>
+        <DialogHost>
+          <DialogShell title="Enchantments" onClose={close}>Details</DialogShell>
+        </DialogHost>
+        <TakebackRequestDialog isOpen={open} requesterName="Opponent" isOwnRequest={false}
+          onDecline={decline} onApprove={vi.fn()} onCancel={vi.fn()} />
+      </>
+    );
+    const view = renderWithShortcuts(stack(false));
+    fireEvent.click(screen.getByRole("button", { name: PEEK }));
+    const restore = screen.getByRole("button", { name: RESTORE });
+    restore.focus();
+    view.rerender(stack(true));
+    fireEvent.keyDown(restore, { key: "Escape" });
+    expect(decline).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    view.rerender(stack(false));
+    restore.focus();
+    fireEvent.keyDown(restore, { key: "Escape" });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+    expect(storeDispatch).not.toHaveBeenCalled();
+  });
+
   it("leaves Escape on the restore tab to the global auto-pass cancel", () => {
     const restore = mountPeekedDialog(true);
 

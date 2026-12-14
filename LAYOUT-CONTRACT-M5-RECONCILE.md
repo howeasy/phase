@@ -580,3 +580,75 @@ or storage seat (`getSharedPileHolder`, `gameStateView.ts:193-219`); exile
 remains per-seat. No change to card lookup or gameplay identity.
 `BattlefieldZoneOverflow.test.tsx` and `ZoneViewer.test.tsx` cover reseating,
 clockwise wrap, eliminations, changed perspective, and shared pile launchers.
+
+## Howard's ruling on DialogShell's pre-existing header-drag (COORDINATION item 109)
+
+Flagged during this pass: `DialogShell.tsx`'s pre-existing unconditional
+header-drag (`useDragControls`/`startHeaderDrag`, not gated by Edit Mode)
+looked like it might conflict with Resolution 5 ("free move should only be
+in Edit Mode"). Howard's answer, relayed by the lead: keep it as-is — no
+change needed. Resolution 5 targets *persisted* free placement (Edit-Mode
+gated, saved to `WidgetOverride`); this header-drag is a non-persisting
+peek-behind affordance, a different thing entirely. Recorded 2026-12-14.
+
+## Push readiness check (2026-12-14)
+
+- Self-verified commit `b58e9f0155` directly against source (diff matches
+  the reported change set exactly); ran the 9 affected test files myself
+  (187 tests, green) rather than trusting the report.
+- Full `client/` type-check: clean (`tsc -b --noEmit`, no errors).
+- Full `client/src` ESLint: 0 errors, 75 pre-existing warnings (one new,
+  harmless `exhaustive-deps` warning on `ZoneViewer.tsx:96` from the
+  `useDrawerSeat` refactor — an unused `playerId` dependency, not a bug).
+- Commit identity: every commit on this branch (`feat/layout-contract-m2`..`HEAD`)
+  is authored as `howeasy <6439624+howeasy@users.noreply.github.com>` — no
+  leaked local/minto identity.
+- Collision check against sibling branches (file sets, vs. their own
+  `feat/layout-contract-m2` merge base): M3 has not diverged from M2 yet
+  (no overlap possible). M4 overlaps on two files — `client/src/i18n/locales/en/game.json`
+  (both only add locale keys) and `client/src/pages/GamePage.tsx` (M5 touches
+  lines 47, 86, 1162, 2207-2231, 2458-2467; M4 touches 25, 247, 1111-1130,
+  1274-1349, 1963 — disjoint ranges, no real merge conflict expected).
+- Full `client` vitest suite run in progress to catch any unrelated
+  regressions before reporting ready to push.
+
+## Full-suite reconciliation (base b58e9f0155)
+
+- **Restore placement was intentional.** Both Restore and Resume need to
+  clear a cutout. The left (narrow) and right (wide) edges retain the old
+  0.75rem gutter as a minimum, not a fixed offset (`DialogHost.tsx:290-295`).
+  `PeekTab.test.tsx:31-47` checks the exact safe-area classes for both
+  directions; `MoveCountersDistributionModal.test.tsx:369` checks all four
+  narrow input/object combinations. The card-relative collapse tab is unchanged.
+- **Escape on Restore was a regression.** The M2 shell listened whenever
+  `onClose` existed (`DialogShell.tsx:149-161` on `feat/layout-contract-m2`).
+  Peeking must release containment and board shortcuts, not remove the
+  focused Restore button's dismissal path. The shared owner now considers
+  a peeked dismissible shell only for its own Restore target, never as a
+  blocking backdrop (`DialogShell.tsx:168-173`, `useOverlayOwner.ts:26-58`).
+  A higher session still wins. With no `onClose`, gameplay keeps Escape.
+  The host keeps the same ref attached across Resume → Restore: the motion
+  button can stay mounted through the change. No second key listener.
+- `ChoiceModal.focusTrap.test.tsx:227-268` passes unchanged for both the
+  opener and fallback. `DialogHost.keyboardBoundary.test.tsx:167-203` and
+  `DialogHost.recovery.test.tsx:92-130` cover session precedence, gameplay,
+  window Escape and the chooser above payment. Edge smoke with a real
+  `DialogHost`/`ChoiceModal` and layout widgets: 480px → 12px left gutter,
+  Escape returned to fallback; 1024px → 12px right gutter, returned to opener.
+- Final full run from `client`: `pnpm exec vitest run --coverage.enabled=false --maxWorkers=8 --no-color`
+  (exit 1, 412.55s). No modal failures. Vitest output:
+
+  ```text
+  Test Files  3 failed | 931 passed | 2 skipped (936)
+       Tests  3 failed | 17729 passed | 1 skipped | 12 todo (17745)
+  ```
+
+  `turnCredentials.runtime.test.ts:13` and `ownerPrintingToggle.test.tsx:271`
+  hit 5000ms in the full run; each passed alone at the same default timeout
+  (1/1 and 72/72). `adapter/__tests__/boundary-guardrails.test.ts:97,156-163,179`
+  uses POSIX paths and a slash-only test exclusion on Windows `readdirSync`
+  results: the received list includes `adapter\__tests__\...` and backslash
+  paths for both allowed importers. The same path handling exists on M2.
+  All three files left untouched. The five focused modal files passed 55/55;
+  `pnpm exec tsc -b --noEmit` passed; scoped ESLint reported zero errors
+  and two existing Fast Refresh warnings in `DialogHost.tsx`.

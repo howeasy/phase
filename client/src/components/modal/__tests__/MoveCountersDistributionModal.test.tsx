@@ -366,7 +366,7 @@ describe("RemoveCountersModal", () => {
         .toBeVisible();
       await activate(peek);
       const restore = screen.getByRole("button", { name: "Restore dialog" });
-      expect(restore).toHaveClass("left-3");
+      expect(restore).toHaveClass("left-[max(env(safe-area-inset-left),0.75rem)]");
       expect(host).toHaveStyle({ pointerEvents: "none" });
       expect(container.querySelector("[data-removal-highlight]")).not.toBeInTheDocument();
 
