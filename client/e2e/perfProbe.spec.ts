@@ -739,7 +739,22 @@ test("PERF PROBE: 4-seat commander checkpoint and vfx geometry cost", async ({ p
   const started = Date.now();
   let lastLog = 0;
   const durationMs = Number(process.env.PROBE_MS ?? 60_000);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Debugger.enable");
+  const heartbeat = async () => {
+    const ok = await Promise.race([
+      page.evaluate(() => performance.now()).then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 15_000)),
+    ]);
+    if (ok) return true;
+    const paused = new Promise<unknown>((resolve) => cdp.once("Debugger.paused", resolve));
+    await cdp.send("Debugger.pause");
+    const event = await Promise.race([paused, new Promise((resolve) => setTimeout(() => resolve(null), 15_000))]) as { callFrames?: { functionName: string; url: string; location: { lineNumber: number; columnNumber: number } }[]; asyncStackTrace?: unknown } | null;
+    console.log(`PROBE BLOCKED t=${Date.now() - started} frames=${JSON.stringify((event?.callFrames ?? []).slice(0, 25).map((f) => `${f.functionName}@${f.url.split("/").pop()}:${f.location.lineNumber}:${f.location.columnNumber}`))}`);
+    return false;
+  };
   while (Date.now() - started < durationMs) {
+    if (!(await heartbeat())) break;
     const count = await pass.count();
     let clicked = false;
     for (let index = 0; index < count; index++) {
