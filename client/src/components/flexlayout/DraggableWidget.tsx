@@ -1,26 +1,20 @@
 import { motion, useTransform } from "framer-motion";
 
 import {
-  useDraggableWidget,
-  type DraggableTarget,
+  useWidgetGesture,
   type WidgetOffsetBounds,
-} from "../../hooks/useDraggableWidget.ts";
-import { type FlexScaleKey } from "../../stores/preferencesStore.ts";
+} from "../../hooks/useWidgetGesture.ts";
+import { widgetRegistry, type WidgetId } from "./widgetRegistry.ts";
 import { ResizeHandle } from "./ResizeHandle.tsx";
 
 interface DraggableWidgetProps {
-  /** What this wrapper repositions (a shared widget, or the table-size-keyed
-   *  opponent HUD). */
-  target: DraggableTarget;
+  id: WidgetId;
   /** `data-flex-zone` value so {@link FlexEditOverlay} can anchor its outline. */
   flexZone: string;
   className?: string;
   /** Positioning style carried from the original node (e.g. a zone rail's
    *  CSS-var style). Merged under the motion `x`/`y` so the drag offset wins. */
   style?: React.CSSProperties;
-  /** If set, the widget shows a corner resize grip in edit mode that scales
-   *  `scales[scaleKey]`. */
-  scaleKey?: FlexScaleKey;
   /** The largest the box may be drawn, whatever the saved scale says. */
   maxScale?: number;
   /** Corner the resize grip sits at (default bottom-right). */
@@ -39,12 +33,20 @@ interface DraggableWidgetProps {
  * CONTENT (not its positioned outer node), so an existing transform on the outer
  * node (e.g. a HUD's `-translate-x-1/2`) is never clobbered.
  */
-export function DraggableWidget({
-  target,
+export function DraggableWidget(props: DraggableWidgetProps) {
+  const { id, flexZone, className, style, children } = props;
+  const { capabilities } = widgetRegistry[id];
+  if (!capabilities.move && !capabilities.resize) {
+    return <div data-flex-zone={flexZone} className={className} style={style}>{children}</div>;
+  }
+  return <MovableWidgetSurface {...props} />;
+}
+
+function MovableWidgetSurface({
+  id,
   flexZone,
   className,
   style,
-  scaleKey,
   maxScale,
   resizeCorner,
   offsetMode = "saved",
@@ -65,7 +67,9 @@ export function DraggableWidget({
     x,
     y,
     scale,
-  } = useDraggableWidget(target, offsetBounds, maxScale);
+  } = useWidgetGesture(id, offsetBounds, maxScale);
+  const { capabilities, sizing } = widgetRegistry[id];
+  const scaleKey = sizing.kind === "box-scale" || sizing.kind === "content-scale" ? sizing.scaleKey : undefined;
   // A temporary home request takes effect only after the pointer releases.
   const useHomeOffset = offsetMode === "home" && !dragging;
   const dragEnabled = !useHomeOffset && drag;
@@ -106,7 +110,7 @@ export function DraggableWidget({
         />
       )}
       {children}
-      {dragEnabled && scaleKey && <ResizeHandle scaleKey={scaleKey} corner={resizeCorner} />}
+      {dragEnabled && capabilities.resize && scaleKey && <ResizeHandle scaleKey={scaleKey} corner={resizeCorner} />}
     </motion.div>
   );
 }

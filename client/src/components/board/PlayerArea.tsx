@@ -28,7 +28,6 @@ import { CommandDock } from "../zone/CommandDock.tsx";
 import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
 import { ColumnEdgeHandle } from "../flexlayout/ColumnEdgeHandle.tsx";
 import { CellAlignControl } from "../flexlayout/CellAlignControl.tsx";
-import type { DraggableTarget } from "../../hooks/useDraggableWidget.ts";
 import { GROUP_COLLAPSE_THRESHOLD, groupCardScale } from "./groupRenderMode.ts";
 import { PERMANENT_BADGE_OUTSET_PX, permanentPaintEnvelope, permanentTapAngle, tapSweepClearance } from "./tapGeometry.ts";
 import { useFitSeatZoom } from "./useFitSeatZoom.ts";
@@ -788,10 +787,6 @@ export function PlayerArea({
   // The player's own HUD is a shared-global widget; a HUD in `focused` mode is
   // the 1v1 opponent (multiplayer routes its opponent HUD through GameBoard
   // instead), keyed by the "oneVsOne" table size.
-  const hudTarget: DraggableTarget =
-    mode === "full"
-      ? { kind: "widget", key: "playerHud" }
-      : { kind: "opponentHud", tableSize: "oneVsOne" };
   const hudBand = hud ? (
     <div
       className={`absolute left-1/2 z-20 -translate-x-1/2 ${isMirrored ? "top-0" : "bottom-0"}`}
@@ -801,7 +796,7 @@ export function PlayerArea({
       {/* Inner node owns the drag offset so the outer `-translate-x-1/2`
           centering transform is never clobbered. */}
       <DraggableWidget
-        target={hudTarget}
+        id={mode === "full" ? "playerHud" : "opponentHud:oneVsOne"}
         flexZone={mode === "full" ? "playerHud" : "opponentHud"}
       >
         {hud}

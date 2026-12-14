@@ -802,11 +802,10 @@ export function StackDisplay({
       }}
     >
     <DraggableWidget
-      target={{ kind: "widget", key: "stackPanel" }}
+      id="stackPanel"
       flexZone={STACK_PANEL_ZONE}
       className={`pointer-events-none ${onDockWidth ? "absolute" : "fixed"} z-[35]`}
       style={panelPositionStyle}
-      scaleKey="stack"
       offsetMode={isCollapsed ? "home" : "saved"}
       offsetBounds={offsetBounds}
       resizeCorner={dockedLeft ? "br" : "bl"}

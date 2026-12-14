@@ -4,7 +4,7 @@ import { cleanup, render, renderHook, screen } from "@testing-library/react";
 
 import { StackDisplay } from "../StackDisplay.tsx";
 import { getStackCardSize } from "../../board/boardSizing.ts";
-import { useDraggableWidget, type DraggableTarget, type DraggableWidgetProps, type PanInfo, type WidgetOffsetBounds } from "../../../hooks/useDraggableWidget.ts";
+import { useWidgetGesture, type DraggableWidgetProps, type PanInfo, type WidgetOffsetBounds } from "../../../hooks/useWidgetGesture.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useTargetingPromptStore } from "../../../stores/targetingPromptStore.ts";
@@ -27,7 +27,7 @@ vi.mock("../../flexlayout/DraggableWidget.tsx", () => ({
   DraggableWidget: function Widget({ children, style, offsetBounds }: {
     children: ReactNode; style: CSSProperties; offsetBounds?: WidgetOffsetBounds;
   }) {
-    drag = useDraggableWidget({ kind: "widget", key: "stackPanel" }, offsetBounds);
+    drag = useWidgetGesture("stackPanel", offsetBounds);
     return <div ref={drag.ref} data-flex-zone="stackPanel" style={style}>{children}</div>;
   },
 }));
@@ -277,7 +277,7 @@ it("preserves a live gesture across bounds and preference changes, fits release,
   usePreferencesStore.getState().setFlexWidgetOffset("stackPanel", { dx: 0, dy: 0 });
   const limits = { left: -28, right: 500, top: -200, bottom: 300 };
   const { result, rerender } = renderHook(
-    ({ bounds }) => useDraggableWidget({ kind: "widget", key: "stackPanel" }, bounds),
+    ({ bounds }) => useWidgetGesture("stackPanel", bounds),
     { initialProps: { bounds: limits } },
   );
   const offset = () => ({ dx: result.current.x.get(), dy: result.current.y.get() });
@@ -318,7 +318,7 @@ it("preserves screen position across both anchor axes, moves from the original g
     new DOMRect(anchor.x + rendered.dx, anchor.y + rendered.dy, 200, 228));
   const limits = { left: -200, right: 400, top: -200, bottom: 400 };
   const { result, rerender } = renderHook(
-    ({ bounds }) => useDraggableWidget({ kind: "widget", key: "stackPanel" }, bounds),
+    ({ bounds }) => useWidgetGesture("stackPanel", bounds),
     { initialProps: { bounds: limits } },
   );
   result.current.ref.current = node;
@@ -361,20 +361,20 @@ it("preserves screen position across both anchor axes, moves from the original g
 });
 
 it.each([
-  { kind: "widget", key: "actionRail" },
-  { kind: "opponentHud", tableSize: "multiplayer" },
-  { kind: "opponentHud", tableSize: "oneVsOne" },
-  { kind: "widget", key: "playerHud" },
-  { kind: "widget", key: "opponentPiles" },
-  { kind: "widget", key: "playerPiles" },
-] satisfies DraggableTarget[])("retains unbounded drag/persistence for $kind $key $tableSize", (target) => {
+  ["actionRail", "actionRail"],
+  ["opponentHud:multiplayer", "multiplayer"],
+  ["opponentHud:oneVsOne", "oneVsOne"],
+  ["playerHud", "playerHud"],
+  ["opponentPiles", "opponentPiles"],
+  ["playerPiles", "playerPiles"],
+] as const)("retains unbounded drag/persistence for %s", (id, key) => {
   useUiStore.setState({ flexEditMode: true });
   const store = usePreferencesStore.getState();
-  const save = (offset: { dx: number; dy: number }) => target.kind === "widget"
-    ? store.setFlexWidgetOffset(target.key, offset)
-    : store.setFlexOpponentHudOffset(target.tableSize, offset);
+  const save = (offset: { dx: number; dy: number }) => key === "oneVsOne" || key === "multiplayer"
+    ? store.setFlexOpponentHudOffset(key, offset)
+    : store.setFlexWidgetOffset(key, offset);
   save({ dx: 60, dy: 80 });
-  const { result } = renderHook(() => useDraggableWidget(target));
+  const { result } = renderHook(() => useWidgetGesture(id));
   act(() => {
     result.current.onDragStart(new MouseEvent("mousedown"), panInfo(0, 0));
     result.current.x.set(83.4);
@@ -384,7 +384,7 @@ it.each([
   expect({ dx: result.current.x.get(), dy: result.current.y.get() }).toEqual({ dx: 83.4, dy: -90.6 });
   act(() => result.current.onDragEnd());
   const layout = usePreferencesStore.getState().flexLayout;
-  expect(target.kind === "widget" ? layout.widgets[target.key] : layout.opponentHudByTableSize[target.tableSize])
+  expect(key === "oneVsOne" || key === "multiplayer" ? layout.opponentHudByTableSize[key] : layout.widgets[key])
     .toEqual({ dx: 83, dy: -91 });
   act(() => {
     result.current.onDragStart(new MouseEvent("mousedown"), panInfo(0, 0));

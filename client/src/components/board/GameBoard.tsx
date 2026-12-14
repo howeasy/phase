@@ -331,7 +331,7 @@ export const GameBoard = memo(function GameBoard({
                 repositioning it stores under the "multiplayer" slot, distinct
                 from the 1v1 opponent HUD (wired in PlayerArea). */}
             <DraggableWidget
-              target={{ kind: "opponentHud", tableSize: "multiplayer" }}
+              id="opponentHud:multiplayer"
               flexZone="opponentHud"
               className="relative z-40 shrink-0"
             >

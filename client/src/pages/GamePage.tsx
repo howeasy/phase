@@ -1848,7 +1848,7 @@ function GamePageContent({
                 <OpponentHand />
               </div>
               <DraggableWidget
-                target={{ kind: "widget", key: "opponentPiles" }}
+                id="opponentPiles"
                 flexZone="opponentPiles"
                 className="flex items-start justify-self-end gap-1.5 px-1 py-1"
                 style={playerZoneRailStyle}
@@ -1917,18 +1917,18 @@ function GamePageContent({
             className={`absolute inset-x-0 ${isMobile ? "overflow-clip" : ""}`}
             style={{ bottom: 0, height: plan.fanAnchor }}
           >
-            <div
+            <DraggableWidget
+              id="hand"
               className="flex items-end justify-center"
-              data-flex-zone="playerHandRow"
+              flexZone="playerHandRow"
               style={{ paddingLeft: "var(--hand-piles-reserve)" }}
             >
               <PlayerHand interactionDisabled={boardChoiceLayerActive} slimBar={slimBar} onDemand={layout.setHand} />
-            </div>
+            </DraggableWidget>
           </div>
           <DraggableWidget
-            target={{ kind: "widget", key: "playerPiles" }}
+            id="playerPiles"
             flexZone="playerPiles"
-            scaleKey="playerPiles"
             maxScale={plan.pileScale}
             className="pointer-events-none absolute left-0 bottom-0 z-10 flex w-fit flex-col items-start justify-end gap-0.5 p-1 lg:gap-1 lg:p-3 [&>*]:pointer-events-auto [&>div>*]:pointer-events-auto"
             // Anchor box-scale to the bottom-left dock corner. No left-rail
@@ -1984,7 +1984,7 @@ function GamePageContent({
               }}
             >
               <DraggableWidget
-                target={{ kind: "widget", key: "playerHud" }}
+                id="playerHud"
                 flexZone="playerHud"
                 // Only the bar and its buttons take the pointer: the boxes
                 // around them would take it from a card showing past the
@@ -2018,9 +2018,8 @@ function GamePageContent({
           }}
         >
       <DraggableWidget
-        target={{ kind: "widget", key: "actionRail" }}
+        id="actionRail"
         flexZone="actionRail"
-        scaleKey="actionRail"
         maxScale={railMaxScale}
         // The reversed scrollport can reveal overflow above its start, not
         // below it or to its left. Keep the scaled width and bottom edge in
