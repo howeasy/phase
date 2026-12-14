@@ -86,15 +86,19 @@ export const GameBoard = memo(function GameBoard({
   }, [gameState, myId]);
 
   const focusedId = resolveFocusedOpponent(focusedOpponent, opponents);
+  const splitBoardActive = isSplitBoardActive(effectiveMultiplayerBoardLayout, getSeatCount(gameState));
   const playerBattlefieldView = useMemo(
     () => buildPlayerBattlefieldView(gameState, myId, showOwnerPrintings),
     [gameState, myId, showOwnerPrintings],
   );
+  // Unused in split mode (only the 1v1/focused branches render it) — skip
+  // the same render-prep cost Milestone 4's seat-overflow fix skips for
+  // navigator-tier seats below, for the same reason (COORDINATION item 94
+  // part 4): don't build a view nothing reads.
   const focusedBattlefieldView = useMemo(
-    () => (focusedId == null ? null : buildPlayerBattlefieldView(gameState, focusedId, showOwnerPrintings)),
-    [gameState, focusedId, showOwnerPrintings],
+    () => (splitBoardActive || focusedId == null ? null : buildPlayerBattlefieldView(gameState, focusedId, showOwnerPrintings)),
+    [splitBoardActive, gameState, focusedId, showOwnerPrintings],
   );
-  const splitBoardActive = isSplitBoardActive(effectiveMultiplayerBoardLayout, getSeatCount(gameState));
 
   // Milestone 4 seat-overflow planner (seatLayout.ts). Only meaningful in
   // split-board mode, where every opposing seat competes for the same

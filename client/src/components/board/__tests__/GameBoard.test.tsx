@@ -21,6 +21,7 @@ import {
 } from "../../../test/factories/gameStateFactory.ts";
 import { envelopeAutoPass, passTurnEnvelopes, type PassTurnEnvelope } from "../../../test/factories/passTurnEnvelopes.ts";
 import { resetPriorityPauseClock } from "../../../hooks/useRosePriorityLight.ts";
+import * as gameStateView from "../../../viewmodel/gameStateView.ts";
 import { GameBoard } from "../GameBoard.tsx";
 
 vi.mock("../ArchenemyPanel.tsx", () => ({
@@ -243,6 +244,105 @@ describe("GameBoard multiplayer layout", () => {
     expect(container.querySelectorAll("[data-grouped-ids]")).toHaveLength(seats.length * 4);
     expect(useGameStore.getState().gameState).toBe(state);
     expect(useUiStore.getState().selectedAttackers).toEqual([2]);
+  });
+});
+
+describe("GameBoard seat-overflow perf (Milestone 4, layout-contract)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    usePreferencesStore.setState(usePreferencesStore.getInitialState());
+    useGameStore.setState({ gameState: null });
+    useUiStore.setState(useUiStore.getInitialState());
+  });
+
+  it("never builds the full battlefield view for a seat the planner compacts past detail tier", () => {
+    // 7 opponents at seatLayout.ts's 220px "expanded" minimum need 1540px;
+    // this bounds (500px) can't fit them all, so the planner must compact
+    // some seats to summary/icon — those seats must never reach
+    // buildPlayerBattlefieldView (the real perf fix, COORDINATION item 94
+    // part 4 / Codex's collapsed-seat render-cost finding).
+    const seatIds = [0, 1, 2, 3, 4, 5, 6, 7];
+    const objects = seatIds.flatMap((controller) =>
+      Array.from({ length: 2 }, (_, member) =>
+        buildGameObjectWithCoreTypes(["Creature"], {
+          id: controller * 10 + member + 1,
+          name: "Alpha", owner: controller, controller, zone: "Battlefield",
+          printed_ref: { oracle_id: ORACLE, face_name: "Alpha" },
+          display_visible_to_viewer: true,
+          printing: { set_code: "own", collector_number: "1" },
+        })));
+    const state = buildGameState({
+      players: buildPlayers(seatIds.map((id) => ({ id, life: 40 }))),
+      waiting_for: buildPriorityWaitingFor(),
+      seat_order: seatIds,
+      eliminated_players: [],
+    });
+    state.objects = buildObjectMap(...objects);
+    state.battlefield = objects.map((object) => object.id);
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: state,
+      waitingFor: state.waiting_for,
+      legalActionsByObject: {},
+    });
+    useUiStore.setState({ focusedOpponent: null, blockerAssignments: new Map() });
+    usePreferencesStore.setState({ multiplayerBoardLayout: "split" });
+
+    const buildSpy = vi.spyOn(gameStateView, "buildPlayerBattlefieldView");
+
+    render(
+      <GameBoard
+        effectiveMultiplayerBoardLayout="split"
+        bounds={{ x: 0, y: 0, width: 500, height: 600 }}
+        oppHud={<div />}
+        playerHud={<div />}
+      />,
+    );
+
+    const opponentCallCount = buildSpy.mock.calls.filter(([, playerId]) => playerId !== 0).length;
+    const navigatorTileCount = screen.getAllByTestId(/^seat-summary-tile-/).length;
+
+    // The planner must have actually compacted something at this size, or
+    // this test proves nothing.
+    expect(navigatorTileCount).toBeGreaterThan(0);
+    // Every compacted seat skipped the full build entirely — not "built
+    // then discarded".
+    expect(opponentCallCount).toBeLessThan(seatIds.length);
+    expect(opponentCallCount + navigatorTileCount).toBeLessThanOrEqual(seatIds.length);
+  });
+
+  it("builds every opponent's full battlefield view when they all fit at expanded tier", () => {
+    const seatIds = [0, 1, 2];
+    const state = buildGameState({
+      players: buildPlayers(seatIds.map((id) => ({ id, life: 40 }))),
+      waiting_for: buildPriorityWaitingFor(),
+      seat_order: seatIds,
+      eliminated_players: [],
+    });
+    useGameStore.setState({
+      gameMode: "local",
+      gameState: state,
+      waitingFor: state.waiting_for,
+      legalActionsByObject: {},
+    });
+    useUiStore.setState({ focusedOpponent: null, blockerAssignments: new Map() });
+    usePreferencesStore.setState({ multiplayerBoardLayout: "split" });
+
+    const buildSpy = vi.spyOn(gameStateView, "buildPlayerBattlefieldView");
+
+    render(
+      <GameBoard
+        effectiveMultiplayerBoardLayout="split"
+        bounds={{ x: 0, y: 0, width: 2000, height: 600 }}
+        oppHud={<div />}
+        playerHud={<div />}
+      />,
+    );
+
+    const opponentCallCount = buildSpy.mock.calls.filter(([, playerId]) => playerId !== 0).length;
+    expect(opponentCallCount).toBe(2);
+    expect(screen.queryAllByTestId(/^seat-summary-tile-/)).toHaveLength(0);
   });
 });
 
