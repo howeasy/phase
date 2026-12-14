@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
-import { drawAnchors, resolveDrawAim } from "../../animation/cardVfx/cardAnchors.ts";
+import { drawAnchors, measureDrawHand, resolveDrawAim } from "../../animation/cardVfx/cardAnchors.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { isCardGestureHeld, useUiStore } from "../../../stores/uiStore.ts";
@@ -98,6 +98,46 @@ describe("mobile hand drawer reorder", () => {
     render(<MobileHandDrawer />);
     expect(document.querySelector('[data-drawer-slot="7"]')).toBeNull();
     expect(document.querySelector('[data-drawer-slot="9"]')).not.toBeNull();
+  });
+
+  const targeting = (pending: { object_id: number; activation_ability_index?: number }, caster: number) => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    const waiting = { type: "TargetSelection", data: { player: caster, pending_cast: pending } } as never;
+    useGameStore.setState((s) => ({ waitingFor: waiting, gameState: { ...s.gameState!, waiting_for: waiting } }));
+    render(<MobileHandDrawer />);
+  };
+
+  /** How many children each projected drawer slot has: the card, plus the reorder strip. */
+  const projectedSlotSizes = () => {
+    useAnimationStore.setState({
+      animationNewState: useGameStore.getState().gameState, animationLegalActionsByObject: {},
+    });
+    const sizes = new Set<number>();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const slot = this.parentElement;
+      if (slot?.className === "min-w-0" && !slot.hasAttribute("data-drawer-slot")) sizes.add(slot.childElementCount);
+      return new DOMRect(0, 0, 170, 238);
+    });
+    measureDrawHand(0);
+    useAnimationStore.setState(useAnimationStore.getInitialState());
+    return [...sizes];
+  };
+
+  // Another seat casting a card out of this hand does not take this seat's own cast lock.
+  it("offers no reorder while a card is left out, whoever is casting it", () => {
+    targeting({ object_id: 7 }, 1);
+    expect(document.querySelector('[data-drawer-slot="7"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "Drag Second to reorder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Move Second later" })).not.toBeInTheDocument();
+    // The draw's landing pose is measured against the same, strip-less slots.
+    expect(projectedSlotSizes()).toEqual([1]);
+  });
+
+  it("keeps an activation's source in the drawer when motion is off", () => {
+    targeting({ object_id: 7, activation_ability_index: 0 }, 0);
+    expect(document.querySelector('[data-drawer-slot="7"]')).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Drag First to reorder" })).toBeInTheDocument();
+    expect(projectedSlotSizes()).toEqual([2]);
   });
 
   it("uses the handle and drops on the release target rather than the sampled slot", () => {

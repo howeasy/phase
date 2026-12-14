@@ -1,7 +1,10 @@
 import type { GameState, ObjectId, PendingCast, PlayerId, WaitingFor } from "../adapter/types.ts";
-/** With no held flight, the stack preview alone represents the targeted card. */
+/** With no held flight, the stack preview alone represents the targeted card. An activation's
+ *  source stays where it is, as it does with motion on. */
 export function stillPendingCastId(waiting: WaitingFor | null | undefined): ObjectId | null {
-  return waiting?.type === "TargetSelection" ? waiting.data.pending_cast.object_id : null;
+  if (waiting?.type !== "TargetSelection") return null;
+  const { object_id, activation_ability_index } = waiting.data.pending_cast;
+  return activation_ability_index == null ? object_id : null;
 }
 
 /** Defensive projection of the engine's prompt-owned or payment-owned cast.
