@@ -781,14 +781,14 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
         const drawn = `${id}:${cards.length}:${stack ? "pile" : "open"}`;
         const rest = resting.current.get(drawn);
         if (!unit.matches(":hover, :focus-within")) resting.current.set(drawn, out);
-        else if (rest) {
+        else {
           held.add(id);
-          rests.set(id, rest);
+          if (rest) rests.set(id, rest);
         }
         if (out.left || out.right || out.top || out.bottom || out.flowRight || out.flowBottom) next.set(Number(unit.dataset.rowUnit), out);
       }
       setInk(prev => {
-        const settled = keepHeldOutsets(rests, next, held);
+        const settled = keepHeldOutsets(new Map([...prev, ...rests]), next, held);
         return prev.size === settled.size && Array.from(settled).every(([id, b]) => {
           const a = prev.get(id);
           return a?.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom

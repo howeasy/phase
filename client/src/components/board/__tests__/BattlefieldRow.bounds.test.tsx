@@ -505,6 +505,50 @@ describe("resting creature decoration measurements", () => {
     expect(settled.get(2)).toEqual(lifted);
   });
 
+  it("keeps a focused group's badge room when the row changes under it", async () => {
+    vi.stubGlobal("ResizeObserver", MeasuredResizeObserver);
+    size(1920, 1080);
+    // A badge hanging 25px under its card: jsdom lays nothing out, so only the two boxes are given.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-permanent-card")) return new DOMRect(0, 0, 100, 100);
+      return this.hasAttribute("data-badge") ? new DOMRect(0, 0, 10, 125) : new DOMRect();
+    });
+    const state = gameStateFactory.withPlayers(0, 1).withObjects(creature("Grizzly Bears", 101).build()).priority(0).build();
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    usePreferencesStore.setState({ battlefieldCardDisplay: "art_crop", tapRotation: "mtga", cardSize: "medium" });
+    const table = () => <div data-fit-lane>
+      <BattlefieldRow groups={buildPlayerBattlefieldView(state, 0, false).creatures} rowType="creatures" fitted
+        overflow={<button>Creatures · 1</button>} />
+    </div>;
+    const { container, rerender } = render(table());
+    const lane = container.querySelector<HTMLElement>("[data-fit-lane]")!;
+    Object.defineProperties(lane, {
+      clientWidth: { configurable: true, value: 1200 },
+      clientHeight: { configurable: true, value: 140 },
+    });
+    act(() => {
+      for (const observer of observers) if (observer.targets.has(lane)) observer.deliver(lane, 1200, 140);
+    });
+    const measured = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const faceHeight = () => parseFloat(container.querySelector<HTMLElement>("[data-battlefield-row]")!.style.getPropertyValue("--card-h"));
+    await measured();
+    const bare = faceHeight();
+    const unit = container.querySelector<HTMLElement>("[data-row-unit]")!;
+    const badge = unit.appendChild(document.createElement("span"));
+    badge.className = "absolute";
+    badge.dataset.badge = "";
+    await measured();
+    const resting = faceHeight();
+    expect(resting).toBeLessThan(bare);
+    const card = unit.querySelector<HTMLElement>("[data-permanent-card]")!;
+    card.tabIndex = -1;
+    act(() => card.focus());
+    expect(unit.matches(":focus-within")).toBe(true);
+    rerender(table());
+    await measured();
+    expect(faceHeight()).toBe(resting);
+  });
+
   it("does not add hover paint to a previously undecorated group", () => {
     expect(keepHeldOutsets(new Map(), new Map([[1, lifted]]), new Set([1])).has(1)).toBe(false);
   });
