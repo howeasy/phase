@@ -57,15 +57,15 @@ describe("StackTargetArcs", () => {
     expect(path()).toBe(resting);
   });
 
-  it("follows a target that settles slower than half a pixel a frame", () => {
+  it.each([[0.4, 10], [0.04, 100]])("follows a target that moves %s px a frame", (step, frames) => {
     anchor("data-stack-entry", "7", 500);
     const target = anchor("data-object-id", "42", 100);
     let x = 100;
     target.getBoundingClientRect = () => new DOMRect(x, 100, 10, 10);
     render(arcs(false));
-    for (let frame = 0; frame < 30; frame++) {
+    for (let frame = 0; frame < frames; frame++) {
       act(() => { vi.advanceTimersToNextFrame(); });
-      if (frame < 10) x += 0.4;
+      x += step;
     }
     act(() => { vi.advanceTimersByTime(400); });
     const settled = path();
@@ -74,7 +74,9 @@ describe("StackTargetArcs", () => {
     render(arcs(false));
     act(() => { vi.advanceTimersByTime(400); });
 
-    expect(settled).toBe(path());
+    const endX = (d: string | null | undefined) => Number(d?.trim().split(/[\s,]+/).at(-2));
+    expect(settled).toBeTruthy();
+    expect(endX(settled)).toBeCloseTo(endX(path()), 0);
   });
 
   it.each([[false, true], [true, false]])(

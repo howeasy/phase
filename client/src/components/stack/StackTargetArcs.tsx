@@ -150,13 +150,13 @@ export function StackTargetArcs({
 
 // ── RAF position polling (specialized for heterogeneous selectors) ───────
 
-/** Movement between two frames below this is rest. It stays small because a slow
- *  settle adds up over frames: a coarser step leaves the arrow short of its end. */
+/** How far an end may sit from where the arrow was last drawn to it. Measured from
+ *  there, not from the previous frame, so a slow settle still adds up. */
 const STILL_PX = 0.05;
 
 function useStackArcPositions(arcs: ArcDatum[], frozen: boolean): Map<string, ArcPosition> {
   const [positions, setPositions] = useState<Map<string, ArcPosition>>(new Map());
-  const prevRectsRef = useRef<Map<string, DOMRect>>(new Map());
+  const drawnRectsRef = useRef<Map<string, DOMRect>>(new Map());
   const stableCountRef = useRef(0);
 
   useEffect(() => {
@@ -167,7 +167,7 @@ function useStackArcPositions(arcs: ArcDatum[], frozen: boolean): Map<string, Ar
     if (frozen) return;
 
     stableCountRef.current = 0;
-    prevRectsRef.current = new Map();
+    drawnRectsRef.current = new Map();
     let rafId = 0;
 
     function poll() {
@@ -182,7 +182,7 @@ function useStackArcPositions(arcs: ArcDatum[], frozen: boolean): Map<string, Ar
           if (!el) continue;
           const rect = visibleRect(el);
           currentRects.set(selector, rect);
-          const prev = prevRectsRef.current.get(selector);
+          const prev = drawnRectsRef.current.get(selector);
           if (
             !prev ||
             Math.abs(prev.left - rect.left) > STILL_PX ||
@@ -201,9 +201,8 @@ function useStackArcPositions(arcs: ArcDatum[], frozen: boolean): Map<string, Ar
         stableCountRef.current++;
       }
 
-      prevRectsRef.current = currentRects;
-
       if (changed) {
+        drawnRectsRef.current = currentRects;
         const next = new Map<string, ArcPosition>();
         for (const arc of arcs) {
           const sourceRect = currentRects.get(arc.sourceSelector);

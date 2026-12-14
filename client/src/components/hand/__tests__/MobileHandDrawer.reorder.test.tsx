@@ -105,6 +105,9 @@ describe("mobile hand drawer reorder", () => {
     const waiting = { type: "TargetSelection", data: { player: caster, pending_cast: pending } } as never;
     useGameStore.setState((s) => ({ waitingFor: waiting, gameState: { ...s.gameState!, waiting_for: waiting } }));
     render(<MobileHandDrawer />);
+    // The prompt closes the drawer on mount; the player opens it again.
+    act(() => useUiStore.getState().setMobileHandOpen(true));
+    expect(useUiStore.getState().mobileHandOpen).toBe(true);
   };
 
   /** How many children each projected drawer slot has: the card, plus the reorder strip. */
