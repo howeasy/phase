@@ -51,7 +51,8 @@ describe("free attack room", () => {
     permanent(0, 300, 190); // beside
     permanent(2, 200, 0); // behind
     permanent(1, 200, 185); // its own area
-    expect(freeAttackRoom(attacker, 1)).toBe(Infinity);
+    // Only its own area's lower edge (10000, the card's front at 180) is left to limit the step: a counted card would give 10 or less.
+    expect(freeAttackRoom(attacker, 1)).toBe(9820);
   });
 
   it("counts the corners of the turned card", () => {
