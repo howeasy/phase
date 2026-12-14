@@ -1479,3 +1479,38 @@ test.describe("narrow split board", () => {
     expect(await seen(), "the mouse's press reached the seat, and the drawer opens once").toEqual(["second mouse", "click"]);
   });
 });
+
+for (const [label, width, height, hasTouch] of [
+  ["ipad-l", 1366, 1024, true], ["ipad-p", 1024, 1366, true], ["phone", 390, 844, true], ["desktop", 1440, 900, false],
+] as const) {
+  test.describe(`ASTRAGUIDE ${label}`, () => {
+    test.use({ viewport: { width, height }, hasTouch });
+    test("guide", async ({ page }, info) => {
+      await loadBoard(page, { seats: 2, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 2, tapped: "none", motion: true, extras: { commander: true } });
+      await page.waitForTimeout(3000);
+      // Sandbox hints appear one after another, and one sits over the command dock.
+      for (let i = 0; i < 6; i++) {
+        await page.getByRole("button", { name: "Dismiss", exact: true }).click({ timeout: 1500 }).catch(() => undefined);
+        await page.waitForTimeout(500);
+      }
+      const shot = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`) });
+      await shot("guide-rest");
+      const cards = page.locator("[data-command-card]").filter({ visible: true });
+      if (!(await cards.count())) { console.log("ASTRA no command card", label); return; }
+      const box = (await cards.last().boundingBox())!;
+      const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const cdp = hasTouch ? await page.context().newCDPSession(page) : null;
+      const touch = (type: "touchStart" | "touchMove" | "touchEnd", at?: { x: number; y: number }) =>
+        cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [at] : [] });
+      if (cdp) { await touch("touchStart", from); await page.waitForTimeout(500); }
+      else { await page.mouse.move(from.x, from.y); await page.mouse.down(); }
+      for (let step = 1; step <= 6; step++) {
+        const to = { x: from.x, y: Math.max(4, from.y - step * height * 0.04) };
+        if (cdp) await touch("touchMove", to); else await page.mouse.move(to.x, to.y, { steps: 3 });
+        await shot(`guide-drag-${step}`);
+      }
+      if (cdp) await touch("touchEnd"); else await page.mouse.up();
+      for (let i = 1; i <= 6; i++) { await shot(`guide-after-${i}`); await page.waitForTimeout(80); }
+    });
+  });
+}
