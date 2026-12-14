@@ -113,6 +113,12 @@ describe("mobile hand drawer reorder", () => {
       animationNewState: useGameStore.getState().gameState, animationLegalActionsByObject: {},
     });
     const sizes = new Set<number>();
+    // happy-dom lays nothing out, and keeps the drawer's slide as a percentage that DOMMatrix rejects.
+    for (let node = document.querySelector<HTMLElement>("[data-draw-drawer-hand]"); node; node = node.parentElement) {
+      node.style.transform = "none";
+    }
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(170);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(238);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       const slot = this.parentElement;
       if (slot?.className === "min-w-0" && !slot.hasAttribute("data-drawer-slot")) sizes.add(slot.childElementCount);
