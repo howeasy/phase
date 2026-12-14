@@ -2072,6 +2072,7 @@
     "right": "porta destra"
   },
   "dialogShell": {
+    "resumeDecision": "Decisione in sospeso / Riprendi",
     "eyebrow": "Scelta di gioco",
     "restoreDialog": "Ripristina finestra",
     "peekAria": "Sposta la finestra di lato",

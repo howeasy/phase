@@ -2113,6 +2113,7 @@
     "right": "right door"
   },
   "dialogShell": {
+    "resumeDecision": "Pending decision / Resume",
     "eyebrow": "Game Choice",
     "restoreDialog": "Restore dialog",
     "peekAria": "Move dialog out of the way",

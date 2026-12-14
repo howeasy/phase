@@ -12,6 +12,7 @@ import { getBoardChoiceView } from "../../viewmodel/gameStateView.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { DialogPeekCtx, type DialogPeekContext } from "./dialogPeekContext.ts";
 import { DialogWidgetContext } from "../flexlayout/dialogWidgetContext.ts";
+import { DecisionRecovery, useDecisionRecovery } from "./useDecisionRecovery.ts";
 import type { DialogWidgetId } from "../../stores/preferencesStore.ts";
 
 // `WaitingFor` variants that do NOT render a centered dialog/overlay.
@@ -137,15 +138,14 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
   // Each opened chooser is a new prompt, even when it names the same object and
   // `hasUiDialog` stays true; the peek must reset for it too.
   const abilityChoicePromptSeq = useUiStore((s) => s.abilityChoicePromptSeq);
+  const promptIdentity = useGameStore((s) => s.gameState?.derived?.waiting_for_identity ?? s.waitingFor);
   const [peeked, setPeeked] = useState(false);
   const shouldReduceMotion = useReducedMotion();
 
-  // CR display contract: every new engine prompt must be visible. When the
-  // WaitingFor reference changes (the store emits a new object on every
-  // engine update), reset peek so the player isn't shown a hidden dialog.
+  // A fresh snapshot of the same decision must not undo a deliberate peek.
   useEffect(() => {
     setPeeked(false);
-  }, [waitingFor, hasUiDialog, abilityChoicePromptSeq]);
+  }, [promptIdentity, hasUiDialog, abilityChoicePromptSeq]);
 
   // The keyboard hook must know when the chooser is slid away.
   const choicePending = useUiStore((s) => s.pendingAbilityChoice != null);
@@ -192,6 +192,12 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
   const isManaPayment = waitingFor?.type === "ManaPayment";
   const peekable = anchored && (!clickThrough || isManaPayment);
   const showPeekTab = peeked && peekable;
+  const recovery = useDecisionRecovery(
+    widgetRole && choicePending ? "dialog:ability" : widgetRole,
+    choicePending ? abilityChoicePromptSeq : promptIdentity,
+    peeked,
+  );
+  const showResume = recovery.pending && (!hasUiDialog || choicePending);
 
   const ctxValue = useMemo<DialogPeekContext>(
     () => ({
@@ -233,6 +239,7 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
           normally. */}
       <motion.div
         className={anchored ? `fixed inset-0 ${GAME_Z_LAYER.dialogHost}` : ""}
+        inert={peeked && peekable}
         style={
           anchored
             ? { pointerEvents: clickThrough || peeked ? "none" : undefined }
@@ -245,14 +252,20 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
             : { type: "spring", stiffness: 320, damping: 32 }
         }
       >
-        <DialogWidgetContext.Provider value={widgetRole}>
-          {children}
-        </DialogWidgetContext.Provider>
+        <DecisionRecovery.Provider value={recovery.context}>
+          <DialogWidgetContext.Provider value={widgetRole}>
+            {children}
+          </DialogWidgetContext.Provider>
+        </DecisionRecovery.Provider>
       </motion.div>
-      {showPeekTab ? (
+      {showPeekTab || showResume ? (
         <PeekRestoreTab
           direction={isNarrow ? "bottom" : "right"}
-          onClick={() => setPeeked(false)}
+          pending={showResume && !showPeekTab}
+          onClick={() => {
+            if (!peeked) recovery.reveal();
+            setPeeked(false);
+          }}
         />
       ) : null}
     </DialogPeekCtx.Provider>
@@ -262,7 +275,9 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
 export function PeekRestoreTab({
   direction,
   onClick,
+  pending = false,
 }: {
+  pending?: boolean;
   direction: "right" | "bottom";
   onClick: () => void;
 }) {
@@ -270,10 +285,12 @@ export function PeekRestoreTab({
   // Inset by `right-3` / `bottom-3` so all four borders render fully —
   // flush-to-edge positioning clips the outer border on some browsers
   // (especially with non-zero safe-area insets).
-  const positionClass =
-    direction === "right"
-      ? "right-3 top-1/2 -translate-y-1/2 h-24 w-9 rounded-2xl"
-      : "left-3 top-[63%] -translate-y-1/2 h-9 w-9 rounded-2xl";
+  const positionClass = pending
+    ? "right-[max(env(safe-area-inset-right),0.75rem)] bottom-[max(env(safe-area-inset-bottom),0.75rem)] min-h-10 gap-1 rounded-2xl px-2 text-xs font-semibold"
+    : direction === "right"
+      ? "right-[max(env(safe-area-inset-right),0.75rem)] top-1/2 -translate-y-1/2 h-24 w-9 rounded-2xl"
+      : "left-[max(env(safe-area-inset-left),0.75rem)] top-[63%] -translate-y-1/2 h-9 w-9 rounded-2xl";
+  const label = pending ? t("dialogShell.resumeDecision") : t("dialogShell.restoreDialog");
 
   const iconRotate = direction === "right" ? "rotate-180" : "-rotate-90";
 
@@ -283,8 +300,8 @@ export function PeekRestoreTab({
       data-peek-restore=""
       onClick={onClick}
       onKeyDown={keepActivationKeysLocal}
-      aria-label={t("dialogShell.restoreDialog")}
-      title={t("dialogShell.restoreDialog")}
+      aria-label={label}
+      title={label}
       initial={{ opacity: 0, scale: 0.9 }}
       animate={{
         opacity: 1,
@@ -300,8 +317,9 @@ export function PeekRestoreTab({
         scale: { delay: 0.1, duration: 0.2 },
         boxShadow: { duration: 2.4, repeat: Infinity, ease: "easeInOut" },
       }}
-      className={`fixed ${GAME_Z_LAYER.floatingOverlay} flex items-center justify-center border border-cyan-400/40 bg-[#0b1020]/96 text-cyan-200 backdrop-blur-md transition-colors hover:bg-cyan-500/20 hover:text-white ${positionClass}`}
+      className={`fixed ${pending ? "z-[46]" : GAME_Z_LAYER.floatingOverlay} flex items-center justify-center border border-cyan-400/40 bg-[#0b1020]/96 text-cyan-200 backdrop-blur-md transition-colors hover:bg-cyan-500/20 hover:text-white ${positionClass}`}
     >
+      {pending && <span>{label}</span>}
       <svg
         xmlns="http://www.w3.org/2000/svg"
         viewBox="0 0 20 20"

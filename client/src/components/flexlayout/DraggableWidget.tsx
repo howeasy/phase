@@ -62,7 +62,8 @@ export function DraggableWidget(props: DraggableWidgetProps) {
 function PlaceableWidget(props: DraggableWidgetProps & { id: Exclude<WidgetId, "hand"> }) {
   const { id, children, maxScale, surfaceRef } = props;
   const host = useContext(FloatingWidgetRoot);
-  const { definition, override, scale } = useWidgetSurface(id);
+  const { definition, override: saved, scale } = useWidgetSurface(id);
+  const override = props.viewportPanel && props.offsetMode === "home" ? undefined : saved;
   const surface = useRef<HTMLDivElement>(null);
   const attach = useCallback((node: HTMLDivElement | null) => {
     surface.current = node;
@@ -87,7 +88,7 @@ function PlaceableWidget(props: DraggableWidgetProps & { id: Exclude<WidgetId, "
   ) : null;
   if (props.viewportPanel) {
     return (
-      <FloatingWidget {...props} override={override} preview={preview?.rect} surface={surface} attach={attach} scale={paintScale}>
+      <FloatingWidget {...props} editing={editing} override={override} preview={preview?.rect} surface={surface} attach={attach} scale={paintScale}>
         {children}
         {controls}
       </FloatingWidget>

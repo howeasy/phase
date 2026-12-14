@@ -4,7 +4,8 @@ import type { WidgetOverride } from "../../stores/preferencesStore.ts";
 import { composeWidgetLayout } from "./composeWidgetLayout.ts";
 import type { LayoutRect } from "./gameLayout.ts";
 
-export function FloatingWidget({ children, override, flexZone, className, style, surface, attach, preview, scale, id, inert, viewportPanel }: {
+export function FloatingWidget({ children, override, flexZone, className, style, surface, attach, preview, scale, id, inert, viewportPanel, editing }: {
+  editing?: boolean;
   viewportPanel?: boolean;
   id: string;
   inert?: boolean;
@@ -55,7 +56,9 @@ export function FloatingWidget({ children, override, flexZone, className, style,
     translate: box.x || box.y ? `${box.x}px ${box.y}px` : undefined,
   };
   return (
-    <div ref={attach} className={className} inert={inert} data-flex-zone={flexZone} data-widget-id={id} data-widget-floating={floating ? "" : undefined} style={geometry}>
+    <div ref={attach} className={className} inert={inert} data-flex-zone={flexZone} data-widget-id={id}
+      data-widget-edit-chrome={editing && !floating ? "" : undefined}
+      data-widget-floating={floating ? "" : undefined} style={geometry}>
       {children}
     </div>
   );

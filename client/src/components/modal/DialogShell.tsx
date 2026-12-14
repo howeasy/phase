@@ -1,8 +1,9 @@
-import { AnimatePresence, motion, useDragControls, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useDragControls, useMotionValue, useReducedMotion } from "framer-motion";
 import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -20,6 +21,7 @@ import { useIsNarrowViewport } from "./DialogHost.tsx";
 import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
 import { DialogWidgetContext } from "../flexlayout/dialogWidgetContext.ts";
 import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
+import { DecisionRecovery } from "./useDecisionRecovery.ts";
 
 interface DialogShellProps {
   eyebrow?: ReactNode;
@@ -151,6 +153,14 @@ export function DialogShell({
   const focusTrapped = trapFocus && peek?.peeked !== true;
 
   const role = useContext(DialogWidgetContext);
+  const recovery = useContext(DecisionRecovery);
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  useLayoutEffect(() => {
+    if (recovery?.id !== role || !recovery?.atHome) return;
+    x.jump(0);
+    y.jump(0);
+  }, [recovery, role, x, y]);
   const layer = role === "dialog:ability" ? "chooser" : role?.startsWith("drawer:") ? "viewer" : "prompt";
   useOverlayOwner(!trapFocus && !peek?.peeked ? layer : undefined, constraintsRef, onClose);
 
@@ -215,6 +225,7 @@ export function DialogShell({
         <motion.div
           ref={dialogRef}
           className={surfaceClass}
+          style={{ x, y }}
           role="dialog"
           // Marks the focus-trapped chooser for the keyboard hook, which must
           // tell it from any other dialog (Preferences) on the page.

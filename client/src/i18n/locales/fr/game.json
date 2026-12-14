@@ -2072,6 +2072,7 @@
     "right": "porte droite"
   },
   "dialogShell": {
+    "resumeDecision": "Décision en attente / Reprendre",
     "eyebrow": "Choix de partie",
     "restoreDialog": "Restaurer la boîte de dialogue",
     "peekAria": "Écarter la boîte de dialogue",

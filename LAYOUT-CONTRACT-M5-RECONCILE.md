@@ -484,3 +484,21 @@ committing more implementation time on top of it.
   attachments retain `DialogShell`'s **untrapped** default with blocking
   backdrop; overflow retains panel focus and `aria-modal`. The lower viewer
   is inert, not closed, while a higher one owns input.
+
+## Implementation: pending-decision recovery
+
+`DialogHost` reuses the sibling `PeekRestoreTab` (safe-area insets, same
+activation boundary) for a mounted engine panel. The supporting chooser
+takes that slot during a payment. A bare board-targeting state with no
+`DialogWidget` has no saved panel to recover. `useDecisionRecovery.ts`
+measures the card including local nudge, or the widget itself for a payment.
+A visible → hidden/zero-area/no-viewport-intersection transition on resize,
+orientation or named preset restores automatic geometry for this presentation
+only. Partial intersection is deliberately conservative; Resume can still
+bring it home. Initial offscreen positions and custom edits are not forced.
+Peek unregisters measurement and retains the existing Restore affordance;
+no timer or `onClose`. `waiting_for_identity` when published avoids treating
+a same-decision snapshot as a new prompt. `ManaPaymentUI.tsx:387` on the
+base did gate the peek button on convoke despite the host allowing plain
+payment; manual payment now gets the same control. See
+`DialogHost.recovery.test.tsx` for loss, no-loss, draft and identity cases.

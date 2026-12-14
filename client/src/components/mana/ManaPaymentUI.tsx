@@ -65,8 +65,7 @@ export function ManaPaymentUI() {
 
   // CR 702.51a: the bottom-anchored convoke panel can sit on top of the very
   // creatures the player must tap to pay. The DialogHost peek affordance lets
-  // them slide it out of the way and back (a no-op for plain mana payment, which
-  // needs no board interaction). `useOptionalDialogPeek` is null outside a host.
+  // them slide it out of the way and back, including for manual land taps.
   const peek = useOptionalDialogPeek();
   const isNarrow = useIsNarrowViewport();
 
@@ -384,7 +383,7 @@ export function ManaPaymentUI() {
               panel off any creature it overlaps so the player can tap it. Only
               shown while the panel is in place (peeked state surfaces the
               DialogHost restore tab instead). */}
-          {convokeMode && peek && !peek.peeked && (
+          {isManaPayment && peek && !peek.peeked && (
             <PeekTab
               direction={isNarrow ? "bottom" : "right"}
               onClick={peek.togglePeek}

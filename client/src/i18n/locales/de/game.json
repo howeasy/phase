@@ -2072,6 +2072,7 @@
     "right": "rechte Tür"
   },
   "dialogShell": {
+    "resumeDecision": "Offene Entscheidung / Fortsetzen",
     "eyebrow": "Spielentscheidung",
     "restoreDialog": "Dialog wiederherstellen",
     "peekAria": "Dialog aus dem Weg verschieben",

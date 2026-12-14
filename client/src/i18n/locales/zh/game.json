@@ -1433,6 +1433,7 @@
     "aiDecisionVisibility": "显示 AI 决策"
   },
   "dialogShell": {
+    "resumeDecision": "待做决定 / 继续",
     "close": "关闭",
     "closeTitle": "关闭（Esc）",
     "eyebrow": "对局选择",

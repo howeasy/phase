@@ -2072,6 +2072,7 @@
     "right": "puerta derecha"
   },
   "dialogShell": {
+    "resumeDecision": "Decisión pendiente / Reanudar",
     "eyebrow": "Elección de la partida",
     "restoreDialog": "Restaurar diálogo",
     "peekAria": "Mover el diálogo a un lado",

@@ -2072,6 +2072,7 @@
     "right": "prawe drzwi"
   },
   "dialogShell": {
+    "resumeDecision": "Oczekująca decyzja / Wznów",
     "eyebrow": "Wybór w grze",
     "restoreDialog": "Przywróć okno dialogowe",
     "peekAria": "Odsuń okno dialogowe na bok",

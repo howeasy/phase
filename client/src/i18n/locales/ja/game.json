@@ -2113,6 +2113,7 @@
     "right": "右の扉"
   },
   "dialogShell": {
+    "resumeDecision": "未決定の選択 / 再開",
     "eyebrow": "ゲームの選択",
     "restoreDialog": "ダイアログを復元",
     "peekAria": "ダイアログを移動してどかす",
