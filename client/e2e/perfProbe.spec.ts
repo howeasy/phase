@@ -752,7 +752,21 @@ test("PERF PROBE: 4-seat commander checkpoint and vfx geometry cost", async ({ p
     console.log(`PROBE BLOCKED t=${Date.now() - started} frames=${JSON.stringify((event?.callFrames ?? []).slice(0, 25).map((f) => `${f.functionName}@${f.url.split("/").pop()}:${f.location.lineNumber}:${f.location.columnNumber}`))}`);
     return false;
   };
+  let lastProgress = Date.now();
+  let fired = false;
+  const watchdog = setInterval(() => {
+    if (fired || Date.now() - lastProgress < 20_000) return;
+    fired = true;
+    const paused = new Promise<unknown>((resolve) => cdp.once("Debugger.paused", resolve));
+    void cdp.send("Debugger.pause").catch((error) => console.log(`PROBE pause-failed ${String(error)}`));
+    void paused.then((event) => {
+      const frames = (event as { callFrames?: { functionName: string; url: string; location: { lineNumber: number; columnNumber: number } }[] }).callFrames ?? [];
+      console.log(`PROBE STUCK t=${Date.now() - started} frames=${JSON.stringify(frames.slice(0, 40).map((f) => `${f.functionName}@${f.url.split("/").pop()}:${f.location.lineNumber}:${f.location.columnNumber}`))}`);
+      return cdp.send("Debugger.resume");
+    });
+  }, 2_000);
   while (Date.now() - started < durationMs) {
+    lastProgress = Date.now();
     if (!(await heartbeat())) break;
     const count = await pass.count();
     let clicked = false;
@@ -768,6 +782,7 @@ test("PERF PROBE: 4-seat commander checkpoint and vfx geometry cost", async ({ p
     }
     await page.waitForTimeout(clicked ? 300 : 500);
   }
+  clearInterval(watchdog);
   const stats = await page.evaluate(() => {
     const s = (window as unknown as { __probe: Record<string, unknown> }).__probe;
     s.on = false;
