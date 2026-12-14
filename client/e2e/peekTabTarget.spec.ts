@@ -79,7 +79,7 @@ const PEEK = "Move dialog out of the way";
 const RESTORE = "Restore dialog";
 
 type Scene = {
-  key: "aura" | "discard" | "named4" | "named40" | "attack";
+  key: "aura" | "discard" | "named4" | "named40" | "attack" | "search";
   seats: number;
   database: unknown;
   save: string;
