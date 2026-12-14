@@ -941,11 +941,11 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     const tapped = entries.filter(entry => entry.group.ids.some(id => heldTapIds.includes(id)));
     const sweep = tapped.length
       ? tapRestOverhangCss(displayMode === "art_crop" ? "--art-crop" : "--card", tapAngle, Math.max(1, ...tapped.map(entry => groupCardScale(entry.group)))).block
-      : "0px";
+      : undefined;
     const size = {
-      paddingTop: sweep,
-      // A pixel more under the bottom line holds a tapping card's spring overshoot inside the row.
-      paddingBottom: `calc(${sweep} + 1px)`,
+      // A pixel under the bottom line holds a tapping card's spring overshoot inside the row.
+      paddingBottom: 1,
+      ...(sweep === undefined ? {} : { paddingTop: sweep, paddingBottom: `calc(${sweep} + 1px)` }),
       ...(ordinary.columnGap === undefined ? {} : { columnGap: `${ordinary.columnGap}px` }),
       "--art-crop-w": `${ordinary.height * ART_CROP_AR}px`, "--art-crop-h": `${ordinary.height}px`,
       "--card-w": `${ordinary.height * FULL_CARD_AR}px`, "--card-h": `${ordinary.height}px`,
