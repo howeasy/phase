@@ -99,6 +99,7 @@ function renderOverflow(options: {
   incomingAttackerCounts?: Map<number, number>;
   zone?: "lands" | "support" | "creatures";
   multiplayerOpponent?: boolean;
+  opponentCards?: boolean;
   splitOverview?: boolean;
   waitingFor?: WaitingFor;
 } = {}) {
@@ -132,6 +133,7 @@ function renderOverflow(options: {
         zone={options.zone ?? "lands"}
         side="left"
         multiplayerOpponent={options.multiplayerOpponent}
+        opponentCards={options.opponentCards}
         splitOverview={options.splitOverview}
       />
       {options.includePreview ? <GameCardPreview /> : null}
@@ -461,7 +463,7 @@ describe("BattlefieldZoneOverflow", () => {
       const objects = Object.fromEntries(
         groups.flatMap((group) => group.ids).map((id) => [id, makeCreature(id, extra.power, extra.toughness)]),
       );
-      return renderOverflow({ groups, objects, zone: "creatures" });
+      return renderOverflow({ groups, objects, zone: "creatures", opponentCards: true });
     }
 
     it("fits crowded real cards until their faces would fall below the readable floor", () => {
@@ -492,6 +494,32 @@ describe("BattlefieldZoneOverflow", () => {
       expect(screen.queryByText(/click to view all/i)).not.toBeInTheDocument();
     });
 
+    it("keeps your own creatures on the table, attackers first and scrolling, when no size fits them", () => {
+      let lane = new DOMRect(0, 0, 1600, 600);
+      const resize: ResizeObserverCallback[] = [];
+      globalThis.ResizeObserver = class {
+        constructor(callback: ResizeObserverCallback) { resize.push(callback); }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => lane);
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => lane.height);
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => lane.width);
+      const groups = makeGroups(13);
+      const objects = buildObjectMap(...groups.map(group => makeCreature(group.ids[0])));
+      useUiStore.setState({ selectedAttackers: [12, 13] });
+      const { container } = renderOverflow({ groups, objects, zone: "creatures" });
+      lane = new DOMRect(0, 0, 120, 90);
+      act(() => resize.forEach(callback => callback([], {} as ResizeObserver)));
+      const scroll = container.querySelector<HTMLElement>("[data-pile-layout=\"scroll\"] [data-card-swing-clip]")!;
+      expect(Array.from(scroll.querySelectorAll("[data-object-id]"), element => Number(element.getAttribute("data-object-id"))))
+        .toEqual([12, 13, ...Array.from({ length: 11 }, (_, i) => i + 1)]);
+      expect(container.querySelector("[data-creature-pile-launcher]")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /open creatures drawer/i }));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
     it.each(["selected", "committed", "blocker", "committedBlocker", "incoming"] as const)(
       "prioritizes a %s combat participant in the fallback and drawer, not a fully fitted row", (kind) => {
         let lane = new DOMRect(0, 0, 1600, 600);
@@ -512,7 +540,7 @@ describe("BattlefieldZoneOverflow", () => {
           blockerAssignments: kind === "blocker" ? new Map([[12, [1]], [13, [1]]]) : new Map(),
         });
         const { container } = renderOverflow({
-          groups, objects, zone: "creatures",
+          groups, objects, zone: "creatures", opponentCards: true,
           committedAttackerIds: kind === "committed" ? new Set([12, 13]) : new Set(),
           committedBlockerIds: kind === "committedBlocker" ? new Set([12, 13]) : new Set(),
           incomingAttackerCounts: kind === "incoming" ? new Map([[12, 1], [13, 1]]) : new Map(),
@@ -549,7 +577,7 @@ describe("BattlefieldZoneOverflow", () => {
           blockerAssignments: kind === "blocker" ? new Map([[14, [1]]]) : new Map(),
         });
         const { container } = renderOverflow({
-          groups, objects, zone: "creatures",
+          groups, objects, zone: "creatures", opponentCards: true,
           committedAttackerIds: kind === "committed" ? new Set([14]) : new Set(),
           committedBlockerIds: kind === "committedBlocker" ? new Set([14]) : new Set(),
           incomingAttackerCounts: kind === "incoming" ? new Map([[14, 1]]) : new Map(),
