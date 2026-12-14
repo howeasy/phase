@@ -1535,3 +1535,42 @@ for (const [seats, layout, width, height] of [[2, "focused", 1920, 1080], [2, "f
     });
   }
 }
+
+// Red proofs: BattlefieldRow.tsx's data-expanded-groups on the fitted rows (the seat keeps its zoom after a regroup), the
+// expanded unit's min-w-0 (the group cannot wrap and the seat shrinks to half), and the drawer opened for an expansion the
+// seat cannot lay out.
+const pileFace = (page: Page) => page.getByTestId("player-area-1").locator('[data-battlefield-row="creatures"] [data-permanent-card]').first()
+  .evaluate((card) => Math.round(card.getBoundingClientRect().width));
+const loadPileBoard = async (page: Page, seats: number) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await loadBoard(page, { seats, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 4, tapped: "none", extras: { group: "staggered", commander: true } });
+  // The seat has taken its fitted size once two looks a second apart agree.
+  let last = -1;
+  await expect.poll(async () => {
+    const now = await pileFace(page);
+    const same = now === last;
+    last = now;
+    return same;
+  }, { intervals: [1_000], timeout: 20_000 }).toBe(true);
+  return last;
+};
+
+test("768x1024 split, six seats: an expanded pile wraps at a readable size, and regrouping takes the seat's size back", async ({ page }) => {
+  const grouped = await loadPileBoard(page, 6);
+  const pane = page.getByTestId("player-area-1");
+  await pane.getByRole("button", { name: /^Expand .* group$/ }).first().click();
+  const collapse = pane.getByRole("button", { name: /^Collapse .* group$/ }).first();
+  await expect(collapse).toBeVisible();
+  await expect.poll(() => pileFace(page), "main draws these at 59px").toBeGreaterThanOrEqual(55);
+  await collapse.click();
+  await expect(pane.getByRole("button", { name: /^Expand .* group$/ }).first()).toBeVisible();
+  await expect.poll(() => pileFace(page)).toBeGreaterThanOrEqual(grouped - 1);
+});
+
+test("768x1024 split, eight seats: expanding a pile the seat cannot lay out opens the drawer", async ({ page }) => {
+  await loadPileBoard(page, 8);
+  const pane = page.getByTestId("player-area-1");
+  await pane.getByRole("button", { name: /^Expand .* group$/ }).first().click();
+  await expect(page.getByRole("dialog", { name: /^Creatures \(/ })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Regroup duplicate creature groups", exact: true })).toHaveCount(0);
+});

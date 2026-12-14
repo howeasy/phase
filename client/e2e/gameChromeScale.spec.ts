@@ -788,14 +788,16 @@ test("eight-seat crowded split at 1440p preserves main's 85px creature floor on 
   const { state, creatureIds } = splitFloorBoard();
   await loadBoard(page, { seats: 8, layout: "split", display: "art_crop", restoredState: state });
   // Main's measured unrotated face height for this board is 85px. Include the
-  // attached Aura and staggered copies: seven opponents × nine rendered faces.
+  // attached Aura: seven opponents × eight rendered faces, the two identical
+  // Soldier tokens being one counted card.
   for (let seat = 1; seat < 8; seat++) {
     const area = page.getByTestId(`player-area-${seat}`);
     const cards = area.locator("[data-permanent-card]");
-    await expect(cards).toHaveCount(11); // nine creature/Aura faces + two support
+    await expect(cards).toHaveCount(10); // eight creature/Aura faces + two support
+    await expect(area.getByRole("button", { name: "Expand Soldier group", exact: true })).toHaveText("×2");
     const selectors = creatureIds[seat].map(id => `[data-permanent-card="${id}"]`).join(",");
     const faces = area.locator(selectors);
-    await expect(faces).toHaveCount(9);
+    await expect(faces).toHaveCount(8);
     await expect.poll(() => faces.evaluateAll(elements =>
       Math.min(...elements.map(element => parseFloat(getComputedStyle(element).height))),
     )).toBeGreaterThanOrEqual(85);
