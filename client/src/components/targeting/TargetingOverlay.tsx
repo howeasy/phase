@@ -139,6 +139,7 @@ function useBoardChoiceAnchor(
   plate: HTMLElement | null | undefined,
   visible: boolean,
 ) {
+  const paintedPlate = useRef<{ plate: HTMLElement; frame: HTMLElement; offset: number } | null>(null);
   useLayoutEffect(() => {
     const actions = actionsRef.current;
     const prompt = promptRef.current;
@@ -149,7 +150,6 @@ function useBoardChoiceAnchor(
     const seat = plate?.closest("[data-seat-content]");
     let pending = 0;
     let last = Number.NaN;
-    let plateOffset: number | undefined;
     const measure = () => {
       const bounds = frame.getBoundingClientRect();
       if (!bounds.height) {
@@ -161,11 +161,14 @@ function useBoardChoiceAnchor(
       const origin = bounds.top - frame.scrollTop;
       if (!seat?.hasAttribute("data-seat-held")) {
         const hud = plate?.getBoundingClientRect();
-        plateOffset = hud?.height ? hud.top - origin : undefined;
+        paintedPlate.current = plate && hud?.height ? { plate, frame, offset: hud.top - origin } : null;
       }
+      const painted = paintedPlate.current;
+      const hudTop = painted && painted.plate === plate && painted.frame === frame
+        ? origin + painted.offset - y : undefined;
       const bottom = choiceBottom(
         window.innerHeight, { top: bounds.top - y, bottom: bounds.bottom - y }, frame.scrollTop, choiceBoundaryY,
-        plateOffset === undefined ? undefined : origin + plateOffset - y,
+        hudTop,
         prompt?.getBoundingClientRect().bottom ?? 0, actions.offsetHeight,
       );
       if (last === bottom) return;

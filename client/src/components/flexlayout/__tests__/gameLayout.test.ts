@@ -153,6 +153,7 @@ describe("phase tracks and board choices", () => {
       const base = { ...inputs(1024, 768), width: 687 + delta };
       for (const barHeight of [0, 54]) {
         const plan = resolveChromeLayout({ ...base, barHeight }, demand);
+        expect(plan.slimBar).toBe(true);
         expect(plan.phasePresentation).toBe(delta < 0 ? "chip" : "bar");
         expect(plan.phaseTickAnchor).toBe(delta < 0 ? null : "bar");
         expect(plan.fanAnchor).toBe(resolveGameLayout({ ...base, barHeight }).fanAnchor);
@@ -168,6 +169,7 @@ describe("phase tracks and board choices", () => {
       for (const axis of ["width", "height"] as const) {
         const size = { ...demand.phaseGroups, [axis]: (axis === "width" ? home.hand.width : available) + delta };
         const plan = resolveChromeLayout(base, { ...demand, phaseGroups: size });
+        expect(plan.slimBar).toBe(false);
         expect(plan.phasePresentation).toBe(delta > 0 ? "chip" : "groups");
         expect(plan.frameScroll).toBe(false);
         if (delta > 0) expect(plan.phaseRect).toBeNull();

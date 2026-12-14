@@ -1299,7 +1299,7 @@ function GamePageContent({
     !multiplayerSplitLayoutNudgeDismissed;
   const layout = useGameLayout(splitBoardActive, isMobile, isCompactHeight);
   const { plan } = layout;
-  const slimBar = !isMobile && !isCompactHeight;
+  const { slimBar } = plan;
   const inlinePhases = plan.phaseTickAnchor === "bar";
   const portraitStatus = plan.statusPresentation === "portrait";
   usePublishBoardInsets(layout.battlefield, overlayRootRef, plan.battlefield.x);
@@ -1361,8 +1361,8 @@ function GamePageContent({
   const railMaxScale = plan.railScale;
   const railGap = isCompactHeight ? 6 : 12;
   const playerHud = useMemo(
-    () => <PlayerHud inlinePhases={inlinePhases} ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
-    [sideControlsHost, railMaxScale, inlinePhases],
+    () => <PlayerHud slimBar={slimBar} inlinePhases={inlinePhases} ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
+    [sideControlsHost, railMaxScale, slimBar, inlinePhases],
   );
 
   useAudioContext("battlefield");

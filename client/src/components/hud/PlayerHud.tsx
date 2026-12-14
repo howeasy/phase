@@ -14,6 +14,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { usesSlimBar } from "../flexlayout/chromeLayout.ts";
 import { ScoreBadge } from "../draft/ScoreBadge.tsx";
 import { SandboxLifeCorrection } from "../board/SandboxLifeCorrection.tsx";
 import { UndoButton } from "../board/UndoButton.tsx";
@@ -31,6 +32,7 @@ import { PlayerLatency } from "./PlayerLatency.tsx";
 import { useTurnStepText } from "./turnStepText.ts";
 
 interface PlayerHudProps {
+  slimBar?: boolean;
   inlinePhases?: boolean;
   /** The HUD's root node. The action rail measures it, together with the
    *  `data-player-hud-side-controls` column, to keep its status row clear of
@@ -109,7 +111,7 @@ function useMovableNode(target: HTMLElement | null | undefined) {
   return node;
 }
 
-export function PlayerHud({ ref, inlinePhases, sideControlsHost, railMaxScale = Infinity }: PlayerHudProps) {
+export function PlayerHud({ ref, slimBar: plannedBar, inlinePhases, sideControlsHost, railMaxScale = Infinity }: PlayerHudProps) {
   const { t } = useTranslation("game");
   const playerId = usePerspectivePlayerId();
   // CR 805.4a: the engine's turn owner, resolved by the one display model, so a
@@ -140,8 +142,8 @@ export function PlayerHud({ ref, inlinePhases, sideControlsHost, railMaxScale = 
   // Decided from the model, not the element: a seat with no bar (∞, Horde, no published
   // starting total) must not reserve the bar row or the plate's bar minimum width.
   const { model: lifeBarModelForSeat } = useLifeBarModel(playerId);
-  const compact = isMobile || isCompactHeight;
-  const slimBar = !compact;
+  const slimBar = plannedBar ?? usesSlimBar(isMobile, isCompactHeight);
+  const compact = !slimBar;
 
   const canActForWaitingState = useCanActForWaitingState();
   // CR 115.1: the engine's legal set can name this seat. `getWaitingForPlayerChoiceIds`

@@ -11,6 +11,7 @@ export type PhasePresentation = "bar" | "groups" | "chip" | "chip-combat";
 export type StatusPresentation = "full" | "compact" | "portrait";
 
 export interface ChromeLayout extends LayoutPlan {
+  slimBar: boolean;
   phasePresentation: PhasePresentation;
   phaseRect: LayoutRect | null;
   phaseTickAnchor: "bar" | "groups" | "combat" | null;
@@ -18,16 +19,20 @@ export interface ChromeLayout extends LayoutPlan {
   choiceBoundaryY: number;
 }
 
+export function usesSlimBar(mobile: boolean, compact: boolean): boolean {
+  return !mobile && !compact;
+}
+
 export function resolveChromeLayout(input: GameLayoutInputs, demand: PhaseDemand): ChromeLayout {
   const { mobile, compact, portrait } = input;
   const { phaseGroups, combatGroups, phaseChip, railWithoutCombat } = demand;
   const statusPresentation = !mobile ? "full" : portrait ? "portrait" : compact ? "compact" : "full";
-  const wantsBar = !mobile && !compact;
-  let plan = resolveGameLayout({ ...input, reserveBarWidth: wantsBar });
+  const slimBar = usesSlimBar(mobile, compact);
+  let plan = resolveGameLayout({ ...input, reserveBarWidth: slimBar });
   let phasePresentation: PhasePresentation = "chip";
   let phaseRect: LayoutRect | null = null;
 
-  if (wantsBar && plan.barFits) {
+  if (slimBar && plan.barFits) {
     // The allocated bar includes its compact and collapsed arrangements.
     // PlayerBar alone measures which of those preserves every control.
     phasePresentation = "bar";
@@ -57,7 +62,7 @@ export function resolveChromeLayout(input: GameLayoutInputs, demand: PhaseDemand
   }
 
   return {
-    ...plan, phasePresentation, phaseRect, statusPresentation,
+    ...plan, slimBar, phasePresentation, phaseRect, statusPresentation,
     phaseTickAnchor: phasePresentation === "chip" ? null
       : phasePresentation === "chip-combat" ? "combat" : phasePresentation,
     choiceBoundaryY: plan.battlefield.y + plan.battlefield.height,

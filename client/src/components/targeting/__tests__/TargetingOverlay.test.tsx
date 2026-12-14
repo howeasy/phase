@@ -93,6 +93,10 @@ describe("TargetingOverlay", () => {
     top = 220;
     fireEvent.scroll(frame);
     expect(offset()).toBe(`${window.innerHeight - 400 + 8}px`);
+    // Reattach during the hold. The new boundary (550) leaves the painted
+    // plate (500) in charge. The trial box at 220 is still hidden.
+    view.rerender(overlay(550));
+    expect(offset()).toBe(`${window.innerHeight - 500 + 8}px`);
     top = 320;
     seat.removeAttribute("data-seat-held");
     await waitFor(() => expect(offset()).toBe(`${window.innerHeight - 320 + 8}px`));
