@@ -94,7 +94,7 @@ function affectsSeat(content: HTMLElement, next: Preferences, prev: Preferences)
     || (a.cellAlign?.support ?? DEFAULT_CELL_ALIGN.support) !== (b.cellAlign?.support ?? DEFAULT_CELL_ALIGN.support);
   if (lands && content.querySelector('[data-battlefield-row="lands"], [data-debug-label="Lands"] [data-zone-summary]')) return true;
   if (support && content.querySelector('[data-battlefield-row="support"], [data-debug-label="Support"] [data-zone-summary]')) return true;
-  return (a.scales?.summaryTile ?? 1) !== (b.scales?.summaryTile ?? 1) && content.querySelector("[data-zone-summary]") !== null;
+  return (a.overrides.summaryTile?.scale ?? 1) !== (b.overrides.summaryTile?.scale ?? 1) && content.querySelector("[data-zone-summary]") !== null;
 }
 
 /** How long after a change the cards are looked at: the tap and layout springs have stopped by then. */

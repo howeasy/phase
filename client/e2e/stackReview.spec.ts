@@ -333,7 +333,7 @@ async function loadBoard(page: Page, { language = "en", dock = "right", dx = 0, 
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   await page.addInitScript(({ language, dock, dx, dy, logPanelLastChoice, scale, motion }) => {
-    // Seed schema 41 so the board also exercises the 41 -> 42 preferences migration.
+    // Seed the old layout shape to exercise the preferences migration.
     localStorage.setItem("phase-preferences", JSON.stringify({ version: 41, state: {
       language, stackDockSide: dock, logPanelLastChoice: logPanelLastChoice ?? "open", cardSize: "small", multiplayerBoardLayout: "focused",
       multiplayerSplitLayoutNudgeDismissed: true, animationSpeedMultiplier: motion ? 1 : 0,
@@ -685,8 +685,8 @@ for (const dock of ["left", "right"] as const) {
     await waitForPanelX(0);
     expect(await page.evaluate(() => {
       const saved = JSON.parse(localStorage.getItem("phase-preferences")!);
-      return { version: saved.version, dock: saved.state.stackDockSide, offset: saved.state.flexLayout.widgets.stackPanel };
-    })).toEqual({ version: 42, dock, offset: { dx, dy: 0 } });
+      return { version: saved.version, dock: saved.state.stackDockSide, offset: saved.state.flexLayout.overrides.stackPanel.placement.offset };
+    })).toEqual({ version: 43, dock, offset: { dx, dy: 0 } });
     const measureExpanded = () => panel.evaluate((element, dockSide) => {
       const widget = element.closest<HTMLElement>('[data-flex-zone="stackPanel"]');
       const board = widget?.closest<HTMLElement>(".contain-paint");
@@ -759,7 +759,7 @@ for (const dock of ["left", "right"] as const) {
     expect(await scrollOffsets()).toEqual(beforeScroll);
     expect(await page.evaluate(() => {
       const saved = JSON.parse(localStorage.getItem("phase-preferences")!);
-      return saved.state.flexLayout.widgets.stackPanel;
+      return saved.state.flexLayout.overrides.stackPanel.placement.offset;
     })).toEqual({ dx, dy: 0 });
   });
 }
@@ -1573,7 +1573,7 @@ for (const dock of ["left", "right"] as const) {
       // Premise: the persisted supported 2x setting really reached a large
       // card. Do not let a preference-migration/reset silently test 0.5x.
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem("phase-preferences")!)
-        .state.flexLayout.scales.stack)).toBe(scale);
+        .state.flexLayout.overrides.stackPanel.scale)).toBe(scale);
       if (scale === 2) expect((await rectangle(entry)).width).toBeGreaterThan(200);
       const panel = page.getByTestId("stack-panel");
       const board = panel.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " contain-paint ")][1]');
@@ -1788,7 +1788,7 @@ for (const dock of ["left", "right"] as const) {
           await expect(shownCallout(page)).toHaveCount(0);
           expect(await page.evaluate(() => {
             const saved = JSON.parse(localStorage.getItem("phase-preferences")!).state.flexLayout;
-            return { offset: saved.widgets.stackPanel, scale: saved.scales.stack };
+            return { offset: saved.overrides.stackPanel.placement.offset, scale: saved.overrides.stackPanel.scale };
           })).toEqual({ offset: { dx, dy }, scale });
           // Do not silently test a reset 0.5x preference at the 2x witness.
           if (scale === 2) expect((await rectangle(entry)).width).toBeGreaterThan(200);
@@ -1820,7 +1820,7 @@ for (const dock of ["left", "right"] as const) {
             return { dx: Math.round(matrix.e), dy: Math.round(matrix.f) };
           })).toEqual({ dx, dy });
           expect(await page.evaluate(() => JSON.parse(localStorage.getItem("phase-preferences")!)
-            .state.flexLayout.widgets.stackPanel)).toEqual({ dx, dy });
+            .state.flexLayout.overrides.stackPanel.placement.offset)).toEqual({ dx, dy });
         });
 }
 
@@ -2682,7 +2682,7 @@ test("fifth review F1: crossing the menu preserves a held stack drag and saves t
   const grab = await rectangle(title);
   const pointer = { x: grab.x + grab.width / 2, y: grab.y + grab.height / 2 };
   const savedOffset = () => page.evaluate(() => JSON.parse(localStorage.getItem("phase-preferences")!)
-    .state.flexLayout.widgets.stackPanel as { dx: number; dy: number });
+    .state.flexLayout.overrides.stackPanel.placement.offset as { dx: number; dy: number });
   const heldError = (expected: { x: number; y: number }) => panel.evaluate(async (element, position) => {
     let error = 0;
     for (let frame = 0; frame < 8; frame++) {
@@ -2802,7 +2802,7 @@ test("sixth review F1: menu-anchored short stack keeps screen position across bo
     };
   })).toEqual({ dx: 0, dy: 0, safe: [0, 0, 0, 0] });
   const savedOffset = () => page.evaluate(() => JSON.parse(localStorage.getItem("phase-preferences")!)
-    .state.flexLayout.widgets.stackPanel as { dx: number; dy: number });
+    .state.flexLayout.overrides.stackPanel.placement.offset as { dx: number; dy: number });
   const heldError = (expectedX: number) => panel.evaluate(async (element, expected) => {
     let error = 0;
     for (let frame = 0; frame < 8; frame++) {
@@ -2869,7 +2869,7 @@ test("the expanded stack's resize grip resizes without dragging the panel", asyn
   await hitTest(grip);
   const saved = () => page.evaluate(() => {
     const layout = JSON.parse(localStorage.getItem("phase-preferences")!).state.flexLayout;
-    return { offset: layout.widgets.stackPanel as { dx: number; dy: number }, scale: layout.scales.stack as number };
+    return { offset: layout.overrides.stackPanel.placement.offset as { dx: number; dy: number }, scale: layout.overrides.stackPanel.scale as number };
   });
   const translation = () => widget.evaluate((element) => {
     const { transform } = getComputedStyle(element);

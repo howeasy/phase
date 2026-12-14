@@ -133,13 +133,7 @@ export function useWidgetGesture(
 
   const persist = useCallback(
     (next: WidgetOffset) => {
-      const store = usePreferencesStore.getState();
-      switch (id) {
-        case "opponentHud:oneVsOne": store.setFlexOpponentHudOffset("oneVsOne", next); break;
-        case "opponentHud:multiplayer": store.setFlexOpponentHudOffset("multiplayer", next); break;
-        case "hand": case "battlefield": break;
-        default: store.setFlexWidgetOffset(id, next);
-      }
+      if (id !== "hand") usePreferencesStore.getState().setFlexWidgetOffset(id, next);
     },
     [id],
   );

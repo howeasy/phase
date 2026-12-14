@@ -63,15 +63,15 @@ describe("preferencesStore flex layout actions", () => {
   it("flips activePreset to 'custom' on a manual widget drag", () => {
     act(() => usePreferencesStore.getState().setFlexWidgetOffset("stackPanel", { dx: 10, dy: -20 }));
     const { flexLayout } = usePreferencesStore.getState();
-    expect(flexLayout.widgets.stackPanel).toEqual({ dx: 10, dy: -20 });
+    expect(flexLayout.overrides.stackPanel?.placement).toEqual({ kind: "docked", offset: { dx: 10, dy: -20 } });
     expect(flexLayout.activePreset).toBe("custom");
   });
 
   it("keys opponent-HUD offsets per table size and leaves the other size untouched", () => {
-    act(() => usePreferencesStore.getState().setFlexOpponentHudOffset("multiplayer", { dx: 5, dy: 5 }));
+    act(() => usePreferencesStore.getState().setFlexWidgetOffset("opponentHud:multiplayer", { dx: 5, dy: 5 }));
     const { flexLayout } = usePreferencesStore.getState();
-    expect(flexLayout.opponentHudByTableSize.multiplayer).toEqual({ dx: 5, dy: 5 });
-    expect(flexLayout.opponentHudByTableSize.oneVsOne).toBeUndefined();
+    expect(flexLayout.overrides["opponentHud:multiplayer"]?.placement).toEqual({ kind: "docked", offset: { dx: 5, dy: 5 } });
+    expect(flexLayout.overrides["opponentHud:oneVsOne"]).toBeUndefined();
     expect(flexLayout.activePreset).toBe("custom");
   });
 
@@ -90,16 +90,16 @@ describe("preferencesStore flex layout actions", () => {
   });
 
   it("sets a per-zone scale, clamps it to the readable range, and flips to 'custom'", () => {
-    act(() => usePreferencesStore.getState().setFlexScale("stack", 1.4));
+    act(() => usePreferencesStore.getState().setFlexScale("stackPanel", 1.4));
     let { flexLayout } = usePreferencesStore.getState();
-    expect(flexLayout.scales?.stack).toBeCloseTo(1.4, 5);
+    expect(flexLayout.overrides.stackPanel?.scale).toBeCloseTo(1.4, 5);
     expect(flexLayout.activePreset).toBe("custom");
     // Over- and under-shoots clamp to [0.5, 2].
     act(() => usePreferencesStore.getState().setFlexScale("summaryTile", 5));
-    act(() => usePreferencesStore.getState().setFlexScale("stack", 0.1));
+    act(() => usePreferencesStore.getState().setFlexScale("stackPanel", 0.1));
     flexLayout = usePreferencesStore.getState().flexLayout;
-    expect(flexLayout.scales?.summaryTile).toBe(2);
-    expect(flexLayout.scales?.stack).toBe(0.5);
+    expect(flexLayout.overrides.summaryTile?.scale).toBe(2);
+    expect(flexLayout.overrides.stackPanel?.scale).toBe(0.5);
   });
 
   it("sets the middle-row cell order and flips to 'custom'", () => {
@@ -119,14 +119,14 @@ describe("preferencesStore flex layout actions", () => {
   it("reset clears the ratio, order, and scales back to defaults", () => {
     act(() => {
       usePreferencesStore.getState().setFlexLandSupportRatio(0.7);
-      usePreferencesStore.getState().setFlexScale("stack", 1.5);
+      usePreferencesStore.getState().setFlexScale("stackPanel", 1.5);
       usePreferencesStore.getState().setFlexMiddleRowOrder(["command", "support", "lands"]);
       usePreferencesStore.getState().setFlexCellAlign("support", "start");
     });
     act(() => usePreferencesStore.getState().resetFlexLayout());
     const { flexLayout } = usePreferencesStore.getState();
     expect(flexLayout.landSupportRatio).toBe(0.5);
-    expect(flexLayout.scales).toEqual({});
+    expect(flexLayout.overrides).toEqual({});
     expect(flexLayout.cellAlign).toEqual({});
     expect(flexLayout.middleRowOrder).toEqual(["lands", "support", "command"]);
     expect(flexLayout.activePreset).toBe("default");
@@ -134,26 +134,24 @@ describe("preferencesStore flex layout actions", () => {
 
   it("applies a preset wholesale, including the opponent HUD, and sets its id", () => {
     // Seed a manual opponent-HUD offset, then apply a preset that doesn't carry one.
-    act(() => usePreferencesStore.getState().setFlexOpponentHudOffset("oneVsOne", { dx: 40, dy: 0 }));
+    act(() => usePreferencesStore.getState().setFlexWidgetOffset("opponentHud:oneVsOne", { dx: 40, dy: 0 }));
     const preset: FlexLayoutConfig = {
       gridBands: { top: { pct: 10, pxCap: 80 }, bottom: { pct: 14, pxCap: 120 } },
-      widgets: {},
-      opponentHudByTableSize: {},
+      overrides: {},
       activePreset: "layout2",
     };
     act(() => usePreferencesStore.getState().applyFlexPreset(preset));
     const { flexLayout } = usePreferencesStore.getState();
     expect(flexLayout.activePreset).toBe("layout2");
     // Preset is authoritative: it wiped the manual opponent-HUD offset.
-    expect(flexLayout.opponentHudByTableSize).toEqual({});
+    expect(flexLayout.overrides).toEqual({});
     expect(flexLayout.gridBands.top).toEqual({ pct: 10, pxCap: 80 });
   });
 
   it("deep-clones an applied preset so the constant can't be mutated through the store", () => {
     const preset: FlexLayoutConfig = {
       gridBands: { top: { pct: 10, pxCap: 80 }, bottom: { pct: 14, pxCap: 120 } },
-      widgets: {},
-      opponentHudByTableSize: {},
+      overrides: {},
       activePreset: "layout2",
     };
     act(() => usePreferencesStore.getState().applyFlexPreset(preset));
@@ -337,11 +335,12 @@ describe("saved grid boundary", () => {
 
   it("preserves unrelated layout fields and updates both hooks through custom/reset", async () => {
     const fields = {
-      widgets: { stackPanel: { dx: 17, dy: -23 } },
-      opponentHudByTableSize: { multiplayer: { dx: 4, dy: 9 } },
+      overrides: {
+        stackPanel: { placement: { kind: "docked", offset: { dx: 17, dy: -23 } }, scale: 1.4 },
+        "opponentHud:multiplayer": { placement: { kind: "docked", offset: { dx: 4, dy: 9 } } },
+      },
       landSupportRatio: 0.65,
       middleRowOrder: ["command", "lands", "support"],
-      scales: { stack: 1.4 },
       cellAlign: { lands: "center" },
       activePreset: "layout2",
     };

@@ -10,8 +10,8 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
   const root = useRef<HTMLDivElement>(null);
   const battlefield = useRef<HTMLDivElement>(null);
   const bands = usePreferencesStore((s) => s.flexLayout.gridBands);
-  const railScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
-  const pileScale = usePreferencesStore((s) => s.flexLayout.scales?.playerPiles ?? 1);
+  const railScale = usePreferencesStore((s) => s.flexLayout.overrides.actionRail?.scale ?? 1);
+  const pileScale = usePreferencesStore((s) => s.flexLayout.overrides.playerPiles?.scale ?? 1);
   const stackSide = usePreferencesStore((s) => s.stackDockSide);
   const [stackWidth, setStackWidth] = useState(0);
   const [hand, setHand] = useState<HandDemand>({ count: 0, cardHeight: 0, reach: 0, organizer: false });

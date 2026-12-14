@@ -356,7 +356,7 @@ export function StackDisplay({
   const dockedLeft = stackDockSide === "left";
   // User size multiplier over the viewport-derived auto-scale (absent ⇒ 1).
   // Cards derive width AND height from one scale, so this stays aspect-correct.
-  const userStackScale = usePreferencesStore((s) => s.flexLayout.scales?.stack) ?? 1;
+  const userStackScale = usePreferencesStore((s) => s.flexLayout.overrides.stackPanel?.scale) ?? 1;
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
   // Where the targeting prompt sits, both edges 0 while none is shown.
   // TargetingOverlay publishes them; see the top clamp below for their use.

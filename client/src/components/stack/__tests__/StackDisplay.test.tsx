@@ -216,7 +216,7 @@ describe("StackDisplay real grouped surfaces", () => {
       act(() => document.dispatchEvent(new Event("visibilitychange")));
       expect(face.style.width).toBe("480px");
       expect(face.style.height).toBe("670px");
-      act(() => usePreferencesStore.getState().setFlexScale("stack", 1.25));
+      act(() => usePreferencesStore.getState().setFlexScale("stackPanel", 1.25));
       expect(face.style.width).toBe("600px");
       expect(face.style.height).toBe("838px");
     } finally {

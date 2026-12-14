@@ -9,8 +9,8 @@ const SNAP_SCALE = 0.06;
 
 /**
  * A corner resize grip that scales a widget by dragging — direct manipulation in
- * place of an abstract stepper. It only nudges the stored `scales[scaleKey]`
- * multiplier (the store clamps it); each consumer decides how that multiplier is
+ * place of an abstract stepper. It only nudges the widget's stored scale
+ * (the store clamps it); each consumer decides how that multiplier is
  * applied (a box `transform`, the stack's card size, the summary-pill size), so
  * one handle serves them all. Delta-based, so it needs no host measurement.
  */
@@ -40,7 +40,7 @@ export function ResizeHandle({
       // Only the primary button (a finger or pen contact reports it too) starts or takes over a drag.
       if (e.button > 0) return;
       (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-      const scale = usePreferencesStore.getState().flexLayout.scales?.[scaleKey] ?? 1;
+      const scale = usePreferencesStore.getState().flexLayout.overrides[scaleKey]?.scale ?? 1;
       start.current = { x: e.clientX, y: e.clientY, scale, pointerId: e.pointerId };
       setLiveScale(scale);
     };
@@ -64,7 +64,7 @@ export function ResizeHandle({
     const raw = s.scale + delta / SENSITIVITY_PX;
     const next = Math.abs(raw - 1) < SNAP_SCALE ? 1 : raw;
     setFlexScale(scaleKey, next);
-    setLiveScale(usePreferencesStore.getState().flexLayout.scales?.[scaleKey] ?? 1);
+    setLiveScale(usePreferencesStore.getState().flexLayout.overrides[scaleKey]?.scale ?? 1);
   };
 
   // Only the pointer that owns the drag (the latest press) moves or ends it: another finger or pen on the same grip

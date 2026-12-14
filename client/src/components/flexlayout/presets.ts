@@ -32,8 +32,7 @@ export const FLEX_PRESETS: readonly FlexPreset[] = [
     descriptionKey: "flexLayout.presets.layout2.description",
     config: {
       gridBands: { top: { pct: 10, pxCap: 80 }, bottom: { pct: 14, pxCap: 120 } },
-      widgets: {},
-      opponentHudByTableSize: {},
+      overrides: {},
       activePreset: "layout2",
     },
   },
@@ -44,8 +43,7 @@ export const FLEX_PRESETS: readonly FlexPreset[] = [
     descriptionKey: "flexLayout.presets.layout3.description",
     config: {
       gridBands: { top: { pct: 12, pxCap: 100 }, bottom: { pct: 22, pxCap: 180 } },
-      widgets: {},
-      opponentHudByTableSize: {},
+      overrides: {},
       activePreset: "layout3",
     },
   },

@@ -84,8 +84,8 @@ async function placement(widget: Locator, key: "actionRail" | "playerPiles") {
     return {
       x: Math.round(matrix.e), y: Math.round(matrix.f),
       left: box.left, right: box.right, centre: box.left + box.width / 2, bottom: box.bottom, width: box.width, height: box.height,
-      offset: (layout?.widgets?.[key] ?? { dx: 0, dy: 0 }) as { dx: number; dy: number },
-      scale: (layout?.scales?.[key] ?? 1) as number,
+      offset: (layout?.overrides?.[key]?.placement?.offset ?? { dx: 0, dy: 0 }) as { dx: number; dy: number },
+      scale: (layout?.overrides?.[key]?.scale ?? 1) as number,
     };
   }, key);
 }

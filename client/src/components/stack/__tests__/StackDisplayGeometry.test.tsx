@@ -6,7 +6,7 @@ import { StackDisplay } from "../StackDisplay.tsx";
 import { getStackCardSize } from "../../board/boardSizing.ts";
 import { useWidgetGesture, type DraggableWidgetProps, type PanInfo, type WidgetOffsetBounds } from "../../../hooks/useWidgetGesture.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
-import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { dockedWidgetOffset, usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useTargetingPromptStore } from "../../../stores/targetingPromptStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildStackEntry, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
@@ -154,7 +154,7 @@ it.each(cases)("fits the shared rectangle: $dock $scale× $width log=$log safe=$
   prompt = showPrompt;
   resize(width, 1000, log);
   usePreferencesStore.setState((state) => ({ stackDockSide: dock, flexLayout: {
-    ...state.flexLayout, scales: { ...state.flexLayout.scales, stack: scale },
+    ...state.flexLayout, overrides: { ...state.flexLayout.overrides, stackPanel: { ...state.flexLayout.overrides.stackPanel, scale } },
   } }));
   const entries = [0, 1, 2].map((index) => buildStackEntry({
     id: 100 + index, source_id: 0, controller: 0,
@@ -215,13 +215,13 @@ it.each(cases)("fits the shared rectangle: $dock $scale× $width log=$log safe=$
     const scroller = screen.getByTestId("stack-pile-scroller");
     expect(scroller).toHaveClass(fullHeight - panel.height > 0.5 ? "overflow-y-auto" : "overflow-hidden");
     if (fullHeight - panel.height > 0.5) expect(scroller).toHaveClass("touch-pan-y");
-    expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual(saved);
+    expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual(saved);
 
     // Grow back for both signs. A viewport recovery that rewrites preferences,
     // or a bound computed from the shrunken rather than fitted rectangle, fails.
     act(() => resize(1700, 1600, log));
     expect({ dx: drag.x.get(), dy: drag.y.get() }).toEqual(saved);
-    expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual(saved);
+    expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual(saved);
     act(() => resize(width, 1000, log));
   }
 });
@@ -236,7 +236,7 @@ it("steps every row by the name strip alone, whatever kind sits above it, at eac
     const scale = target / getStackCardSize(3).height;
     resize(1440, 1000, false);
     usePreferencesStore.setState((state) => ({ stackDockSide: "right", flexLayout: {
-      ...state.flexLayout, scales: { ...state.flexLayout.scales, stack: scale },
+      ...state.flexLayout, overrides: { ...state.flexLayout.overrides, stackPanel: { ...state.flexLayout.overrides.stackPanel, scale } },
     } }));
     // An ability, then a spell, then a successor spell below it.
     const entries = [
@@ -297,7 +297,7 @@ it("preserves a live gesture across bounds and preference changes, fits release,
   expect(offset()).toEqual({ dx: 80, dy: -100 });
   act(() => result.current.onDragEnd());
   expect(offset()).toEqual({ dx: 80, dy: -90 });
-  expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual({ dx: 80, dy: -90 });
+  expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual({ dx: 80, dy: -90 });
   act(() => usePreferencesStore.getState().setFlexWidgetOffset("stackPanel", { dx: 60, dy: 80 }));
   expect(offset()).toEqual({ dx: 60, dy: 80 });
 });
@@ -352,27 +352,20 @@ it("preserves screen position across both anchor axes, moves from the original g
   rerender({ bounds: { ...limits, right: 110, bottom: 96 } });
   pointer(96, -8);
   expect(position()).toEqual({ x: 256, y: 272 });
-  expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual({ dx: 60, dy: 80 });
+  expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual({ dx: 60, dy: 80 });
   act(() => result.current.onDragEnd());
   expect(position()).toEqual({ x: 250, y: 266 });
-  expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual({ dx: 110, dy: 96 });
+  expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual({ dx: 110, dy: 96 });
   act(() => usePreferencesStore.getState().setFlexWidgetOffset("stackPanel", { dx: 60, dy: 80 }));
   expect(position()).toEqual({ x: 200, y: 250 });
 });
 
 it.each([
-  ["actionRail", "actionRail"],
-  ["opponentHud:multiplayer", "multiplayer"],
-  ["opponentHud:oneVsOne", "oneVsOne"],
-  ["playerHud", "playerHud"],
-  ["opponentPiles", "opponentPiles"],
-  ["playerPiles", "playerPiles"],
-] as const)("retains unbounded drag/persistence for %s", (id, key) => {
+  "actionRail", "opponentHud:multiplayer", "opponentHud:oneVsOne", "playerHud", "opponentPiles", "playerPiles",
+] as const)("retains unbounded drag/persistence for %s", (id) => {
   useUiStore.setState({ flexEditMode: true });
   const store = usePreferencesStore.getState();
-  const save = (offset: { dx: number; dy: number }) => key === "oneVsOne" || key === "multiplayer"
-    ? store.setFlexOpponentHudOffset(key, offset)
-    : store.setFlexWidgetOffset(key, offset);
+  const save = (offset: { dx: number; dy: number }) => store.setFlexWidgetOffset(id, offset);
   save({ dx: 60, dy: 80 });
   const { result } = renderHook(() => useWidgetGesture(id));
   act(() => {
@@ -384,7 +377,7 @@ it.each([
   expect({ dx: result.current.x.get(), dy: result.current.y.get() }).toEqual({ dx: 83.4, dy: -90.6 });
   act(() => result.current.onDragEnd());
   const layout = usePreferencesStore.getState().flexLayout;
-  expect(key === "oneVsOne" || key === "multiplayer" ? layout.opponentHudByTableSize[key] : layout.widgets[key])
+  expect(dockedWidgetOffset(layout.overrides[id]?.placement))
     .toEqual({ dx: 83, dy: -91 });
   act(() => {
     result.current.onDragStart(new MouseEvent("mousedown"), panInfo(0, 0));

@@ -7,7 +7,7 @@ import { ResizeHandle } from "../ResizeHandle.tsx";
 const SCALE_KEY = "summaryTile";
 
 function scale(): number {
-  return usePreferencesStore.getState().flexLayout.scales?.[SCALE_KEY] ?? 1;
+  return usePreferencesStore.getState().flexLayout.overrides[SCALE_KEY]?.scale ?? 1;
 }
 
 function press(grip: HTMLElement) {

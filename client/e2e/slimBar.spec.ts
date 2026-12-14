@@ -161,8 +161,9 @@ for (const [width, height] of [[1024, 768], [1024, 1366]] as const) {
       localStorage.setItem = (key: string, value: string) => {
         if (key !== "phase-preferences") return set(key, value);
         const stored = JSON.parse(value);
-        stored.state.flexLayout ??= { widgets: {}, opponentHudByTableSize: {} };
-        stored.state.flexLayout.scales = { ...stored.state.flexLayout.scales, actionRail: 2 };
+        stored.state.flexLayout ??= { overrides: {} };
+        stored.state.flexLayout.overrides ??= {};
+        stored.state.flexLayout.overrides.actionRail = { ...stored.state.flexLayout.overrides.actionRail, scale: 2 };
         set(key, JSON.stringify(stored));
       };
     });

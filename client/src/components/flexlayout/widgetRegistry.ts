@@ -1,7 +1,7 @@
-import type { FlexScaleKey, FlexTableSize, FlexWidgetKey } from "../../stores/preferencesStore.ts";
+import type { FlexScaleKey, WidgetId } from "../../stores/preferencesStore.ts";
 import type { LayoutRect } from "./gameLayout.ts";
 
-export type WidgetId = FlexWidgetKey | `opponentHud:${FlexTableSize}` | "battlefield" | "hand";
+export type { WidgetId };
 export type WidgetHomes = Partial<Record<WidgetId, LayoutRect>>;
 
 type Sizing =
@@ -33,7 +33,8 @@ export const widgetRegistry = {
   playerHud: widget("playerHud", "Player HUD", "game", { kind: "intrinsic" }),
   "opponentHud:oneVsOne": widget("opponentHud:oneVsOne", "Opponent HUD", "game", { kind: "intrinsic" }),
   "opponentHud:multiplayer": widget("opponentHud:multiplayer", "Opponent HUD", "game", { kind: "intrinsic" }),
-  stackPanel: widget("stackPanel", "Stack", "game", { kind: "content-scale", scaleKey: "stack" }),
+  stackPanel: widget("stackPanel", "Stack", "game", { kind: "content-scale", scaleKey: "stackPanel" }),
+  summaryTile: widget("summaryTile", "Battlefield summary tiles", "game", { kind: "content-scale", scaleKey: "summaryTile" }),
   logPanel: widget("logPanel", "Game log", "viewport", { kind: "intrinsic" }),
   battlefield: widget("battlefield", "Battlefield", "game", { kind: "viewport" }),
   hand: {
