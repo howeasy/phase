@@ -505,7 +505,7 @@ describe("resting creature decoration measurements", () => {
     expect(settled.get(2)).toEqual(lifted);
   });
 
-  it("keeps a focused group's badge room when the row changes under it", async () => {
+  it("keeps a hovered group's badge room when the row changes under it", async () => {
     vi.stubGlobal("ResizeObserver", MeasuredResizeObserver);
     size(1920, 1080);
     // A badge hanging 25px under its card: jsdom lays nothing out, so only the two boxes are given.
@@ -513,21 +513,22 @@ describe("resting creature decoration measurements", () => {
       if (this.hasAttribute("data-permanent-card")) return new DOMRect(0, 0, 100, 100);
       return this.hasAttribute("data-badge") ? new DOMRect(0, 0, 10, 125) : new DOMRect();
     });
-    const state = gameStateFactory.withPlayers(0, 1).withObjects(creature("Grizzly Bears", 101).build()).priority(0).build();
+    // Large cards ask for more height than the ordinary row gives, so the faces are sized around what each group paints.
+    const state = gameStateFactory.withPlayers(0, 1).withObjects(...singles().map((object) => object.build())).priority(0).build();
     useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
-    usePreferencesStore.setState({ battlefieldCardDisplay: "art_crop", tapRotation: "mtga", cardSize: "medium" });
+    usePreferencesStore.setState({ battlefieldCardDisplay: "art_crop", tapRotation: "mtga", cardSize: "large" });
     const table = () => <div data-fit-lane>
       <BattlefieldRow groups={buildPlayerBattlefieldView(state, 0, false).creatures} rowType="creatures" fitted
-        overflow={<button>Creatures · 1</button>} />
+        overflow={<button>Creatures · 3</button>} />
     </div>;
     const { container, rerender } = render(table());
     const lane = container.querySelector<HTMLElement>("[data-fit-lane]")!;
     Object.defineProperties(lane, {
       clientWidth: { configurable: true, value: 1200 },
-      clientHeight: { configurable: true, value: 140 },
+      clientHeight: { configurable: true, value: 190 },
     });
     act(() => {
-      for (const observer of observers) if (observer.targets.has(lane)) observer.deliver(lane, 1200, 140);
+      for (const observer of observers) if (observer.targets.has(lane)) observer.deliver(lane, 1200, 190);
     });
     const measured = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     const faceHeight = () => parseFloat(container.querySelector<HTMLElement>("[data-battlefield-row]")!.style.getPropertyValue("--card-h"));
@@ -540,12 +541,12 @@ describe("resting creature decoration measurements", () => {
     await measured();
     const resting = faceHeight();
     expect(resting).toBeLessThan(bare);
-    const card = unit.querySelector<HTMLElement>("[data-permanent-card]")!;
-    card.tabIndex = -1;
-    act(() => card.focus());
-    expect(unit.matches(":focus-within")).toBe(true);
+    // jsdom has no pointer: this group says one is on it, as after a tap that regrouped the row.
+    const matches = vi.spyOn(unit, "matches").mockImplementation((selector: string) =>
+      selector === ":hover, :focus-within" || Element.prototype.matches.call(unit, selector));
     rerender(table());
     await measured();
+    expect(matches).toHaveBeenCalledWith(":hover, :focus-within");
     expect(faceHeight()).toBe(resting);
   });
 
