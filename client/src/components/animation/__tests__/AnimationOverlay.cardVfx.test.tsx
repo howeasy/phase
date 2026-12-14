@@ -15,6 +15,7 @@ import {
 } from "../../../animation/types.ts";
 import { takeCardLanding } from "../../../animation/cardLanding.ts";
 import { currentSnapshot } from "../../../hooks/useGameDispatch.ts";
+import { GAME_Z } from "../../../constants/ui.ts";
 import { useStillPendingCast } from "../../../hooks/useStillPendingCast.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -483,7 +484,7 @@ describe("pending cast hold", () => {
     renderOverlay();
     const held = () => document.querySelector(`[data-pending-cast-hold="${X}"]`);
     expect(result.current).toBeNull();
-    expect(held()).not.toBeNull();
+    expect(Number((held() as HTMLElement).style.zIndex)).toBeLessThan(GAME_Z.dialogHost);
 
     act(() => {
       media.matches = true;

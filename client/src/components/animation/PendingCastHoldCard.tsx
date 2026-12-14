@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { GAME_Z } from "../../constants/ui.ts";
 import type { ClassicPresenter } from "../../animation/presenters/types.ts";
 import { holdFlightVeil } from "../../animation/presenters/flightVeilHold.ts";
 import { pendingCastHoldPose, PENDING_CAST_HOLD_STYLE } from "../../animation/stackAnchor.ts";
@@ -68,7 +69,8 @@ export function PendingCastHoldCard({ motionEnabled, flyingIds, spawn }: {
   return createPortal(
     <div data-pending-cast-hold={id} aria-hidden="true" style={{
       position: "fixed", ...PENDING_CAST_HOLD_STYLE,
-      pointerEvents: "none", zIndex: 46, borderRadius: 8, overflow: "hidden",
+      // Below prompts: the copy waits while the player answers them.
+      pointerEvents: "none", zIndex: GAME_Z.handReturn, borderRadius: 8, overflow: "hidden",
       visibility: flyingIds.has(id) ? "hidden" : undefined,
     }}>
       {face ? <ResolvedAnimationImage snapshot={face} size="normal" alt="" fallback={back} style={fill} /> : back}
