@@ -379,7 +379,7 @@ function ZoneSummaryTile({
   // Aspect-preserving size multiplier for the collapsed overflow pill (absent ⇒
   // 1). Anchored to the column's outer edge so it grows toward the central
   // corridor rather than off-screen: lands hug the left, support the right.
-  const summaryScale = usePreferencesStore((s) => s.flexLayout.scales?.summaryTile) ?? 1;
+  const summaryScale = usePreferencesStore((s) => s.flexLayout.overrides.summaryTile?.scale) ?? 1;
   const flexEditMode = useUiStore((s) => s.flexEditMode);
   // Ordinary split summaries retain their intrinsic width; dense lanes fit
   // the scaled tile to their track through data-split-summary.

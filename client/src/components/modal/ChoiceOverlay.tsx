@@ -10,6 +10,7 @@ import { useHorizontalScroll } from "../../hooks/useHorizontalScroll.ts";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { PeekButton } from "./DialogShell.tsx";
 import type { ObjectId } from "../../adapter/types.ts";
+import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
 
 type ScrollEdges = {
   canScrollUp: boolean;
@@ -130,11 +131,9 @@ export function ChoiceOverlay({
           Enter and Space on a focused control here to that control. Like
           DialogShell it sets no aria-modal: it doesn't contain focus, and while
           peeked the board behind it stays live. */}
-      <div
-        role="dialog"
-        aria-labelledby={titleId}
-        className={`relative flex h-full flex-col lg:h-auto lg:max-h-[calc(100vh_-_3rem)] ${widthClassName} ${maxWidthClassName}`}
-      >
+      <DialogWidget className={`relative flex h-full flex-col lg:h-auto lg:max-h-[calc(100vh_-_3rem)] ${widthClassName} ${maxWidthClassName}`}
+        contentClassName="relative flex min-h-0 flex-1 flex-col" render={(surfaceClass) => (
+      <div role="dialog" aria-labelledby={titleId} className={surfaceClass}>
         <motion.div
           className="card-scale-reset relative flex h-full min-h-0 flex-col overflow-hidden border-white/10 bg-[#0b1020] shadow-[0_18px_48px_rgba(0,0,0,0.48)] lg:h-auto lg:rounded-[12px] lg:border"
           initial={{ opacity: 0, y: 18, scale: 0.98 }}
@@ -194,6 +193,8 @@ export function ChoiceOverlay({
         </motion.div>
         {peek ? <PeekButton onClick={peek.togglePeek} /> : null}
       </div>
+        )}
+      />
     </div>
   );
 }

@@ -260,7 +260,7 @@ test("1024x768 with the log open: 2× rail fits, detaches and returns without sh
   await page.mouse.up();
   // The drag saved an enlargement, so a small painted scale is the limit at work and not an idle grip.
   await expect.poll(() => page.evaluate(() =>
-    JSON.parse(localStorage.getItem("phase-preferences") ?? "{}").state?.flexLayout?.scales?.actionRail ?? 1)).toBeGreaterThan(1.5);
+    JSON.parse(localStorage.getItem("phase-preferences") ?? "{}").state?.flexLayout?.overrides?.actionRail?.scale ?? 1)).toBeGreaterThan(1.5);
   // On the narrow rail the enlargement stops below the battlefield, and at this size the
   // two-row panel leaves almost no room above it, so the grip's 2x barely grows the rail.
   await expect.poll(() => rail.evaluate((element) => {

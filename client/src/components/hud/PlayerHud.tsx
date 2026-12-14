@@ -10,7 +10,7 @@ import { useLifeBarFits } from "../../hooks/useLifeBarFits.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { dockedWidgetOffset, usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import { getPlayerDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
@@ -59,8 +59,8 @@ function useSideControlsDock(
 ) {
   const [docked, setDocked] = useState(false);
   // A Flex Layout drag moves the rail without resizing anything.
-  const railOffset = usePreferencesStore((s) => s.flexLayout.widgets?.actionRail);
-  const railScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
+  const railOffset = usePreferencesStore((s) => dockedWidgetOffset(s.flexLayout.overrides.actionRail?.placement));
+  const railScale = usePreferencesStore((s) => s.flexLayout.overrides.actionRail?.scale ?? 1);
   useLayoutEffect(() => {
     const slot = anchor?.closest<HTMLElement>("[data-player-bar-slot]");
     const hud = anchor?.closest<HTMLElement>("[data-player-hud]");
@@ -175,7 +175,7 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   const sideControlsNode = useMovableNode(
     sideControlsDocked ? sideControlsHost : sideControlsAnchor,
   );
-  const savedRailScale = usePreferencesStore((s) => s.flexLayout.scales?.actionRail ?? 1);
+  const savedRailScale = usePreferencesStore((s) => s.flexLayout.overrides.actionRail?.scale ?? 1);
   const railScale = Math.min(savedRailScale, railMaxScale);
   const label = getPlayerDisplayName(playerId, playerId);
   const targetClick = isValidTarget ? handleTargetClick : undefined;

@@ -4,9 +4,9 @@ import { cleanup, render, renderHook, screen } from "@testing-library/react";
 
 import { StackDisplay } from "../StackDisplay.tsx";
 import { getStackCardSize } from "../../board/boardSizing.ts";
-import { useDraggableWidget, type DraggableTarget, type DraggableWidgetProps, type PanInfo, type WidgetOffsetBounds } from "../../../hooks/useDraggableWidget.ts";
+import { useWidgetGesture, type DraggableWidgetProps, type PanInfo, type WidgetOffsetBounds } from "../../../hooks/useWidgetGesture.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
-import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { dockedWidgetOffset, usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useTargetingPromptStore } from "../../../stores/targetingPromptStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildStackEntry, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
@@ -27,7 +27,7 @@ vi.mock("../../flexlayout/DraggableWidget.tsx", () => ({
   DraggableWidget: function Widget({ children, style, offsetBounds }: {
     children: ReactNode; style: CSSProperties; offsetBounds?: WidgetOffsetBounds;
   }) {
-    drag = useDraggableWidget({ kind: "widget", key: "stackPanel" }, offsetBounds);
+    drag = useWidgetGesture("stackPanel", offsetBounds);
     return <div ref={drag.ref} data-flex-zone="stackPanel" style={style}>{children}</div>;
   },
 }));
@@ -154,7 +154,7 @@ it.each(cases)("fits the shared rectangle: $dock $scale× $width log=$log safe=$
   prompt = showPrompt;
   resize(width, 1000, log);
   usePreferencesStore.setState((state) => ({ stackDockSide: dock, flexLayout: {
-    ...state.flexLayout, scales: { ...state.flexLayout.scales, stack: scale },
+    ...state.flexLayout, overrides: { ...state.flexLayout.overrides, stackPanel: { ...state.flexLayout.overrides.stackPanel, scale } },
   } }));
   const entries = [0, 1, 2].map((index) => buildStackEntry({
     id: 100 + index, source_id: 0, controller: 0,
@@ -215,13 +215,13 @@ it.each(cases)("fits the shared rectangle: $dock $scale× $width log=$log safe=$
     const scroller = screen.getByTestId("stack-pile-scroller");
     expect(scroller).toHaveClass(fullHeight - panel.height > 0.5 ? "overflow-y-auto" : "overflow-hidden");
     if (fullHeight - panel.height > 0.5) expect(scroller).toHaveClass("touch-pan-y");
-    expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual(saved);
+    expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual(saved);
 
     // Grow back for both signs. A viewport recovery that rewrites preferences,
     // or a bound computed from the shrunken rather than fitted rectangle, fails.
     act(() => resize(1700, 1600, log));
     expect({ dx: drag.x.get(), dy: drag.y.get() }).toEqual(saved);
-    expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual(saved);
+    expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual(saved);
     act(() => resize(width, 1000, log));
   }
 });
@@ -236,7 +236,7 @@ it("steps every row by the name strip alone, whatever kind sits above it, at eac
     const scale = target / getStackCardSize(3).height;
     resize(1440, 1000, false);
     usePreferencesStore.setState((state) => ({ stackDockSide: "right", flexLayout: {
-      ...state.flexLayout, scales: { ...state.flexLayout.scales, stack: scale },
+      ...state.flexLayout, overrides: { ...state.flexLayout.overrides, stackPanel: { ...state.flexLayout.overrides.stackPanel, scale } },
     } }));
     // An ability, then a spell, then a successor spell below it.
     const entries = [
@@ -277,7 +277,7 @@ it("preserves a live gesture across bounds and preference changes, fits release,
   usePreferencesStore.getState().setFlexWidgetOffset("stackPanel", { dx: 0, dy: 0 });
   const limits = { left: -28, right: 500, top: -200, bottom: 300 };
   const { result, rerender } = renderHook(
-    ({ bounds }) => useDraggableWidget({ kind: "widget", key: "stackPanel" }, bounds),
+    ({ bounds }) => useWidgetGesture("stackPanel", bounds),
     { initialProps: { bounds: limits } },
   );
   const offset = () => ({ dx: result.current.x.get(), dy: result.current.y.get() });
@@ -297,7 +297,7 @@ it("preserves a live gesture across bounds and preference changes, fits release,
   expect(offset()).toEqual({ dx: 80, dy: -100 });
   act(() => result.current.onDragEnd());
   expect(offset()).toEqual({ dx: 80, dy: -90 });
-  expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual({ dx: 80, dy: -90 });
+  expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual({ dx: 80, dy: -90 });
   act(() => usePreferencesStore.getState().setFlexWidgetOffset("stackPanel", { dx: 60, dy: 80 }));
   expect(offset()).toEqual({ dx: 60, dy: 80 });
 });
@@ -318,7 +318,7 @@ it("preserves screen position across both anchor axes, moves from the original g
     new DOMRect(anchor.x + rendered.dx, anchor.y + rendered.dy, 200, 228));
   const limits = { left: -200, right: 400, top: -200, bottom: 400 };
   const { result, rerender } = renderHook(
-    ({ bounds }) => useDraggableWidget({ kind: "widget", key: "stackPanel" }, bounds),
+    ({ bounds }) => useWidgetGesture("stackPanel", bounds),
     { initialProps: { bounds: limits } },
   );
   result.current.ref.current = node;
@@ -352,29 +352,22 @@ it("preserves screen position across both anchor axes, moves from the original g
   rerender({ bounds: { ...limits, right: 110, bottom: 96 } });
   pointer(96, -8);
   expect(position()).toEqual({ x: 256, y: 272 });
-  expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual({ dx: 60, dy: 80 });
+  expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual({ dx: 60, dy: 80 });
   act(() => result.current.onDragEnd());
   expect(position()).toEqual({ x: 250, y: 266 });
-  expect(usePreferencesStore.getState().flexLayout.widgets.stackPanel).toEqual({ dx: 110, dy: 96 });
+  expect(dockedWidgetOffset(usePreferencesStore.getState().flexLayout.overrides.stackPanel?.placement)).toEqual({ dx: 110, dy: 96 });
   act(() => usePreferencesStore.getState().setFlexWidgetOffset("stackPanel", { dx: 60, dy: 80 }));
   expect(position()).toEqual({ x: 200, y: 250 });
 });
 
 it.each([
-  { kind: "widget", key: "actionRail" },
-  { kind: "opponentHud", tableSize: "multiplayer" },
-  { kind: "opponentHud", tableSize: "oneVsOne" },
-  { kind: "widget", key: "playerHud" },
-  { kind: "widget", key: "opponentPiles" },
-  { kind: "widget", key: "playerPiles" },
-] satisfies DraggableTarget[])("retains unbounded drag/persistence for $kind $key $tableSize", (target) => {
+  "actionRail", "opponentHud:multiplayer", "opponentHud:oneVsOne", "playerHud", "opponentPiles", "playerPiles",
+] as const)("retains unbounded drag/persistence for %s", (id) => {
   useUiStore.setState({ flexEditMode: true });
   const store = usePreferencesStore.getState();
-  const save = (offset: { dx: number; dy: number }) => target.kind === "widget"
-    ? store.setFlexWidgetOffset(target.key, offset)
-    : store.setFlexOpponentHudOffset(target.tableSize, offset);
+  const save = (offset: { dx: number; dy: number }) => store.setFlexWidgetOffset(id, offset);
   save({ dx: 60, dy: 80 });
-  const { result } = renderHook(() => useDraggableWidget(target));
+  const { result } = renderHook(() => useWidgetGesture(id));
   act(() => {
     result.current.onDragStart(new MouseEvent("mousedown"), panInfo(0, 0));
     result.current.x.set(83.4);
@@ -384,7 +377,7 @@ it.each([
   expect({ dx: result.current.x.get(), dy: result.current.y.get() }).toEqual({ dx: 83.4, dy: -90.6 });
   act(() => result.current.onDragEnd());
   const layout = usePreferencesStore.getState().flexLayout;
-  expect(target.kind === "widget" ? layout.widgets[target.key] : layout.opponentHudByTableSize[target.tableSize])
+  expect(dockedWidgetOffset(layout.overrides[id]?.placement))
     .toEqual({ dx: 83, dy: -91 });
   act(() => {
     result.current.onDragStart(new MouseEvent("mousedown"), panInfo(0, 0));

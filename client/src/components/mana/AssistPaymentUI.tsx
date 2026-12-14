@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
+import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -58,7 +59,7 @@ export function AssistPaymentUI() {
         exit={{ y: 80, opacity: 0 }}
         transition={{ duration: 0.25 }}
       >
-        <div className="pointer-events-auto min-w-[320px] max-w-[420px] rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700">
+        <DialogWidget className="pointer-events-auto min-w-[320px] max-w-[420px] overflow-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700">
           <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
             {t("assist.payment.title")}
           </h3>
@@ -98,7 +99,7 @@ export function AssistPaymentUI() {
                   : t("assist.payment.commit", { value: amount })}
             </button>
           </div>
-        </div>
+        </DialogWidget>
       </motion.div>
     </AnimatePresence>
   );

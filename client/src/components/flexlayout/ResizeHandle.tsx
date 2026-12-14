@@ -9,8 +9,8 @@ const SNAP_SCALE = 0.06;
 
 /**
  * A corner resize grip that scales a widget by dragging — direct manipulation in
- * place of an abstract stepper. It only nudges the stored `scales[scaleKey]`
- * multiplier (the store clamps it); each consumer decides how that multiplier is
+ * place of an abstract stepper. It only nudges the widget's stored scale
+ * (the store clamps it); each consumer decides how that multiplier is
  * applied (a box `transform`, the stack's card size, the summary-pill size), so
  * one handle serves them all. Delta-based, so it needs no host measurement.
  */
@@ -22,7 +22,7 @@ export function ResizeHandle({
   corner?: "br" | "bl";
 }) {
   const setFlexScale = usePreferencesStore((s) => s.setFlexScale);
-  const start = useRef<{ x: number; y: number; scale: number; pointerId: number } | null>(null);
+  const start = useRef<{ x: number; y: number; scale: number; next: number; pointerId: number } | null>(null);
   // Live scale shown in a readout badge while dragging (null = not dragging).
   const [liveScale, setLiveScale] = useState<number | null>(null);
 
@@ -40,8 +40,8 @@ export function ResizeHandle({
       // Only the primary button (a finger or pen contact reports it too) starts or takes over a drag.
       if (e.button > 0) return;
       (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-      const scale = usePreferencesStore.getState().flexLayout.scales?.[scaleKey] ?? 1;
-      start.current = { x: e.clientX, y: e.clientY, scale, pointerId: e.pointerId };
+      const scale = usePreferencesStore.getState().flexLayout.overrides[scaleKey]?.scale ?? 1;
+      start.current = { x: e.clientX, y: e.clientY, scale, next: scale, pointerId: e.pointerId };
       setLiveScale(scale);
     };
     grip.addEventListener("pointerdown", press);
@@ -63,15 +63,19 @@ export function ResizeHandle({
     // Magnetic snap to the default size when close to it.
     const raw = s.scale + delta / SENSITIVITY_PX;
     const next = Math.abs(raw - 1) < SNAP_SCALE ? 1 : raw;
-    setFlexScale(scaleKey, next);
-    setLiveScale(usePreferencesStore.getState().flexLayout.scales?.[scaleKey] ?? 1);
+    s.next = Math.min(2, Math.max(0.5, next));
+    setLiveScale(s.next);
   };
 
   // Only the pointer that owns the drag (the latest press) moves or ends it: another finger or pen on the same grip
   // that lifts, or is cancelled, leaves the drag running.
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (start.current?.pointerId !== e.pointerId) return;
+    const s = start.current;
+    if (s?.pointerId !== e.pointerId) return;
     start.current = null;
+    if ((e.type === "pointerup" || e.type === "pointermove") && s.next !== s.scale) {
+      setFlexScale(scaleKey, s.next);
+    }
     setLiveScale(null);
     (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
   };

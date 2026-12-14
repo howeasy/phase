@@ -1,27 +1,28 @@
-/** Shared visual for the row-band resize grabbers ({@link ZoneSplitter}).
- *  Renders a faint full-length boundary line plus a centered grip knob carrying
- *  a double-headed resize arrow, so the bar reads unmistakably as "drag me to
- *  resize". Orientation is parameterized for future reuse. */
-export function SplitterHandle({ orientation }: { orientation: "horizontal" | "vertical" }) {
-  // "horizontal" = a horizontal bar that resizes vertically (row bands) → ↕.
-  // "vertical"   = a vertical bar that resizes horizontally (columns)    → ↔.
-  const isRow = orientation === "horizontal";
+import type { ComponentPropsWithoutRef } from "react";
+
+type SplitterHandleProps = Pick<ComponentPropsWithoutRef<"div">,
+  "aria-disabled" | "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture"
+> & { side: "top" | "bottom" };
+
+/** The line marks the boundary; only the padded center grip accepts input. */
+export function SplitterHandle({ side, ...grip }: SplitterHandleProps) {
   return (
     <>
-      {/* Faint full-length boundary line so the whole edge reads as draggable. */}
-      <span
-        aria-hidden
-        className={`absolute bg-sky-400/40 ${isRow ? "inset-x-0 h-0.5" : "inset-y-0 w-0.5"}`}
-      />
-      {/* Center grip knob with a double-headed resize arrow. */}
-      <span
-        aria-hidden
-        className={`relative z-10 flex items-center justify-center rounded-full bg-sky-400 font-bold leading-none text-slate-950 shadow-[0_0_10px_2px_rgba(56,189,248,0.7)] ring-2 ring-sky-200/60 transition-transform group-hover:scale-110 ${
-          isRow ? "h-5 w-11 text-sm" : "h-11 w-5 text-sm"
-        }`}
+      <span aria-hidden className="absolute inset-x-0 h-0.5 bg-sky-400/40" />
+      <div
+        {...grip}
+        role="separator"
+        aria-orientation="horizontal"
+        data-flex-splitter={side}
+        className="group/grip pointer-events-auto relative z-10 flex h-11 w-24 max-w-full shrink-0 cursor-row-resize touch-none items-center justify-center aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
       >
-        {isRow ? "↕" : "↔"}
-      </span>
+        <span
+          aria-hidden
+          className="pointer-events-none flex h-5 w-11 items-center justify-center rounded-full bg-sky-400 text-sm font-bold leading-none text-slate-950 shadow-[0_0_10px_2px_rgba(56,189,248,0.7)] ring-2 ring-sky-200/60 transition-transform group-hover/grip:scale-110"
+        >
+          ↕
+        </span>
+      </div>
     </>
   );
 }

@@ -604,7 +604,7 @@ describe("StackDisplay with a stack taller than its room", () => {
       // while the controller-clearance fan step stays the same.
       act(() => {
         usePreferencesStore.setState((state) => ({
-          flexLayout: { ...state.flexLayout, scales: { ...state.flexLayout.scales, stack: 1.25 } },
+          flexLayout: { ...state.flexLayout, overrides: { ...state.flexLayout.overrides, stackPanel: { scale: 1.25 } } },
         }));
       });
 

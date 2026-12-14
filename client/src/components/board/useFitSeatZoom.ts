@@ -1,5 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import type { ExtractState } from "zustand";
+import { countLayoutPerf } from "../flexlayout/layoutPerf.ts";
 
 import { COPIED_SURFACES, PRESS_TARGET, pressIdentity, type PressIdentity, seatAuthority, trackSeatActivations, uniqueRelease } from "./seatActivation.ts";
 import { DEFAULT_CELL_ALIGN, DEFAULT_LAND_SUPPORT_RATIO, DEFAULT_MIDDLE_ROW_ORDER, usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -94,7 +95,7 @@ function affectsSeat(content: HTMLElement, next: Preferences, prev: Preferences)
     || (a.cellAlign?.support ?? DEFAULT_CELL_ALIGN.support) !== (b.cellAlign?.support ?? DEFAULT_CELL_ALIGN.support);
   if (lands && content.querySelector('[data-battlefield-row="lands"], [data-debug-label="Lands"] [data-zone-summary]')) return true;
   if (support && content.querySelector('[data-battlefield-row="support"], [data-debug-label="Support"] [data-zone-summary]')) return true;
-  return (a.scales?.summaryTile ?? 1) !== (b.scales?.summaryTile ?? 1) && content.querySelector("[data-zone-summary]") !== null;
+  return (a.overrides.summaryTile?.scale ?? 1) !== (b.overrides.summaryTile?.scale ?? 1) && content.querySelector("[data-zone-summary]") !== null;
 }
 
 /** How long after a change the cards are looked at: the tap and layout springs have stopped by then. */
@@ -129,6 +130,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     };
     // The largest zoom at which the seat fits, no larger than `from` ("" is full size).
     const fit = (from = "") => {
+      if (import.meta.env.VITE_LAYOUT_PERF === "1") countLayoutPerf("seat:fit");
       setZoom(from);
       if (seatFits(content, true)) return;
       const top = Number(from || 1);
@@ -243,6 +245,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       const seat = content.parentElement;
       if (cover || !seat) return;
       const copy = content.cloneNode(true) as HTMLElement;
+      if (import.meta.env.VITE_LAYOUT_PERF === "1") countLayoutPerf("seat:clone");
       const stillCurrent = seatAuthority(content, seat);
       const origins = new WeakMap<Element, PressIdentity>();
       // The copy is a picture, not a second board: no lookup of a card may find it.
@@ -470,6 +473,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       });
     };
     const schedule = (kind: "tighten" | "relax") => {
+      if (import.meta.env.VITE_LAYOUT_PERF === "1") countLayoutPerf("seat:schedule");
       if (wanted !== "relax") wanted = kind;
       // A fit under way picks the request up when it ends: cutting it off could leave the seat unzoomed.
       if (busy) return;

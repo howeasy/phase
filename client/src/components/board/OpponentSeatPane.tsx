@@ -13,11 +13,13 @@ import { GraveyardPile } from "../zone/GraveyardPile.tsx";
 import { LibraryPile } from "../zone/LibraryPile.tsx";
 import { OpponentSeatHeader } from "./OpponentSeatHeader.tsx";
 import { PlayerArea } from "./PlayerArea.tsx";
+import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
 
 type ZoneName = "graveyard" | "exile" | "library";
 
 interface OpponentSeatPaneProps {
   playerId: PlayerId;
+  layoutSlot?: number;
   battlefieldView: PlayerBattlefieldView;
   onKickPlayer?: (playerId: PlayerId) => void;
   onViewZone: (
@@ -42,6 +44,7 @@ const handStyle = {
 } as CSSProperties;
 
 const pileSize = { width: "var(--card-w)", height: "var(--card-h)" };
+const pileClassName = "flex min-w-[calc(var(--card-w)*3+0.5rem*var(--screen-scale))] shrink-0 items-start justify-end gap-[calc(0.25rem*var(--screen-scale))] overflow-visible";
 
 const TURN_CHROME = {
   rose: {
@@ -56,6 +59,7 @@ const TURN_CHROME = {
 
 export function OpponentSeatPane({
   playerId,
+  layoutSlot,
   battlefieldView,
   onKickPlayer,
   onViewZone,
@@ -88,6 +92,11 @@ export function OpponentSeatPane({
     background: `linear-gradient(180deg, ${seatColor}24 0%, ${seatColor}0f 38%, transparent 100%)`,
   } as CSSProperties;
   const laneAccentStyle = { backgroundColor: seatColor } as CSSProperties;
+  const piles = <>
+    <ExilePile playerId={playerId} size={pileSize} onClick={(launcher) => onViewZone("exile", playerId, launcher)} />
+    <LibraryPile playerId={playerId} size={pileSize} onView={(launcher) => onViewZone("library", playerId, launcher)} />
+    <GraveyardPile playerId={playerId} size={pileSize} onClick={(launcher) => onViewZone("graveyard", playerId, launcher)} />
+  </>;
 
   return (
     <section
@@ -110,11 +119,10 @@ export function OpponentSeatPane({
         style={laneAccentStyle}
       />
       <div className="absolute inset-x-1 top-1 z-40">
-        <OpponentSeatHeader
-          playerId={playerId}
-          compact={false}
-          onKickPlayer={onKickPlayer}
-        />
+        {layoutSlot === undefined ? <OpponentSeatHeader playerId={playerId} compact={false} onKickPlayer={onKickPlayer} />
+          : <DraggableWidget id={`opponentHud:split:${layoutSlot}`} flexZone="splitOpponentHud" dockGesture="handle">
+            <OpponentSeatHeader playerId={playerId} compact={false} onKickPlayer={onKickPlayer} />
+          </DraggableWidget>}
       </div>
       {/* 1fr/auto/1fr grid keeps the hand fan dead-center regardless of the
           waiting chip: the chip anchors top-left in the left track (below the
@@ -148,28 +156,9 @@ export function OpponentSeatPane({
       </div>
       <div className="relative z-30 flex min-h-0 min-w-0 flex-col px-1 pb-1 pt-[calc(var(--game-seat-header-height,2.25rem)*var(--split-chrome-scale,var(--screen-scale))+0.45rem)]">
         <div className="flex min-w-0 items-start justify-end gap-1">
-          <div
-            className="flex min-w-[calc(var(--card-w)*3+0.5rem*var(--screen-scale))] shrink-0 items-start justify-end gap-[calc(0.25rem*var(--screen-scale))] overflow-visible"
-            style={zoneRailStyle}
-          >
-            <ExilePile
-              playerId={playerId}
-              size={pileSize}
-              onClick={(launcher) => onViewZone("exile", playerId, launcher)}
-            />
-            <LibraryPile
-              playerId={playerId}
-              size={pileSize}
-              onView={(launcher) => onViewZone("library", playerId, launcher)}
-            />
-            <GraveyardPile
-              playerId={playerId}
-              size={pileSize}
-              onClick={(launcher) =>
-                onViewZone("graveyard", playerId, launcher)
-              }
-            />
-          </div>
+          {layoutSlot === undefined ? <div className={pileClassName} style={zoneRailStyle}>{piles}</div>
+            : <DraggableWidget id={`opponentPiles:split:${layoutSlot}`} flexZone="splitOpponentPiles" dockGesture="handle"
+                className={pileClassName} style={zoneRailStyle}>{piles}</DraggableWidget>}
         </div>
       </div>
       <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-visible pb-3 pt-0.5">

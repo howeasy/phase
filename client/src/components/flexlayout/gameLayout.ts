@@ -1,4 +1,4 @@
-import type { GridBands } from "../../stores/preferencesStore.ts";
+import type { GridBands, Reservation } from "../../stores/preferencesStore.ts";
 import type { HandDemand } from "../hand/handFanPresentation.ts";
 import { MINI_CARD_H } from "../board/boardSizing.ts";
 import { STACK_MIN_DOCK_PX } from "../stack/stackLayout.ts";
@@ -24,6 +24,10 @@ export interface GameLayoutInputs extends Size {
   stackWidth: number;
   stackSide: "left" | "right";
   previousSideDock?: boolean;
+  railReservation?: Reservation;
+  stackReservation?: Reservation;
+  pilesReservation?: Reservation;
+  barReservation?: Reservation;
 }
 
 export interface LayoutPlan {
@@ -56,28 +60,39 @@ const FAN_GUTTER = 16;
  * banners and edit toolbar). Width decisions never depend on measured heights:
  * moving the rail to a side track cannot change its wrapping or the fan width. */
 export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
-  const { width, height, scale, mobile, compact, hand, piles, stackWidth, stackSide } = input;
+  const { width, height, scale, mobile, compact, hand, stackSide } = input;
+  const railPresent = input.railReservation?.kind !== "none";
+  const pilesPresent = input.pilesReservation?.kind !== "none";
+  const piles = input.pilesReservation?.kind === "requested"
+    ? { width: input.pilesReservation.width ?? input.piles.width, height: input.pilesReservation.height ?? input.piles.height }
+    : input.piles;
+  const stackWidth = input.stackReservation?.kind === "none" ? 0
+    : input.stackReservation?.kind === "requested" ? input.stackReservation.width ?? input.stackWidth : input.stackWidth;
   const portrait = mobile && input.portrait;
   const gap = compact ? 6 : 12;
-  const bar = input.barHeight ? input.barHeight + 6 : 0;
+  const barHeight = input.barReservation?.kind === "none" ? 0
+    : input.barReservation?.kind === "requested" ? input.barReservation.height ?? input.barHeight : input.barHeight;
+  const bar = barHeight ? barHeight + 6 : 0;
+  const fanGutter = pilesPresent ? FAN_GUTTER : 0;
   const cornerZoom = 1 + (scale - 1) * 0.6;
-  const railInline = portrait ? Math.max(0, width - 2 * gap)
-    : (mobile ? 270 : width < 1120 ? 200 : 344) * cornerZoom;
+  const railRequested = input.railReservation?.kind === "requested" ? input.railReservation : undefined;
+  const railInline = railRequested?.width ?? (portrait ? Math.max(0, width - 2 * gap)
+    : (mobile ? 270 : width < 1120 ? 200 : 344) * cornerZoom);
   // Leave the narrowest complete bar (265 HUD px) and the actual pile cluster.
-  const requestedPileWidth = Math.ceil(piles.width * input.pileScale);
+  const requestedPileWidth = pilesPresent ? Math.ceil(piles.width * input.pileScale) : 0;
   const spare = width - requestedPileWidth - (bar ? 265 * scale : 160) - 2 * gap - 8;
   // Preserve a usable ribbon and the piles at their minimum preference
   // before granting the rail any space. Portrait has a separate rail row.
-  const railRoom = width - MIN_FAN_WIDTH - FAN_GUTTER - Math.ceil(piles.width / 2) - 2 * gap;
+  const railRoom = width - MIN_FAN_WIDTH - fanGutter - (pilesPresent ? Math.ceil(piles.width / 2) : 0) - 2 * gap;
   const railScale = Math.min(input.railScale, portrait ? 1
     : Math.min(Math.max(1, spare / railInline), Math.max(0.5, railRoom / railInline)));
-  const railWidth = portrait ? width : Math.ceil(railInline * railScale) + 2 * gap;
+  const railWidth = !railPresent ? 0 : portrait ? width : Math.ceil(railInline * railScale) + 2 * gap;
   const handWidth = width - (portrait ? 0 : railWidth);
-  const pileWidth = Math.min(requestedPileWidth, Math.max(0, handWidth - FAN_GUTTER - MIN_FAN_WIDTH));
+  const pileWidth = Math.min(requestedPileWidth, Math.max(0, handWidth - fanGutter - MIN_FAN_WIDTH));
   const pileScale = pileWidth < requestedPileWidth ? pileWidth / piles.width : input.pileScale;
-  const pileHeight = Math.ceil(piles.height * pileScale);
-  const fanWidth = handWidth - pileWidth - FAN_GUTTER;
-  const naturalHeight = Math.ceil(input.railHeight * railScale) + 2 * gap;
+  const pileHeight = pilesPresent ? Math.ceil(piles.height * pileScale) : 0;
+  const fanWidth = handWidth - pileWidth - fanGutter;
+  const naturalHeight = railPresent ? Math.ceil((railRequested?.height ?? input.railHeight) * railScale) + 2 * gap : 0;
   const stackOnRight = stackSide === "right";
   // Two seats need a creature and a support track each, plus the combat
   // divider. The split band leaves 40% for the local seat. A short log-open
@@ -105,7 +120,7 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
   // A short rail shares the bottom band. A tall one costs less board space
   // beside it. Keep a small dead band so rounding cannot flip the choice.
   const shared = Math.max(handFloor, bandPixels(input.bands.bottom, height, scale, compact));
-  const sideDock = !portrait && (mobile || compact || railHeight > shared + (input.previousSideDock ? 8 : 24));
+  const sideDock = railPresent && !portrait && (mobile || compact || railHeight > shared + (input.previousSideDock ? 8 : 24));
   const rightDock = sideDock ? railWidth : 0;
   const stackSharesRail = stackOnRight && sideDock;
   // A short landscape phone can put the stack directly above the rail
@@ -133,11 +148,11 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
   const boardHeight = bandHeight - bottom - top;
   const battlefield = { x: left, y: top, width: width - left - right, height: boardHeight };
   const rail = { x: width - railWidth, y: frameHeight - railHeight, width: railWidth, height: railHeight };
-  const stack = stackBelow
+  const stack = input.stackReservation?.kind === "none" ? { x: 0, y: 0, width: 0, height: 0 } : stackBelow
     ? { x: 0, y: top + boardHeight, width: width - rightDock, height: stackRow }
     : { x: stackOnRight ? width - stackInline : 0, y: 0, width: stackInline,
         height: Math.min(top + boardHeight, stackSharesRail ? rail.y : frameHeight) };
-  const railRunway = sideDock && (!stackSharesRail || !stackWidth) ? rail.y
+  const railRunway = !railPresent ? 0 : sideDock && (!stackSharesRail || !stackWidth) ? rail.y
     : portrait ? 0 : Math.max(0, rail.y - (frameHeight - bottom));
   return {
     battlefield, stack, rail, sideDock, railScale, railInline, railRunway, frameHeight,

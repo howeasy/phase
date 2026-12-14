@@ -613,7 +613,7 @@ describe("stack count and fan", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1700 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 1000 });
     usePreferencesStore.setState((state) => ({ flexLayout: {
-      ...state.flexLayout, scales: { ...state.flexLayout.scales, stack: scale },
+      ...state.flexLayout, overrides: { ...state.flexLayout.overrides, stackPanel: { scale } },
     } }));
     seedPanel();
     render(<StackDisplay effectiveMultiplayerBoardLayout="focused" />);
@@ -633,7 +633,7 @@ describe("stack count and fan", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1700 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 1000 });
     usePreferencesStore.setState((state) => ({ flexLayout: {
-      ...state.flexLayout, scales: { ...state.flexLayout.scales, stack: scale },
+      ...state.flexLayout, overrides: { ...state.flexLayout.overrides, stackPanel: { scale } },
     } }));
     seedPanel();
     render(<StackDisplay effectiveMultiplayerBoardLayout="focused" />);

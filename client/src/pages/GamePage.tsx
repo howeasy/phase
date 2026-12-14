@@ -46,6 +46,7 @@ import { useDraftStore } from "../stores/draftStore";
 import { loadActiveQuickDraft } from "../services/quickDraftPersistence";
 import type { DraftMatchResult } from "../services/quickDraftPersistence";
 import { useGameLayout } from "../hooks/useGameLayout.ts";
+import { FloatingWidgetHost } from "../components/flexlayout/FloatingWidgetHost.tsx";
 import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
 import { useDebugHandReveal } from "../hooks/useDebugHandReveal";
 import { usePublishBoardInsets } from "../hooks/boardColumnInsets";
@@ -79,7 +80,7 @@ import { BlockAssignmentLines } from "../components/board/BlockAssignmentLines.t
 import { BlockRequirementBadges } from "../components/combat/BlockRequirementBadges.tsx";
 import { AttackRequirementBadges } from "../components/combat/AttackRequirementBadges.tsx";
 import { BlockerConstraintBadges } from "../components/combat/BlockerConstraintBadges.tsx";
-import { GameBoard } from "../components/board/GameBoard.tsx";
+import { BattlefieldViewport } from "../components/flexlayout/BattlefieldViewport.tsx";
 import { CardImage } from "../components/card/CardImage.tsx";
 import { GameCardPreview } from "../components/card/GameCardPreview.tsx";
 import { CardReportDialog } from "../components/card/CardReportDialog.tsx";
@@ -1727,8 +1728,10 @@ function GamePageContent({
 
   return (
     <div
+      data-widget-game=""
       className={`game-no-select flex h-[100dvh] w-full flex-col bg-gray-950 lg:flex-row${showDebugBounds ? " debug-bounds" : ""}`}
     >
+      <FloatingWidgetHost style={gamePageStyle}>
       <div
         ref={containerRef}
         data-log-open={logPanelOpen ? "" : undefined}
@@ -1848,7 +1851,7 @@ function GamePageContent({
                 <OpponentHand />
               </div>
               <DraggableWidget
-                target={{ kind: "widget", key: "opponentPiles" }}
+                id="opponentPiles"
                 flexZone="opponentPiles"
                 className="flex items-start justify-self-end gap-1.5 px-1 py-1"
                 style={playerZoneRailStyle}
@@ -1892,10 +1895,9 @@ function GamePageContent({
           ref={layout.battlefield}
           className="relative z-30 flex min-h-0 min-w-0 flex-col"
           style={{ gridArea: "2 / 2" }}
-          data-flex-zone="battlefield"
           data-tap-through
         >
-          <GameBoard
+          <BattlefieldViewport
             bounds={plan.battlefield}
             effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout}
             oppHud={oppHud}
@@ -1917,18 +1919,18 @@ function GamePageContent({
             className={`absolute inset-x-0 ${isMobile ? "overflow-clip" : ""}`}
             style={{ bottom: 0, height: plan.fanAnchor }}
           >
-            <div
+            <DraggableWidget
+              id="hand"
               className="flex items-end justify-center"
-              data-flex-zone="playerHandRow"
+              flexZone="playerHandRow"
               style={{ paddingLeft: "var(--hand-piles-reserve)" }}
             >
               <PlayerHand interactionDisabled={boardChoiceLayerActive} slimBar={slimBar} onDemand={layout.setHand} />
-            </div>
+            </DraggableWidget>
           </div>
           <DraggableWidget
-            target={{ kind: "widget", key: "playerPiles" }}
+            id="playerPiles"
             flexZone="playerPiles"
-            scaleKey="playerPiles"
             maxScale={plan.pileScale}
             className="pointer-events-none absolute left-0 bottom-0 z-10 flex w-fit flex-col items-start justify-end gap-0.5 p-1 lg:gap-1 lg:p-3 [&>*]:pointer-events-auto [&>div>*]:pointer-events-auto"
             // Anchor box-scale to the bottom-left dock corner. No left-rail
@@ -1984,7 +1986,7 @@ function GamePageContent({
               }}
             >
               <DraggableWidget
-                target={{ kind: "widget", key: "playerHud" }}
+                id="playerHud"
                 flexZone="playerHud"
                 // Only the bar and its buttons take the pointer: the boxes
                 // around them would take it from a card showing past the
@@ -2018,9 +2020,9 @@ function GamePageContent({
           }}
         >
       <DraggableWidget
-        target={{ kind: "widget", key: "actionRail" }}
+        id="actionRail"
         flexZone="actionRail"
-        scaleKey="actionRail"
+        inert={isReconnecting}
         maxScale={railMaxScale}
         // The reversed scrollport can reveal overflow above its start, not
         // below it or to its left. Keep the scaled width and bottom edge in
@@ -2385,7 +2387,7 @@ function GamePageContent({
           {/* Eye to Eye / Mouth to Mouth: real-time clicking contest + result banner. */}
           <ContestOverlay />
 
-          <DialogHost>
+          <DialogHost layoutWidgets>
             {waitingFor != null &&
               isClickThroughWaitingFor(waitingFor, objects) &&
               canActForWaitingState && <TargetingOverlay boardRef={layout.battlefield} playerHud={playerHudElement} />}
@@ -2782,6 +2784,7 @@ function GamePageContent({
       {/* This is a peer of the board and log columns: a preview opened from a
           log card must not be clipped by the paint-contained board column. */}
       <GameCardPreview />
+      </FloatingWidgetHost>
     </div>
   );
 }

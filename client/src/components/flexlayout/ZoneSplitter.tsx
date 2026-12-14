@@ -36,7 +36,7 @@ export function ZoneSplitter({ side, top, left, width, size, bandHeight, limits 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // Only the primary button (a finger or pen contact reports it too) starts or takes over a drag.
     if (e.button > 0 || !enabled) return;
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    e.currentTarget.setPointerCapture(e.pointerId);
     startRef.current = {
       y: e.clientY,
       pointerId: e.pointerId,
@@ -71,27 +71,23 @@ export function ZoneSplitter({ side, top, left, width, size, bandHeight, limits 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (startRef.current?.pointerId !== e.pointerId) return;
     startRef.current = null;
-    (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
   };
 
   return (
     <div
-      role="separator"
-      aria-orientation="horizontal"
-      aria-disabled={!enabled}
-      data-flex-splitter={side}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      // A cancelled pointer ends the drag like a release; otherwise the next move over the
-      // separator would resize from the stale origin with no button down.
-      onPointerCancel={handlePointerUp}
-      // Capture can be lost with neither of those; a no-op after them.
-      onLostPointerCapture={handlePointerUp}
-      className="group fixed inset-x-0 z-[71] flex h-6 -translate-y-1/2 cursor-row-resize touch-none items-center justify-center aria-disabled:cursor-not-allowed aria-disabled:opacity-40"
+      className="pointer-events-none fixed inset-x-0 z-[71] flex h-6 -translate-y-1/2 items-center justify-center"
       style={{ top, left, width }}
     >
-      <SplitterHandle orientation="horizontal" />
+      <SplitterHandle
+        side={side}
+        aria-disabled={!enabled}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onLostPointerCapture={handlePointerUp}
+      />
     </div>
   );
 }

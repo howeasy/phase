@@ -2,12 +2,10 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { type MotionStyle, type MotionValue, type PanInfo, useMotionValue } from "framer-motion";
 
 import { useUiStore } from "../stores/uiStore.ts";
-import {
-  usePreferencesStore,
-  type FlexTableSize,
-  type FlexWidgetKey,
-  type WidgetOffset,
-} from "../stores/preferencesStore.ts";
+import { usePreferencesStore, type WidgetOffset } from "../stores/preferencesStore.ts";
+import type { WidgetId } from "../components/flexlayout/widgetRegistry.ts";
+import { useWidgetAnchor } from "./useWidgetAnchor.ts";
+import { useWidgetSurface } from "./useWidgetSurface.ts";
 
 /** Keep at least this many pixels of a widget on-screen when clamping a
  *  cross-monitor offset back into view. */
@@ -16,12 +14,6 @@ const VIEWPORT_MARGIN = 24;
 /** Release within this many pixels of the docked home (offset 0,0) and the
  *  widget magnetically snaps back home. Matches the home-ghost affordance. */
 const SNAP_HOME_PX = 28;
-
-/** What a draggable wrapper repositions. A shared-global widget, or the opponent
- *  HUD whose offset is keyed by table size (1v1 vs multiplayer). */
-export type DraggableTarget =
-  | { kind: "widget"; key: FlexWidgetKey }
-  | { kind: "opponentHud"; tableSize: FlexTableSize };
 
 /** Allowed translations relative to the widget's untransformed anchor. */
 export interface WidgetOffsetBounds {
@@ -56,28 +48,6 @@ export interface DraggableWidgetProps {
   scale: number;
 }
 
-function useTargetOffset(target: DraggableTarget): WidgetOffset | undefined {
-  // Scoped selector: returns the same reference until THIS target's offset
-  // changes, so dragging one widget never re-renders the others.
-  return usePreferencesStore((s) =>
-    target.kind === "widget"
-      ? s.flexLayout.widgets[target.key]
-      : s.flexLayout.opponentHudByTableSize[target.tableSize],
-  );
-}
-
-/** Widgets that support a whole-box `transform: scale()` (the ones with a scale
- *  stepper in the edit toolbar). Their keys are both `FlexWidgetKey` and
- *  `FlexScaleKey`, so the lookup below narrows safely. */
-const BOX_SCALABLE_WIDGETS = new Set<FlexWidgetKey>(["actionRail", "playerPiles"]);
-
-function useTargetScale(target: DraggableTarget): number {
-  return usePreferencesStore((s) => {
-    if (target.kind !== "widget" || !BOX_SCALABLE_WIDGETS.has(target.key)) return 1;
-    return s.flexLayout.scales?.[target.key as "actionRail" | "playerPiles"] ?? 1;
-  });
-}
-
 /**
  * Makes a board widget drag-repositionable in Flex Layout edit mode, persisting
  * its offset to `preferencesStore`. Net-new infrastructure built directly on
@@ -87,15 +57,15 @@ function useTargetScale(target: DraggableTarget): number {
  * the call site decides which node to wrap so existing transforms (e.g. a HUD's
  * `-translate-x-1/2`) on the outer node are never clobbered.
  */
-export function useDraggableWidget(
-  target: DraggableTarget,
+export function useWidgetGesture(
+  id: WidgetId,
   offsetBounds?: WidgetOffsetBounds,
   maxScale = Infinity,
 ): DraggableWidgetProps {
-  const flexEditMode = useUiStore((s) => s.flexEditMode);
-  const offset = useTargetOffset(target);
-  const scale = Math.min(useTargetScale(target), maxScale);
-  const ref = useRef<HTMLDivElement>(null);
+  const { definition, offset, scale: savedScale } = useWidgetSurface(id);
+  const flexEditMode = useUiStore((s) => s.flexEditMode && definition.capabilities.move);
+  const scale = Math.min(savedScale, maxScale);
+  const { ref, measure } = useWidgetAnchor(id, "home");
   const x = useMotionValue(offset?.dx ?? 0);
   const y = useMotionValue(offset?.dy ?? 0);
   const [dragging, setDragging] = useState(false);
@@ -109,22 +79,13 @@ export function useDraggableWidget(
   const bounded = offsetBounds !== undefined;
   // Scroll clipping can start or stop mid-gesture. Unlike a fitted HUD,
   // the rail must follow the current scrollport, not the initial anchor.
-  const rail = target.kind === "widget" && target.key === "actionRail";
+  const rail = id === "actionRail";
   const fitRail = useCallback(() => {
     if (!rail || left === undefined || right === undefined || top === undefined || bottom === undefined) return;
     x.set(Math.max(left, Math.min(right, x.get())));
     y.set(Math.max(top, Math.min(bottom, y.get())));
   }, [rail, left, right, top, bottom, x, y]);
-  const measureAnchor = useCallback(() => {
-    const el = ref.current;
-    if (!el) return { x: 0, y: 0 };
-    const rect = el.getBoundingClientRect();
-    const transform = getComputedStyle(el).transform;
-    const matrix = new DOMMatrixReadOnly(transform === "none" ? undefined : transform);
-    // Subtract the DOM's rendered translation, not motion values that Framer
-    // may already have advanced. The remainder includes dock/board/scale shifts.
-    return { x: rect.left - matrix.e, y: rect.top - matrix.f };
-  }, []);
+  const measureAnchor = useCallback(() => measure() ?? { x: 0, y: 0 }, [measure]);
 
   // CSS anchors can change even when the four translation limits do not.
   // Compensate the fitted HUD before paint. A newly clipped rail must
@@ -168,18 +129,13 @@ export function useDraggableWidget(
     if (rect.bottom < VIEWPORT_MARGIN) cy += VIEWPORT_MARGIN - rect.bottom;
     if (cx !== x.get()) x.set(cx);
     if (cy !== y.get()) y.set(cy);
-  }, [offset?.dx, offset?.dy, offset, x, y, left, right, top, bottom, dragging]);
+  }, [offset?.dx, offset?.dy, offset, ref, x, y, left, right, top, bottom, dragging]);
 
   const persist = useCallback(
     (next: WidgetOffset) => {
-      const store = usePreferencesStore.getState();
-      if (target.kind === "widget") {
-        store.setFlexWidgetOffset(target.key, next);
-      } else {
-        store.setFlexOpponentHudOffset(target.tableSize, next);
-      }
+      if (id !== "hand") usePreferencesStore.getState().setFlexWidgetOffset(id, next);
     },
-    [target],
+    [id],
   );
 
   const onDragStart = useCallback((_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {

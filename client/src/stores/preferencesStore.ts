@@ -10,6 +10,7 @@ import type {
   PhaseStop,
   PriorityPassingMode,
   StandingPriorityMode,
+  WaitingFor,
 } from "../adapter/types";
 import { DEFAULT_CHALLENGE_DECK } from "../data/challengeDeckRegistry";
 import type { CommanderBracket } from "../types/bracket";
@@ -159,25 +160,47 @@ export interface WidgetOffset {
   dx: number;
   dy: number;
 }
-/** Draggable widgets whose position is shared across all table sizes. The
- *  opponent HUD is intentionally absent here — it's the one element whose
- *  structure differs by table size, so it's keyed separately (see
- *  {@link FlexTableSize}). */
-export type FlexWidgetKey =
+export type Reservation =
+  | { kind: "automatic" }
+  | { kind: "requested"; width?: number; height?: number }
+  | { kind: "none" };
+
+export type WidgetPlacement =
+  | { kind: "docked"; offset?: WidgetOffset }
+  | { kind: "floating"; anchor: { x: number; y: number }; pivot: { x: number; y: number } };
+
+export interface WidgetOverride {
+  placement?: WidgetPlacement;
+  width?: number;
+  height?: number;
+  scale?: number;
+  visibility?: "visible" | "hidden";
+  order?: number;
+}
+
+/** Prompt roles are stable across prompt instances and game sessions. */
+export type DialogWidgetId = `dialog:${Uncapitalize<WaitingFor["type"]> | "ability" | "enchantments" | "chooseAmount"}`;
+export type SplitSeatWidgetId = `${"opponentHud" | "opponentPiles"}:split:${number}`;
+export type WidgetId =
   | "playerHud"
   | "stackPanel"
   | "logPanel"
   | "actionRail"
   | "playerPiles"
-  | "opponentPiles";
+  | "opponentPiles"
+  | "opponentHud:oneVsOne"
+  | "opponentHud:multiplayer"
+  | "battlefield"
+  | "summaryTile"
+  | "hand"
+  | DialogWidgetId
+  | SplitSeatWidgetId;
+type AdjustableWidgetId = Exclude<WidgetId, "hand">;
 /** The three reorderable cells of the battlefield middle row. Stored as an
  *  order so the user can permute them (drag-to-reorder); flexbox reflows. */
 export type MiddleCell = "lands" | "support" | "command";
 /** Default left-to-right order — reproduces today's lands · support · command. */
 export const DEFAULT_MIDDLE_ROW_ORDER: readonly MiddleCell[] = ["lands", "support", "command"];
-/** Table sizes the opponent HUD position is keyed by: 1v1 renders a single pill,
- *  multiplayer a tab strip, so a shared offset wouldn't fit both. */
-export type FlexTableSize = "oneVsOne" | "multiplayer";
 /** Pixel caps are reference-viewport lengths: desktop rows paint
  * `min(pct%, pxCap × screenScale px)`. Percentages remain viewport-relative;
  * the battlefield's middle `1fr` absorbs the remainder. */
@@ -199,7 +222,7 @@ export type FlexPresetId = "default" | "layout2" | "layout3" | "custom";
  *  `responsiveScale`) and `summaryTile` (the collapsed lands/support overflow
  *  pills) — and widget box-scales — `actionRail` and `playerPiles` — applied as
  *  a `transform: scale()` on the whole `DraggableWidget`. Absent ⇒ 1. */
-export type FlexScaleKey = "stack" | "summaryTile" | "actionRail" | "playerPiles";
+export type FlexScaleKey = "stackPanel" | "summaryTile" | "actionRail" | "playerPiles";
 /** Content alignment within a middle-row cell — maps to flexbox `justify-*`. */
 export type CellAlign = "start" | "center" | "end";
 /** Per-cell default alignment, reproducing the prior hardcoded layout: lands hug
@@ -213,9 +236,7 @@ export const DEFAULT_CELL_ALIGN: Record<MiddleCell, CellAlign> = {
  *  table-size-keyed. Presets are authoritative — applying one replaces every
  *  field wholesale. Any manual edit flips `activePreset` to "custom".
  *
- *  `landSupportRatio` and `scales` are optional so a config persisted before
- *  they existed (or cloud-synced from an older client) reads as the neutral
- *  default rather than `undefined`; consumers apply `?? 0.5` / `?? 1`. */
+ *  An absent override means fully automatic placement and sizing. */
 export interface FlexLayoutConfig {
   gridBands: GridBands;
   /** Lands' share of the lands↔support middle row, 0..1. Support takes the
@@ -224,12 +245,9 @@ export interface FlexLayoutConfig {
   /** Left-to-right order of the middle-row cells. Absent ⇒
    *  {@link DEFAULT_MIDDLE_ROW_ORDER} (lands · support · command). */
   middleRowOrder?: MiddleCell[];
-  /** Per-zone aspect-preserving size multipliers. Absent key ⇒ 1.0. */
-  scales?: Partial<Record<FlexScaleKey, number>>;
   /** Per-cell content alignment. Absent key ⇒ {@link DEFAULT_CELL_ALIGN}. */
   cellAlign?: Partial<Record<MiddleCell, CellAlign>>;
-  widgets: Partial<Record<FlexWidgetKey, WidgetOffset>>;
-  opponentHudByTableSize: Partial<Record<FlexTableSize, WidgetOffset>>;
+  overrides: Partial<Record<AdjustableWidgetId, WidgetOverride>>;
   activePreset: FlexPresetId;
 }
 
@@ -247,10 +265,8 @@ export function defaultFlexLayout(): FlexLayoutConfig {
     gridBands: { top: { pct: 12, pxCap: 100 }, bottom: { pct: 18, pxCap: 150 } },
     landSupportRatio: DEFAULT_LAND_SUPPORT_RATIO,
     middleRowOrder: [...DEFAULT_MIDDLE_ROW_ORDER],
-    scales: {},
     cellAlign: {},
-    widgets: {},
-    opponentHudByTableSize: {},
+    overrides: {},
     activePreset: "default",
   };
 }
@@ -278,16 +294,35 @@ function cloneFlexLayout(config: FlexLayoutConfig): FlexLayoutConfig {
     },
     landSupportRatio: config.landSupportRatio,
     middleRowOrder: config.middleRowOrder ? [...config.middleRowOrder] : undefined,
-    scales: { ...config.scales },
     cellAlign: { ...config.cellAlign },
-    widgets: Object.fromEntries(
-      Object.entries(config.widgets).map(([k, v]) => [k, { ...v }]),
-    ),
-    opponentHudByTableSize: Object.fromEntries(
-      Object.entries(config.opponentHudByTableSize).map(([k, v]) => [k, { ...v }]),
-    ),
+    overrides: structuredClone(config.overrides),
     activePreset: config.activePreset,
   };
+}
+
+function migrateWidgetOverrides(layout: object) {
+  const { widgets, opponentHudByTableSize, scales, overrides: current, ...rest } = layout as {
+    widgets?: Partial<Record<AdjustableWidgetId, WidgetOffset>>;
+    opponentHudByTableSize?: Partial<Record<"oneVsOne" | "multiplayer", WidgetOffset>>;
+    scales?: Partial<Record<"stack" | Exclude<FlexScaleKey, "stackPanel">, number>>;
+    overrides?: FlexLayoutConfig["overrides"];
+  };
+  const overrides: FlexLayoutConfig["overrides"] = {};
+  for (const [id, offset] of Object.entries(widgets ?? {})) {
+    overrides[id as AdjustableWidgetId] = { placement: { kind: "docked", offset } };
+  }
+  for (const [size, offset] of Object.entries(opponentHudByTableSize ?? {})) {
+    overrides[`opponentHud:${size}` as AdjustableWidgetId] = { placement: { kind: "docked", offset } };
+  }
+  for (const [key, scale] of Object.entries(scales ?? {})) {
+    const id = key === "stack" ? "stackPanel" : key as FlexScaleKey;
+    overrides[id] = { ...overrides[id], scale };
+  }
+  return { ...rest, overrides: current ?? overrides };
+}
+
+export function dockedWidgetOffset(placement: WidgetPlacement | undefined): WidgetOffset | undefined {
+  return placement?.kind === "docked" ? placement.offset : undefined;
 }
 
 function defaultAiSeat(): AiSeatPref {
@@ -655,11 +690,10 @@ interface PreferencesActions {
   /** Resize one board grid band (top or bottom); the `1fr` middle absorbs the
    *  change. Flips `activePreset` to "custom". */
   setFlexBand: (side: "top" | "bottom", track: CappedTrack) => void;
-  /** Reposition a shared-global widget. Flips `activePreset` to "custom". */
-  setFlexWidgetOffset: (key: FlexWidgetKey, offset: WidgetOffset) => void;
-  /** Reposition the opponent HUD for the current table size only (so 1v1 and
-   *  multiplayer keep distinct spots). Flips `activePreset` to "custom". */
-  setFlexOpponentHudOffset: (tableSize: FlexTableSize, offset: WidgetOffset) => void;
+  /** Save a docked offset without changing a widget's other overrides. */
+  setFlexWidgetOffset: (id: AdjustableWidgetId, offset: WidgetOffset) => void;
+  /** Apply changed geometry together on release. Flips `activePreset` to "custom". */
+  setWidgetOverride: (id: AdjustableWidgetId, patch: WidgetOverride) => void;
   /** Set the lands↔support split (lands' share, clamped 0..1). The support
    *  column takes the remainder. Flips `activePreset` to "custom". */
   setFlexLandSupportRatio: (ratio: number) => void;
@@ -718,7 +752,7 @@ function migrateAiSeat(seat: LegacyAiSeatPref): AiSeatPref {
 
 export const usePreferencesStore = create<PreferencesState & PreferencesActions>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       ...buildDefaultPreferences(),
 
       // Store owns the language; i18n/index.ts subscribes and mirrors it into i18next.
@@ -923,22 +957,13 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
             activePreset: "custom",
           },
         })),
-      setFlexWidgetOffset: (key, offset) =>
+      setFlexWidgetOffset: (id, offset) =>
+        get().setWidgetOverride(id, { placement: { kind: "docked", offset } }),
+      setWidgetOverride: (id, patch) =>
         set((state) => ({
           flexLayout: {
             ...state.flexLayout,
-            widgets: { ...state.flexLayout.widgets, [key]: offset },
-            activePreset: "custom",
-          },
-        })),
-      setFlexOpponentHudOffset: (tableSize, offset) =>
-        set((state) => ({
-          flexLayout: {
-            ...state.flexLayout,
-            opponentHudByTableSize: {
-              ...state.flexLayout.opponentHudByTableSize,
-              [tableSize]: offset,
-            },
+            overrides: { ...state.flexLayout.overrides, [id]: { ...state.flexLayout.overrides[id], ...patch } },
             activePreset: "custom",
           },
         })),
@@ -959,15 +984,8 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
             activePreset: "custom",
           },
         })),
-      setFlexScale: (key, scale) =>
-        set((state) => ({
-          flexLayout: {
-            ...state.flexLayout,
-            // Clamp to a sane, readable range (half to double the auto-size).
-            scales: { ...state.flexLayout.scales, [key]: Math.min(2, Math.max(0.5, scale)) },
-            activePreset: "custom",
-          },
-        })),
+      setFlexScale: (id, scale) =>
+        get().setWidgetOverride(id, { scale: Math.min(2, Math.max(0.5, scale)) }),
       setFlexCellAlign: (cell, align) =>
         set((state) => ({
           flexLayout: {
@@ -983,7 +1001,7 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
     }),
     {
       name: "phase-preferences",
-      version: 42,
+      version: 43,
       partialize: ({ priorityPassingModePicks: _session, ...stored }) => stored,
       // v0 → v1: flat aiDifficulty + aiDeckName become aiSeats[0].
       // v1 → v2: discrete animationSpeed/combatPacing enums become numeric
@@ -1319,6 +1337,10 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
 
         if (version < 40 && isMemoryConstrainedDevice()) {
           migrated = { ...migrated, cardAnimationStyle: "classic" };
+        }
+
+        if (version < 43 && migrated.flexLayout && typeof migrated.flexLayout === "object") {
+          migrated = { ...migrated, flexLayout: migrateWidgetOverrides(migrated.flexLayout) };
         }
 
         return {

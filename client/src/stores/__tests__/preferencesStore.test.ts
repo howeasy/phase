@@ -5,6 +5,39 @@ import { usePreferencesStore } from "../preferencesStore";
 import { emptyPoolSelection } from "../../services/randomPoolSelection";
 
 describe("preferencesStore", () => {
+  it("migrates the v42 layout envelope without creating placements for untouched widgets", async () => {
+    const initial = usePreferencesStore.getState();
+    const key = "phase-preferences";
+    const previous = localStorage.getItem(key);
+    try {
+      // v42 persisted layout shape from e2e/layoutResizeGrip.spec.ts and
+      // e2e/stackReview.spec.ts, with one table-size HUD offset.
+      localStorage.setItem(key, JSON.stringify({ version: 42, state: { flexLayout: {
+        gridBands: { top: { pct: 12, pxCap: 100 }, bottom: { pct: 18, pxCap: 150 } },
+        widgets: { stackPanel: { dx: -45, dy: 17 } },
+        opponentHudByTableSize: { multiplayer: { dx: 4, dy: 9 } },
+        scales: { stack: 1.25, actionRail: 1.5, playerPiles: 1.5 },
+        activePreset: "custom",
+      } } }));
+      await usePreferencesStore.persist.rehydrate();
+      const layout = usePreferencesStore.getState().flexLayout;
+      expect(layout.overrides).toEqual({
+        stackPanel: { placement: { kind: "docked", offset: { dx: -45, dy: 17 } }, scale: 1.25 },
+        "opponentHud:multiplayer": { placement: { kind: "docked", offset: { dx: 4, dy: 9 } } },
+        actionRail: { scale: 1.5 },
+        playerPiles: { scale: 1.5 },
+      });
+      expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ version: 43, state: { flexLayout: layout } });
+      for (const legacyField of ["widgets", "opponentHudByTableSize", "scales"]) {
+        expect(layout).not.toHaveProperty(legacyField);
+      }
+    } finally {
+      usePreferencesStore.setState(initial);
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
+
   it("persists a profile sleeve and viewer preference and ignores unknown gallery IDs", async () => {
     const store = usePreferencesStore;
     const initial = store.getState();
@@ -22,7 +55,7 @@ describe("preferencesStore", () => {
       await store.persist.rehydrate();
       expect(store.getState()).toMatchObject({ defaultSleeve: { pattern: "Orbit", color: "#1b183e" }, showOpponentsSleeves: false });
 
-      expect(saved.version).toBe(42);
+      expect(saved.version).toBe(43);
       localStorage.setItem(key, JSON.stringify({ version: 41, state: { defaultSleeve: "moss" } }));
       await store.persist.rehydrate();
       expect(store.getState().defaultSleeve).toEqual({ pattern: "Panel", color: "#213626" });
