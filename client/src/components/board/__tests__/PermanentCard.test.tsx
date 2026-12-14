@@ -3283,6 +3283,18 @@ describe("PermanentCard", () => {
       expect(permanentNode()!.style.transform).toBe("");
     });
 
+    it("keeps a veil applied after mount when the inline style is reset", () => {
+      renderPermanent();
+
+      act(() => useAnimationStore.getState().veilFlight(1));
+      // What framer's layout projection does to a shared-layout element.
+      permanentNode()!.style.visibility = "";
+      expect(permanentNode()!.classList.contains("invisible")).toBe(true);
+
+      act(() => useAnimationStore.getState().unveilFlight(1));
+      expect(permanentNode()!.classList.contains("invisible")).toBe(false);
+    });
+
     it("shows once the flight releases it", () => {
       useAnimationStore.getState().veilFlight(1);
       renderPermanent();

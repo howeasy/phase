@@ -1286,7 +1286,9 @@ export const PermanentCard = memo(function PermanentCard({
       }).filter((token) => token !== null).join(" ") || undefined}
       data-card-hover
       layoutId={`permanent-${objectId}`}
-      className="relative inline-flex w-fit cursor-pointer overflow-visible rounded-lg self-end select-none"
+      // The class keeps the veil: a shared-layout projection resets an inline
+      // visibility, and a landing veils the card just after it mounts.
+      className={`relative inline-flex w-fit cursor-pointer overflow-visible rounded-lg self-end select-none${isVeiledByAnimation || flightHidden ? " invisible" : ""}`}
       style={{
         // A small tilt's corners reach into the row beside it, and that row's layer (z-10) would take their clicks.
         zIndex: attachmentsLifted ? HOVERED_ATTACHMENT_HOST_Z_INDEX : isHovered ? HOVERED_CARD_Z_INDEX : isAttacking ? 50 : isRotatedFull && tapAngle <= 45 ? TILTED_CARD_Z_INDEX : undefined,
