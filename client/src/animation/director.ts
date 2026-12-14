@@ -162,7 +162,8 @@ function handleStepChange(): void {
       cancelDrawCues();
       const remaining = withoutDraw * timing.pace - (performance.now() - timing.startMs);
       if (timing.presented) armPresentedStep(step, remaining);
-      else armStepTimer(remaining > 0 ? remaining + grace : 0);
+      // Effects other than the draw keep the presenter's grace: it has not reported them yet.
+      else armStepTimer(withoutDraw > 0 ? Math.max(0, remaining) + grace : 0);
     };
   }
   if (query && !skipDraw) {

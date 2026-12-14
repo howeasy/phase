@@ -198,8 +198,14 @@ describe("director", () => {
     await run;
   });
 
+  const drawAndHit = () => {
+    const draw = drawStep();
+    return { duration: draw.duration, effects: [...draw.effects, ...step(300).effects] };
+  };
+
   it("waits out the rest of a beat whose draw speed zero cuts", async () => {
-    const mixed = { ...step(300), effects: [...drawStep().effects, ...step(300).effects] };
+    const mixed = drawAndHit();
+    expect(mixed.duration).toBeGreaterThan(300);
     const run = director.play({ steps: [mixed], snapshotSeq: 1, state: stateWithStack() });
     const settlement = track(run);
     usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
@@ -207,6 +213,23 @@ describe("director", () => {
     expect(settlement.done()).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await run;
+  });
+
+  it("keeps the presenter's grace for the rest of a beat it has not reported", async () => {
+    const detach = director.attachPresenter();
+    try {
+      const run = director.play({ steps: [drawAndHit()], snapshotSeq: 1, state: stateWithStack() });
+      const settlement = track(run);
+      await vi.advanceTimersByTimeAsync(400);
+      usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settlement.done()).toBe(false);
+      director.presented(useAnimationStore.getState().activeStep!);
+      await vi.advanceTimersByTimeAsync(300);
+      await run;
+    } finally {
+      detach();
+    }
   });
 
   it("cancels the outstanding draw handoff when reduced motion changes after the last beat", async () => {
