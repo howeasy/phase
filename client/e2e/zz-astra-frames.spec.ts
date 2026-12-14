@@ -1,3 +1,4 @@
+// @ts-nocheck: scratch capture spec, never pushed.
 // Live board zoom: the clipping/overlap matrix at several sizes, plus wheel, key and pinch input
 // against the real built client and WASM adapter. The page callbacks run in the browser.
 /// <reference lib="dom" />
