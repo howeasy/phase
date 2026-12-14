@@ -660,6 +660,8 @@ function TokenFamily({ entries, children }: { entries: RowEntry[]; children: Rea
 /** Below this face height a card's name bar can no longer be read, so a
  *  crowded lane shows the counted pile instead. */
 const MIN_FITTED_FACE_PX = 44;
+/** The pile's "Creatures · N" button at its own width, which a card beside it has to leave free. */
+const PILE_BUTTON_PX = 88;
 
 interface Outsets {
   left: number; right: number; top: number; bottom: number;
@@ -952,9 +954,18 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     // A tilted front card's corners reach past its upright box. Reserve them above and below, or a pile that fills
     // its lane paints out of the seat and the whole seat is zoomed to bring it back.
     const frontH = `min(${demand}px, calc((100cqw - ${m.extraWidth}px) / ${m.widthFactor}), calc((100cqh - ${m.extraHeight}px) / ${m.heightFactor + 2 * m.spill}))`;
-    return <>{ruler}<div ref={rowRef} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined} className="relative flex w-full min-w-0 items-center gap-2"
+    // A phone's opponent panes can be too narrow to hold a readable face beside the button. The button goes under the card
+    // when that leaves the card larger, and a lane too short for any readable face shows the button alone.
+    const faceIn = (width: number, height: number) =>
+      Math.min((width - m.extraWidth) / m.widthFactor, (height - m.extraHeight) / (m.heightFactor + 2 * m.spill));
+    const beside = faceIn(lane.width - PILE_BUTTON_PX - 8, lane.height);
+    const stacked = isPhone && faceIn(lane.width, lane.height - (regroup ? 2 : 1) * (44 + 8)) > beside;
+    const buttonOnly = isPhone && !stacked && beside < MIN_FITTED_FACE_PX / 2;
+    return <>{ruler}<div ref={rowRef} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined}
+      data-pile-layout={buttonOnly ? "button" : stacked ? "stacked" : "beside"}
+      className={`relative flex w-full min-w-0 items-center gap-2 ${stacked || buttonOnly ? "flex-col justify-center" : ""}`}
       style={{ height: lane.height }}>
-      <div className="flex h-full min-w-0 flex-1 items-center justify-center [container-type:size]">
+      {!buttonOnly && <div className={`flex min-w-0 flex-1 items-center justify-center [container-type:size] ${stacked ? "min-h-0 w-full" : "h-full"}`}>
         <div style={{
           "--art-crop-h": frontH, "--art-crop-w": `calc(var(--art-crop-h) * ${ART_CROP_AR})`,
           "--card-h": frontH, "--card-w": `calc(var(--card-h) * ${FULL_CARD_AR})`,
@@ -971,8 +982,8 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
             </div>
           </TokenFamily>
         </div>
-      </div>
-      <div className="relative min-w-0 max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2">{overflow}{regroup}</div>
+      </div>}
+      <div className={`relative min-w-0 ${stacked || buttonOnly ? "flex max-w-full shrink-0 flex-col items-center gap-2" : "max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2"}`}>{overflow}{regroup}</div>
     </div></>;
   }
   const h = fit?.height;

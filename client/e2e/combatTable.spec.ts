@@ -215,15 +215,18 @@ test("declaring attackers outlines eligible cards and draws chosen attack arrows
 });
 
 for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const) {
-  // Red proof: freeAttackRoom in attackSlide.ts, which shortens the step to the
-  // gap before the cards across the table (no room is reserved for it).
-  test(`2 players ${width}x${height}: a sliding tapped attacker never covers opposing name bars`, async ({ page }) => {
+  // Red proof: freeAttackRoom in attackSlide.ts, which shortens the step to what is free inside the attacker's own area
+  // (no room is reserved for it). These rows sit at the line between the seats, so the usual 30px step would cross it.
+  test(`2 players ${width}x${height}: a tapped attacker stays inside its own area and never covers opposing name bars`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await load(page, 2, "attack", false, "art_crop", true);
     const frames = page.evaluate(async () => {
       const failures: { frame: number; id: string | null }[] = [];
-      let slid = false;
+      let advanced = 0;
       let tapped = false;
+      // What is free ahead of the resting card: the gap to its own area's upper edge, the line between the seats.
+      const room = Math.max(0, document.querySelector('[data-permanent-card="100"]')!.getBoundingClientRect().top
+        - document.querySelector('[data-testid="player-area-0"]')!.getBoundingClientRect().top);
       for (let frame = 0; frame < 180; frame++) {
         const nextFrame = Promise.withResolvers<void>();
         requestAnimationFrame(() => nextFrame.resolve());
@@ -231,7 +234,7 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
         const attacker = document.querySelector<HTMLElement>('[data-permanent-card="100"]')!;
         const a = attacker.getBoundingClientRect();
         const matrix = new DOMMatrixReadOnly(getComputedStyle(attacker).transform);
-        slid ||= matrix.f < -1;
+        advanced = Math.max(advanced, -matrix.f);
         tapped ||= Math.abs(matrix.b) > .01;
         let compared = 0;
         for (const opponent of Array.from(document.querySelectorAll<Element>('[data-testid="player-area-1"] [data-permanent-card]'))) {
@@ -248,13 +251,14 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
         }
         if (compared !== 8) failures.push({ frame, id: `expected 8 name bars, measured ${compared}` });
       }
-      return { failures, slid, tapped };
+      return { failures, advanced, room, tapped };
     });
     await point(page, card(page, 100));
     await point(page, page.getByRole("button", { name: "Confirm Attackers (1)", exact: true }));
     await page.mouse.move(0, 0);
     const measured = await frames;
-    expect(measured.slid).toBe(true);
+    expect(measured.room, "precondition: a full 30px step would cross the line").toBeLessThan(30);
+    expect(measured.advanced).toBeLessThanOrEqual(measured.room + 1);
     expect(measured.tapped).toBe(true);
     expect(measured.failures).toEqual([]);
     // Incoming attacks advance toward the viewer's TOP name bars. Outgoing
@@ -277,9 +281,11 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1024, 768]] as const)
             creature.contains(document.elementFromPoint(x, n.top + n.height / 2))),
         }];
       });
-      return { dy: matrix.f, rotation: matrix.b, names };
+      const room = Math.max(0, document.querySelector('[data-testid="player-area-1"]')!.getBoundingClientRect().bottom - (a.bottom - matrix.f));
+      return { dy: matrix.f, room, rotation: matrix.b, names };
     });
-    expect(incoming.dy).toBeGreaterThan(1);
+    expect(incoming.room, "precondition: a full 30px step would cross the line").toBeLessThan(30);
+    expect(incoming.dy).toBeLessThanOrEqual(incoming.room + 1);
     expect(Math.abs(incoming.rotation)).toBeGreaterThan(.01);
     expect(incoming.names).toHaveLength(8);
     expect(incoming.names.every((name) => !name.overlaps && name.hit)).toBe(true);
@@ -480,12 +486,15 @@ for (const mode of ["partial", "different targets", "uniform"] as const) {
         return Math.min(box.right, n.right) - Math.max(box.left, n.left) > .5
           && Math.min(box.bottom, n.bottom) - Math.max(box.top, n.top) > .5;
       });
-      return { id: Number(card.getAttribute("data-permanent-card")), dy: matrix.f, overlaps };
+      const area = card.closest('[data-testid="player-area-1"]')!.getBoundingClientRect();
+      const room = Math.max(0, area.bottom - (box.bottom - matrix.f));
+      return { id: Number(card.getAttribute("data-permanent-card")), dy: matrix.f, room, ringed: card.querySelector(".ring-orange-400") !== null, overlaps };
     }));
     expect(measured.every(member => !member.overlaps)).toBe(true);
-    expect(measured.find(member => member.id === 200)!.dy).toBeGreaterThan(1);
-    if (mode === "partial") expect(measured.filter(member => member.id !== 200).every(member => Math.abs(member.dy) < .5)).toBe(true);
-    if (mode === "different targets") expect(measured.every(member => member.dy > 1)).toBe(true);
+    expect(measured.every(member => member.dy <= member.room + 1)).toBe(true);
+    expect(measured.find(member => member.id === 200)!.ringed).toBe(true);
+    if (mode === "partial") expect(measured.filter(member => member.id !== 200).every(member => !member.ringed && Math.abs(member.dy) < .5)).toBe(true);
+    if (mode === "different targets") expect(measured.every(member => member.ringed)).toBe(true);
   });
 }
 
@@ -517,3 +526,29 @@ test("art crop: token states share one counted plinth and coarse-pointer expansi
     await expect(base.locator("[data-permanent-card]")).toHaveCount(4);
   } finally { await context.close(); }
 });
+
+// Phone gate (375x812, 390x844, 812x375, 568x320, touch). Red proof: FittedCreatures' `stacked` and `buttonOnly` layouts
+// in BattlefieldRow.tsx: beside the card, a narrow pane truncates the button to "Crea…" and leaves a speck of a card.
+for (const [width, height, layout] of [[375, 812, "stacked"], [390, 844, "stacked"], [812, 375, "beside"], [568, 320, "button"]] as const) {
+  test(`phone ${width}x${height}, 4 players: each opposing pile shows its whole button and no unreadable card, and opens on a tap`, async ({ browser }) => {
+    const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, serviceWorkers: "block", viewport: { width, height }, hasTouch: true, isMobile: true });
+    try {
+      const page = await context.newPage();
+      await load(page, 4, "priority", false, "art_crop", false, CROWD);
+      for (const seat of [1, 2, 3]) {
+        const area = page.getByTestId(`player-area-${seat}`);
+        const launcher = pile(page, seat);
+        await expect(launcher).toBeVisible();
+        expect(await launcher.evaluate((button) => button.scrollWidth <= button.clientWidth), "the button's text is whole").toBe(true);
+        await expect(area.locator("[data-pile-layout]")).toHaveAttribute("data-pile-layout", layout);
+        const faces = area.locator('[data-battlefield-row="creatures"] [data-permanent-card]');
+        await expect(faces).toHaveCount(layout === "button" ? 0 : 1);
+        if (layout === "stacked") expect((await box(faces.first())).width).toBeGreaterThanOrEqual(60);
+      }
+      await point(page, pile(page, 1), true);
+      await expect(drawer(page)).toBeVisible();
+      await point(page, drawer(page).getByRole("button", { name: "Close", exact: true }), true);
+      await expect(drawer(page)).toHaveCount(0);
+    } finally { await context.close(); }
+  });
+}
