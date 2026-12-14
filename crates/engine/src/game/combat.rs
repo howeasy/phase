@@ -370,6 +370,12 @@ pub struct CombatState {
     /// attacker is removed from combat.
     #[serde(serialize_with = "crate::types::deterministic_serde::hash_map")]
     pub blocker_to_attacker: HashMap<ObjectId, Vec<ObjectId>>,
+    /// CR 800.4a + CR 509.1: the defending player whose open blocker declaration
+    /// survived a player leaving. It is theirs to submit, even with nothing left
+    /// to declare. Written by the departure, cleared when they declare, and gone
+    /// with this combat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub departure_held_blocker: Option<PlayerId>,
     /// Defending players who have declared blockers this step.
     #[serde(default)]
     pub blockers_declared_by: Vec<PlayerId>,
@@ -8298,6 +8304,9 @@ pub fn declare_blockers_for_player(
     if !combat.blockers_declared_by.contains(&player) {
         combat.blockers_declared_by.push(player);
     }
+    if combat.departure_held_blocker == Some(player) {
+        combat.departure_held_blocker = None;
+    }
 
     propagate_banding_block_state(combat);
 
@@ -8737,6 +8746,15 @@ pub(crate) fn ordered_valid_blocker_ids(
     let mut blocker_ids: Vec<_> = valid_block_targets.keys().copied().collect();
     blocker_ids.sort_unstable_by_key(|id| id.0);
     blocker_ids
+}
+
+/// CR 800.4a: whether `player`'s open blocker declaration survived a player
+/// leaving, so only they submit it.
+pub(crate) fn block_declaration_survived_departure(state: &GameState, player: PlayerId) -> bool {
+    state
+        .combat
+        .as_ref()
+        .is_some_and(|combat| combat.departure_held_blocker == Some(player))
 }
 
 /// CR 508.1a / CR 509.1a: Rebuild the eligibility snapshot carried by the

@@ -51660,6 +51660,7 @@ impl GameState {
                 attacked_permanent_kinds: _,
                 blocker_assignments: _,
                 blocker_to_attacker: _,
+                departure_held_blocker: _,
                 blockers_declared_by: _,
                 pending_blocker_declaration_events: _,
                 attacked_defenders_this_combat: _,

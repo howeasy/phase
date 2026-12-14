@@ -25,7 +25,7 @@ use engine::types::interaction::{
     ViewerInteraction,
 };
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
-use engine::types::phase::Phase;
+use engine::types::phase::{Phase, PhaseStop, PhaseStopScope};
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 use serde_json::json;
@@ -648,6 +648,55 @@ fn concession_leaves_an_emptied_blocker_prompt_for_its_player_to_confirm() {
     assert!(runner.state().stack.back().is_some_and(|entry| {
         entry.source_id == mage && matches!(entry.kind, StackEntryKind::TriggeredAbility { .. })
     }));
+}
+
+#[test]
+fn concession_before_combat_leaves_a_later_empty_block_automatic() {
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let attacker = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::Concede { player_id: P2 })
+        .expect("P2 concedes before combat");
+    apply(
+        runner.state_mut(),
+        P1,
+        GameAction::SetPhaseStops {
+            stops: vec![PhaseStop {
+                phase: Phase::DeclareBlockers,
+                scope: PhaseStopScope::AllTurns,
+            }],
+        },
+    )
+    .expect("P1 sets a declare blockers stop");
+    attack_p1(&mut runner, &[attacker]);
+    apply(
+        runner.state_mut(),
+        P1,
+        GameAction::SetPhaseStops { stops: vec![] },
+    )
+    .expect("P1 removes the stop");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareBlockers { player: P1, .. }
+    ));
+
+    let armed = runner
+        .act(GameAction::SetAutoPass {
+            mode: AutoPassRequest::UntilTurnBoundary {
+                until: TurnBoundary::EndOfCurrentTurn,
+                first_pass: FirstPass::Unconditional,
+            },
+        })
+        .expect("P1 passes the turn");
+    assert!(armed.events.iter().any(|event| matches!(
+        event, GameEvent::BlockersDeclared { assignments, .. } if assignments.is_empty()
+    )));
+    assert!(!matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareBlockers { .. }
+    ));
 }
 
 /// The rooms table for one published capacity: entry `n` is how many more

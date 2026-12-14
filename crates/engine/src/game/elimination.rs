@@ -770,6 +770,10 @@ pub(crate) fn eliminate_players(
     departure_triggers: DepartureTriggers,
     events: &mut Vec<GameEvent>,
 ) -> DepartureOutcome {
+    let blocker_declarant = match state.waiting_for {
+        WaitingFor::DeclareBlockers { player, .. } => Some(player),
+        _ => None,
+    };
     let mut resume = DepartureResume::Settled;
     let first_event = events.len();
     let first_record = state.zone_changes_this_turn.len();
@@ -1942,6 +1946,7 @@ pub(crate) fn eliminate_players(
         .resolution_stack
         .retire_orphaned_component_delivery_parent();
     refresh_combat_prompt_after_departure(state);
+    hold_surviving_block_declaration(state, blocker_declarant);
     // CR 603.10a: the observers latched before the departure go to the caller
     // that collects (`ScannedByCaller`, `PlacedByPass`); `CollectedByDeparture`
     // consumed them above. A finished game triggers nothing (CR 104.1).
@@ -1970,6 +1975,19 @@ pub(super) fn refresh_combat_prompt_after_departure(state: &mut GameState) {
         // layers after control reverted. Rebuild even if the actor survived.
         super::layers::flush_layers(state);
         super::combat::refresh_combat_declaration_waiting_for(state);
+    }
+}
+
+/// CR 800.4a: `declarant`'s blocker declaration is still open after the
+/// departure, so it stays theirs to submit and settles as their own action
+/// (CR 704.3 + CR 603.3b). Another player's freshly opened prompt is not held.
+fn hold_surviving_block_declaration(state: &mut GameState, declarant: Option<PlayerId>) {
+    if let (WaitingFor::DeclareBlockers { player, .. }, Some(combat)) =
+        (&state.waiting_for, state.combat.as_mut())
+    {
+        if declarant == Some(*player) {
+            combat.departure_held_blocker = declarant;
+        }
     }
 }
 
