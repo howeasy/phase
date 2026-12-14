@@ -18,6 +18,7 @@ import {
 import { gameButtonClass } from "../ui/buttonStyles.ts";
 import { useIsNarrowViewport } from "../modal/DialogHost.tsx";
 import { PeekTab } from "../modal/DialogShell.tsx";
+import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
 import { useOptionalDialogPeek } from "../modal/dialogPeekContext.ts";
 import { ManaBadge } from "./ManaBadge.tsx";
 import { ManaSymbol } from "./ManaSymbol.tsx";
@@ -344,7 +345,7 @@ export function ManaPaymentUI() {
   if (isManaAbilityPayment && !manaAbilityPayment) {
     return (
       <div className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4">
-        <div className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
+        <DialogWidget className="pointer-events-auto min-w-[280px] max-w-[420px] overflow-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700">
           <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
             {t("mana.payMana")}
           </h3>
@@ -359,7 +360,7 @@ export function ManaPaymentUI() {
               {t("common:actions.cancel")}
             </button>
           </div>
-        </div>
+        </DialogWidget>
       </div>
     );
   }
@@ -378,7 +379,7 @@ export function ManaPaymentUI() {
             DialogHost wrapper is `pointer-events: none` so board taps reach the
             artifacts/creatures, but the Pay/Cancel controls must still respond.
             The surrounding full-width strip stays pass-through. */}
-        <div className="pointer-events-auto relative rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
+        <DialogWidget className="pointer-events-auto relative min-w-[280px] max-w-[420px] rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700">
           {/* CR 702.51a: collapse cue for convoke/improvise payment — slides this
               panel off any creature it overlaps so the player can tap it. Only
               shown while the panel is in place (peeked state surfaces the
@@ -659,7 +660,7 @@ export function ManaPaymentUI() {
               {t("common:actions.cancel")}
             </button>
           </div>
-        </div>
+        </DialogWidget>
       </motion.div>
     </AnimatePresence>
   );
@@ -709,11 +710,12 @@ export function ManaSourceSelectionUI() {
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
       >
+        <DialogWidget className="w-full max-w-md" contentClassName="w-full" render={(surfaceClass) => (
         <motion.section
           role="dialog"
           aria-modal="true"
           aria-label={t("manaSourceSelection.title")}
-          className="w-full max-w-md rounded-xl bg-slate-900 p-5 shadow-2xl ring-1 ring-amber-400/40"
+          className={`${surfaceClass} overflow-auto rounded-xl bg-slate-900 p-5 shadow-2xl ring-1 ring-amber-400/40 [height:var(--floating-widget-height,auto)]`}
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 16 }}
@@ -769,6 +771,8 @@ export function ManaSourceSelectionUI() {
             {t("manaSourceSelection.back")}
           </button>
         </motion.section>
+        )}
+        />
       </motion.div>
     </AnimatePresence>
   );

@@ -4,7 +4,7 @@ import type { WidgetOverride } from "../../stores/preferencesStore.ts";
 import { composeWidgetLayout } from "./composeWidgetLayout.ts";
 import type { LayoutRect } from "./gameLayout.ts";
 
-export function FloatingWidget({ children, override, flexZone, className, style, surface, preview, scale, id, inert }: {
+export function FloatingWidget({ children, override, flexZone, className, style, surface, attach, preview, scale, id, inert }: {
   id: string;
   inert?: boolean;
   children: ReactNode;
@@ -13,6 +13,7 @@ export function FloatingWidget({ children, override, flexZone, className, style,
   className?: string;
   style?: CSSProperties;
   surface: RefObject<HTMLDivElement | null>;
+  attach: (node: HTMLDivElement | null) => void;
   preview?: LayoutRect;
   scale: number;
 }) {
@@ -46,10 +47,10 @@ export function FloatingWidget({ children, override, flexZone, className, style,
     width: "var(--floating-widget-width, max-content)", height: "var(--floating-widget-height, auto)",
     transform: scale === 1 ? undefined : `scale(${scale})`, transformOrigin: "top left",
     maxWidth: "none", maxHeight: "none", margin: 0, zIndex: override.order,
-    visibility: override.visibility, pointerEvents: style?.pointerEvents ?? "auto",
+    minWidth: 0, minHeight: 0, visibility: override.visibility, pointerEvents: style?.pointerEvents ?? "auto",
   } satisfies CSSProperties & Record<`--${string}`, string | undefined>;
   return (
-    <div ref={surface} className={className} inert={inert} data-flex-zone={flexZone} data-widget-id={id} data-widget-floating="" style={geometry}>
+    <div ref={attach} className={className} inert={inert} data-flex-zone={flexZone} data-widget-id={id} data-widget-floating="" style={geometry}>
       {children}
     </div>
   );

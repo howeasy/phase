@@ -80,7 +80,7 @@ import { BlockAssignmentLines } from "../components/board/BlockAssignmentLines.t
 import { BlockRequirementBadges } from "../components/combat/BlockRequirementBadges.tsx";
 import { AttackRequirementBadges } from "../components/combat/AttackRequirementBadges.tsx";
 import { BlockerConstraintBadges } from "../components/combat/BlockerConstraintBadges.tsx";
-import { GameBoard } from "../components/board/GameBoard.tsx";
+import { BattlefieldViewport } from "../components/flexlayout/BattlefieldViewport.tsx";
 import { CardImage } from "../components/card/CardImage.tsx";
 import { GameCardPreview } from "../components/card/GameCardPreview.tsx";
 import { CardReportDialog } from "../components/card/CardReportDialog.tsx";
@@ -1895,10 +1895,9 @@ function GamePageContent({
           ref={layout.battlefield}
           className="relative z-30 flex min-h-0 min-w-0 flex-col"
           style={{ gridArea: "2 / 2" }}
-          data-flex-zone="battlefield"
           data-tap-through
         >
-          <GameBoard
+          <BattlefieldViewport
             bounds={plan.battlefield}
             effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout}
             oppHud={oppHud}
@@ -2388,7 +2387,7 @@ function GamePageContent({
           {/* Eye to Eye / Mouth to Mouth: real-time clicking contest + result banner. */}
           <ContestOverlay />
 
-          <DialogHost>
+          <DialogHost layoutWidgets>
             {waitingFor != null &&
               isClickThroughWaitingFor(waitingFor, objects) &&
               canActForWaitingState && <TargetingOverlay boardRef={layout.battlefield} playerHud={playerHudElement} />}

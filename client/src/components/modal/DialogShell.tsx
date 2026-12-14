@@ -16,6 +16,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { FocusScope } from "../ui/FocusScope.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { useIsNarrowViewport } from "./DialogHost.tsx";
+import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
 
 interface DialogShellProps {
   eyebrow?: ReactNode;
@@ -214,9 +215,11 @@ export function DialogShell({
           aria-hidden="true"
         />
 
+        <DialogWidget className={wrapperClass} contentClassName="relative flex min-w-0 flex-col [height:var(--floating-widget-height,auto)]"
+          render={(surfaceClass) => (
         <motion.div
           ref={dialogRef}
-          className={wrapperClass}
+          className={surfaceClass}
           role="dialog"
           // Marks the focus-trapped chooser for the keyboard hook, which must
           // tell it from any other dialog (Preferences) on the page.
@@ -235,7 +238,7 @@ export function DialogShell({
         >
           <div
             {...cardHoverProps}
-            className={CARD_CLASS}
+            className={`${CARD_CLASS} [height:var(--floating-widget-height,auto)]`}
             // Slid off-screen, the card's controls are unseen: `inert` removes
             // them from the tab order and from activation. The PeekTab is a
             // sibling of the card, so it stays reachable.
@@ -264,6 +267,8 @@ export function DialogShell({
             />
           ) : null}
         </motion.div>
+          )}
+        />
       </motion.div>
     </AnimatePresence>
   );

@@ -10,6 +10,7 @@ import type {
   PhaseStop,
   PriorityPassingMode,
   StandingPriorityMode,
+  WaitingFor,
 } from "../adapter/types";
 import { DEFAULT_CHALLENGE_DECK } from "../data/challengeDeckRegistry";
 import type { CommanderBracket } from "../types/bracket";
@@ -177,6 +178,9 @@ export interface WidgetOverride {
   order?: number;
 }
 
+/** Prompt roles are stable across prompt instances and game sessions. */
+export type DialogWidgetId = `dialog:${Uncapitalize<WaitingFor["type"]> | "ability" | "enchantments" | "chooseAmount"}`;
+export type SplitSeatWidgetId = `${"opponentHud" | "opponentPiles"}:split:${number}`;
 export type WidgetId =
   | "playerHud"
   | "stackPanel"
@@ -188,7 +192,9 @@ export type WidgetId =
   | "opponentHud:multiplayer"
   | "battlefield"
   | "summaryTile"
-  | "hand";
+  | "hand"
+  | DialogWidgetId
+  | SplitSeatWidgetId;
 type AdjustableWidgetId = Exclude<WidgetId, "hand">;
 /** The three reorderable cells of the battlefield middle row. Stored as an
  *  order so the user can permute them (drag-to-reorder); flexbox reflows. */

@@ -13,6 +13,7 @@ import {
   buildPlayerBattlefieldView,
   getBoardChoiceView,
   getBoardOpponentIds,
+  getAllOpponentIds,
   getBattlefieldSacrificeChoice,
   getWaitingForObjectChoiceIds,
   getSeatCount,
@@ -75,6 +76,7 @@ export const GameBoard = memo(function GameBoard({
     return getBoardOpponentIds(gameState, myId);
   }, [gameState, myId]);
 
+  const opponentSlots = useMemo(() => getAllOpponentIds(gameState, myId), [gameState, myId]);
   const focusedId = resolveFocusedOpponent(focusedOpponent, opponents);
   const playerBattlefieldView = useMemo(
     () => buildPlayerBattlefieldView(gameState, myId, showOwnerPrintings),
@@ -303,6 +305,7 @@ export const GameBoard = memo(function GameBoard({
                   <OpponentSeatPane
                     key={opponentId}
                     playerId={opponentId}
+                    layoutSlot={opponentSlots.indexOf(opponentId)}
                     battlefieldView={
                       opponentBattlefieldViews.get(opponentId)
                       ?? buildPlayerBattlefieldView(gameState, opponentId, showOwnerPrintings)

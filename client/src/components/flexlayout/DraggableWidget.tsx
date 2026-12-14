@@ -1,5 +1,5 @@
 import { motion, useTransform } from "framer-motion";
-import { useContext, useRef, type RefObject } from "react";
+import { useCallback, useContext, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useWidgetSurface } from "../../hooks/useWidgetSurface.ts";
@@ -14,12 +14,15 @@ import {
   useWidgetGesture,
   type WidgetOffsetBounds,
 } from "../../hooks/useWidgetGesture.ts";
-import { widgetRegistry, type WidgetId } from "./widgetRegistry.ts";
+import { getWidgetDefinition, type WidgetId } from "./widgetRegistry.ts";
 import { ResizeHandle } from "./ResizeHandle.tsx";
 
 interface DraggableWidgetProps {
   id: WidgetId;
   inert?: boolean;
+  surfaceRef?: (node: HTMLDivElement | null) => void;
+  /** Interactive viewport and dialog surfaces expose only the dedicated move grip. */
+  dockGesture?: "surface" | "handle";
   /** `data-flex-zone` value so {@link FlexEditOverlay} can anchor its outline. */
   flexZone: string;
   className?: string;
@@ -46,7 +49,7 @@ interface DraggableWidgetProps {
  */
 export function DraggableWidget(props: DraggableWidgetProps) {
   const { id, flexZone, className, style, children } = props;
-  const { capabilities } = widgetRegistry[id];
+  const { capabilities } = getWidgetDefinition(id);
   if (id === "hand" || (!capabilities.move && !capabilities.resize)) {
     return <div data-flex-zone={flexZone} data-widget-id={id} className={className} style={style}>{children}</div>;
   }
@@ -54,10 +57,14 @@ export function DraggableWidget(props: DraggableWidgetProps) {
 }
 
 function PlaceableWidget(props: DraggableWidgetProps & { id: Exclude<WidgetId, "hand"> }) {
-  const { id, children, maxScale } = props;
+  const { id, children, maxScale, surfaceRef } = props;
   const host = useContext(FloatingWidgetRoot);
   const { definition, override, scale } = useWidgetSurface(id);
   const surface = useRef<HTMLDivElement>(null);
+  const attach = useCallback((node: HTMLDivElement | null) => {
+    surface.current = node;
+    surfaceRef?.(node);
+  }, [surfaceRef]);
   const editing = useUiStore((s) => s.flexEditMode) && host !== null && !props.inert;
   const canResize = editing && definition.capabilities.resize && freeResizeEnabled();
   const floating = override?.placement?.kind === "floating" ? override : undefined;
@@ -77,14 +84,14 @@ function PlaceableWidget(props: DraggableWidgetProps & { id: Exclude<WidgetId, "
   ) : null;
   if (host && (floating || preview)) {
     return createPortal(
-      <FloatingWidget {...props} override={floating ?? {}} preview={preview?.rect} surface={surface} scale={paintScale}>
+      <FloatingWidget {...props} override={floating ?? {}} preview={preview?.rect} surface={surface} attach={attach} scale={paintScale}>
         {children}
         {controls}
       </FloatingWidget>,
       host,
     );
   }
-  return <MovableWidgetSurface {...props} surface={surface} controls={controls} useCornerGrips={canResize} />;
+  return <MovableWidgetSurface {...props} attach={attach} controls={controls} useCornerGrips={canResize} />;
 }
 
 function MovableWidgetSurface({
@@ -96,12 +103,13 @@ function MovableWidgetSurface({
   resizeCorner,
   offsetMode = "saved",
   offsetBounds,
+  dockGesture = "surface",
   children,
-  surface,
+  attach,
   controls,
   useCornerGrips,
   inert,
-}: DraggableWidgetProps & { surface: RefObject<HTMLDivElement | null>; controls: React.ReactNode; useCornerGrips: boolean }) {
+}: DraggableWidgetProps & { attach: (node: HTMLDivElement | null) => void; controls: React.ReactNode; useCornerGrips: boolean }) {
   const {
     ref,
     style: motionStyle,
@@ -117,11 +125,15 @@ function MovableWidgetSurface({
     y,
     scale,
   } = useWidgetGesture(id, offsetBounds, maxScale);
-  const { capabilities, sizing } = widgetRegistry[id];
+  const { capabilities, sizing } = getWidgetDefinition(id);
+  const register = useCallback((node: HTMLDivElement | null) => {
+    ref.current = node;
+    attach(node);
+  }, [attach, ref]);
   const scaleKey = sizing.kind === "box-scale" || sizing.kind === "content-scale" ? sizing.scaleKey : undefined;
   // A temporary home request takes effect only after the pointer releases.
   const useHomeOffset = offsetMode === "home" && !dragging;
-  const dragEnabled = !useHomeOffset && drag;
+  const dragEnabled = !useHomeOffset && drag && dockGesture === "surface" && !inert;
   // Counter-translate a ghost outline to the docked home position: the node is
   // transformed by `translate(x,y) scale(s)`, so the ghost's own translate lands
   // in scaled space — dividing by `s` cancels it, placing the ghost exactly on
@@ -130,11 +142,11 @@ function MovableWidgetSurface({
   const ghostY = useTransform(y, (v) => -v / scale);
   return (
     <motion.div
-      ref={(node) => { ref.current = node; surface.current = node; }}
+      ref={register}
       data-flex-zone={flexZone}
       data-widget-id={id}
       inert={inert}
-      drag={dragEnabled && !inert}
+      drag={dragEnabled}
       dragMomentum={dragMomentum}
       dragElastic={dragElastic}
       onDragStart={onDragStart}

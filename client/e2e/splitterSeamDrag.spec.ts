@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { installLayoutPerfProbe, sampleLayoutPerf } from "./layoutPerfProbe.ts";
 
 // No app imports: this spec is also checked by the DOM-less Node TS project.
 // In Customize Layout the seam between the lands and support columns is a
@@ -25,6 +26,11 @@ const relic = {
 };
 type PrintedCard = Pick<typeof forest, "name" | "mana_cost" | "card_type">;
 const database = { forest, "seam test relic": relic };
+const stressRelics = Array.from({ length: 12 }, (_, index) => ({ ...relic, name: `Stress relic ${index + 1}` }));
+const stressDatabase = {
+  ...database,
+  ...Object.fromEntries(stressRelics.map((card) => [card.name.toLowerCase(), card])),
+};
 
 function object(id: number, card: PrintedCard, owner: number, zone: string) {
   return {
@@ -40,7 +46,7 @@ function object(id: number, card: PrintedCard, owner: number, zone: string) {
   };
 }
 
-function boardState(seats: number) {
+function boardState(seats: number, dense = false) {
   const native = contract.data.state;
   const template = native.players[0];
   let next = 1;
@@ -53,6 +59,7 @@ function boardState(seats: number) {
   const players = Array.from({ length: seats }, (_, id) => {
     add(forest, id, "Battlefield");
     add(relic, id, "Battlefield");
+    if (dense) for (const card of stressRelics) add(card, id, "Battlefield");
     return {
       ...template, id, graveyard: [],
       library: Array.from({ length: 5 }, () => add(forest, id, "Library")),
@@ -71,9 +78,9 @@ function boardState(seats: number) {
   };
 }
 
-async function load(page: Page, seats: number) {
+async function load(page: Page, seats: number, options?: { dense: boolean; url: string }) {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
+  await page.route("**/card-data.json", (route) => route.fulfill({ json: options?.dense ? stressDatabase : database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   await page.addInitScript((layout) => {
@@ -87,9 +94,9 @@ async function load(page: Page, seats: number) {
       },
     }));
   }, seats === 2 ? "focused" : "split");
-  await page.goto("/");
+  await page.goto(options?.url ?? "/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
-  await page.getByRole("textbox").fill(JSON.stringify(boardState(seats)));
+  await page.getByRole("textbox").fill(JSON.stringify(boardState(seats, options?.dense)));
   await page.getByRole("button", { name: "Load", exact: true }).click();
   await expect(page.getByTestId("player-area-0")).toBeVisible();
 }
@@ -255,6 +262,72 @@ for (const [width, height, touch] of sizes) {
     }
   });
 }
+
+// Run the same fixture against stock main and the opt-in build. Capture the
+// pinned SHA in the variant label; "main" uses its existing bottom splitter.
+test("M2 performance: eight-seat forced split, shrink inspect rotate restore", async ({ page }) => {
+  const variant = process.env.LAYOUT_PERF_VARIANT;
+  const useCorners = process.env.LAYOUT_PERF_CORNERS === "1";
+  test.skip(!variant, "Set LAYOUT_PERF_VARIANT to the pinned build's label");
+  const label = variant!;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installLayoutPerfProbe(page);
+  await load(page, 8, { dense: true, url: process.env.LAYOUT_PERF_BASE_URL ?? "/" });
+  await expect(page.locator("[data-split-seats] [data-permanent-card]").first()).toBeVisible();
+  await expect(page.locator('[data-split-seats] [data-testid^="opponent-seat-pane-"]')).toHaveCount(7);
+  const sample = (scenario: string, action: () => Promise<unknown>) => sampleLayoutPerf(page, label, scenario, action);
+  await sample("idle", () => settled(page));
+  await sample("combat", () => page.getByRole("button", { name: "Begin Combat", exact: true }).click());
+
+  const rail = page.locator('[data-flex-zone="actionRail"]');
+  const railGrip = useCorners ? rail.locator('[data-widget-gesture="move"]') : rail;
+  await sample("beforeDrag", async () => {
+    await page.keyboard.press("Control+Shift+L");
+    await expect(railGrip).toBeVisible();
+    await settled(page);
+  });
+  const start = await railGrip.boundingBox();
+  if (!start) throw new Error("Cannot locate the rail drag surface");
+  const x = start.x + start.width / 2;
+  const y = start.y + start.height / 2;
+  await page.mouse.move(x, y);
+  await sample("drag", async () => {
+    await page.mouse.down();
+    await page.mouse.move(x - 140, y - 75, { steps: 45 });
+  });
+  await sample("release", () => page.mouse.up());
+  await sample("afterDrop", async () => {
+    if (useCorners) await rail.getByRole("button", { name: "Dock Action rail", exact: true }).click();
+    await settled(page);
+  });
+
+  const resize = useCorners ? page.locator('[data-widget-id="battlefield"] [data-widget-gesture="se"]')
+    : page.locator('[data-flex-splitter="bottom"]').first();
+  await expect(resize).toBeVisible();
+  const grip = await resize.boundingBox();
+  if (!grip) throw new Error("Cannot locate the battlefield resize surface");
+  const rx = grip.x + grip.width / 2;
+  const ry = grip.y + grip.height / 2;
+  await sample("resize", async () => {
+    await page.mouse.move(rx, ry);
+    await page.mouse.down();
+    await page.mouse.move(rx - (useCorners ? 220 : 0), ry - 170, { steps: 60 });
+    await page.mouse.up();
+    if (useCorners) await expect(page.locator('[data-widget-id="battlefield"]')).toHaveAttribute("data-widget-floating");
+  });
+  await sample("afterResize", async () => {
+    await page.locator("[data-split-seats] [data-permanent-card]").first().hover();
+    await page.setViewportSize({ width: 900, height: 1440 });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    if (useCorners) {
+      await page.getByRole("button", { name: "Dock Battlefield", exact: true }).click();
+      await expect(page.locator('[data-widget-id="battlefield"]')).not.toHaveAttribute("data-widget-floating");
+    } else {
+      await page.getByRole("button", { name: "Reset layout", exact: true }).click();
+    }
+    await page.waitForTimeout(1200); // Include the trailing seat-fit settling window.
+  });
+});
 
 // A second finger on a grip takes the drag over; the first finger's moves no longer resize, and its cancel leaves the second's drag
 // running. Real touches through the DevTools protocol; only the single cancel is a dispatched event (the protocol cancels every finger).

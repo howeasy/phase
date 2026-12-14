@@ -21,7 +21,9 @@ import {
 } from "../../viewmodel/logSearch.ts";
 import { LogEntry } from "./LogEntry.tsx";
 import { copyText } from "../../services/copyText";
+import { DraggableWidget } from "../flexlayout/DraggableWidget.tsx";
 
+const LOG_DOCK_CLASS = "relative z-40 h-[min(50dvh,28rem)] w-full shrink-0 lg:h-full lg:w-80";
 const EMPTY_LOG: GameLogEntry[] = [];
 const VIEWS: LogView[] = ["timeline", "details", "diagnostics"];
 
@@ -57,6 +59,8 @@ export function GameLogPanel() {
   const logPanelLastChoice = usePreferencesStore((s) => s.logPanelLastChoice);
   const isGameOver = useGameStore((s) => s.gameState?.waiting_for?.type === "GameOver");
   const isOpen = useUiStore((s) => s.logPanelOpen);
+  const editing = useUiStore((s) => s.flexEditMode);
+  const floating = usePreferencesStore((s) => s.flexLayout.overrides.logPanel?.placement?.kind === "floating");
   const setLogPanelOpen = useUiStore((s) => s.setLogPanelOpen);
   const setLogPanelOpenByUser = useUiStore((s) => s.setLogPanelOpenByUser);
   const inspectObjectSticky = useUiStore((s) => s.inspectObjectSticky);
@@ -240,11 +244,12 @@ export function GameLogPanel() {
 
   if (!isOpen) return null;
 
-  return (
+  const placeable = editing || floating;
+  const panel = (
         <aside
           role="region"
           aria-label={t("log.panelLabel")}
-          className="relative z-40 flex h-[min(50dvh,28rem)] w-full shrink-0 flex-col border-t border-gray-700 bg-gray-900/95 pb-[env(safe-area-inset-bottom)] shadow-2xl lg:h-full lg:w-80 lg:border-l lg:border-t-0"
+          className={`${placeable ? "h-full w-full" : LOG_DOCK_CLASS} flex flex-col border-t border-gray-700 bg-gray-900/95 pb-[env(safe-area-inset-bottom)] shadow-2xl lg:border-l lg:border-t-0`}
         >
           <div className="flex items-center justify-between border-b border-gray-700 px-3 py-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-300">{t("log.title")}</h3>
@@ -323,4 +328,7 @@ export function GameLogPanel() {
           <p className="sr-only" aria-live="polite">{copyStatus === "success" ? t("log.copySuccess") : copyStatus === "failure" ? t("log.copyFailure") : filterSummary}</p>
         </aside>
   );
+  return placeable
+    ? <DraggableWidget id="logPanel" flexZone="logPanel" dockGesture="handle" className={LOG_DOCK_CLASS}>{panel}</DraggableWidget>
+    : panel;
 }

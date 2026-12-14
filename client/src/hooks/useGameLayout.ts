@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { resolveGameLayout } from "../components/flexlayout/gameLayout.ts";
+import { countLayoutPerf } from "../components/flexlayout/layoutPerf.ts";
 import { HAND_STAGGER_SECONDS, HAND_TWEEN_SECONDS, type HandDemand } from "../components/hand/handFanPresentation.ts";
 import { usePreferencesStore, type Reservation } from "../stores/preferencesStore.ts";
 import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
@@ -52,14 +53,17 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
   // and card budget. Never carry a tall portrait reservation into landscape.
   const heldReach = sizes.width === held.width && sizes.height === held.height ? held.reach : 0;
   const [previousSideDock, setPreviousSideDock] = useState(false);
-  const plan = useMemo(() => resolveGameLayout({
-    ...sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock,
-    piles: { width: sizes.pileWidth, height: sizes.pileHeight }, pileScale,
-    railReservation: railFloats ? NO_RESERVATION : undefined,
-    stackReservation: stackFloats ? NO_RESERVATION : undefined,
-    pilesReservation: pilesFloat ? NO_RESERVATION : undefined,
-    barReservation: barFloats ? NO_RESERVATION : undefined,
-  }), [
+  const plan = useMemo(() => {
+    if (import.meta.env.VITE_LAYOUT_PERF === "1") countLayoutPerf("resolver");
+    return resolveGameLayout({
+      ...sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock,
+      piles: { width: sizes.pileWidth, height: sizes.pileHeight }, pileScale,
+      railReservation: railFloats ? NO_RESERVATION : undefined,
+      stackReservation: stackFloats ? NO_RESERVATION : undefined,
+      pilesReservation: pilesFloat ? NO_RESERVATION : undefined,
+      barReservation: barFloats ? NO_RESERVATION : undefined,
+    });
+  }, [
     sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock, pileScale,
     railFloats, stackFloats, pilesFloat, barFloats,
   ]);

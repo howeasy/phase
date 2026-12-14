@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "
 import { usePreferencesStore, type WidgetId, type WidgetOverride } from "../../stores/preferencesStore.ts";
 import type { LayoutRect, Size } from "./gameLayout.ts";
 import { floatWidgetRect, resizeWidgetRect, type WidgetGesture } from "./widgetGestureGeometry.ts";
+import { countLayoutPerf } from "./layoutPerf.ts";
 
 interface Preview {
   rect: LayoutRect;
@@ -38,6 +39,7 @@ export function useFreeWidgetGesture(
       raf = null;
       const el = surface.current;
       if (!el) return;
+      if (import.meta.env.VITE_LAYOUT_PERF === "1") countLayoutPerf(`widget:${id}:${gesture}`);
       el.style.translate = `${rect.x - origin.x}px ${rect.y - origin.y}px`;
       if (gesture !== "move") {
         el.style.setProperty("--floating-widget-width", `${rect.width / scale}px`);

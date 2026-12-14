@@ -72,6 +72,13 @@ async function editLayout(page: Page, seats: number, scale = 1) {
     .or(page.getByRole("button", { name: "Visual", exact: true })).click();
   await page.getByRole("button", { name: "Customize layout…", exact: true }).click();
   await expect(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+  // The toolbar is visible before ResizeObserver publishes its subtraction
+  // from the game frame. Measure the starting dock only after that allocation.
+  await expect.poll(() => page.locator("[data-board-grid]").evaluate((grid) => {
+    const frame = grid.parentElement!;
+    const height = Number.parseFloat((grid as HTMLElement).style.height);
+    return frame.classList.contains("overflow-y-auto") ? height > frame.clientHeight : height === frame.clientHeight;
+  })).toBe(true);
 }
 
 /** The widget's rendered translation, its box, and what the player has saved for it. */
@@ -253,4 +260,40 @@ test("dragging the action rail itself still moves it", async ({ page }) => {
   expect(after.offset.dx).toBeLessThan(before.offset.dx - 150);
   expect(after.offset.dy).toBeLessThan(before.offset.dy - 50);
   expect(after.scale).toBe(before.scale);
+});
+
+test("a free rail drag leaves the board clip before saving, then docks again", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await editLayout(page, 2);
+  const rail = page.locator('[data-widget-id="actionRail"]');
+  const host = page.locator("[data-floating-widget-host]").first();
+  const grip = rail.getByRole("button", { name: "Move Action rail freely" });
+  const hand = page.locator('[data-widget-id="hand"]');
+  const column = page.locator("[data-game-board-column]");
+  expect(await hand.locator("[data-widget-gesture]").count()).toBe(0);
+  await expect(rail.getByRole("button", { name: "Resize Action rail (nw)" })).toHaveCount(0);
+  const before = await rail.boundingBox();
+  if (!before) throw new Error("Cannot locate the docked action rail");
+  const from = await centre(grip);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const toX = from.x - before.x - 30;
+  const toY = from.y - before.y + 120;
+  await page.mouse.move(toX, toY, { steps: 24 });
+  await expect(host.locator('[data-widget-id="actionRail"]')).toBeVisible();
+  await expect.poll(async () => (await rail.boundingBox())!.x).toBeCloseTo(-30, 0);
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("phase-preferences") ?? "{}")
+    .state?.flexLayout?.overrides?.actionRail?.placement);
+  expect(await saved()).toBeUndefined();
+  expect(await column.evaluate((node) => getComputedStyle(node).overflow)).toBe("hidden");
+  expect(await hand.evaluate((node) => Number(getComputedStyle(node.closest('[data-flex-zone="player-row"]')!).zIndex)))
+    .toBeGreaterThan(await host.evaluate((node) => Number(getComputedStyle(node).zIndex)));
+  await page.mouse.up();
+  await expect.poll(async () => (await saved())?.kind).toBe("floating");
+  const placement = await saved();
+  expect(placement.anchor.x * 1440).toBeCloseTo(-30, 0);
+  expect(placement.anchor.y * 900).toBeCloseTo(120, 0);
+  await rail.getByRole("button", { name: "Dock Action rail", exact: true }).click();
+  await expect(column.locator('[data-widget-id="actionRail"]')).toBeVisible();
+  expect(await saved()).toEqual({ kind: "docked" });
 });

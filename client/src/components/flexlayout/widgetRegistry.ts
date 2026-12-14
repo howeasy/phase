@@ -1,4 +1,4 @@
-import type { FlexScaleKey, WidgetId } from "../../stores/preferencesStore.ts";
+import type { DialogWidgetId, FlexScaleKey, SplitSeatWidgetId, WidgetId } from "../../stores/preferencesStore.ts";
 import type { LayoutRect, Size } from "./gameLayout.ts";
 
 export type { WidgetId };
@@ -13,31 +13,31 @@ export interface WidgetDefinition {
   space: "game" | "viewport";
   sizing: Sizing;
   minSize: Size;
-  home: (homes: WidgetHomes) => LayoutRect | undefined;
+  home: (homes: WidgetHomes, id: WidgetId) => LayoutRect | undefined;
   motion: { enter: number; exit: number; relocate: number };
   capabilities: { move: boolean; resize: boolean };
 }
 
-function widget(id: WidgetId, label: string, space: WidgetDefinition["space"], sizing: Sizing, minSize: Size = { width: 48, height: 40 }): WidgetDefinition {
+function widget(label: string, space: WidgetDefinition["space"], sizing: Sizing, minSize: Size = { width: 48, height: 40 }): WidgetDefinition {
   return {
     label, space, sizing, minSize,
-    home: (homes) => homes[id],
+    home: (homes, role) => homes[role],
     motion: { enter: 0, exit: 0, relocate: 0 },
     capabilities: { move: true, resize: true },
   };
 }
 
 export const widgetRegistry = {
-  actionRail: widget("actionRail", "Action rail", "game", { kind: "box-scale", scaleKey: "actionRail" }),
-  playerPiles: widget("playerPiles", "Player piles", "game", { kind: "box-scale", scaleKey: "playerPiles" }),
-  opponentPiles: widget("opponentPiles", "Opponent piles", "game", { kind: "intrinsic" }),
-  playerHud: widget("playerHud", "Player HUD", "game", { kind: "intrinsic" }),
-  "opponentHud:oneVsOne": widget("opponentHud:oneVsOne", "Opponent HUD", "game", { kind: "intrinsic" }),
-  "opponentHud:multiplayer": widget("opponentHud:multiplayer", "Opponent HUD", "game", { kind: "intrinsic" }),
-  stackPanel: widget("stackPanel", "Stack", "game", { kind: "content-scale", scaleKey: "stackPanel" }, { width: 152, height: 100 }),
-  summaryTile: widget("summaryTile", "Battlefield summary tiles", "game", { kind: "content-scale", scaleKey: "summaryTile" }),
-  logPanel: widget("logPanel", "Game log", "viewport", { kind: "intrinsic" }),
-  battlefield: widget("battlefield", "Battlefield", "game", { kind: "viewport" }, { width: 240, height: 110 }),
+  actionRail: widget("Action rail", "game", { kind: "box-scale", scaleKey: "actionRail" }),
+  playerPiles: widget("Player piles", "game", { kind: "box-scale", scaleKey: "playerPiles" }),
+  opponentPiles: widget("Opponent piles", "game", { kind: "intrinsic" }),
+  playerHud: widget("Player HUD", "game", { kind: "intrinsic" }),
+  "opponentHud:oneVsOne": widget("Opponent HUD", "game", { kind: "intrinsic" }),
+  "opponentHud:multiplayer": widget("Opponent HUD", "game", { kind: "intrinsic" }),
+  stackPanel: widget("Stack", "game", { kind: "content-scale", scaleKey: "stackPanel" }, { width: 152, height: 100 }),
+  summaryTile: widget("Battlefield summary tiles", "game", { kind: "content-scale", scaleKey: "summaryTile" }),
+  logPanel: widget("Game log", "viewport", { kind: "intrinsic" }),
+  battlefield: widget("Battlefield", "game", { kind: "viewport" }, { width: 240, height: 110 }),
   hand: {
     label: "Hand",
     space: "game",
@@ -47,4 +47,15 @@ export const widgetRegistry = {
     motion: { enter: 0, exit: 0, relocate: 0 },
     capabilities: { move: false, resize: false },
   },
-} satisfies Record<WidgetId, WidgetDefinition>;
+} satisfies Record<Exclude<WidgetId, DialogWidgetId | SplitSeatWidgetId>, WidgetDefinition>;
+
+const splitHud = widget("Opponent HUD", "game", { kind: "intrinsic" });
+const splitPiles = widget("Opponent piles", "game", { kind: "intrinsic" });
+const dialog = widget("Prompt", "viewport", { kind: "viewport" }, { width: 160, height: 100 });
+
+export function getWidgetDefinition(id: WidgetId): WidgetDefinition {
+  if (id.startsWith("dialog:")) return dialog;
+  if (id.startsWith("opponentHud:split:")) return splitHud;
+  if (id.startsWith("opponentPiles:split:")) return splitPiles;
+  return widgetRegistry[id as keyof typeof widgetRegistry];
+}
