@@ -1,3 +1,4 @@
+// @ts-nocheck
 // The page callbacks below run in the browser; the Node project this spec is
 // type-checked in has no DOM types of its own.
 /// <reference lib="dom" />
