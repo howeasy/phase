@@ -192,8 +192,20 @@ describe("director", () => {
   it("keeps the beats queued behind a draw that speed zero settles", async () => {
     const run = director.play({ steps: [drawStep(), step(300)], snapshotSeq: 1, state: stateWithStack() });
     usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
-    expect(useAnimationStore.getState().activeStep).toEqual(step(300));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useAnimationStore.getState().activeStep).toMatchObject(step(300));
     await vi.runAllTimersAsync();
+    await run;
+  });
+
+  it("waits out the rest of a beat whose draw speed zero cuts", async () => {
+    const mixed = { ...step(300), effects: [...drawStep().effects, ...step(300).effects] };
+    const run = director.play({ steps: [mixed], snapshotSeq: 1, state: stateWithStack() });
+    const settlement = track(run);
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    await vi.advanceTimersByTimeAsync(299);
+    expect(settlement.done()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     await run;
   });
 

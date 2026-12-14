@@ -78,6 +78,8 @@ let scheduledGeneration = -1;
 let stepTimer: ReturnType<typeof setTimeout> | null = null;
 let stopWaitingForLanding: (() => void) | null = null;
 let stopWatchingDrawMotion: (() => void) | undefined;
+/** Cuts the draws out of the active step, leaving its other effects their time. */
+let dropActiveDraw: (() => void) | undefined;
 let activeTiming: { startMs: number; pace: number; durationMs: number; presented: boolean; skipDraw: boolean } | undefined;
 const drawCues: { delayMs: number; play: () => void }[] = [];
 const drawCueTimers: ReturnType<typeof setTimeout>[] = [];
@@ -132,6 +134,7 @@ function handleStepChange(): void {
   stopWatchingDrawMotion?.();
   stopWatchingDrawMotion = undefined;
   activeTiming = undefined;
+  dropActiveDraw = undefined;
   cancelDrawCues();
 
   const step = state.activeStep;
@@ -151,15 +154,20 @@ function handleStepChange(): void {
     skipDraw,
   };
   const grace = presenters > 0 ? PRESENT_GRACE_MS : 0;
-  if (query && !skipDraw) {
-    const onChange = ({ matches }: MediaQueryListEvent) => {
-      if (!matches || timing.skipDraw || activeTiming !== timing) return;
+  if (draw) {
+    dropActiveDraw = () => {
+      if (timing.skipDraw || activeTiming !== timing) return;
       timing.skipDraw = true;
       timing.durationMs = withoutDraw;
       cancelDrawCues();
       const remaining = withoutDraw * timing.pace - (performance.now() - timing.startMs);
       if (timing.presented) armPresentedStep(step, remaining);
       else armStepTimer(remaining > 0 ? remaining + grace : 0);
+    };
+  }
+  if (query && !skipDraw) {
+    const onChange = ({ matches }: MediaQueryListEvent) => {
+      if (matches) dropActiveDraw?.();
     };
     query.addEventListener?.("change", onChange);
     stopWatchingDrawMotion = () => query.removeEventListener?.("change", onChange);
@@ -240,12 +248,10 @@ function handleVisibilityChange(): void {
 const unsubscribeClock = useAnimationStore.subscribe(handleStepChange);
 const unsubscribeSpeed = usePreferencesStore.subscribe((next, previous) => {
   if (next.animationSpeedMultiplier > 0 || previous.animationSpeedMultiplier <= 0) return;
-  // Work already running keeps its own clock at speed zero (main's rule). A step that is presenting
-  // a draw settles at once, since its flights are cut with it; other steps, and the draw tails left
-  // with no step, are not skipped.
-  const active = useAnimationStore.getState().activeStep;
-  if (active?.effects.some(({ event }) => isDrawPresentation(event))) skip("block");
-  else cancelPresentationTails();
+  // Work already running keeps its own clock at speed zero (main's rule), except draws: their
+  // flights are cut, so a step no longer waits for them.
+  cancelPresentationTails();
+  dropActiveDraw?.();
 });
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", handleVisibilityChange);
