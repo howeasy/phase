@@ -1298,15 +1298,8 @@ function GamePageContent({
   const opponentAnchorsHome = usePreferencesStore((s) =>
     [s.flexLayout.widgets.opponentPiles, s.flexLayout.opponentHudByTableSize[seatCount === 2 ? "oneVsOne" : "multiplayer"]]
       .every((offset) => !offset || (offset.dx === 0 && offset.dy === 0)));
-  // And where the seat strip cannot give up the dock's width (many seats on a narrow board).
-  // The key is everything the dock is drawn from, so a narrower dock gets another look.
-  // `showOwnerPrintings` splits or groups the emblem chips; `language` sets the labels' widths.
-  const dockPreferences = usePreferencesStore((s) =>
-    [s.commandZoneDisplay, s.cardSize, s.battlefieldCardDisplay, s.showOwnerPrintings, s.language].join());
-  const stripRoom = useStripRoom([
-    activeOpponentId, seatCount, gameState?.eliminated_players?.length, effectiveMultiplayerBoardLayout, slimBar,
-    dockPreferences, gameState?.command_zone?.join(), gameState?.commander_damage?.map((entry) => entry.damage).join(),
-  ].join(":"));
+  // And where the seat strip cannot give up the raised corner's width (many seats on a narrow board).
+  const stripRoom = useStripRoom([activeOpponentId, seatCount, effectiveMultiplayerBoardLayout, slimBar].join(":"));
   const opponentDockPlayerId =
     renderFocusedOpponentTopRow && slimBar && opponentAnchorsHome && !gameState?.derived?.archenemy && stripRoom.fits
       ? activeOpponentId : null;
@@ -1323,12 +1316,14 @@ function GamePageContent({
   stripRoom.noteDockWidth(opponentDockBox.w > 0 ? opponentDockBox.w + (opponentDockRoom?.scrollbar ?? 0) : 0);
   // Its creature row lies under the bottom of a tall dock; only then does that row give up the width too.
   const opponentDockReachesCreatures = useReachesRow(opponentDockHost, `[data-play-surface="${opponentDockPlayerId}"] [data-creature-row]`, opponentDockPlayerId);
-  // One object until the measurements change: the board is memoized.
+  // The raised corner's footprint, which the board keeps clear: the dock's width, or the pile row's
+  // where that reaches further into the seat strip. One object until the measurements change: the
+  // board is memoized.
   const commandReserve = useMemo(() => ({
     ...opponentDockBox,
-    w: opponentDockBox.w + (opponentDockRoom?.scrollbar ?? 0),
+    w: opponentDockBox.w > 0 ? Math.max(opponentDockBox.w + (opponentDockRoom?.scrollbar ?? 0), stripRoom.reach) : 0,
     reachesCreatures: opponentDockReachesCreatures,
-  }), [opponentDockBox, opponentDockRoom?.scrollbar, opponentDockReachesCreatures]);
+  }), [opponentDockBox, opponentDockRoom?.scrollbar, opponentDockReachesCreatures, stripRoom.reach]);
   const handleToggleMultiplayerBoardLayout = useCallback(() => {
     setMultiplayerBoardLayout(
       resolvedMultiplayerBoardLayout === "split" ? "focused" : "split",
@@ -2064,7 +2059,7 @@ function GamePageContent({
               >
                 {activeOpponentId != null ? (
                   <>
-                    <div className="flex items-start gap-1.5">
+                    <div data-pile-row="" className="flex items-start gap-1.5">
                     <ExilePile
                       playerId={activeOpponentId}
                       size={pileSize}
@@ -2099,7 +2094,7 @@ function GamePageContent({
                       <div
                         ref={setOpponentDockHost}
                         data-opponent-cards=""
-                        className={`mt-[calc(0.5rem*var(--screen-scale))] flex flex-col items-end${opponentDockRoom == null ? "" : " thin-scrollbar -mr-1 touch-pan-y overflow-y-auto overscroll-contain pl-2 pr-1 pt-[calc(1rem*var(--screen-scale))]"}${opponentDockRoom?.more ? " [mask-image:linear-gradient(to_bottom,black_calc(100%_-_1.5rem*var(--screen-scale)),transparent)]" : ""}`}
+                        className={`mt-[calc(0.5rem*var(--screen-scale))] flex flex-col items-end${opponentDockRoom == null ? " mr-[calc(0.25rem*(var(--screen-scale,1)-1))]" : " thin-scrollbar -mr-1 touch-pan-y overflow-y-auto overscroll-contain pl-2 pr-1 pt-[calc(1rem*var(--screen-scale))]"}${opponentDockRoom?.more ? " [mask-image:linear-gradient(to_bottom,black_calc(100%_-_1.5rem*var(--screen-scale)),transparent)]" : ""}`}
                         style={opponentDockRoom == null ? undefined : { maxHeight: opponentDockRoom.height }}
                         {...(opponentDockRoom == null ? {} : { role: "region", tabIndex: 0, "aria-label": t("zone.commandZone") })}
                       >

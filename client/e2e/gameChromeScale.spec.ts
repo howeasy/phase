@@ -4048,6 +4048,9 @@ for (const { width, height, touch } of [
           card: node.querySelector("[data-object-id]")!.getBoundingClientRect().width,
         }));
         expect(widths.dock, "the damage column is as narrow as the commander card allows").toBeLessThanOrEqual(Math.max(widths.card, 76) + 2);
+        // And each badge names its commander by the short name.
+        await expect(entries.first()).toContainText("Tana", { useInnerText: true });
+        await expect(entries.first()).not.toContainText("Tana, the Bloodsower", { useInnerText: true });
       } else {
         // Where there is room, the badges keep their usual width (8.75rem) and full names.
         expect((await entries.first().boundingBox())!.width, "the badges keep their usual width").toBeCloseTo(140, 0);
@@ -4180,6 +4183,39 @@ test("opponent command dock stays inline beside an Archenemy scheme panel", asyn
 
 // Eight seats with the log docked: the tabs stop at their minimum width, so beside the large dock the
 // strip would run under it. There the dock stays in the opponent's row; with room it is raised again.
+// The raised widget is above the battlefield, so what its pile row covers of the seat strip takes its
+// taps: the strip gives that width up too, not only the dock's.
+for (const [name, bands] of [
+  ["default bands", undefined],
+  ["40px top band", { top: { pct: 6, pxCap: 40 }, bottom: { pct: 6, pxCap: 40 } }],
+] as const) {
+  test(`opponent command dock: the raised pile row leaves the seat strip its taps on a short desktop, ${name}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 520 });
+    await loadBoard(page, { seats: 8, layout: "focused", bands, ...dockScenes, dismissedHints: ["flow", "sandbox", "report"] });
+    await expect(page.locator("[data-command-dock='opponent']")).toHaveCount(1);
+    await page.waitForTimeout(700);
+    const covered = await page.locator('[data-flex-zone="opponentHud"] button:visible').evaluateAll((buttons) => buttons.filter((button) => {
+      const box = button.getBoundingClientRect();
+      return !button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }).map((button) => button.getAttribute("aria-label") ?? button.textContent));
+    expect(covered, "every strip control takes its own tap").toEqual([]);
+  });
+}
+
+test("opponent command dock: the compact thumbnail's badges stay on the board at 4K", async ({ page }) => {
+  await page.setViewportSize({ width: 3840, height: 2160 });
+  await loadBoard(page, { seats: 6, layout: "focused", scene: "dock-damage", commandZoneDisplay: "compact", dismissedHints: ["flow", "sandbox", "report"] });
+  const dock = page.locator('[data-flex-zone="opponentPiles"] [data-command-dock="opponent"]');
+  await expect(dock).toHaveCount(1);
+  // The badges hang off the thumbnail's corners, and the screen's zoom scales what they hang by.
+  const past = await dock.evaluate((node) => {
+    const edge = node.closest("[data-game-board-column]")!.getBoundingClientRect().right;
+    return [...node.querySelectorAll(":scope > span")].map((badge) => badge.getBoundingClientRect().right - edge);
+  });
+  expect(past.length, "the thumbnail carries a damage badge").toBeGreaterThan(0);
+  expect(Math.max(...past), "no badge is cut by the board's edge").toBeLessThanOrEqual(0.5);
+});
+
 test("opponent command dock stays inline where the seat strip cannot give up its width", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await loadBoard(page, { seats: 8, layout: "focused", ...dockScenes, logPanelLastChoice: "open" });
