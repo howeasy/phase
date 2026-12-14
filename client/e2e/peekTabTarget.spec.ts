@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { gameObjectFactory } from "../src/test/factories/gameObjectFactory.ts";
 import { gameStateFactory } from "../src/test/factories/gameStateFactory.ts";
@@ -568,7 +568,7 @@ for (const height of [375, 498]) {
 // the screen and which clips what hangs below it.
 // On the shorter screen the column cannot hold the tab under the Game Menu button: it stands beside it.
 for (const { height, rootFont, top } of [{ height: 200, rootFont: 16, top: 0 }, { height: 160, rootFont: 20, top: 0 },
-  { height: 240, rootFont: 20, top: 32 }]) {
+  { height: 240, rootFont: 20, top: 32 }, { height: 375, rootFont: 16, top: 32 }]) {
   test.describe(`coarse 812x${height} attack picker moved aside with the game log open, top inset ${top}`, () => {
     test.use({ viewport: { width: 812, height: 375 }, hasTouch: true });
 
@@ -679,6 +679,70 @@ for (const font of [16, 24]) test.describe(`coarse 812x375 modal spell beside th
       "the mode itself takes the touch on its right edge").toBe(true);
     await page.touchscreen.tap(point.x, point.y);
     await expect(mode, "the touch chose the mode").toHaveCount(0);
+    await expect(page.getByLabel(RESTORE), "and did not move the dialog").toHaveCount(0);
+    expect(panics, "the engine accepts the scene's state").toEqual([]);
+  });
+});
+
+// Under 215px of height the centred tab reaches a choice's header and a dialog's footer.
+const search: Scene = {
+  ...named4,
+  key: "search",
+  save: (() => {
+    const cards = BASICS.map((name, index) => gameObjectFactory.land().ownedBy(0).named(name).withId(30 + index).params({
+      zone: "Library", card_id: 30 + index, card_types: { supertypes: ["Basic"], core_types: ["Land"], subtypes: [name] },
+    }).build());
+    return JSON.stringify({
+      ...envelope.data.state,
+      ...gameStateFactory.withPlayers({ id: 0, hand: [], library: cards.map((card) => card.id) }, 1)
+        .withObjects(...cards)
+        .waitingFor({ type: "SearchChoice", data: { player: 0, cards: cards.map((card) => card.id), count: 1 } })
+        .build(),
+    });
+  })(),
+  open: async (page) => {
+    await expect(page.getByRole("dialog")).toBeVisible();
+  },
+};
+
+/** The element ends short of the tab's touch area where they are level, and takes its own right edge. */
+async function expectClearOfTab(page: Page, target: Locator) {
+  const tab = await probe(page, PEEK);
+  const box = (await target.boundingBox())!;
+  const top = Math.max(box.y, tab.drawn.top), bottom = Math.min(box.y + box.height, tab.drawn.bottom);
+  expect(bottom - top, "the control is level with the tab").toBeGreaterThan(0);
+  expect(box.x + box.width, "it ends short of the tab's touch area").toBeLessThanOrEqual(tab.area.left);
+  const point = { x: box.x + box.width - 2, y: (top + bottom) / 2 };
+  expect(await target.evaluate((node, at) => node.contains(document.elementFromPoint(at.x, at.y)), point),
+    "it takes the touch on its right edge").toBe(true);
+  return point;
+}
+
+test.describe("coarse 812x160 choice header actions beside the open tab", () => {
+  test.use({ viewport: { width: 812, height: 160 }, hasTouch: true });
+
+  test("the header's confirm keeps its own right edge", async ({ page }) => {
+    const panics = await load(page, search);
+    await expectClearOfTab(page, page.getByRole("dialog").getByRole("button", { name: /^Confirm/ }));
+    expect(panics, "the engine accepts the scene's state").toEqual([]);
+  });
+});
+
+test.describe("coarse 812x300 modal spell footer beside the open tab, 24px default font", () => {
+  test.use({ viewport: { width: 812, height: 375 }, hasTouch: true });
+
+  test("Cancel keeps its own right edge at the end of the dialog", async ({ page, context }) => {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Page.enable");
+    const panics = await load(page, abradeModes);
+    await cdp.send("Page.setFontSizes", { fontSizes: { standard: 24 } });
+    await page.setViewportSize({ width: 812, height: 300 });
+    await page.waitForTimeout(400);
+    const cancel = page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true });
+    await cancel.scrollIntoViewIfNeeded();
+    const point = await expectClearOfTab(page, cancel);
+    await page.touchscreen.tap(point.x, point.y);
+    await expect(cancel, "the touch cancelled the cast").toHaveCount(0);
     await expect(page.getByLabel(RESTORE), "and did not move the dialog").toHaveCount(0);
     expect(panics, "the engine accepts the scene's state").toEqual([]);
   });

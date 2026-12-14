@@ -9,6 +9,7 @@ import { useChoiceCardLayout } from "../../hooks/useChoiceCardLayout.ts";
 import { useHorizontalScroll } from "../../hooks/useHorizontalScroll.ts";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { PeekButton } from "./DialogShell.tsx";
+import { PEEK_HEADER_ACTIONS_CLEARANCE } from "./peekTabGeometry.ts";
 import type { ObjectId } from "../../adapter/types.ts";
 
 type ScrollEdges = {
@@ -146,7 +147,11 @@ export function ChoiceOverlay({
               // The actions sit in the screen's top corner, which a landscape
               // phone's rounded corner cuts into under `viewport-fit=cover`, so
               // the line keeps clear of the safe-area insets (0 elsewhere).
-              <div className="flex items-center gap-3 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+              <div
+                className={`flex items-center gap-3 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]${
+                  peek ? ` ${PEEK_HEADER_ACTIONS_CLEARANCE}` : ""
+                }`}
+              >
                 <h2 id={titleId} className="min-w-0 flex-1 font-semibold text-white">
                   {title}
                 </h2>
