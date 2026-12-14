@@ -159,6 +159,28 @@ async function dismissTips(page: Page) {
 
 
 
+// Real card art: the test build ships no scryfall-data.json, so build a small one here.
+const ART_NAMES = ["Harmonize", "Blossoming Bogbeast", "Path to Exile", "Crested Sunmare", "Forest", "Island", "Swamp", "Mountain", "Plains", "Grizzly Bears", "Think Twice", "Brazen Borrower"];
+let art: Record<string, unknown> | null = null;
+async function artData() {
+  if (art) return art;
+  const out: Record<string, unknown> = {};
+  for (const name of ART_NAMES) {
+    const card = await (await fetch(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(name)}`, { headers: { "User-Agent": "test-capture/1.0", Accept: "application/json" } })).json();
+    const images = card.image_uris ?? card.card_faces[0].image_uris;
+    const entry = {
+      oracle_id: card.oracle_id, name: card.name, mana_cost: card.mana_cost ?? "", cmc: card.cmc, type_line: card.type_line,
+      face_names: card.card_faces ? card.card_faces.map((face: { name: string }) => face.name) : [card.name],
+      colors: card.colors ?? [], color_identity: card.color_identity ?? [], keywords: card.keywords ?? [], layout: card.layout,
+      faces: [{ normal: images.normal, art_crop: images.art_crop }],
+    };
+    for (const key of [card.oracle_id, name, card.name]) out[key.toLowerCase()] = entry;
+    await new Promise((done) => setTimeout(done, 150));
+  }
+  art = out;
+  return out;
+}
+
 const VIEWS = [
   { name: "ipad-landscape", width: 1366, height: 1024, touch: true },
   { name: "ipad-portrait", width: 1024, height: 1366, touch: true },
@@ -193,6 +215,8 @@ for (const view of VIEWS) {
     test(`frames ${view.name} ${label}`, async ({ browser }) => {
       mkdirSync(FRAMES, { recursive: true });
       const context = await browser.newContext({ viewport: { width: view.width, height: view.height }, hasTouch: view.touch, isMobile: view.touch && Math.min(view.width, view.height) < 600, serviceWorkers: "block" });
+      const data = await artData();
+      await context.route("**/scryfall-data.json", (route) => route.fulfill({ json: data }));
       const page = await context.newPage();
       try {
         handCount = count;
