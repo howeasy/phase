@@ -189,6 +189,14 @@ describe("director", () => {
     }
   });
 
+  it("keeps the beats queued behind a draw that speed zero settles", async () => {
+    const run = director.play({ steps: [drawStep(), step(300)], snapshotSeq: 1, state: stateWithStack() });
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    expect(useAnimationStore.getState().activeStep).toEqual(step(300));
+    await vi.runAllTimersAsync();
+    await run;
+  });
+
   it("cancels the outstanding draw handoff when reduced motion changes after the last beat", async () => {
     const motion = new EventTarget();
     Object.defineProperty(motion, "matches", { value: false });

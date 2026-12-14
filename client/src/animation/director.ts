@@ -244,7 +244,7 @@ const unsubscribeSpeed = usePreferencesStore.subscribe((next, previous) => {
   // a draw settles at once, since its flights are cut with it; other steps, and the draw tails left
   // with no step, are not skipped.
   const active = useAnimationStore.getState().activeStep;
-  if (active?.effects.some(({ event }) => isDrawPresentation(event))) skip("all");
+  if (active?.effects.some(({ event }) => isDrawPresentation(event))) skip("block");
   else cancelPresentationTails();
 });
 if (typeof document !== "undefined") {
