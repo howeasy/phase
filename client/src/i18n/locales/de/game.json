@@ -295,7 +295,9 @@
       "open_other": "Open creatures drawer ({{count}} creatures)",
       "title_one": "Creatures ({{count}})",
       "title_other": "Creatures ({{count}})",
-      "totalPower": "{{power}}/{{toughness}} total power and toughness"
+      "totalPower": "{{power}}/{{toughness}} total power and toughness",
+      "viewAll": "Click to view all",
+      "scrollHint": "Scroll"
     },
     "support": {
       "label": "Support",

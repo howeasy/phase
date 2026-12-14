@@ -1183,8 +1183,8 @@ for (const [tapped, battles] of [["alternate", 8], ["all", 6]] as const) {
 // A crowd too large for fitted faces is counted: a front card and a button open the whole pile in a drawer, a fixed-size grid of faces.
 // Entry 15 replaced the crowded-row overview with that drawer, so the tilt-room rules of the old overview are held here, on the drawer's grid.
 const openPile = async (page: Page) => {
-  await page.getByTestId("player-area-0").locator("[data-creature-pile-launcher]").evaluate((button) => (button as HTMLElement).click());
-  const grid = page.locator("[data-card-swing-clip]").first();
+  await page.getByTestId("player-area-0").getByRole("button", { name: /^Open creatures drawer/ }).evaluate((button) => (button as HTMLElement).click());
+  const grid = page.getByRole("dialog").locator("[data-card-swing-clip]").first();
   await expect(grid.locator("[data-permanent-card]").first()).toBeVisible();
   // The pile's front card flies from the seat to its place in the drawer: wait until no card moves.
   let last = "";
@@ -1608,5 +1608,19 @@ for (const [width, height, seats] of [[568, 320, 4], [768, 1024, 8]] as const) {
       await expect.poll(() => area.locator('[data-battlefield-row="creatures"] [data-permanent-card]').evaluateAll((cards) => cards
         .map((card) => Math.round(card.getBoundingClientRect().height)).filter((face) => face < 43)), "no card too small to read").toEqual([]);
     }
+  });
+}
+
+// Red proof: BattlefieldZoneOverflow.tsx's scrollFallback (without it your own eight creatures go behind one pile card).
+for (const [width, height] of [[375, 812], [390, 844]] as const) {
+  test(`${width}x${height} 4 seats split: your own creatures stay on the table and scroll, opponents' are piled`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await loadBoard(page, { seats: 4, layout: "split", display: "art_crop", tapRotation: "mtga", creatures: 8, tapped: "none" });
+    const own = page.getByTestId("player-area-0");
+    await expect(own.locator('[data-pile-layout="scroll"]')).toBeVisible();
+    await expect(own.locator('[data-card-swing-clip] [data-battlefield-row="creatures"] [data-permanent-card]')).toHaveCount(8);
+    const scroll = own.locator("[data-card-swing-clip]");
+    await expect.poll(() => scroll.evaluate((box) => box.scrollHeight - box.clientHeight), "the rows below the fold are reached by scrolling").toBeGreaterThan(0);
+    await expect(page.getByTestId("player-area-1").locator("[data-creature-pile-launcher]")).toBeVisible();
   });
 }

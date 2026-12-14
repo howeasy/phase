@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode, RefObject } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -8,6 +8,7 @@ import { manaPipToDisplayColors } from "../card/cardFrame.ts";
 import { ManaSymbol } from "../mana/ManaSymbol.tsx";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { ZoneCollapseMode } from "../../stores/preferencesStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -166,7 +167,9 @@ export function BattlefieldZoneOverflow({
   const row = <BattlefieldRow groups={groups} rowType={zone}
     dividerBeforeIndex={dividerBeforeIndex} className={className}
     splitOverview={splitOverview} opponentCards={opponentCards}
-    fitted={fitted} overflow={launcher} reserveBlock={!renderInlineRow} />;
+    fitted={fitted} overflow={launcher} reserveBlock={!renderInlineRow}
+    // Your own creatures never go behind a pile: you pick them one by one to attack and block, so they stay and scroll.
+    scrollFallback={isCreatures && !opponentCards ? <CreatureOverview groups={groups} objectIds={objectIds} onOpen={() => setOpen(true)} /> : undefined} />;
 
   return (
     <>
@@ -203,6 +206,134 @@ const SUPPORT_TILE_MIN: CSSProperties = {
   minWidth: "calc(var(--card-base) / var(--screen-scale) * 1.32)",
   minHeight: "calc(var(--card-base) / var(--screen-scale) * 0.54)",
 };
+
+// Fixed, readable card size for the scrollable creature grid. Big enough to
+// read P/T, keywords, and counters; the parent scrolls the overflow.
+const CREATURE_GRID_VARS: CSSProperties = {
+  "--art-crop-w": "clamp(5.6rem, 4.4vw, 7.4rem)",
+  "--art-crop-h": "clamp(4.2rem, 3.3vw, 5.55rem)",
+  "--card-w": "clamp(3.85rem, 3.05vw, 5.15rem)",
+  "--card-h": "clamp(5.4rem, 4.25vw, 7.2rem)",
+} as CSSProperties;
+
+interface CreatureOverviewProps {
+  groups: GroupedPermanent[];
+  objectIds: ObjectId[];
+  onOpen: () => void;
+}
+
+/**
+ * Your own creatures when they cannot fit their row: a scrollable grid of full, readable cards (real board
+ * cards via BattlefieldRow, so attack/block/activate/inspect all work inline).
+ * Two affordances the design calls for:
+ *  - Combat-selected creatures (chosen attackers, committed attackers, assigned
+ *    blockers) sort to the FRONT so they're visible without scrolling.
+ *  - Scrollability is made obvious with top/bottom fades, a bouncing chevron,
+ *    and a header hint whenever there's more below the fold.
+ */
+function CreatureOverview({ groups, objectIds, onOpen }: CreatureOverviewProps) {
+  const { t } = useTranslation("game");
+  const selectedAttackers = useUiStore((s) => s.selectedAttackers);
+  const blockerAssignments = useUiStore((s) => s.blockerAssignments);
+  const { committedAttackerIds, incomingAttackerCounts } = useBoardInteractionState();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  const isPhone = useIsPhoneScreen();
+
+  // Float every combat participant to the front for priority visibility: chosen
+  // and committed attackers, assigned blockers, and creatures with incoming
+  // attacks (so a blocked/attacked creature is visible without scrolling). A
+  // stable sort keeps everything else in its incoming order.
+  const sortedGroups = useMemo(() => {
+    const priority = new Set<ObjectId>([
+      ...selectedAttackers,
+      ...committedAttackerIds,
+      ...blockerAssignments.keys(),
+      ...incomingAttackerCounts.keys(),
+    ]);
+    if (priority.size === 0) return groups;
+    const isPriority = (group: GroupedPermanent) => group.ids.some((id) => priority.has(id));
+    return groups
+      .map((group, index) => ({ group, index, priority: isPriority(group) }))
+      .sort((a, b) => Number(b.priority) - Number(a.priority) || a.index - b.index)
+      .map((entry) => entry.group);
+  }, [groups, selectedAttackers, committedAttackerIds, blockerAssignments, incomingAttackerCounts]);
+
+  const updateEdges = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setEdges({
+      top: el.scrollTop > 4,
+      bottom: el.scrollTop + el.clientHeight < el.scrollHeight - 4,
+    });
+  }, []);
+
+  useEffect(() => {
+    updateEdges();
+    const el = scrollRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(updateEdges);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [updateEdges, sortedGroups]);
+
+  return (
+    <div className="flex h-full w-full flex-col gap-1">
+      <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 px-2 pt-0.5">
+        <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-200" data-board-surface="">
+          {t("battlefieldOverflow.creatures.label")}
+        </span>
+        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-black tabular-nums text-white" data-board-surface="">
+          {objectIds.length}
+        </span>
+        <CreatureSummary groups={groups} inHeader />
+        {edges.bottom && (
+          <span data-board-surface="" className="inline-flex items-center gap-1 rounded-full bg-cyan-400/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-cyan-200 ring-1 ring-cyan-300/40">
+            <span aria-hidden className="animate-bounce">↓</span>
+            {t("battlefieldOverflow.creatures.scrollHint")}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={onOpen}
+          style={KEEP_TAP_SIZE}
+          aria-label={t("battlefieldOverflow.creatures.open", { count: objectIds.length })}
+          className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-200 transition hover:bg-white/20 hover:text-white"
+        >
+          {t("battlefieldOverflow.creatures.viewAll")}
+        </button>
+      </div>
+      {/* Floor the scroll region at one full card row (+ the pb-1 padding) so a
+          cramped half-row never clips the first row of creatures; flex-1 still
+          lets it grow to fill the available space. A phone's band can be shorter
+          than header + card, where the floor would push into the lands below:
+          there a cut first row is reached by scrolling. */}
+      {/* While something is tapped the row inside pads its top for the tilt; the region takes the header's gap back for it. */}
+      <div className={`relative flex-1 ${isPhone ? "min-h-0" : "min-h-[calc(var(--card-h)_+_0.25rem)] has-[[data-tap-angle]]:-mt-1"}`} style={CREATURE_GRID_VARS}>
+        <div
+          aria-hidden
+          className={`pointer-events-none absolute inset-x-0 top-0 z-10 h-5 bg-gradient-to-b from-slate-950 to-transparent transition-opacity ${edges.top ? "opacity-100" : "opacity-0"}`}
+        />
+        {/* Marked as a card-swing clip: a swinging card is lifted out of this
+            scroll box so the swing is not cut off at its edge. */}
+        <div
+          ref={scrollRef}
+          onScroll={updateEdges}
+          data-card-swing-clip=""
+          className="thin-scrollbar h-full overflow-y-auto overscroll-contain px-1 pb-1"
+        >
+          <BattlefieldRow groups={sortedGroups} rowType="creatures" fixedSize />
+        </div>
+        <div
+          aria-hidden
+          className={`pointer-events-none absolute inset-x-0 bottom-0 z-10 flex h-8 items-end justify-center bg-gradient-to-t from-slate-950 to-transparent text-base text-cyan-200 transition-opacity ${edges.bottom ? "opacity-100" : "opacity-0"}`}
+        >
+          <span className="animate-bounce">⌄</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface ZoneSummaryTileProps {
   groups: GroupedPermanent[];
@@ -679,7 +810,7 @@ function SupportCounts({ counts }: { counts: SupportTypeCounts }) {
 }
 
 /** The drawer retains the aggregate board presence alongside its readable cards. */
-function CreatureSummary({ groups }: { groups: GroupedPermanent[] }) {
+function CreatureSummary({ groups, inHeader = false }: { groups: GroupedPermanent[]; inHeader?: boolean }) {
   const { t } = useTranslation("game");
   const objects = useGameStore(s => s.gameState?.objects);
   let power = 0;
@@ -689,7 +820,8 @@ function CreatureSummary({ groups }: { groups: GroupedPermanent[] }) {
     toughness += objects?.[id]?.toughness ?? 0;
   }
   return (
-    <span data-board-surface="" className="group relative inline-flex h-5 items-center gap-1 rounded-full bg-black/45 px-2 text-[10px] font-black tabular-nums text-slate-100 ring-1 ring-white/12 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]">
+    // The crowded row's header keeps main's small chip: a 44px one would push the cards under it out of a phone's row.
+    <span data-board-surface="" className={`group relative inline-flex h-5 items-center gap-1 rounded-full bg-black/45 px-2 text-[10px] font-black tabular-nums text-slate-100 ring-1 ring-white/12 ${inHeader ? "" : "[@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"}`}>
       <span aria-hidden>⚔</span>
       <span>{`${power}/${toughness}`}</span>
       <GameplayTooltip className="left-0 right-auto w-52" touch="toggle">

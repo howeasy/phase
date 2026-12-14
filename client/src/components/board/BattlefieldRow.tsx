@@ -53,6 +53,8 @@ interface BattlefieldRowProps {
   /** Creatures: fit whole painted footprints to the lane, else show one front
    *  card beside the counted pile (`overflow`). */
   fitted?: boolean;
+  /** What a fitted row shows instead of a counted pile when no size fits. */
+  scrollFallback?: ReactNode;
   overflow?: ReactNode;
 }
 
@@ -112,6 +114,7 @@ export function BattlefieldRow({
   reserveBlock = true,
   opponentCards = false,
   fitted = false,
+  scrollFallback,
   overflow,
 }: BattlefieldRowProps) {
   const { t } = useTranslation("game");
@@ -544,7 +547,7 @@ export function BattlefieldRow({
   if (rowType === "creatures" && fitted && !fixedSize) {
     return <FittedCreatures entries={renderedGroups} splitOverview={splitOverview} opponent={opponentCards}
       className={className} overflow={overflow} regroup={regroup} onExpand={toggleGroup} heldTapIds={heldIds} combatParticipants={combatParticipants}
-      solvePlain={solveCreatureRow}
+      solvePlain={solveCreatureRow} scrollFallback={scrollFallback}
       frontEntry={renderedGroups.find(entry => entry.group.ids.some(id => combatParticipants.has(id))) ?? renderedGroups[0]} />;
   }
 
@@ -780,7 +783,7 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
   return ink;
 }
 
-function FittedCreatures({ entries, frontEntry, splitOverview, opponent, className, overflow, regroup, onExpand, heldTapIds, combatParticipants, solvePlain }: {
+function FittedCreatures({ entries, frontEntry, splitOverview, opponent, className, overflow, regroup, onExpand, heldTapIds, combatParticipants, solvePlain, scrollFallback }: {
   entries: RowEntry[];
   frontEntry: RowEntry;
   splitOverview: boolean;
@@ -790,6 +793,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   regroup: ReactNode;
   onExpand(id: number): void;
   heldTapIds: readonly number[];
+  scrollFallback?: ReactNode;
   combatParticipants: ReadonlySet<number>;
   solvePlain(width: number, height: number): { height: number; scrolls: boolean; exact: boolean; tapRoom: boolean; columnGap?: number };
 }) {
@@ -958,6 +962,10 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
         {cluster.entries.map(entry => <div key={entry.group.ids[0]} data-row-unit={entry.group.ids[0]} className={`flex items-end ${entry.renderMode === "expanded" ? "min-w-0 max-w-full" : "shrink-0"}`}>{display(entry)}</div>)}
       </TokenFamily>))}
     </div></TapRoomContext.Provider>;
+  }
+
+  if (lane && !fit && scrollFallback) {
+    return <>{ruler}<div ref={rowRef} data-pile-layout="scroll" className="h-full w-full min-w-0">{scrollFallback}</div></>;
   }
 
   if (lane && !fit) {
