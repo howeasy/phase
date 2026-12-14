@@ -72,6 +72,10 @@ const ROW_JUSTIFY: Record<string, string> = {
 const ART_CROP_AR = 4 / 3;
 /** The split pane's mini-card height. */
 const MINI_CARD_H = 44;
+/** Floor for creatures on one line in a row narrowed beside the action rail: none may scroll out of sight. */
+const RAIL_CARD_H = 24;
+/** The narrowest a touch target may be: cards under it take taps across this much (index.css). */
+const TOUCH_PX = 44;
 /** The narrowest a creature row closes its 8px gaps to make room for tapped cards before it shrinks them. */
 const TIGHT_GAP_PX = 2;
 /** The gap an expanded pile keeps between its own cards (`gap-1`). */
@@ -140,7 +144,7 @@ export function BattlefieldRow({
   const gameObjects = useGameStore((s) => s.gameState?.objects);
   const attackers = useGameStore((s) => s.gameState?.combat?.attackers);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [containerSize, setContainerSize] = useState<{ width: number; height: number } | null>(null);
+  const [containerSize, setContainerSize] = useState<{ width: number; height: number; besideRail: boolean } | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<number>>(() => new Set());
 
   // groups.length in deps ensures the observer is set up after the first
@@ -166,6 +170,7 @@ export function BattlefieldRow({
       setContainerSize({
         width: entry.contentRect.width * zoom,
         height: (entry.contentRect.height + gap) * zoom,
+        besideRail: el.closest("[data-rail-padded]") !== null,
       });
     });
     observer.observe(el);
@@ -317,6 +322,7 @@ export function BattlefieldRow({
   /** Maximum creature card height — prevents oversized cards with few creatures */
   const MAX_CARD_H = isCompactHeight ? 90 : Math.round(150 * viewportScale);
   let creatureWrap = false;
+  let railTargets = false;
   let creatureScrolls: { maxHeight: number } | null = null;
   const renderedGroups = useMemo(() => orderedGroups.map((group) => {
     const manualExpanded = expandedGroupIds.has(group.ids[0]);
@@ -393,7 +399,7 @@ export function BattlefieldRow({
   let tapRoom = (rowType !== "creatures" || fixedSize === true) && lineHasRoom;
 
   /** The creature row's card height for a band, and whether its wrapped rows still overflow it. */
-  const solveCreatureRow = (cw: number, ch: number) => {
+  const solveCreatureRow = (cw: number, ch: number, besideRail: boolean) => {
     const gap = ROW_GAP_PX;
     // A tapped card's room comes out of the gaps first: cards shrink only once the gaps are down to TIGHT_GAP_PX.
     const closesGaps = anyTapped;
@@ -421,14 +427,17 @@ export function BattlefieldRow({
         + rowGaps * gap + pilePx + totalVisibleStagger + fanPx <= cw;
       const spare = cw - totalVisibleStagger - fanPx - 2 * tappedFaces * overhangFixedPx - singleRowCardH * slotsPerHeight;
       return {
-        height: singleRowCardH, wraps: false, scrolls: false, exact: true, tapRoom,
+        height: singleRowCardH, wraps: false, scrolls: false, exact: true, tapRoom, railTargets: false,
         columnGap: closesGaps && !tapRoom && rowGaps > 0 ? Math.max(TIGHT_GAP_PX, Math.min(gap, (spare - pilePx) / rowGaps)) : undefined,
       };
     }
 
     const rowGap = 12; // gap-y-3
     // Shrink wrapped rows past the readability floor only as far as the pane's mini-card height.
-    const wrapFloor = Math.min(MIN_CARD_H, MINI_CARD_H);
+    // Beside the rail they go below that only while a line of them leaves each its own touch target; past that the row
+    // keeps the floor and scrolls.
+    const railLine = besideRail && pileGaps === 0 && (n - 1) * TOUCH_PX + RAIL_CARD_H * activeAr <= cw;
+    const wrapFloor = Math.min(MIN_CARD_H, railLine ? RAIL_CARD_H : MINI_CARD_H);
     let bestH = wrapFloor;
     let bestRows = 4;
     let bestGap = gap;
@@ -464,13 +473,38 @@ export function BattlefieldRow({
         bestGap = freeGaps > 0 ? Math.max(TIGHT_GAP_PX, Math.min(gap, (lineRoom - 0.5 - pileInLine * PILE_GAP_PX - cardH * lineSlotsPerHeight) / freeGaps)) : gap;
       }
     }
+    // Under a finger's width, cards are spaced a target apart, so the line's size is solved with that pitch. Where that
+    // cannot be done (tapped cards take the room), they keep the floor and scroll. An open pile's inner cards are never
+    // that small.
+    let touchGap: number | null = null;
+    // Taking the floor, the cards are wider than the lines were counted for: the row then always gets its scrollport, so
+    // however they wrap they stay inside the band.
+    let tookFloor = false;
+    if (railLine && bestH < MINI_CARD_H) {
+      // Cards sit a target apart, or the row's gap apart where that is wider: the line must hold both.
+      const room = cw - totalVisibleStagger - fanPx - 2 * tappedFaces * overhangFixedPx;
+      // The pitch is set by the smallest face; an oversized card (a melded one) adds its own width.
+      const spaced = Math.min(
+        (room - (n - 1) * TOUCH_PX) / ((totalVisibleSlotWidth - (n - 1)) * activeAr + 2 * tappedSlots * overhang.inline),
+        (room - (n - 1) * gap) / (totalVisibleSlotWidth * activeAr + 2 * tappedSlots * overhang.inline),
+      );
+      if (spaced >= RAIL_CARD_H) {
+        bestH = Math.min(bestH, spaced);
+        bestRows = 1;
+        touchGap = Math.max(gap, TOUCH_PX - bestH * activeAr);
+      } else {
+        bestH = MINI_CARD_H;
+        tookFloor = true;
+      }
+    }
     const facesHeight = bestRows * tallestCardScale * bestH + (bestRows - 1) * Math.max(rowGap, facingTilts * spillPerHeight * tiltedCardScale * bestH) + (anyTapped ? 2 * bestRows * blockPerHeight * tiltedCardScale * bestH : 0);
     // Closed piles in a desktop split pane borrow the empty room around the band;
     // seat fitting handles real collisions. Phones and opened groups must scroll.
     const staysOpen = splitOverview && !isPhone && !renderedGroups.some(({ renderMode }) => renderMode === "expanded");
     return {
-      height: bestH, wraps: true, scrolls: !staysOpen && facesHeight > ch + 0.5, exact, tapRoom: false,
-      columnGap: closesGaps ? bestGap : undefined,
+      height: bestH, wraps: true, scrolls: !staysOpen && (tookFloor || facesHeight > ch + 0.5), exact, tapRoom: false,
+      railTargets: touchGap !== null,
+      columnGap: touchGap ?? (closesGaps ? bestGap : undefined),
     };
   };
 
@@ -486,8 +520,9 @@ export function BattlefieldRow({
   } else if (rowType === "creatures" && !fitted) {
     if (containerSize && containerSize.height > 0) {
       // Measure-based sizing: fill available space
-      const solved = solveCreatureRow(containerSize.width, containerSize.height);
+      const solved = solveCreatureRow(containerSize.width, containerSize.height, containerSize.besideRail);
       creatureWrap = solved.wraps;
+      railTargets = solved.railTargets;
       tapRoom = solved.tapRoom;
       if (solved.scrolls) creatureScrolls = { maxHeight: containerSize.height };
       rowStyle = {
@@ -556,6 +591,7 @@ export function BattlefieldRow({
     <div
       ref={containerRef}
       data-battlefield-row={rowType}
+      data-rail-targets={railTargets ? "" : undefined}
       data-expanded-groups={expandedGroupIds.size || undefined}
       data-opponent-cards={opponentCards ? "" : undefined}
       className={`relative flex ${minH} ${rowType === "creatures" ? `${creatureClass} ${creatureWrap ? "gap-x-2 gap-y-3" : "gap-2"} ${regroup ? "[@media(pointer:coarse)]:flex-wrap" : ""}` : nonCreatureClass} ${ROW_JUSTIFY[rowType]} ${className ?? ""}`}
@@ -795,7 +831,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   heldTapIds: readonly number[];
   scrollFallback?: ReactNode;
   combatParticipants: ReadonlySet<number>;
-  solvePlain(width: number, height: number): { height: number; scrolls: boolean; exact: boolean; tapRoom: boolean; columnGap?: number };
+  solvePlain(width: number, height: number, besideRail: boolean): { height: number; scrolls: boolean; exact: boolean; tapRoom: boolean; railTargets: boolean; columnGap?: number };
 }) {
   const displayMode = usePreferencesStore(s => s.battlefieldCardDisplay);
   const cardSize = usePreferencesStore(s => s.cardSize);
@@ -807,7 +843,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   const tapAngle = permanentTapAngle(compact, tapRotation);
   useTiltClearance(rowRef, tapAngle <= 45, !isPhone);
   const ink = useGroupOutsets(probe, entries);
-  const [lane, setLane] = useState<{ width: number; height: number; scale: number }>();
+  const [lane, setLane] = useState<{ width: number; height: number; scale: number; besideRail: boolean }>();
   const hasRegroup = Boolean(regroup);
   useLayoutEffect(() => {
     const cell = probe.current?.parentElement?.parentElement;
@@ -825,8 +861,9 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
       const controls = hasRegroup && matchMedia("(pointer: coarse)").matches ? 56 : 0;
       const height = Math.max(0, (cell.clientHeight - px(css.paddingTop) - px(css.paddingBottom)) * zoom - controls);
       const scale = screenScale();
-      setLane(prev => prev?.width === width && prev.height === height && prev.scale === scale
-        ? prev : { width, height, scale });
+      const besideRail = cell.closest("[data-rail-padded]") !== null;
+      setLane(prev => prev?.width === width && prev.height === height && prev.scale === scale && prev.besideRail === besideRail
+        ? prev : { width, height, scale, besideRail });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -913,7 +950,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     pileAttack={entry.forcedExpanded ? "stationary" : "advancing"}
     onExpand={() => onExpand(entry.group.ids[0])} />;
 
-  const solved = lane && lane.height > 0 ? solvePlain(lane.width, lane.height) : null;
+  const solved = lane && lane.height > 0 ? solvePlain(lane.width, lane.height, lane.besideRail) : null;
   // Keep ordinary sizing only where its flat-slot solve describes the layout: a family moves to a new line
   // whole, so keeping it whole must not cost a line the free slots would not use.
   const linesAt = (list: typeof fitUnits, height: number, gap: number) => {
@@ -937,7 +974,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   // just opened.
   const opened = entries.filter(entry => entry.renderMode === "expanded" && !entry.forcedExpanded).length;
   const ordinary = lane && opened ? solved
-    : lane && plain && plain.exact && !plain.scrolls && plain.height >= (twoSided?.height ?? MIN_FITTED_FACE_PX) - .5 ? plain : null;
+    : lane && plain && (plain.railTargets || (plain.exact && !plain.scrolls && plain.height >= (twoSided?.height ?? MIN_FITTED_FACE_PX) - .5)) ? plain : null;
   // The seat fitting takes its size back when a group is expanded or regrouped (useFitSeatZoom).
   const expandedCount = opened || undefined;
   if (ordinary) {
@@ -955,7 +992,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
       "--card-w": `${ordinary.height * FULL_CARD_AR}px`, "--card-h": `${ordinary.height}px`,
       ...(ordinary.scrolls ? { maxHeight: lane!.height, overflowY: "auto" } : {}),
     } as React.CSSProperties;
-    return <TapRoomContext.Provider value={ordinary.tapRoom}>{ruler}<div ref={rowRef} data-expanded-groups={expandedCount} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined}
+    return <TapRoomContext.Provider value={ordinary.tapRoom}>{ruler}<div ref={rowRef} data-rail-targets={ordinary.railTargets ? "" : undefined} data-expanded-groups={expandedCount} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined}
       className={`relative flex w-full min-w-0 flex-wrap ${ordinary.scrolls ? "content-start" : "content-end"} items-end justify-center gap-x-2 gap-y-3 ${className ?? ""}`} style={size}>
       {regroup}
       {withTurnedNeighbours(clusters.map(cluster => <TokenFamily key={cluster.key} entries={cluster.entries}>
