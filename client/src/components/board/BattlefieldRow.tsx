@@ -53,8 +53,6 @@ interface BattlefieldRowProps {
   /** Creatures: fit whole painted footprints to the lane, else show one front
    *  card beside the counted pile (`overflow`). */
   fitted?: boolean;
-  /** Opens the whole row's drawer: where a group goes that the seat is too small to show expanded. */
-  onOpenOverflow?(): void;
   overflow?: ReactNode;
 }
 
@@ -114,7 +112,6 @@ export function BattlefieldRow({
   reserveBlock = true,
   opponentCards = false,
   fitted = false,
-  onOpenOverflow,
   overflow,
 }: BattlefieldRowProps) {
   const { t } = useTranslation("game");
@@ -547,7 +544,7 @@ export function BattlefieldRow({
   if (rowType === "creatures" && fitted && !fixedSize) {
     return <FittedCreatures entries={renderedGroups} splitOverview={splitOverview} opponent={opponentCards}
       className={className} overflow={overflow} regroup={regroup} onExpand={toggleGroup} heldTapIds={heldIds} combatParticipants={combatParticipants}
-      solvePlain={solveCreatureRow} expandedIds={expandedGroupIds} onOpenOverflow={onOpenOverflow}
+      solvePlain={solveCreatureRow}
       frontEntry={renderedGroups.find(entry => entry.group.ids.some(id => combatParticipants.has(id))) ?? renderedGroups[0]} />;
   }
 
@@ -783,7 +780,7 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
   return ink;
 }
 
-function FittedCreatures({ entries, frontEntry, splitOverview, opponent, className, overflow, regroup, onExpand, heldTapIds, combatParticipants, solvePlain, expandedIds, onOpenOverflow }: {
+function FittedCreatures({ entries, frontEntry, splitOverview, opponent, className, overflow, regroup, onExpand, heldTapIds, combatParticipants, solvePlain }: {
   entries: RowEntry[];
   frontEntry: RowEntry;
   splitOverview: boolean;
@@ -792,9 +789,6 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   overflow: ReactNode;
   regroup: ReactNode;
   onExpand(id: number): void;
-  /** The groups the player has expanded by hand. */
-  expandedIds: ReadonlySet<number>;
-  onOpenOverflow?(): void;
   heldTapIds: readonly number[];
   combatParticipants: ReadonlySet<number>;
   solvePlain(width: number, height: number): { height: number; scrolls: boolean; exact: boolean; tapRoom: boolean; columnGap?: number };
@@ -935,20 +929,13 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
     ? solved : null;
   // A tie goes to the ordinary row, so a tap that evens the two sizes never swaps layouts and remounts the cards.
   // Which layout is used is decided with room for both tilts: a tighter line break found after a tap must not swap it.
-  const ordinary = lane && plain && plain.exact && !plain.scrolls && plain.height >= (twoSided?.height ?? MIN_FITTED_FACE_PX) - .5
-    ? plain : null;
-  // Expanding a group the seat cannot lay out would change nothing on screen: show it in the drawer instead.
-  const piled = Boolean(lane && !ordinary && !fit);
-  const expandedBefore = useRef(expandedIds.size);
-  useEffect(() => {
-    const grew = expandedIds.size > expandedBefore.current;
-    expandedBefore.current = expandedIds.size;
-    if (!grew || !piled || !onOpenOverflow) return;
-    expandedIds.forEach(onExpand);
-    onOpenOverflow();
-  });
+  // A group the player opened by hand stays in the row, wrapping and if need be scrolling as on main: a pile would hide what was
+  // just opened.
+  const opened = entries.filter(entry => entry.renderMode === "expanded" && !entry.forcedExpanded).length;
+  const ordinary = lane && opened ? solved
+    : lane && plain && plain.exact && !plain.scrolls && plain.height >= (twoSided?.height ?? MIN_FITTED_FACE_PX) - .5 ? plain : null;
   // The seat fitting takes its size back when a group is expanded or regrouped (useFitSeatZoom).
-  const expandedCount = expandedIds.size || undefined;
+  const expandedCount = opened || undefined;
   if (ordinary) {
     const size = {
       // A pixel under the bottom line holds a tapping card's spring overshoot inside the row.
@@ -956,9 +943,10 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
       ...(ordinary.columnGap === undefined ? {} : { columnGap: `${ordinary.columnGap}px` }),
       "--art-crop-w": `${ordinary.height * ART_CROP_AR}px`, "--art-crop-h": `${ordinary.height}px`,
       "--card-w": `${ordinary.height * FULL_CARD_AR}px`, "--card-h": `${ordinary.height}px`,
+      ...(ordinary.scrolls ? { maxHeight: lane!.height, overflowY: "auto" } : {}),
     } as React.CSSProperties;
     return <TapRoomContext.Provider value={ordinary.tapRoom}>{ruler}<div ref={rowRef} data-expanded-groups={expandedCount} data-battlefield-row="creatures" data-opponent-cards={opponent ? "" : undefined}
-      className={`relative flex w-full min-w-0 flex-wrap content-end items-end justify-center gap-x-2 gap-y-3 ${className ?? ""}`} style={size}>
+      className={`relative flex w-full min-w-0 flex-wrap ${ordinary.scrolls ? "content-start" : "content-end"} items-end justify-center gap-x-2 gap-y-3 ${className ?? ""}`} style={size}>
       {regroup}
       {withTurnedNeighbours(clusters.map(cluster => <TokenFamily key={cluster.key} entries={cluster.entries}>
         {cluster.entries.map(entry => <div key={entry.group.ids[0]} data-row-unit={entry.group.ids[0]} className={`flex items-end ${entry.renderMode === "expanded" ? "min-w-0 max-w-full" : "shrink-0"}`}>{display(entry)}</div>)}

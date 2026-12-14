@@ -166,7 +166,7 @@ export function BattlefieldZoneOverflow({
   const row = <BattlefieldRow groups={groups} rowType={zone}
     dividerBeforeIndex={dividerBeforeIndex} className={className}
     splitOverview={splitOverview} opponentCards={opponentCards}
-    fitted={fitted} overflow={launcher} onOpenOverflow={() => setOpen(true)} reserveBlock={!renderInlineRow} />;
+    fitted={fitted} overflow={launcher} reserveBlock={!renderInlineRow} />;
 
   return (
     <>
