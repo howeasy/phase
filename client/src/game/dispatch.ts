@@ -290,6 +290,20 @@ const MAX_ANIMATED_BACKLOG = 4;
  * (maintainer review F1). Only one interaction can be in this window at a
  * time (the mutex it holds keeps any other from starting), so a single
  * module-level slot, not a stack, is enough.
+ *
+ * Deliberately UNBOUNDED, unlike `MAX_ANIMATED_BACKLOG`: a follow-up never
+ * enters `pendingQueue`, so no merge threshold applies to it. Safe only
+ * because this window is narrow and self-liquidating — it lives for exactly
+ * one interaction's `submitInteraction` call, `followUpChain` runs the
+ * admitted frames strictly in arrival order (never more than one
+ * `director.play` at a time), and the `finally` that clears this slot also
+ * awaits whatever is still chained before this interaction's own commit, so
+ * nothing here outlives the call that opened it. A long AI turn (many moves
+ * before the reply) queues no deeper for it: each frame still gets its own
+ * commit and animation, one after another, so the cost of a long burst is
+ * this interaction's reply simply taking longer to settle — not a growing
+ * backlog, a merged/lossy frame, or unbounded memory. It is bounded by the
+ * AI turn's own length, not by this mechanism.
  */
 let pendingRemoteFollowUp:
   | ((snapshot: EngineSnapshot, events: GameEvent[], logEntries: GameLogEntry[] | undefined, rewindTargets: RewindOption[] | undefined) => Promise<void>)

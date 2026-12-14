@@ -41,7 +41,7 @@ import {
   buildLegalActionsResult,
   buildPriorityWaitingFor,
 } from "../../test/factories/gameStateFactory";
-import { dispatchAction, dispatchInteraction, processRemoteUpdate } from "../dispatch";
+import { abandonPendingDispatches, dispatchAction, dispatchInteraction, processRemoteUpdate } from "../dispatch";
 
 const PRIORITY = buildPriorityWaitingFor({ data: { player: 0 } });
 
@@ -385,5 +385,82 @@ describe("dispatchInteraction queue ordering (follow-up ledger N14)", () => {
     // ...and every one actually reached presentation (the notice/animation
     // Matt's F1 asked for), not merely accepted into state.
     expect(presentedAtCommit).toEqual(new Array(BURST_SIZE + 1).fill(true));
+  });
+
+  /**
+   * Lead review of the round-2 fix (2026-12-14): `pendingRemoteFollowUp`
+   * admits a follow-up straight onto `followUpChain` with no generation check
+   * of its own — correct only because `processRemoteUpdateInner` (unchanged
+   * by this fix) already drops a stale generation at its own entry. This
+   * proves that guard still covers the live-admission path: a generation
+   * change (a reset or rejoin, `abandonPendingDispatches`) while a follow-up
+   * is chained but not yet run must drop it, not play it — and the
+   * interaction itself, which captured the same now-superseded generation,
+   * must stale out rather than commit its own snapshot over the reset.
+   */
+  it("drops a follow-up frame queued before a generation change instead of playing it", async () => {
+    const aiEvent: GameEvent = { type: "LifeChanged", data: { player_id: 1, amount: -1 } };
+    const committedSeqs: number[] = [];
+    let previousCommittedSeq = 0;
+    let staleAiSeq = -1;
+
+    const adapter: EngineAdapter = {
+      ...baseAdapter(),
+      submitAction: vi.fn(async (): Promise<SubmitResult> => ({ events: [], log_entries: [] })),
+      getState: vi.fn(async () => STATE),
+      getLegalActions: vi.fn(async () => LEGAL),
+      submitInteraction: vi.fn(async (): Promise<SubmitResult> => {
+        staleAiSeq = nextSnapshotSeq();
+        // Chained onto `followUpChain`, not yet run — `processRemoteUpdateInner`
+        // only executes once the microtask queue advances past this
+        // synchronous call.
+        void processRemoteUpdate({ state: STATE, legalResult: LEGAL, seq: staleAiSeq }, [aiEvent]);
+        // A reset or rejoin lands in exactly this window: the follow-up is
+        // chained but has not run yet.
+        abandonPendingDispatches();
+        return { events: [], log_entries: [] };
+      }),
+      getSnapshot: vi.fn(async (): Promise<EngineSnapshot> => ({
+        state: STATE,
+        legalResult: LEGAL,
+        seq: nextSnapshotSeq(),
+      })),
+    };
+    seedStore(adapter);
+
+    const unsubscribe = useGameStore.subscribe(() => {
+      const seq = useGameStore.getState().lastCommittedSeq;
+      if (seq !== previousCommittedSeq) {
+        committedSeqs.push(seq);
+        previousCommittedSeq = seq;
+      }
+    });
+
+    const interactionDispatch = dispatchInteraction(SUBMISSION, 0);
+    await vi.runAllTimersAsync();
+    const outcome = await interactionDispatch;
+    unsubscribe();
+
+    // The interaction itself also sees the generation change and stales out
+    // — it must not commit its own (post-reset) snapshot either.
+    expect(outcome).toEqual({ status: "stale" });
+    expect(staleAiSeq).toBeGreaterThan(0);
+    // The chained follow-up never committed: dropped by
+    // `processRemoteUpdateInner`'s own (pre-existing, unchanged) generation
+    // check once the chain actually ran, after the bump.
+    expect(committedSeqs).toEqual([]);
+
+    // The live-admission slot must not leak past this interaction into a
+    // later, unrelated update: a fresh remote update after the reset
+    // presents normally, proving `pendingRemoteFollowUp` was reset to null
+    // rather than left dangling.
+    let laterCommittedSeq = -1;
+    const laterUnsubscribe = useGameStore.subscribe(() => {
+      laterCommittedSeq = useGameStore.getState().lastCommittedSeq;
+    });
+    const laterSeq = nextSnapshotSeq();
+    await processRemoteUpdate({ state: STATE, legalResult: LEGAL, seq: laterSeq }, [aiEvent]);
+    laterUnsubscribe();
+    expect(laterCommittedSeq).toBe(laterSeq);
   });
 });
