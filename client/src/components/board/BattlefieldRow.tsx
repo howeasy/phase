@@ -937,9 +937,15 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
   // The seat fitting takes its size back when a group is expanded or regrouped (useFitSeatZoom).
   const expandedCount = opened || undefined;
   if (ordinary) {
+    // A quarter turn sweeps above and below its line: the row takes that room while something is tapped, as on main.
+    const tapped = entries.filter(entry => entry.group.ids.some(id => heldTapIds.includes(id)));
+    const sweep = tapped.length
+      ? tapRestOverhangCss(displayMode === "art_crop" ? "--art-crop" : "--card", tapAngle, Math.max(1, ...tapped.map(entry => groupCardScale(entry.group)))).block
+      : "0px";
     const size = {
-      // A pixel under the bottom line holds a tapping card's spring overshoot inside the row.
-      paddingBottom: 1,
+      paddingTop: sweep,
+      // A pixel more under the bottom line holds a tapping card's spring overshoot inside the row.
+      paddingBottom: `calc(${sweep} + 1px)`,
       ...(ordinary.columnGap === undefined ? {} : { columnGap: `${ordinary.columnGap}px` }),
       "--art-crop-w": `${ordinary.height * ART_CROP_AR}px`, "--art-crop-h": `${ordinary.height}px`,
       "--card-w": `${ordinary.height * FULL_CARD_AR}px`, "--card-h": `${ordinary.height}px`,
