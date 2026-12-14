@@ -851,6 +851,14 @@ test.describe("tablet chrome hit areas", () => {
         const css = getComputedStyle(element);
         return Math.max(Math.abs(box.width - parseFloat(css.width)), Math.abs(box.height - parseFloat(css.height)));
       })).toBeLessThan(0.05);
+      // The seat takes its fitted size a moment after the cards mount: the baseline is where the card comes to rest.
+      let resting = "";
+      await expect.poll(async () => {
+        const now = JSON.stringify(await area.locator('[data-permanent-card="104"]').boundingBox());
+        const still = now === resting;
+        resting = now;
+        return still;
+      }, { intervals: [1_000] }).toBe(true);
       const before = await area.locator('[data-permanent-card="104"]').boundingBox();
       expect(before).not.toBeNull();
 
