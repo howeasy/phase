@@ -51,14 +51,13 @@ async function editLayout(page: Page, seats: number, scale = 1, split = false) {
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   await page.addInitScript(({ scale, split }) => {
-    localStorage.setItem("phase-preferences", JSON.stringify({ version: 42, state: {
+    localStorage.setItem("phase-preferences", JSON.stringify({ version: 43, state: {
       language: "en", multiplayerSplitLayoutNudgeDismissed: true, animationSpeedMultiplier: 0,
       masterVolume: 0, sfxVolume: 0, musicVolume: 0, boardBackground: "none", nativeEngineEnabled: false,
       priorityPassingMode: "FullControl", logPanelLastChoice: "closed",
       ...(split ? { multiplayerBoardLayout: "split" } : {}),
       ...(scale === 1 ? {} : { flexLayout: {
-        activePreset: "custom", widgets: {}, opponentHudByTableSize: {},
-        scales: { actionRail: scale, playerPiles: scale },
+        activePreset: "custom", overrides: { actionRail: { scale }, playerPiles: { scale } },
       } }),
     } }));
   }, { scale, split });
@@ -73,12 +72,19 @@ async function editLayout(page: Page, seats: number, scale = 1, split = false) {
     .or(page.getByRole("button", { name: "Visual", exact: true })).click();
   await page.getByRole("button", { name: "Customize layout…", exact: true }).click();
   await expect(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
-  // The toolbar is visible before ResizeObserver publishes its subtraction
-  // from the game frame. Measure the starting dock only after that allocation.
+  // Allow the toolbar's first paint and the frame ResizeObserver update before
+  // measuring the grip. A short frame intentionally scrolls a taller grid.
+  await page.evaluate(() => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    return promise;
+  });
   await expect.poll(() => page.locator("[data-board-grid]").evaluate((grid) => {
     const frame = grid.parentElement!;
-    const height = Number.parseFloat((grid as HTMLElement).style.height);
-    return frame.classList.contains("overflow-y-auto") ? height > frame.clientHeight : height === frame.clientHeight;
+    const height = grid.getBoundingClientRect().height;
+    return frame.classList.contains("overflow-y-auto")
+      ? height > frame.clientHeight
+      : Math.abs(height - frame.getBoundingClientRect().height) < 1;
   })).toBe(true);
 }
 
@@ -178,10 +184,8 @@ for (const { width, height, seats, input } of SCREENS) {
         expect((after.scale - before.scale) * (grow ? 1 : -1)).toBeGreaterThan(0.2);
         expect(after.offset).toEqual(before.offset);
         expect({ x: after.x, y: after.y }).toEqual({ x: before.x, y: before.y });
-        // It scales from its docked corner, so that corner stays where it was.
-        // Held upright the rail spans the screen and scales from its bottom centre.
-        const anchor = grow ? corner : "centre";
-        expect(Math.abs(after[anchor] - before[anchor])).toBeLessThan(1);
+        // Both orientations use the same dock corner, even on the full-width rail.
+        expect(Math.abs(after[corner] - before[corner])).toBeLessThan(1);
         expect(Math.abs(after.bottom - before.bottom)).toBeLessThan(1);
       });
     }
@@ -231,17 +235,21 @@ test("the compact rail's resize hitbox stays inside the widget during a drag", a
   await editLayout(page, 2);
   const widget = page.locator('[data-flex-zone="actionRail"]');
   const grip = widget.getByRole("slider", { name: "Resize", exact: true });
-  const before = (await widget.boundingBox())!;
-  await page.mouse.move(before.x + before.width / 2, before.y + before.height - 15);
+  // Pull from the actual bottom-left grip, not the draggable rail. The grip
+  // previews the requested scale in its readout and applies it on release.
+  const from = await centre(grip);
+  await page.mouse.move(from.x, from.y);
   await page.mouse.down();
-  await page.mouse.move(before.x, before.y - 60, { steps: 12 });
-  await expect.poll(async () => (await widget.boundingBox())!.y).toBeLessThan(before.y - 20);
+  await page.mouse.move(from.x - 90, from.y, { steps: 12 });
+  await expect(grip.getByText("150%", { exact: true })).toBeVisible();
   const held = (await widget.boundingBox())!;
   const hit = (await grip.boundingBox())!;
   expect(hit.x).toBeGreaterThanOrEqual(held.x);
   expect(hit.x + hit.width).toBeLessThanOrEqual(held.x + held.width);
+  expect(hit.y).toBeGreaterThanOrEqual(held.y);
   expect(hit.y + hit.height).toBeLessThanOrEqual(held.y + held.height);
   await page.mouse.up();
+  await expect.poll(async () => (await placement(widget, "actionRail")).scale).toBeGreaterThan(1.4);
 });
 
 test("dragging the action rail itself still moves it", async ({ page }) => {
@@ -251,16 +259,38 @@ test("dragging the action rail itself still moves it", async ({ page }) => {
   const before = await placement(widget, "actionRail");
   // Grab the rail itself: the middle of the widget, or the nearest point to it that the rail owns
   // (the taller two-row panel puts its middle under the hand's full-width resize handle).
-  const grabY = await widget.evaluate((node, [x, ys]) => {
-    const hit = (ys as number[]).find((y) => node.contains(document.elementFromPoint(x as number, y)));
-    return hit ?? null;
-  }, [before.left + before.width / 2, [0.5, 0.35, 0.65, 0.2, 0.8].map((f) => before.bottom - before.height * f)] as const);
-  expect(grabY, "some point of the rail is the rail's own").not.toBeNull();
-  await mouseDrag(page, { x: before.left + before.width / 2, y: grabY! }, -200, -100);
+  const grab = async ({ centre: x, bottom, height }: { centre: number; bottom: number; height: number }) => {
+    const y = await widget.evaluate((node, { x, ys }) =>
+      ys.find((y) => node.contains(document.elementFromPoint(x, y))) ?? null,
+    { x, ys: [0.5, 0.35, 0.65, 0.2, 0.8].map((f) => bottom - height * f) });
+    expect(y, "some point of the rail is the rail's own").not.toBeNull();
+    return { x, y: y! };
+  };
+  await mouseDrag(page, await grab(before), -200, -100);
   const after = await placement(widget, "actionRail");
   expect(after.offset.dx).toBeLessThan(before.offset.dx - 150);
   expect(after.offset.dy).toBeLessThan(before.offset.dy - 50);
   expect(after.scale).toBe(before.scale);
+
+  // The docked surface cannot follow the pointer off its placement area.
+  const from = await grab(after);
+  const leftGap = () => widget.evaluate((el) =>
+    Math.abs(el.getBoundingClientRect().left - el.closest("[data-widget-viewport]")!.getBoundingClientRect().left));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(1, from.y, { steps: 12 });
+  await expect.poll(leftGap).toBeLessThan(1);
+  expect((await placement(widget, "actionRail")).offset).toEqual(after.offset);
+  await page.mouse.up();
+  await expect.poll(async () => (await placement(widget, "actionRail")).offset.dx).toBeLessThan(after.offset.dx);
+  await expect.poll(leftGap).toBeLessThan(1);
+
+  // A narrower viewport refits the saved offset without replacing it.
+  const saved = await placement(widget, "actionRail");
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await expect.poll(async () => (await placement(widget, "actionRail")).x).toBeGreaterThan(saved.x);
+  await expect.poll(leftGap).toBeLessThan(1);
+  expect((await placement(widget, "actionRail")).offset).toEqual(saved.offset);
 });
 
 test("the docked battlefield move grip is reachable below the top band separator", async ({ page }) => {

@@ -474,7 +474,11 @@ export function PlayerArea({
           : contentWidth(probe.parentElement!);
         // A single group always has the existing fitted row / scroller; its
         // summary with a selector would be taller than the single card.
-        return Math.max(1, inlineGroupCapacity(width, area.clientHeight * middleFraction,
+        // A focused opponent's paint row fits wrapped faces down to its
+        // readable floor. Budgeting unzoomed faces hides cards before the
+        // fitter ever gets to measure them. The viewer has no row fitter.
+        const zoom = mode === "focused" && !splitOverview ? MIN_WRAPPED_ROW_ZOOM : 1;
+        return Math.max(1, inlineGroupCapacity(width / zoom, area.clientHeight * middleFraction / zoom,
           probe.offsetWidth, probe.offsetHeight, ROW_GAP_PX));
       };
       const aspect = battlefieldCardDisplay === "art_crop" ? ART_CROP_AR : FULL_CARD_AR;
@@ -529,7 +533,7 @@ export function PlayerArea({
   const faceVar = battlefieldCardDisplay === "art_crop" ? "--art-crop" : "--card";
   const opponentRowsHeightFraction = middleFraction;
   const probeStyle = { width: `var(${faceVar}-w)`, height: `var(${faceVar}-h)` };
-  const tapPadding = (groups: GroupedPermanent[]): CSSProperties => {
+  const tapPadding = (row: "lands" | "support" | "other", groups: GroupedPermanent[]): CSSProperties => {
     const scale = groups.reduce((largest, group) => Math.max(largest, groupCardScale(group)), 1);
     const starts = ["0px"];
     const ends = ["0px"];
@@ -559,9 +563,10 @@ export function PlayerArea({
     const tapClearance = tapSweepClearance(faceVar, tapAngle * rotations);
     const blockStart = `calc(${tapClearance.block} * ${scale} + max(${starts.join(", ")}))`;
     const blockEnd = `calc(${tapClearance.block} * ${scale} + max(${ends.join(", ")}))`;
-    // BattlefieldRow's one-line footprint includes 8px of layout slack. Fit a
-    // whole swept attachment group, not the combined height of all rows: other
-    // rows and wrapped lines must still overflow and remain scrollable.
+    // A quarter turn peaks on the diagonal even for an unadorned face.
+    // Fit one swept line (including BattlefieldRow's 8px slack) before the
+    // spring starts. The other row keeps Card Size and scrolls as before.
+    const fitSweep = hasAttachments || (row !== "other" && tapAngle > 45);
     const paintHeight = `calc(var(${faceVar}-h) * ${scale} + ${layoutBlock}px * var(--deco-scale, var(--screen-scale)) + 8px + ${blockStart} + ${blockEnd})`;
     return {
       paddingBlockStart: blockStart,
@@ -569,13 +574,13 @@ export function PlayerArea({
       // The scroller resolves this length in an unzoomed probe, then applies
       // numeric zoom to fit the entire footprint (fixed peeks/controls too).
       // No length/length CSS arithmetic: Firefox/WebKit cannot resolve it.
-      "--opponent-paint-height": hasAttachments ? paintHeight : undefined,
+      "--opponent-paint-height": fitSweep ? paintHeight : undefined,
       // The scroller clips horizontally too. Keep the old lands gutter as a
       // floor. Fixed-pixel attachment/badge offsets must not shrink with cards.
       paddingInline: `max(0.5rem, calc(${tapClearance.inline} * ${scale} + max(${inlines.join(", ")})))`,
     } as CSSProperties;
   };
-  const otherPaintStyle = constrainOpponentRows ? tapPadding(battlefieldView?.other ?? []) : undefined;
+  const otherPaintStyle = constrainOpponentRows ? tapPadding("other", battlefieldView?.other ?? []) : undefined;
   // The viewer's own area (mode "full"). Only this area exposes the lands↔support
   // boundary markers so the editor grabs a single, predictable divider — the
   // ratio it sets is global, so every area reflows in step.
@@ -641,7 +646,7 @@ export function PlayerArea({
           showCollapseControl={isOwnArea}
           splitOverview={splitOverview}
           renderInlineRow={constrainOpponentRows && landCount > 0 ? (row) => (
-            <OpponentPaintRow row="lands" style={tapPadding(partitioned?.lands ?? [])} heightFraction={opponentRowsHeightFraction} fitActual>
+            <OpponentPaintRow row="lands" style={tapPadding("lands", partitioned?.lands ?? [])} heightFraction={opponentRowsHeightFraction} fitActual>
               {row}
             </OpponentPaintRow>
           ) : undefined}
@@ -673,7 +678,7 @@ export function PlayerArea({
           showCollapseControl={isOwnArea}
           splitOverview={splitOverview}
           renderInlineRow={constrainOpponentRows && supportCount > 0 ? (row) => (
-            <OpponentPaintRow row="support" style={tapPadding(supportGroups)} heightFraction={opponentRowsHeightFraction} fitActual>
+            <OpponentPaintRow row="support" style={tapPadding("support", supportGroups)} heightFraction={opponentRowsHeightFraction} fitActual>
               {row}
             </OpponentPaintRow>
           ) : undefined}

@@ -1,6 +1,6 @@
 import type { GridBands, Reservation } from "../../stores/preferencesStore.ts";
 import type { HandDemand } from "../hand/handFanPresentation.ts";
-import { MINI_CARD_H } from "../board/boardSizing.ts";
+import { MINI_CARD_H, ROW_GAP_PX } from "../board/boardSizing.ts";
 import { STACK_MIN_DOCK_PX } from "../stack/stackLayout.ts";
 import { bandPixels, type BandLimits } from "./gridBandMath.ts";
 
@@ -43,6 +43,7 @@ export interface LayoutPlan {
   fanAnchor: number;
   fanReach: number;
   fanWidth: number;
+  fanTightening: number;
   pileWidth: number;
   pileScale: number;
   bandHeight: number;
@@ -97,8 +98,8 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
   // Two seats need a creature and a support track each, plus the combat
   // divider. The split band leaves 40% for the local seat. A short log-open
   // column scrolls this minimum instead of clipping both rows into the HUD.
-  const seatMinimum = 2 * MINI_CARD_H;
-  const fieldMinimum = (input.split ? Math.ceil(seatMinimum / 0.4) : 2 * seatMinimum) + 10;
+  const fieldHeight = (seat: number) => (input.split ? Math.ceil(seat / 0.4) : 2 * seat) + 10;
+  const fieldMinimum = fieldHeight(2 * MINI_CARD_H);
   // When the frame has to scroll anyway, keep the opponent piles (53px)
   // above the first seat. Otherwise preserve the compact band's saved size.
   const topMin = !input.split && mobile && compact && height < fieldMinimum + pileHeight + 53 ? 53 : 0;
@@ -127,8 +128,24 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
   // without losing another column, even when the field is narrower than 320.
   const stackBelow = stackWidth > 0 && !stackSharesRail
     && (width - rightDock < 320 + Math.min(200, stackWidth) || (!stackOnRight && height - handFloor < STACK_MIN_DOCK_PX + 60));
-  const stackRow = stackBelow
-    ? Math.min(160, Math.max(STACK_MIN_DOCK_PX, Math.floor((height - railBelow - handFloor) / 3))) : 0;
+  // Keep the compact row before spending spare portrait height on the pile.
+  // Beyond that, reserve a creature, support and HUD with gaps in each seat,
+  // plus the focused opponent's top band. Only the hard floor forces scroll.
+  const stackBudget = height - railBelow - handFloor;
+  let stackRow = 0;
+  if (stackBelow) {
+    if (portrait) {
+      const compactRow = Math.min(160, stackBudget - fieldMinimum - topMin);
+      const bandsHeight = height - railBelow - 160;
+      const header = input.split ? 0 : bandPixels(input.bands.top, bandsHeight, scale, compact);
+      const readingFloor = fieldHeight(3 * MINI_CARD_H + 2 * ROW_GAP_PX);
+      const spare = bandsHeight - Math.max(handFloor, bandPixels(input.bands.bottom, bandsHeight, scale, compact))
+        - header - readingFloor;
+      stackRow = Math.max(STACK_MIN_DOCK_PX, compactRow + Math.min(160, Math.max(0, Math.floor(spare))));
+    } else {
+      stackRow = Math.max(STACK_MIN_DOCK_PX, Math.min(160, Math.floor(stackBudget / 3)));
+    }
+  }
   const stackRoom = stackSharesRail ? Math.max(rightDock, width - 320) : width - rightDock - 320;
   const stackInline = stackBelow ? 0 : Math.max(0, Math.min(stackWidth, stackRoom, Math.max(200, Math.floor(width * 0.3))));
   const left = stackOnRight ? 0 : stackInline;
@@ -161,6 +178,8 @@ export function resolveGameLayout(input: GameLayoutInputs): LayoutPlan {
     railScroll: naturalHeight > maxHeight,
     hand: { x: 0, y: frameHeight - bottom - railBelow, width: handWidth, height: bottom },
     fanAnchor, fanReach, fanWidth, pileWidth, pileScale, bandHeight,
+    // Extra corner chrome above 1080p should cost spacing before card size.
+    fanTightening: portrait ? 0 : (railInline - railInline / cornerZoom) * railScale,
     gridTemplateColumns: `${left}px minmax(0,1fr) ${right}px`,
     gridTemplateRows: `${top}px minmax(0,1fr) ${stackRow}px ${bottom}px ${railBelow}px`,
   };

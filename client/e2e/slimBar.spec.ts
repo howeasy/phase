@@ -169,8 +169,12 @@ for (const [width, height] of [[1024, 768], [1024, 1366]] as const) {
     });
     await load(page, width, height, "open", 7, 4);
     const rail = page.locator('[data-flex-zone="actionRail"]');
-    // Drawn, not doubled: the saved 200% would take 400px of this 704px board.
-    await expect.poll(async () => (await rail.boundingBox())!.width).toBeLessThan(260);
+    // The empty piles now cost only their padding. Measure the actual
+    // reservation: a full 400px rail must still yield to the 265px bar.
+    await expect.poll(async () => (await rail.boundingBox())!.width).toBeLessThan(400);
+    const bar = (await page.locator("[data-player-bar-layout]").boundingBox())!;
+    expect(bar.width).toBeGreaterThanOrEqual(265);
+    expect(bar.x + bar.width).toBeLessThanOrEqual((await rail.boundingBox())!.x - 6);
     for (const control of [
       page.getByTestId("bar-manual"),
       page.locator('[data-player-bar-layout] [aria-label^="Priority control"]'),
@@ -267,6 +271,12 @@ for (const touch of [false, true]) test.describe(`Undo without jumping (${touch 
       await expect(host).toBeHidden();
       // Wait for the initial fit, then take the unchanged baseline.
       expect(await barLayouts(page)).toHaveLength(1);
+      // The staggered hand entrance is independent of the bar's fit.
+      // Do not mistake a still-settling outer card for motion caused by Undo.
+      await expect.poll(async () => {
+        const frames = await chromeBoxes(page, 5);
+        return frames.every((frame) => JSON.stringify(frame) === JSON.stringify(frames[0]));
+      }).toBe(true);
       const [before] = await chromeBoxes(page, 1);
       expect(before.bar).toHaveLength(1);
       expect(before.hand).toHaveLength(1);
@@ -397,6 +407,10 @@ test("the boxes around the bar take no pointer at its rounded corners", async ({
   // of a real card, not empty board. No styles or hit-test layers are altered.
   const point = { x: resting.x + resting.width / 2, y: resting.y + 40 };
   await page.keyboard.press("Control+Shift+L");
+  // The in-flow toolbar pushes the bar below the viewport until the frame's
+  // ResizeObserver updates the grid. Measure only once the bar is back.
+  await expect(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+  await expect(bar).toBeInViewport({ ratio: 1 });
   const home = (await bar.boundingBox())!;
   const grip = { x: home.x + home.width / 2, y: home.y + 2 };
   await page.mouse.move(grip.x, grip.y);
@@ -880,8 +894,17 @@ test("a short landscape rail wraps the phase chip and the mode pair clear of a H
   // Drag the HUD toward the rail until about 105px is left beside it: room for
   // the phase chip or the pair on a line, but not both.
   const box = (await hud.boundingBox())!;
-  const dx = await rowRight() - 105 - (box.x + box.width);
+  // Keep the HUD inside its clipped battlefield. Bring the free rail toward
+  // it too, instead of measuring a HUD translated outside its paint area.
   await page.keyboard.press("Control+Shift+L");
+  const field = (await page.locator('[data-flex-zone="battlefield"]').boundingBox())!;
+  const dx = field.x + field.width - 8 - (box.x + box.width);
+  const rail = (await page.locator("[data-action-button-panel]").boundingBox())!;
+  const shift = await rowRight() - (box.x + box.width + dx + 105);
+  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rail.x + rail.width / 2 - shift, rail.y + rail.height / 2, { steps: 12 });
+  await page.mouse.up();
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
