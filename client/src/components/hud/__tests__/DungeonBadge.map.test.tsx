@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DungeonRoomView } from "../../../adapter/types.ts";
 import { DungeonBadge } from "../HudBadges.tsx";
+import { ModalPanelShell } from "../../ui/ModalPanelShell.tsx";
 
 // The panel resolves its art through the Scryfall sidecars, which are static
 // assets the test environment does not serve. Stubbing the service keeps these
@@ -159,6 +160,30 @@ describe("DungeonBadge map panel", () => {
 
     fireEvent.mouseLeave(chip);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("keeps a newly opened zone's backdrop active behind the pinned map", async () => {
+    const close = vi.fn();
+    const view = (open: boolean) => (
+      <>
+        <DungeonBadge room={lostMine()} />
+        {open && <ModalPanelShell drawer="drawer:zone:0:graveyard" overlayClassName="z-[60]"
+          title="Graveyard" onClose={close}>Cards</ModalPanelShell>}
+      </>
+    );
+    const { rerender } = render(view(false));
+    fireEvent.click(screen.getByRole("button", { name: /venturing in/i }));
+    const map = await screen.findByRole("dialog", { name: /venturing in/i });
+    rerender(view(true));
+    const viewer = screen.getByRole("dialog", { name: "Graveyard" });
+    await waitFor(() => expect(viewer).toHaveFocus());
+    const backdrop = screen.getAllByRole("button", { name: "Close Graveyard" })
+      .find((button) => !viewer.contains(button))!;
+    expect(backdrop.closest("[inert]")).toBeNull();
+    fireEvent.pointerDown(backdrop);
+    expect(map).not.toBeInTheDocument();
+    fireEvent.click(backdrop);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("stays open after a click, so touch devices and pinning work", async () => {

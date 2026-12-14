@@ -16,15 +16,25 @@ interface Owner {
 const owners: Owner[] = [];
 let top: Owner | undefined;
 
+function above(candidate: Owner, other: Owner) {
+  const difference = bands[candidate.layer] - bands[other.layer];
+  return difference !== 0 ? difference > 0
+    : Boolean(other.root.compareDocumentPosition(candidate.root) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
 function updateStack() {
+  // A small popup can take Escape without providing a viewport backdrop.
+  // Only a blocking surface can suspend the pointer shield underneath it.
+  let blocker: Owner | undefined;
   top = undefined;
   for (const owner of owners) {
-    if (!top || bands[owner.layer] > bands[top.layer] ||
-      (owner.layer === top.layer && top.root.compareDocumentPosition(owner.root) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-      top = owner;
-    }
+    if (!top || above(owner, top)) top = owner;
+    if (owner.layer === "map" || owner.layer === "popover" || owner.layer === "menu") continue;
+    if (!blocker || above(owner, blocker)) blocker = owner;
   }
-  for (const owner of owners) owner.root.toggleAttribute("inert", owner !== top);
+  for (const owner of owners) {
+    owner.root.toggleAttribute("inert", !!blocker && above(blocker, owner));
+  }
 }
 
 // Also called by the game shortcut listener: listener registration order must

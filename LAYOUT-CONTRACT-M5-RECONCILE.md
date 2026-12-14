@@ -502,3 +502,16 @@ a same-decision snapshot as a new prompt. `ManaPaymentUI.tsx:387` on the
 base did gate the peek button on convoke despite the host allowing plain
 payment; manual payment now gets the same control. See
 `DialogHost.recovery.test.tsx` for loss, no-loss, draft and identity cases.
+
+## Review round 2 (base d8f80402c6)
+
+**3 — confirmed, pinned map vs viewer.** `DungeonMapPopover.tsx:92-105`
+registers only the small map at z-130. `HudBadges.tsx:293-312` unpins on
+outside pointerdown, after hit testing. `ZoneViewer.tsx:140-147` uses the
+z-60 `ModalPanelShell`; its `ownerRef` contains the backdrop too
+(`ModalPanelShell.tsx:46-73`). Making every root except the Escape winner
+inert disabled that shield before the click. `useOverlayOwner.updateStack`
+now computes the highest blocking root separately; a popup can take Escape
+without disabling the viewer. `DungeonBadge.map.test.tsx` opens the real
+zone shell after pinning, checks focus and the backdrop's inert ancestry,
+then dismisses via the backdrop.
