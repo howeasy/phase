@@ -224,8 +224,13 @@ describe("director", () => {
       usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
       await vi.advanceTimersByTimeAsync(0);
       expect(settlement.done()).toBe(false);
-      director.presented(useAnimationStore.getState().activeStep!);
-      await vi.advanceTimersByTimeAsync(300);
+      const active = useAnimationStore.getState().activeStep!;
+      stepLandings(active.effects).presentLife(active.effects.at(-1)!, () => {});
+      director.presented(active);
+      await vi.advanceTimersByTimeAsync(299);
+      expect(settlement.done()).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settlement.done()).toBe(true);
       await run;
     } finally {
       detach();
