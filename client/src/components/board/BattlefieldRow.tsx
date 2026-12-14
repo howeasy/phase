@@ -991,7 +991,7 @@ function FittedCreatures({ entries, frontEntry, splitOverview, opponent, classNa
           </TokenFamily>
         </div>
       </div>}
-      <div className={`relative min-w-0 ${stacked || buttonOnly ? "flex max-w-full shrink-0 flex-col items-center gap-2" : "max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2"}`}>{overflow}{regroup}</div>
+      <div className={`relative z-20 min-w-0 ${stacked || buttonOnly ? "flex max-w-full shrink-0 flex-col items-center gap-2" : "max-w-[50%] [@media(pointer:coarse)]:flex [@media(pointer:coarse)]:flex-col [@media(pointer:coarse)]:gap-2"}`}>{overflow}{regroup}</div>
     </div></>;
   }
   const h = fit?.height;

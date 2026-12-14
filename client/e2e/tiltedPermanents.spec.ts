@@ -1186,6 +1186,17 @@ const openPile = async (page: Page) => {
   await page.getByTestId("player-area-0").locator("[data-creature-pile-launcher]").evaluate((button) => (button as HTMLElement).click());
   const grid = page.locator("[data-card-swing-clip]").first();
   await expect(grid.locator("[data-permanent-card]").first()).toBeVisible();
+  // The pile's front card flies from the seat to its place in the drawer: wait until no card moves.
+  let last = "";
+  await expect.poll(async () => {
+    const now = await grid.locator("[data-permanent-card]").evaluateAll((all) => all.map((card) => {
+      const { x, y } = card.getBoundingClientRect();
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join());
+    const still = now === last;
+    last = now;
+    return still;
+  }, { intervals: [500] }).toBe(true);
   return grid;
 };
 const pileCards = (grid: Locator) => grid.locator("[data-permanent-card]").evaluateAll((all) => all.map((card) => {
