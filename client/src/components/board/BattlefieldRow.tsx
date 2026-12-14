@@ -738,6 +738,9 @@ export function keepHeldOutsets(
 /** Measure decorations against the faces, independently of combat translation. */
 function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries: RowEntry[]) {
   const [ink, setInk] = useState<Map<number, Outsets>>(() => new Map());
+  // What each group painted the last time nothing was on it, by how it was drawn. The measured map is reset whenever the row
+  // changes, so a group under a finger after a regroup would otherwise lose the room its badges need.
+  const resting = useRef(new Map<string, Outsets>());
   useLayoutEffect(() => {
     const cell = probe.current?.parentElement?.parentElement;
     if (!cell) return;
@@ -747,8 +750,8 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
       if (!units.length) return;
       const next = new Map<number, Outsets>();
       const held = new Set<number>();
+      const rests = new Map<number, Outsets>();
       for (const unit of units) {
-        if (unit.matches(":hover, :focus-within")) held.add(Number(unit.dataset.rowUnit));
         const cards = Array.from(unit.querySelectorAll<HTMLElement>("[data-permanent-card]"))
           .filter(face => !face.parentElement?.closest("[data-permanent-card]"));
         const faces = cards.map(face => face.getBoundingClientRect());
@@ -774,10 +777,18 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
         const below = Math.max(0, ...cards.map(card => parseFloat(getComputedStyle(card).marginBottom) || 0));
         if (fan) { out.flowRight = fan; out.right = Math.max(0, out.right - fan); }
         if (below) { out.flowBottom = below; out.bottom = Math.max(0, out.bottom - below); }
+        const id = Number(unit.dataset.rowUnit);
+        const drawn = `${id}:${cards.length}:${stack ? "pile" : "open"}`;
+        const rest = resting.current.get(drawn);
+        if (!unit.matches(":hover, :focus-within")) resting.current.set(drawn, out);
+        else if (rest) {
+          held.add(id);
+          rests.set(id, rest);
+        }
         if (out.left || out.right || out.top || out.bottom || out.flowRight || out.flowBottom) next.set(Number(unit.dataset.rowUnit), out);
       }
       setInk(prev => {
-        const settled = keepHeldOutsets(prev, next, held);
+        const settled = keepHeldOutsets(rests, next, held);
         return prev.size === settled.size && Array.from(settled).every(([id, b]) => {
           const a = prev.get(id);
           return a?.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom
