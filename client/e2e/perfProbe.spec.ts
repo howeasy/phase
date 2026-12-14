@@ -737,6 +737,7 @@ test("PERF PROBE: 4-seat commander checkpoint and vfx geometry cost", async ({ p
   await page.evaluate(() => { (window as unknown as { __probe: { on: boolean } }).__probe.on = true; });
   const pass = page.getByRole("button", { name: /^(Pass|Pass priority|Pass turn|OK|Done|No blocks|Skip|Resolve|Confirm|Continue|Keep)$/ });
   const started = Date.now();
+  let lastLog = 0;
   const durationMs = Number(process.env.PROBE_MS ?? 60_000);
   while (Date.now() - started < durationMs) {
     const count = await pass.count();
@@ -750,6 +751,12 @@ test("PERF PROBE: 4-seat commander checkpoint and vfx geometry cost", async ({ p
         clicked = true;
         break;
       }
+    }
+    if (!clicked && Date.now() - lastLog > 5000) {
+      lastLog = Date.now();
+      const names = await page.getByRole("button").evaluateAll((els) => els.filter((e) => (e as HTMLElement).offsetParent !== null).map((e) => (e.getAttribute("aria-label") || e.textContent || "").trim().slice(0, 40) + ((e as HTMLButtonElement).disabled ? "[x]" : "")));
+      const dialogs = await page.getByRole("dialog").allTextContents().catch(() => []);
+      console.log(`PROBE idle-buttons t=${Date.now() - started} ${JSON.stringify(names.slice(0, 60))} dialogs=${JSON.stringify(dialogs.map((d) => d.slice(0, 200)))}`);
     }
     await page.waitForTimeout(clicked ? 300 : 500);
   }
