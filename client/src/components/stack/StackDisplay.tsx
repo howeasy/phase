@@ -814,6 +814,7 @@ export function StackDisplay({
     <DraggableWidget
       id="stackPanel"
       flexZone={STACK_PANEL_ZONE}
+      inert={!hasStack}
       className={`pointer-events-none ${onDockWidth ? "absolute" : "fixed"} z-[35]`}
       style={panelPositionStyle}
       offsetMode={isCollapsed ? "home" : "saved"}
@@ -844,6 +845,7 @@ export function StackDisplay({
             if (isCollapsed && hasStack) onDockWidth?.(COLLAPSED_PEEK_PX);
           }}
           data-testid="stack-panel"
+          data-stack-panel-surface=""
           // Takes focus (by script only) from a focused card that leaves the stack, so a
           // keyboard user stays in the panel without opening another card's preview.
           tabIndex={-1}

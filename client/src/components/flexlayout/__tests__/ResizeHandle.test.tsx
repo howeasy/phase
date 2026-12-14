@@ -33,14 +33,15 @@ describe("ResizeHandle", () => {
     usePreferencesStore.getState().resetFlexLayout();
   });
 
-  it("resizes while the pointer is held and stops when it is released", () => {
+  it("previews the scale while held and saves only on release", () => {
     render(<ResizeHandle scaleKey={SCALE_KEY} />);
     const grip = screen.getByRole("slider", { name: "Resize" });
 
     press(grip);
     moveTo(grip, 18);
     // 18px right and 18px down is 36px of diagonal drag: +0.2 of scale.
-    expect(scale()).toBeCloseTo(1.2, 5);
+    expect(screen.getByText("120%")).toBeVisible();
+    expect(scale()).toBe(1);
 
     fireEvent.pointerUp(grip, { pointerId: 7, pointerType: "touch" });
     moveTo(grip, 36);
@@ -53,7 +54,7 @@ describe("ResizeHandle", () => {
 
     press(grip);
     moveTo(grip, 18);
-    expect(scale()).toBeCloseTo(1.2, 5);
+    expect(scale()).toBe(1);
     expect(screen.getByText("120%")).not.toBeNull();
 
     // The browser takes the touch over (a scroll or a system gesture): no
@@ -62,7 +63,7 @@ describe("ResizeHandle", () => {
     expect(screen.queryByText("120%")).toBeNull();
 
     moveTo(grip, 36);
-    expect(scale()).toBeCloseTo(1.2, 5);
+    expect(scale()).toBe(1);
   });
 
   it("keeps the active pointer resizing when a different pointer is cancelled, and stops when the active one is", () => {
@@ -74,21 +75,21 @@ describe("ResizeHandle", () => {
     fireEvent.pointerDown(grip, { clientX: 100, clientY: 100, pointerId: 7, pointerType: "mouse" });
     fireEvent.pointerDown(grip, { clientX: 200, clientY: 200, pointerId: 8, pointerType: "pen" });
     fireEvent.pointerMove(grip, { clientX: 218, clientY: 218, pointerId: 8, pointerType: "pen" });
-    expect(scale()).toBeCloseTo(1.2, 5);
+    expect(scale()).toBe(1);
     expect(screen.queryByText("120%")).not.toBeNull();
 
     // The mouse stream is cancelled; the pen's drag must carry on.
     fireEvent.pointerCancel(grip, { pointerId: 7, pointerType: "mouse" });
     expect(screen.queryByText("120%")).not.toBeNull();
     fireEvent.pointerMove(grip, { clientX: 236, clientY: 236, pointerId: 8, pointerType: "pen" });
-    expect(scale()).toBeCloseTo(1.4, 5);
+    expect(scale()).toBe(1);
     expect(screen.queryByText("140%")).not.toBeNull();
 
     // Cancelling the pen itself ends the drag.
     fireEvent.pointerCancel(grip, { pointerId: 8, pointerType: "pen" });
     expect(screen.queryByText("140%")).toBeNull();
     fireEvent.pointerMove(grip, { clientX: 300, clientY: 300, pointerId: 8, pointerType: "pen" });
-    expect(scale()).toBeCloseTo(1.4, 5);
+    expect(scale()).toBe(1);
   });
 
   it("ignores another pointer's move and release while the active one drags", () => {
@@ -98,10 +99,11 @@ describe("ResizeHandle", () => {
     press(grip);
     moveTo(grip, 18);
     fireEvent.pointerMove(grip, { clientX: 300, clientY: 300, pointerId: 8, pointerType: "touch" });
-    expect(scale(), "another pointer's move leaves the size alone").toBeCloseTo(1.2, 5);
+    expect(scale(), "another pointer's move leaves saved scale alone").toBe(1);
     fireEvent.pointerUp(grip, { pointerId: 8, pointerType: "touch" });
     expect(screen.queryByText("120%"), "another pointer's release leaves the drag running").not.toBeNull();
     moveTo(grip, 36);
+    fireEvent.pointerUp(grip, { pointerId: 7, pointerType: "touch" });
     expect(scale()).toBeCloseTo(1.4, 5);
   });
 
@@ -111,9 +113,10 @@ describe("ResizeHandle", () => {
     press(grip);
     const before = scale();
     fireEvent.pointerMove(grip, { clientX: 120, clientY: 120, pointerId: 7, buttons: 3 });
-    const size = scale();
-    expect(size, "both buttons held still resizes").toBeGreaterThan(before);
+    expect(scale()).toBe(before);
     fireEvent.pointerMove(grip, { clientX: 160, clientY: 160, pointerId: 7, buttons: 2 });
+    const size = scale();
+    expect(size, "releasing the primary button saves the last preview").toBeGreaterThan(before);
     // Pressing the primary button again over the held one arrives as a move too: the ended drag does not come back.
     fireEvent.pointerMove(grip, { clientX: 180, clientY: 180, pointerId: 7, buttons: 3 });
     expect(scale(), "moves after the release resize nothing").toBe(size);

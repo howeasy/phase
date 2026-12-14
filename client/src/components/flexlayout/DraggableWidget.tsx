@@ -1,9 +1,14 @@
 import { motion, useTransform } from "framer-motion";
-import { useContext } from "react";
+import { useContext, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { useUiStore } from "../../stores/uiStore.ts";
+import { useWidgetSurface } from "../../hooks/useWidgetSurface.ts";
 import { FloatingWidget } from "./FloatingWidget.tsx";
 import { FloatingWidgetRoot } from "./floatingWidgetRoot.ts";
+import { WidgetGestureControls } from "./WidgetGestureControls.tsx";
+import { useFreeWidgetGesture } from "./useFreeWidgetGesture.ts";
+import { floatWidgetRect } from "./widgetGestureGeometry.ts";
+import { freeResizeEnabled } from "./freeResizeFlag.ts";
 
 import {
   useWidgetGesture,
@@ -14,6 +19,7 @@ import { ResizeHandle } from "./ResizeHandle.tsx";
 
 interface DraggableWidgetProps {
   id: WidgetId;
+  inert?: boolean;
   /** `data-flex-zone` value so {@link FlexEditOverlay} can anchor its outline. */
   flexZone: string;
   className?: string;
@@ -41,23 +47,44 @@ interface DraggableWidgetProps {
 export function DraggableWidget(props: DraggableWidgetProps) {
   const { id, flexZone, className, style, children } = props;
   const { capabilities } = widgetRegistry[id];
-  if (!capabilities.move && !capabilities.resize) {
-    return <div data-flex-zone={flexZone} className={className} style={style}>{children}</div>;
+  if (id === "hand" || (!capabilities.move && !capabilities.resize)) {
+    return <div data-flex-zone={flexZone} data-widget-id={id} className={className} style={style}>{children}</div>;
   }
-  return <PlaceableWidget {...props} />;
+  return <PlaceableWidget {...props} id={id} />;
 }
 
-function PlaceableWidget(props: DraggableWidgetProps) {
+function PlaceableWidget(props: DraggableWidgetProps & { id: Exclude<WidgetId, "hand"> }) {
+  const { id, children, maxScale } = props;
   const host = useContext(FloatingWidgetRoot);
-  const floating = usePreferencesStore((s) => {
-    if (props.id === "hand") return undefined;
-    const override = s.flexLayout.overrides[props.id];
-    return override?.placement?.kind === "floating" ? override : undefined;
-  });
-  if (host && floating) {
-    return createPortal(<FloatingWidget {...props} override={floating} />, host);
+  const { definition, override, scale } = useWidgetSurface(id);
+  const surface = useRef<HTMLDivElement>(null);
+  const editing = useUiStore((s) => s.flexEditMode) && host !== null && !props.inert;
+  const canResize = editing && definition.capabilities.resize && freeResizeEnabled();
+  const floating = override?.placement?.kind === "floating" ? override : undefined;
+  const paintScale = !floating ? Math.min(scale, maxScale ?? Infinity) : scale;
+  const { preview, begin, commitPlacement } = useFreeWidgetGesture(id, editing, surface, definition.minSize, paintScale);
+  const controls = editing && !preview ? (
+    <WidgetGestureControls label={definition.label} canMove={definition.capabilities.move}
+      canResize={canResize} floating={!!floating} begin={begin}
+      detach={() => {
+        const rect = surface.current?.getBoundingClientRect();
+        if (rect?.width && rect.height) commitPlacement(floatWidgetRect(
+          rect, { width: window.innerWidth, height: window.innerHeight }, "move", override,
+        ));
+      }}
+      dock={() => commitPlacement({ placement: { kind: "docked" }, width: undefined, height: undefined })}
+    />
+  ) : null;
+  if (host && (floating || preview)) {
+    return createPortal(
+      <FloatingWidget {...props} override={floating ?? {}} preview={preview?.rect} surface={surface} scale={paintScale}>
+        {children}
+        {controls}
+      </FloatingWidget>,
+      host,
+    );
   }
-  return <MovableWidgetSurface {...props} />;
+  return <MovableWidgetSurface {...props} surface={surface} controls={controls} useCornerGrips={canResize} />;
 }
 
 function MovableWidgetSurface({
@@ -70,7 +97,11 @@ function MovableWidgetSurface({
   offsetMode = "saved",
   offsetBounds,
   children,
-}: DraggableWidgetProps) {
+  surface,
+  controls,
+  useCornerGrips,
+  inert,
+}: DraggableWidgetProps & { surface: RefObject<HTMLDivElement | null>; controls: React.ReactNode; useCornerGrips: boolean }) {
   const {
     ref,
     style: motionStyle,
@@ -99,15 +130,19 @@ function MovableWidgetSurface({
   const ghostY = useTransform(y, (v) => -v / scale);
   return (
     <motion.div
-      ref={ref}
+      ref={(node) => { ref.current = node; surface.current = node; }}
       data-flex-zone={flexZone}
-      drag={dragEnabled}
+      data-widget-id={id}
+      inert={inert}
+      drag={dragEnabled && !inert}
       dragMomentum={dragMomentum}
       dragElastic={dragElastic}
       onDragStart={onDragStart}
       onDrag={onDrag}
       onDragEnd={onDragEnd}
-      onClickCapture={dragEnabled ? onClickCapture : undefined}
+      onClickCapture={dragEnabled ? (event) => {
+        if (!(event.target instanceof Element && event.target.closest("[data-widget-controls]"))) onClickCapture?.(event);
+      } : undefined}
       // In edit mode force the node grabbable even if its normal className is
       // `pointer-events-none` (e.g. a zone rail whose dead space must not block
       // the board during play). Outside edit mode, defer to the className.
@@ -119,6 +154,7 @@ function MovableWidgetSurface({
       }}
       // Grab cursor in edit mode signals the whole widget is draggable.
       className={dragEnabled ? `${className ?? ""} cursor-grab active:cursor-grabbing` : className}
+      data-widget-edit-chrome={controls ? "" : undefined}
     >
       {dragEnabled && dragging && (
         <motion.div
@@ -128,7 +164,8 @@ function MovableWidgetSurface({
         />
       )}
       {children}
-      {dragEnabled && capabilities.resize && scaleKey && <ResizeHandle scaleKey={scaleKey} corner={resizeCorner} />}
+      {controls}
+      {dragEnabled && capabilities.resize && scaleKey && !useCornerGrips && <ResizeHandle scaleKey={scaleKey} corner={resizeCorner} />}
     </motion.div>
   );
 }

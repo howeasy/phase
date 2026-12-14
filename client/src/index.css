@@ -530,6 +530,26 @@ html[data-document-hidden] *::after {
   touch-action: manipulation;
 }
 
+/* The floated layer and the hand must share a stacking context. Keep the
+   in-flow column clipped, but do not trap its hand beneath the sibling layer. */
+[data-widget-game]:has([data-widget-floating]) {
+  isolation: isolate;
+  & [data-game-board-column] { contain: none; }
+  & [data-board-grid] { z-index: auto; }
+  & [data-flex-zone="player-row"] { z-index: 37; }
+}
+
+[data-widget-edit-chrome]:not(.absolute, .fixed, .relative, .sticky) {
+  position: relative;
+}
+
+/* During a grip gesture these dimensions are live CSS values; the docked
+   stack's inline fit dimensions must not cap the floating viewport. */
+[data-widget-floating][style*="--floating-widget-width"] [data-stack-panel-surface] {
+  width: var(--floating-widget-width, max-content) !important;
+  height: var(--floating-widget-height, auto) !important;
+}
+
 /* Prevent native image dragging (cards, backgrounds, etc.) */
 .game-no-select img {
   -webkit-user-drag: none;
