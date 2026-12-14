@@ -2487,7 +2487,7 @@ describe("PermanentCard", () => {
 
     const highlight = affordanceHighlightClass(container);
     expect(highlight).toContain("ring-lime-300");
-    expect(highlight).not.toContain("ring-orange-500");
+    expect(highlight).not.toContain("sky-400");
 
     fireEvent.click(container.querySelector('[data-object-id="1"]') as HTMLElement);
 
