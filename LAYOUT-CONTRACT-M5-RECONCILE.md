@@ -454,3 +454,33 @@ committing more implementation time on top of it.
   the session band, above the fan. No placement roles. The notice has no
   dismissal action. `DialogHost.keyboardBoundary.test.tsx` exercises
   session → resumed prompt → gameplay on separate Escape presses.
+
+## Implementation: placement and modality
+
+- Correction to the grep-only finding: M2's `DialogHost.tsx:137-139,183-185`
+  supplied **one context value for all children**. `AttachmentsDialog` was
+  indirectly placed via `DialogShell`; opening the chooser during payment
+  changed **both** roles to `dialog:ability`. The engine role now remains
+  with the prompt; `GamePage` scopes `dialog:ability` to `AbilityChoiceModal`
+  and `AttachmentsDialog` supplies `drawer:attachments:player:<seat>`.
+- `PlayerArea` passes its actual player ID at all four sites. Only the
+  expanded, viewport-portaled `BattlefieldZoneDrawer` gets
+  `drawer:overflow:<seat>:<zone>` (not the seat-anchored summary).
+  `ZoneViewer` uses `drawer:zone:<seat>:<pile>` even across pile switches.
+  Contrary to the per-permanent premise, `AttachmentFan.tsx:79-81,206-220`
+  on the base reads **one** `attachmentFanHostId` and centers **one** fan
+  in a body portal; it doesn't track a permanent's rect. Use `drawer:fan`,
+  not unbounded, match-local object IDs. The unused object-host variant of
+  `AttachmentsDialog` has its own role rather than borrowing the fan's.
+- `DraggableWidget.tsx:85-103` on the base switched React subtrees and
+  portaled floating content outside the overlay. This can invalidate
+  `FocusScope`'s registered container, lose a draft, and paint a suspended
+  parent over its chooser. `viewportPanel` keeps the same `FloatingWidget`
+  node inside the original overlay across dock, preview and free placement.
+  Board widgets still portal past their clips. M2's resize opt-in still
+  applies. Panel geometry never moves the modal backdrop.
+- Q1 checks in `ZoneViewer.test.tsx` and `BattlefieldZoneOverflow.test.tsx`:
+  zone keeps `ModalPanelShell`'s scope, Tab containment and `aria-modal`;
+  attachments retain `DialogShell`'s **untrapped** default with blocking
+  backdrop; overflow retains panel focus and `aria-modal`. The lower viewer
+  is inert, not closed, while a higher one owns input.

@@ -19,6 +19,7 @@ import {
 } from "../../viewmodel/cardActionChoice.ts";
 import { CardImage } from "../card/CardImage.tsx";
 import { fanGeometry, spreadFactor } from "../card/fanGeometry.ts";
+import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
 
 // Card sizing for the centered fan. Cards render at near card-preview size so
 // oracle text / P-T are readable at rest (no separate preview needed), and scale
@@ -41,8 +42,9 @@ import { fanGeometry, spreadFactor } from "../card/fanGeometry.ts";
 // rescues short screens without re-inflating a correctly width-shrunk card.
 const WIDTH_BUDGET_VW = 96;
 function fanCardSizingStyle(cardCount: number): CSSProperties {
-  const widthCapVw = (WIDTH_BUDGET_VW / spreadFactor(cardCount)).toFixed(1);
-  const cardW = `min(clamp(11rem, 26vh, 24rem), ${widthCapVw}vw)`;
+  const width = `var(--floating-widget-width, ${WIDTH_BUDGET_VW}vw) / ${spreadFactor(cardCount)}`;
+  const height = "var(--floating-widget-height, calc(clamp(11rem, 26vh, 24rem) * 1.4)) / 1.4";
+  const cardW = `min(${width}, ${height})`;
   return {
     "--fan-card-w": cardW,
     "--fan-card-h": `calc(${cardW} * 1.4)`,
@@ -220,6 +222,7 @@ export function AttachmentFan() {
           up from a shared baseline with the same held-hand feel. The sizing style
           defines `--fan-card-w/h` — big by default, scaling down only if the fan
           would overflow a narrow screen (portrait mobile with several cards). */}
+      <DialogWidget drawer="drawer:fan" className="relative flex items-center justify-center">
       <div
         className="flex items-end justify-center"
         style={{ perspective: "800px", ...fanCardSizingStyle(cardIds.length) }}
@@ -242,7 +245,7 @@ export function AttachmentFan() {
           />
         ))}
       </div>
-
+      </DialogWidget>
     </div>,
     document.body,
   );

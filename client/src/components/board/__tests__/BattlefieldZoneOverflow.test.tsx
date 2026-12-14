@@ -118,6 +118,7 @@ function renderOverflow(options: {
       }}
     >
       <BattlefieldZoneOverflow
+        playerId={0}
         groups={groups}
         zone={options.zone ?? "lands"}
         capacity={capacity}
@@ -300,6 +301,22 @@ describe("BattlefieldZoneOverflow", () => {
       render(<KeyboardHarness />);
       return state;
     }
+
+    it("keeps the floating drawer modal and consumes Escape before auto-pass", () => {
+      mountPriorityKeyboard(true);
+      usePreferencesStore.getState().setWidgetOverride("drawer:overflow:0:lands", {
+        placement: { kind: "floating", anchor: { x: 0.2, y: 0.3 }, pivot: { x: 0, y: 0 } },
+        width: 320, height: 250,
+      });
+      fireEvent.click(screen.getByRole("button", { name: /open lands drawer/i }));
+      const panel = screen.getByRole("dialog", { name: /lands/i });
+      expect(panel).toHaveFocus();
+      expect(panel).toHaveAttribute("aria-modal", "true");
+      expect(panel.closest("[data-widget-floating]")).toHaveStyle({ top: `${window.innerHeight * 0.3}px` });
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(panel).not.toBeInTheDocument();
+      expect(dispatchActionMock).not.toHaveBeenCalled();
+    });
 
     function openAndFocusClose() {
       fireEvent.click(screen.getByRole("button", { name: /open lands drawer/i }));

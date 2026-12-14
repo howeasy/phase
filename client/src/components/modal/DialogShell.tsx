@@ -151,7 +151,7 @@ export function DialogShell({
   const focusTrapped = trapFocus && peek?.peeked !== true;
 
   const role = useContext(DialogWidgetContext);
-  const layer = role === "dialog:ability" ? "chooser" : role === "dialog:enchantments" ? "viewer" : "prompt";
+  const layer = role === "dialog:ability" ? "chooser" : role?.startsWith("drawer:") ? "viewer" : "prompt";
   useOverlayOwner(!trapFocus && !peek?.peeked ? layer : undefined, constraintsRef, onClose);
 
   // While peeked the focus scope is off, so when the chooser goes away with the
@@ -196,6 +196,7 @@ export function DialogShell({
       <motion.div
         ref={constraintsRef}
         className={OVERLAY_CLASS}
+        style={{ zIndex: layer === "chooser" ? 52 : layer === "viewer" ? 51 : undefined }}
         data-card-preview-dock="side"
         initial={entranceDuration > 0 ? { opacity: 0 } : false}
         animate={{ opacity: 1, transition: { duration: entranceDuration } }}

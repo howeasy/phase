@@ -10,7 +10,8 @@ import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import type { ZoneCollapseMode } from "../../stores/preferencesStore.ts";
+import type { DrawerWidgetId, OverflowZone, ZoneCollapseMode } from "../../stores/preferencesStore.ts";
+import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
@@ -22,10 +23,10 @@ import { ResizeHandle } from "../flexlayout/ResizeHandle.tsx";
 import { KEEP_TAP_SIZE } from "./useFitSeatZoom.ts";
 import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 
-type OverflowZone = "lands" | "support" | "creatures";
 type DrawerSide = "left" | "right";
 
 interface BattlefieldZoneOverflowProps {
+  playerId: number;
   /** Number of legible inline groups the allocated seat track can hold. */
   capacity?: number;
   groups: GroupedPermanent[];
@@ -82,6 +83,7 @@ const MANA_COLOR_SHARD: Record<ManaColor | "Colorless", string> = {
 };
 
 export function BattlefieldZoneOverflow({
+  playerId,
   capacity = Infinity,
   groups,
   zone,
@@ -177,6 +179,7 @@ export function BattlefieldZoneOverflow({
       )}
       {open && createPortal(
         <BattlefieldZoneDrawer
+          drawer={`drawer:overflow:${playerId}:${zone}`}
           panelRef={panelRef}
           groups={groups}
           zone={zone}
@@ -847,6 +850,7 @@ function SupportCounts({ counts }: { counts: SupportTypeCounts }) {
 }
 
 interface BattlefieldZoneDrawerProps {
+  drawer: DrawerWidgetId;
   groups: GroupedPermanent[];
   zone: OverflowZone;
   side: DrawerSide;
@@ -857,6 +861,7 @@ interface BattlefieldZoneDrawerProps {
 }
 
 function BattlefieldZoneDrawer({
+  drawer,
   groups,
   zone,
   side,
@@ -878,14 +883,16 @@ function BattlefieldZoneDrawer({
         className="absolute inset-0 bg-black/45"
         onClick={onClose}
       />
+      <DialogWidget drawer={drawer}
+        className={`absolute top-0 h-full w-[min(22rem,85vw)] ${side === "left" ? "left-0" : "right-0"}`}>
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={t(`battlefieldOverflow.${zone}.title`, { count: objectCount })}
         tabIndex={-1}
-        className={`absolute top-0 flex h-full w-[min(22rem,85vw)] flex-col border-white/10 bg-[#0b1020]/96 shadow-2xl backdrop-blur-md outline-none ${
-          side === "left" ? "left-0 border-r" : "right-0 border-l"
+        className={`relative flex h-full w-full flex-col border-white/10 bg-[#0b1020]/96 shadow-2xl backdrop-blur-md outline-none ${
+          side === "left" ? "border-r" : "border-l"
         }`}
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
@@ -923,6 +930,7 @@ function BattlefieldZoneDrawer({
           />
         </div>
       </div>
+      </DialogWidget>
     </div>
   );
 }

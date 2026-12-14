@@ -4,8 +4,11 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { FocusScope } from "./FocusScope";
+import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
+import type { DrawerWidgetId } from "../../stores/preferencesStore.ts";
 
 interface ModalPanelShellProps {
+  drawer?: DrawerWidgetId;
   /** When false, runs the exit animation before removing portal content. */
   open?: boolean;
   title: string;
@@ -22,6 +25,7 @@ interface ModalPanelShellProps {
 }
 
 export function ModalPanelShell({
+  drawer,
   open = true,
   title,
   subtitle,
@@ -41,6 +45,7 @@ export function ModalPanelShell({
   return (
     <FocusScope
       active={open}
+      overlayLayer={drawer ? "zone" : undefined}
       containerRef={panelRef}
       ownerRef={overlayRef}
       returnFocusRef={returnFocusRef}
@@ -67,13 +72,16 @@ export function ModalPanelShell({
                   aria-label={t("actions.closeNamed", { name: title })}
                 />
 
+                <DialogWidget drawer={drawer ?? null}
+                  className={`relative z-10 h-full w-full lg:h-auto ${maxWidthClassName}`}
+                  contentClassName="h-full w-full" render={(surfaceClass) => (
                 <motion.div
                   ref={panelRef}
                   role="dialog"
                   aria-modal="true"
                   aria-labelledby={titleId}
                   tabIndex={-1}
-                  className={`card-scale-reset relative z-10 flex h-full w-full flex-col overflow-hidden border-white/10 bg-[#0b1020] pt-[env(safe-area-inset-top)] shadow-[0_18px_48px_rgba(0,0,0,0.48)] lg:h-auto lg:max-h-[calc(100vh_-_3rem_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom))] lg:rounded-[12px] lg:border lg:pt-0 ${maxWidthClassName}`}
+                  className={`card-scale-reset relative z-10 flex flex-col overflow-hidden border-white/10 bg-[#0b1020] pt-[env(safe-area-inset-top)] shadow-[0_18px_48px_rgba(0,0,0,0.48)] lg:max-h-[calc(100vh_-_3rem_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom))] lg:rounded-[12px] lg:border lg:pt-0 ${surfaceClass}`}
                   initial={{ scale: 0.97, opacity: 0, y: 10 }}
                   animate={{ scale: 1, opacity: 1, y: 0 }}
                   exit={{ scale: 0.97, opacity: 0, y: 10 }}
@@ -119,6 +127,8 @@ export function ModalPanelShell({
                     {children}
                   </div>
                 </motion.div>
+                  )}
+                />
               </motion.div>
             )}
           </AnimatePresence>,

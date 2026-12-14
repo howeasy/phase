@@ -47,6 +47,7 @@ import { loadActiveQuickDraft } from "../services/quickDraftPersistence";
 import type { DraftMatchResult } from "../services/quickDraftPersistence";
 import { useGameLayout } from "../hooks/useGameLayout.ts";
 import { FloatingWidgetHost } from "../components/flexlayout/FloatingWidgetHost.tsx";
+import { DialogWidgetContext } from "../components/flexlayout/dialogWidgetContext.ts";
 import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
 import { useDebugHandReveal } from "../hooks/useDebugHandReveal";
 import { usePublishBoardInsets } from "../hooks/boardColumnInsets";
@@ -2457,7 +2458,9 @@ function GamePageContent({
             <CardChoiceModal />
 
             {/* Ability choice picker (planeswalkers, multi-ability permanents) */}
-            <AbilityChoiceModal />
+            <DialogWidgetContext.Provider value="dialog:ability">
+              <AbilityChoiceModal />
+            </DialogWidgetContext.Provider>
 
             {/* Player-attached Aura viewer (Curse cycle, Paradox Haze, etc.).
                 Mounted here — not from inside HudPlate where the badge lives —

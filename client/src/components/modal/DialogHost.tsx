@@ -12,7 +12,6 @@ import { getBoardChoiceView } from "../../viewmodel/gameStateView.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { DialogPeekCtx, type DialogPeekContext } from "./dialogPeekContext.ts";
 import { DialogWidgetContext } from "../flexlayout/dialogWidgetContext.ts";
-import { FloatingWidgetHost } from "../flexlayout/FloatingWidgetHost.tsx";
 import type { DialogWidgetId } from "../../stores/preferencesStore.ts";
 
 // `WaitingFor` variants that do NOT render a centered dialog/overlay.
@@ -134,9 +133,7 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
   // anchor `fixed inset-0` descendants to the viewport. Subscribing here
   // keeps the contract uniform: any modal rendered inside DialogHost is
   // centered regardless of which signal triggered it.
-  const uiDialogRole = useUiStore((s) => s.pendingAbilityChoice != null ? "dialog:ability"
-    : s.enchantmentsDialogPlayer != null ? "dialog:enchantments" : null);
-  const hasUiDialog = uiDialogRole !== null;
+  const hasUiDialog = useUiStore((s) => s.pendingAbilityChoice != null || s.enchantmentsDialogPlayer != null);
   // Each opened chooser is a new prompt, even when it names the same object and
   // `hasUiDialog` stays true; the peek must reset for it too.
   const abilityChoicePromptSeq = useUiStore((s) => s.abilityChoicePromptSeq);
@@ -180,8 +177,10 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
   // Click-through is achieved with `pointer-events: none` (below), NOT by
   // un-anchoring, so board taps still reach the battlefield.
   const anchored = dialogVisible;
-  const widgetRole: DialogWidgetId | null = !layoutWidgets || !anchored ? null : uiDialogRole
-    ?? (waitingFor?.type === "PayAmountChoice" ? "dialog:chooseAmount"
+  // The chooser and viewer supply their own role. Never relabel the payment
+  // still mounted underneath either of them.
+  const widgetRole: DialogWidgetId | null = !layoutWidgets || !canActForWaitingState || !isDialogVisibleFor(waitingFor) ? null
+    : (waitingFor?.type === "PayAmountChoice" ? "dialog:chooseAmount"
       : waitingFor ? `dialog:${waitingFor.type[0].toLowerCase()}${waitingFor.type.slice(1)}` as DialogWidgetId : null);
   // Any mana-payment panel is bottom-anchored and can overlap the very lands /
   // creatures the player must tap to pay (manual mana, convoke, improvise). Unlike
@@ -246,11 +245,9 @@ export function DialogHost({ children, layoutWidgets = false }: { children: Reac
             : { type: "spring", stiffness: 320, damping: 32 }
         }
       >
-        {widgetRole === null ? children : (
-          <DialogWidgetContext.Provider value={widgetRole}>
-            <FloatingWidgetHost layer="dialog">{children}</FloatingWidgetHost>
-          </DialogWidgetContext.Provider>
-        )}
+        <DialogWidgetContext.Provider value={widgetRole}>
+          {children}
+        </DialogWidgetContext.Provider>
       </motion.div>
       {showPeekTab ? (
         <PeekRestoreTab

@@ -114,6 +114,7 @@ function seedCreatures(tapped: boolean, events: GameEvent[]) {
 function CrowdedCreatures() {
   const state = useGameStore((s) => s.gameState);
   return <BattlefieldZoneOverflow
+    playerId={0}
     groups={buildPlayerBattlefieldView(state, 0, false).creatures} zone="creatures" side="left"
   />;
 }

@@ -4,6 +4,7 @@ import type { ObjectId, PlayerId } from "../../adapter/types.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getPlayerDisplayName } from "../../stores/multiplayerStore.ts";
 import { DialogShell } from "../modal/DialogShell.tsx";
+import { DialogWidgetContext } from "../flexlayout/dialogWidgetContext.ts";
 import { DialogAttachmentCard } from "./DialogAttachmentCard.tsx";
 
 /** What's enchanted/equipped/fortified — used for the dialog title text and
@@ -56,13 +57,9 @@ export function AttachmentsDialog({ isOpen, onClose, host, attachmentIds }: Prop
   const subtitle = t("attachments.attachedCount", { count: attachmentIds.length });
 
   return (
-    <DialogShell
-      eyebrow={eyebrow}
-      title={title}
-      subtitle={subtitle}
-      size="lg"
-      onClose={onClose}
-    >
+    <DialogWidgetContext.Provider value={host.type === "player"
+      ? `drawer:attachments:player:${host.playerId}` : "drawer:attachments:object"}>
+      <DialogShell eyebrow={eyebrow} title={title} subtitle={subtitle} size="lg" onClose={onClose}>
       <div className="flex flex-wrap content-start justify-center gap-3 px-4 py-4 lg:px-6 lg:py-5">
         {attachmentIds.map((id) => (
           <DialogAttachmentCard
@@ -73,7 +70,8 @@ export function AttachmentsDialog({ isOpen, onClose, host, attachmentIds }: Prop
           />
         ))}
       </div>
-    </DialogShell>
+      </DialogShell>
+    </DialogWidgetContext.Provider>
   );
 }
 

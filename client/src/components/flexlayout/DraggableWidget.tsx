@@ -23,6 +23,9 @@ interface DraggableWidgetProps {
   surfaceRef?: (node: HTMLDivElement | null) => void;
   /** Interactive viewport and dialog surfaces expose only the dedicated move grip. */
   dockGesture?: "surface" | "handle";
+  /** Already in a viewport overlay. Portaling out would detach the focus
+   * container and remount draft controls on every dock/undock. */
+  viewportPanel?: boolean;
   /** `data-flex-zone` value so {@link FlexEditOverlay} can anchor its outline. */
   flexZone: string;
   className?: string;
@@ -65,7 +68,7 @@ function PlaceableWidget(props: DraggableWidgetProps & { id: Exclude<WidgetId, "
     surface.current = node;
     surfaceRef?.(node);
   }, [surfaceRef]);
-  const editing = useUiStore((s) => s.flexEditMode) && host !== null && !props.inert;
+  const editing = useUiStore((s) => s.flexEditMode) && (props.viewportPanel || host !== null) && !props.inert;
   const canResize = editing && definition.capabilities.resize && freeResizeEnabled();
   const floating = override?.placement?.kind === "floating" ? override : undefined;
   const paintScale = !floating ? Math.min(scale, maxScale ?? Infinity) : scale;
@@ -82,6 +85,14 @@ function PlaceableWidget(props: DraggableWidgetProps & { id: Exclude<WidgetId, "
       dock={() => commitPlacement({ placement: { kind: "docked" }, width: undefined, height: undefined })}
     />
   ) : null;
+  if (props.viewportPanel) {
+    return (
+      <FloatingWidget {...props} override={override} preview={preview?.rect} surface={surface} attach={attach} scale={paintScale}>
+        {children}
+        {controls}
+      </FloatingWidget>
+    );
+  }
   if (host && (floating || preview)) {
     return createPortal(
       <FloatingWidget {...props} override={floating ?? {}} preview={preview?.rect} surface={surface} attach={attach} scale={paintScale}>

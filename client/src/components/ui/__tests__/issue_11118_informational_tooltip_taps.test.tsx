@@ -168,7 +168,7 @@ function renderCreatureOverview() {
         validTargetObjectIds: new Set(),
       }}
     >
-      <BattlefieldZoneOverflow groups={groups} zone="creatures" side="left" />
+      <BattlefieldZoneOverflow playerId={0} groups={groups} zone="creatures" side="left" />
     </BoardInteractionContext.Provider>,
   );
 }

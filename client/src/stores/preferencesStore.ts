@@ -179,7 +179,14 @@ export interface WidgetOverride {
 }
 
 /** Prompt roles are stable across prompt instances and game sessions. */
-export type DialogWidgetId = `dialog:${Uncapitalize<WaitingFor["type"]> | "ability" | "enchantments" | "chooseAmount"}`;
+export type DialogWidgetId = `dialog:${Uncapitalize<WaitingFor["type"]> | "ability" | "chooseAmount"}`;
+export type OverflowZone = "lands" | "support" | "creatures";
+export type DrawerWidgetId =
+  | `drawer:zone:${number}:${"graveyard" | "exile" | "library"}`
+  | `drawer:overflow:${number}:${OverflowZone}`
+  | `drawer:attachments:player:${number}`
+  | "drawer:attachments:object"
+  | "drawer:fan";
 export type SplitSeatWidgetId = `${"opponentHud" | "opponentPiles"}:split:${number}`;
 export type WidgetId =
   | "playerHud"
@@ -194,6 +201,7 @@ export type WidgetId =
   | "summaryTile"
   | "hand"
   | DialogWidgetId
+  | DrawerWidgetId
   | SplitSeatWidgetId;
 type AdjustableWidgetId = Exclude<WidgetId, "hand">;
 /** The three reorderable cells of the battlefield middle row. Stored as an

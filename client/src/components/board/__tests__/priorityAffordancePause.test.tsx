@@ -170,8 +170,8 @@ describe("priority affordance pause", () => {
     usePreferencesStore.setState({ collapseLands: "on", collapseSupport: "on" });
     const view = buildPlayerBattlefieldView(useGameStore.getState().gameState, 0, false);
     render(<GameBoard effectiveMultiplayerBoardLayout="focused" playerHud={<>
-      <BattlefieldZoneOverflow groups={view.lands} zone="lands" side="left" />
-      <BattlefieldZoneOverflow groups={view.support} zone="support" side="right" />
+      <BattlefieldZoneOverflow playerId={0} groups={view.lands} zone="lands" side="left" />
+      <BattlefieldZoneOverflow playerId={0} groups={view.support} zone="support" side="right" />
     </>} />);
     const lands = screen.getByRole("button", { name: /open lands drawer/i });
     const support = screen.getByRole("button", { name: /open support drawer/i });

@@ -138,6 +138,7 @@ export function ZoneViewer({
 
   return (
     <ModalPanelShell
+      drawer={`drawer:zone:${playerId}:${zone}`}
       title={t("zone.zoneTitle", { zone: t(ZONE_TITLE_KEYS[zone]), count: cards.length })}
       onClose={onClose}
       returnFocusRef={returnFocusRef}

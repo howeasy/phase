@@ -1,4 +1,4 @@
-import type { DialogWidgetId, FlexScaleKey, SplitSeatWidgetId, WidgetId } from "../../stores/preferencesStore.ts";
+import type { DialogWidgetId, DrawerWidgetId, FlexScaleKey, SplitSeatWidgetId, WidgetId } from "../../stores/preferencesStore.ts";
 import type { LayoutRect, Size } from "./gameLayout.ts";
 
 export type { WidgetId };
@@ -47,14 +47,20 @@ export const widgetRegistry = {
     motion: { enter: 0, exit: 0, relocate: 0 },
     capabilities: { move: false, resize: false },
   },
-} satisfies Record<Exclude<WidgetId, DialogWidgetId | SplitSeatWidgetId>, WidgetDefinition>;
+} satisfies Record<Exclude<WidgetId, DialogWidgetId | DrawerWidgetId | SplitSeatWidgetId>, WidgetDefinition>;
 
 const splitHud = widget("Opponent HUD", "game", { kind: "intrinsic" });
 const splitPiles = widget("Opponent piles", "game", { kind: "intrinsic" });
 const dialog = widget("Prompt", "viewport", { kind: "viewport" }, { width: 160, height: 100 });
+const zone = widget("Zone viewer", "viewport", { kind: "viewport" }, { width: 320, height: 240 });
+const overflow = widget("Battlefield drawer", "viewport", { kind: "viewport" }, { width: 200, height: 160 });
+const attachments = widget("Attachments", "viewport", { kind: "viewport" }, { width: 240, height: 160 });
 
 export function getWidgetDefinition(id: WidgetId): WidgetDefinition {
   if (id.startsWith("dialog:")) return dialog;
+  if (id.startsWith("drawer:zone:")) return zone;
+  if (id.startsWith("drawer:overflow:")) return overflow;
+  if (id === "drawer:fan" || id.startsWith("drawer:attachments:")) return attachments;
   if (id.startsWith("opponentHud:split:")) return splitHud;
   if (id.startsWith("opponentPiles:split:")) return splitPiles;
   return widgetRegistry[id as keyof typeof widgetRegistry];

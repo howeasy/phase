@@ -26,6 +26,8 @@ import {
   buildPriorityWaitingFor,
 } from "../../../test/factories/gameStateFactory.ts";
 import { ZoneViewer } from "../ZoneViewer.tsx";
+import { AttachmentsDialog } from "../../hud/AttachmentsDialog.tsx";
+import { snapshotShortcutEnvironment } from "../../../test/helpers/shortcutBoundaryHarness.tsx";
 
 vi.mock("../../card/CardImage.tsx", () => ({
   CardImage: ({
@@ -214,6 +216,47 @@ describe("ZoneViewer", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it("keeps the floating zone scope over attachments and resumes the viewer on close", async () => {
+    const restore = snapshotShortcutEnvironment();
+    const closeZone = vi.fn();
+    const closeAttachments = vi.fn();
+    const placement = { kind: "floating", anchor: { x: 0.2, y: 0.3 }, pivot: { x: 0, y: 0 } } as const;
+    const stack = (showZone: boolean) => (
+      <>
+        <AttachmentsDialog isOpen host={{ type: "player", playerId: 1 }}
+          onClose={closeAttachments} attachmentIds={[]} />
+        {showZone && <ZoneViewer zone="graveyard" playerId={0} onClose={closeZone} />}
+      </>
+    );
+    try {
+      const { setWidgetOverride } = usePreferencesStore.getState();
+      setWidgetOverride("drawer:attachments:player:1", { placement, width: 340, height: 200 });
+      const view = render(stack(true));
+      const zone = screen.getByRole("dialog", { name: /Graveyard/ });
+      const viewer = document.querySelector('[data-widget-id="drawer:attachments:player:1"]')!;
+      expect(viewer.closest("[inert]")).not.toBeNull();
+      expect(viewer).toHaveAttribute("data-widget-floating");
+      expect(viewer.querySelector("[data-trapped-dialog]")).toBeNull();
+      await waitFor(() => expect(zone).toHaveFocus());
+      act(() => setWidgetOverride("drawer:zone:0:graveyard", { placement, width: 360, height: 300 }));
+      expect(zone).toHaveFocus();
+      expect(zone).toHaveAttribute("aria-modal", "true");
+      expect(zone.closest("[data-widget-floating]")).not.toBeNull();
+      fireEvent.keyDown(zone, { key: "Tab" });
+      expect(zone).toContainElement(document.activeElement as HTMLElement);
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(closeZone).toHaveBeenCalledTimes(1);
+      expect(closeAttachments).not.toHaveBeenCalled();
+      view.rerender(stack(false));
+      expect(viewer.closest("[inert]")).toBeNull();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(closeAttachments).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      restore();
+    }
   });
 
   it("dispatches an engine-provided graveyard CastSpell action", () => {

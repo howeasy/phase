@@ -633,6 +633,7 @@ export function PlayerArea({
         <>
         <span ref={landProbe} aria-hidden className="pointer-events-none invisible absolute" style={probeStyle} />
         <BattlefieldZoneOverflow
+          playerId={playerId}
           groups={partitioned?.lands ?? []}
           zone="lands"
           side="left"
@@ -664,6 +665,7 @@ export function PlayerArea({
         <>
         <span ref={supportProbe} aria-hidden className="pointer-events-none invisible absolute" style={probeStyle} />
         <BattlefieldZoneOverflow
+          playerId={playerId}
           groups={supportGroups}
           zone="support"
           side="right"
@@ -870,6 +872,7 @@ export function PlayerArea({
               ref={creatureLane}
             >
               <BattlefieldZoneOverflow
+                playerId={playerId}
                 groups={creatures}
                 zone="creatures"
                 capacity={capacity.creatures}
@@ -884,6 +887,7 @@ export function PlayerArea({
           <>
             <div ref={creatureLane} className="min-h-0 flex-1 px-2 [--tilt-away:1]" data-debug-label="Creatures">
               <BattlefieldZoneOverflow
+                playerId={playerId}
                 groups={creatures}
                 zone="creatures"
                 capacity={capacity.creatures}
