@@ -21,6 +21,7 @@ import {
   buildPriorityWaitingFor,
 } from "../../../test/factories/gameStateFactory.ts";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
+import { snapshotShortcutEnvironment } from "../../../test/helpers/shortcutBoundaryHarness.tsx";
 import { AttachmentFan } from "../AttachmentFan.tsx";
 import { DebugCardContextMenu } from "../../chrome/DebugCardContextMenu.tsx";
 
@@ -302,6 +303,34 @@ describe("AttachmentFan mode 2 — the permanent's own legal actions", () => {
     expect(useUiStore.getState().attachmentFanHostId).toBe(HOST_ID);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(useUiStore.getState().attachmentFanHostId).toBeNull();
+  });
+
+  it("keeps the fan open through Dock and keyboard detach, then closes on a backdrop click", () => {
+    const restore = snapshotShortcutEnvironment();
+    try {
+      useUiStore.setState({ flexEditMode: true });
+      usePreferencesStore.getState().setWidgetOverride("drawer:fan", {
+        placement: { kind: "floating", anchor: { x: 0.1, y: 0.2 }, pivot: { x: 0, y: 0 } },
+        width: 360, height: 250,
+      });
+      seed();
+      const surface = fanCard("Freed from the Real").closest<HTMLElement>("[data-widget-id]")!;
+      fireEvent.click(screen.getByRole("button", { name: "Dock Attachments" }));
+      expect(surface).toBeInTheDocument();
+      expect(surface).not.toHaveAttribute("data-widget-floating");
+      expect(usePreferencesStore.getState().flexLayout.overrides["drawer:fan"]?.placement?.kind).toBe("docked");
+      vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(new DOMRect(30, 40, 350, 240));
+      fireEvent.click(screen.getByRole("button", { name: "Move Attachments freely" }), { detail: 0 });
+      expect(surface).toHaveAttribute("data-widget-floating");
+      expect(useUiStore.getState().attachmentFanHostId).toBe(HOST_ID);
+      expect(dispatchAction).not.toHaveBeenCalled();
+      expect(dispatchInteraction).not.toHaveBeenCalled();
+      fireEvent.click(surface.closest("[data-attachment-fan]")!);
+      expect(useUiStore.getState().attachmentFanHostId).toBeNull();
+    } finally {
+      cleanup();
+      restore();
+    }
   });
 
   it("identifies fanned cards for contextual errors", () => {

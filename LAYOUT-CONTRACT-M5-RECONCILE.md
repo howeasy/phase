@@ -544,3 +544,11 @@ then incorrectly required that role for chooser recovery. A pending chooser
 now selects its own recovery role directly. `GamePage.abilityChoiceKeyboard.test.tsx`
 seeds a hidden offscreen placement during Priority, activates Resume and
 checks that the real option gets focus without dispatch or a saved change.
+
+**4 — confirmed, fan docking dismissed the viewer.** On the base
+`DraggableWidget.tsx:86-94` places controls beside the card row.
+`WidgetGestureControls.tsx:21-34,50-57` stops native pointerdown on grips,
+not the click on Dock. The row's propagation guard at
+`AttachmentFan.tsx:225-230` cannot catch a sibling click. The fan backdrop
+now closes only for a direct hit; `AttachmentFan.test.tsx` checks Dock,
+keyboard detach and an actual backdrop click in sequence.

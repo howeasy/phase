@@ -214,7 +214,7 @@ export function AttachmentFan() {
     // affordances are never veiled. Backdrop click / Esc dismiss.
     <div
       className="fixed inset-0 z-[120] flex flex-col items-center justify-center bg-black/60 backdrop-blur-[2px]"
-      onClick={close}
+      onClick={(event) => { if (event.target === event.currentTarget) close(); }}
       data-attachment-fan
       ref={overlayRef}
     >
