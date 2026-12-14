@@ -78,6 +78,7 @@ export function TroubleshootingDialog({ onClose, returnFocusRef }: {
   return (
     <ModalPanelShell title={t("troubleshooting.title")} subtitle={t("troubleshooting.intro")}
       onClose={close} returnFocusRef={returnFocusRef} maxWidthClassName="max-w-2xl"
+      overlayLayer="diagnostics"
       overlayClassName="z-[130] [&_button]:min-h-11 [&_button]:min-w-11"
       bodyClassName="overflow-y-auto p-4 lg:p-6">
       <p className="mb-4 text-sm leading-6 text-slate-300">{t("troubleshooting.limitations")}</p>

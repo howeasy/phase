@@ -10,6 +10,7 @@ import {
 } from "../../services/gameStateExport.ts";
 import { downloadCurrentReplay } from "../../services/replayExport.ts";
 import { useCanActForWaitingState, usePlayerId } from "../../hooks/usePlayerId.ts";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 import { canExportAuthoritativeState, useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 
@@ -157,6 +158,8 @@ export function HelpSheet() {
   const troubleshootingButtonRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<string | null>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useOverlayOwner(open ? "help" : undefined, overlayRef, () => setOpen(false));
   const panelRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -180,12 +183,7 @@ export function HelpSheet() {
   useEffect(() => {
     if (!open || troubleshootingOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setOpen(false);
-        return;
-      }
-      if (event.key !== "Tab") return;
+      if (event.key !== "Tab" || overlayRef.current?.hasAttribute("inert")) return;
 
       const focusable = panelRef.current?.querySelectorAll<HTMLElement>(
         "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])",
@@ -204,7 +202,7 @@ export function HelpSheet() {
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, setOpen, troubleshootingOpen]);
+  }, [open, troubleshootingOpen]);
 
   const summary = currentPromptSummary({
     waitingFor,
@@ -296,6 +294,7 @@ export function HelpSheet() {
     <AnimatePresence>
       {open && (
         <motion.div
+          ref={overlayRef}
           className="fixed inset-0 z-[120] flex items-end justify-center bg-black/40 px-0 pt-[env(safe-area-inset-top)] backdrop-blur-sm lg:items-center lg:px-4 lg:py-6"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}

@@ -9,6 +9,7 @@ import { GAME_Z_LAYER } from "../../constants/ui";
 import { useCanActForWaitingState, getPlayerId } from "../../hooks/usePlayerId";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner";
 import { reportBoundaryError } from "../../services/telemetryEvents";
 import { useGameStore } from "../../stores/gameStore";
 import { getOpponentDisplayName } from "../../stores/multiplayerStore";
@@ -139,17 +140,8 @@ export function DiceRollOverlay() {
   // Tap-to-skip via keyboard: Escape dismisses the current roll (advancing to
   // the next queued one, or clearing the overlay). Bound only while a roll is
   // showing and not yielding, so it never shadows Escape elsewhere.
-  useEffect(() => {
-    if (!diceRoll || yieldsToPrompt) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        skipDiceRoll();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [diceRoll, yieldsToPrompt, skipDiceRoll]);
+  const rollRef = useRef<HTMLDivElement>(null);
+  useOverlayOwner(diceRoll && !yieldsToPrompt ? "roll" : undefined, rollRef, skipDiceRoll);
 
   // Prefetch the code-split 3D chunk on mount. Every game opens with the
   // starting-player contest (CR 103.1), so `three` is needed within seconds —
@@ -176,6 +168,7 @@ export function DiceRollOverlay() {
     <AnimatePresence>
       {diceRoll && (
         <motion.div
+          ref={rollRef}
           className={`fixed inset-0 flex justify-center pointer-events-none ${
             yieldsToPrompt
               ? `${GAME_Z_LAYER.boardChoiceGrid} items-start ${tightHeight ? "pt-2" : "pt-16"}`

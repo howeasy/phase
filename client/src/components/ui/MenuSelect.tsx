@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from "react-dom";
 
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner";
 import { useFocusScopePortalBranch } from "./FocusScope";
 
 const MENU_GAP_PX = 4;
@@ -300,13 +301,17 @@ export function MenuSelect({
     setOpen(true);
   }, [closeMenu, disabled, open, useBottomSheet]);
 
-  useFocusScopePortalBranch({
+  const dismissBranch = useFocusScopePortalBranch({
     active: open,
     containerRef: menuRef,
     ownerRef: portalOwnerRef,
     anchorRef: triggerRef,
     onDismiss: closeMenu,
   });
+  useOverlayOwner(open ? "popup" : undefined, portalOwnerRef, dismissBranch ?? (() => {
+    closeMenu();
+    triggerRef.current?.focus();
+  }));
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -354,13 +359,6 @@ export function MenuSelect({
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       closeMenu();
     };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        closeMenu();
-        triggerRef.current?.focus();
-      }
-    };
     const handleScroll = (event: Event) => {
       const target = event.target as Node | null;
       if (menuRef.current && target && menuRef.current.contains(target)) return;
@@ -370,7 +368,6 @@ export function MenuSelect({
     const scrollParents = getScrollParents(triggerRef.current);
 
     window.addEventListener("pointerdown", handlePointerDown, true);
-    window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("resize", updatePosition);
     window.visualViewport?.addEventListener("resize", updatePosition);
     window.visualViewport?.addEventListener("scroll", updatePosition);
@@ -380,7 +377,6 @@ export function MenuSelect({
 
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown, true);
-      window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("resize", updatePosition);
       window.visualViewport?.removeEventListener("resize", updatePosition);
       window.visualViewport?.removeEventListener("scroll", updatePosition);

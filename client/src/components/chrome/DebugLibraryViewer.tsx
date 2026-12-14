@@ -89,6 +89,7 @@ function DebugLibraryViewerInner({
 
   return (
     <ModalPanelShell
+      overlayLayer="modal"
       title={t("sandboxTools.libraryTitle", { player: playerId, count: cards.length })}
       subtitle={t("sandboxTools.libraryDescription")}
       onClose={onClose}

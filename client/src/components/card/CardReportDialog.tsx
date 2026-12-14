@@ -166,6 +166,7 @@ export function CardReportDialog({
 
   return (
     <ModalPanelShell
+      overlayLayer="modal"
       open={open}
       title={t("cardReport.title")}
       subtitle={t("cardReport.subtitle")}

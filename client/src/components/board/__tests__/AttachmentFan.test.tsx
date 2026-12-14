@@ -22,6 +22,7 @@ import {
 } from "../../../test/factories/gameStateFactory.ts";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
 import { AttachmentFan } from "../AttachmentFan.tsx";
+import { DebugCardContextMenu } from "../../chrome/DebugCardContextMenu.tsx";
 
 /**
  * `AttachmentFan` mode 2 — the fan as a reachability surface for an attached
@@ -289,6 +290,18 @@ describe("AttachmentFan mode 2 — the permanent's own legal actions", () => {
     });
     expect(useUiStore.getState().attachmentFanHostId).toBeNull();
     expect(dispatchAction).not.toHaveBeenCalled();
+  });
+
+  it("gives a later z-120 debug menu Escape before the fan underneath", () => {
+    seed();
+    render(<DebugCardContextMenu surface="game" />);
+    act(() => useUiStore.getState().openDebugContextMenu({ objectId: HOST_ID, x: 80, y: 90, surface: "game" }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(useUiStore.getState().attachmentFanHostId).toBe(HOST_ID);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useUiStore.getState().attachmentFanHostId).toBeNull();
   });
 
   it("identifies fanned cards for contextual errors", () => {

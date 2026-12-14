@@ -6,9 +6,11 @@ import { useTranslation } from "react-i18next";
 import { FocusScope } from "./FocusScope";
 import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
 import type { DrawerWidgetId } from "../../stores/preferencesStore.ts";
+import type { OverlayLayer } from "../../hooks/useOverlayOwner.ts";
 
 interface ModalPanelShellProps {
   drawer?: DrawerWidgetId;
+  overlayLayer?: OverlayLayer;
   /** When false, runs the exit animation before removing portal content. */
   open?: boolean;
   title: string;
@@ -26,6 +28,7 @@ interface ModalPanelShellProps {
 
 export function ModalPanelShell({
   drawer,
+  overlayLayer,
   open = true,
   title,
   subtitle,
@@ -45,7 +48,7 @@ export function ModalPanelShell({
   return (
     <FocusScope
       active={open}
-      overlayLayer={drawer ? "zone" : undefined}
+      overlayLayer={drawer ? "zone" : overlayLayer}
       containerRef={panelRef}
       ownerRef={overlayRef}
       returnFocusRef={returnFocusRef}

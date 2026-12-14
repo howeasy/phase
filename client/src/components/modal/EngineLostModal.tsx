@@ -178,6 +178,7 @@ export function EngineLostModal() {
     // Keyed by kind so a slow prompt that turns into a lost one re-runs
     // initial focus (Continue waiting is gone; Reload takes focus).
     <FocusScope
+      overlayLayer="error"
       key={snapshot.kind}
       active
       containerRef={dialogRef}

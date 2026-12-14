@@ -188,13 +188,7 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      if (uiState.helpSheetOpen) {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          uiState.setHelpSheetOpen(false);
-        }
-        return;
-      }
+      if (uiState.helpSheetOpen) return;
 
       switch (e.key) {
         case "?":

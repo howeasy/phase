@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { tabbableElements, tabStopAfter } from "../ui/focusTarget.ts";
+import { handleOverlayEscape, useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 
 /** The element Tab reaches after `anchor` in the page's tab order, outside any open menu. */
 function tabbableAfter(anchor: HTMLElement): HTMLElement | undefined {
@@ -235,6 +236,11 @@ export function PopoverMenu({
     }
   }, [focusTrigger, open, variant]);
 
+  useOverlayOwner(open ? "popup" : undefined, menuRef, () => {
+    close();
+    if (variant === "menu") focusTrigger();
+  });
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -242,23 +248,9 @@ export function PopoverMenu({
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
       close();
     };
-    const closeOnEscape = () => {
-      close();
-      if (variant === "menu") focusTrigger();
-    };
-    // Captured for a game menu, so Escape closes it before the table can read it
-    // as cancelling an auto-pass or a cast. Tab is left to bubble.
-    const onEscapeFirst = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      closeOnEscape();
-    };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeOnEscape();
-        return;
-      }
-      if (event.key !== "Tab" || event.defaultPrevented || variant !== "menu" || advancingRef.current) return;
+      if (event.key !== "Tab" || event.defaultPrevented || variant !== "menu" || advancingRef.current
+        || menuRef.current?.hasAttribute("inert")) return;
       // The menu is portaled to the end of the page, but in the tab order it sits right after
       // its trigger: Tab from the trigger goes to its first option, and Tab out of either end
       // closes it, Shift+Tab onto the trigger and Tab on to what follows the trigger.
@@ -289,17 +281,15 @@ export function PopoverMenu({
     };
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown);
-    if (ownsActivationKeys) window.addEventListener("keydown", onEscapeFirst, true);
     window.addEventListener("resize", position);
     window.addEventListener("scroll", position, true);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keydown", onEscapeFirst, true);
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [open, close, focusTrigger, ownsActivationKeys, position, variant]);
+  }, [open, close, focusTrigger, position, variant]);
 
   // Observed sizes are delivered after layout settles, so an arrangement that
   // hides the trigger only in passing does not close the panel.
@@ -360,11 +350,14 @@ export function PopoverMenu({
             // dismissal listens in the capture phase, so it is unaffected.
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
-            onKeyDown={variant === "dialog" ? (event) => {
-              // Keep dialog controls' native defaults without invoking game shortcuts.
-              event.stopPropagation();
-              if (event.key === "Escape") close();
-            } : ownsActivationKeys ? keepActivationKeys : undefined}
+            onKeyDown={(event) => {
+              // Route before reaching the trigger's React ancestors (e.g. a stack bubble).
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                handleOverlayEscape(event.nativeEvent);
+              } else if (variant === "dialog") event.stopPropagation();
+              else if (ownsActivationKeys) keepActivationKeys(event);
+            }}
             style={{
               top: style.top,
               bottom: style.bottom,

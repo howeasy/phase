@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameAction, GameEvent } from "../../../adapter/types.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
-import { gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
+import { buildPendingCast, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
+import { DiceRollOverlay } from "../../animation/DiceRollOverlay.tsx";
+import { HelpSheet } from "../../help/HelpSheet.tsx";
+import { PopoverMenu } from "../../menu/PopoverMenu.tsx";
+import { MenuSelect } from "../../ui/MenuSelect.tsx";
+import { SpliceOfferModal } from "../SpliceOfferModal.tsx";
 import {
   ARMED_AUTO_PASS,
   CANCEL_AUTO_PASS,
@@ -74,6 +79,61 @@ describe("DialogHost restore tab global activation boundary", () => {
     expect(screen.queryByRole("button", { name: RESTORE })).not.toBeInTheDocument();
     expect(dispatchActionMock).not.toHaveBeenCalled();
     expect(storeDispatch).not.toHaveBeenCalled();
+  });
+
+  it("closes Help and its diagnostics without declining the Splice offer behind them", () => {
+    const game = gameStateFactory.withPlayers(0, 1).build({
+      waiting_for: { type: "SpliceOffer", data: { player: 0, pending_cast: buildPendingCast(), eligible: [42] } },
+    });
+    setShortcutGameState(game, storeDispatch);
+    renderWithShortcuts(<><HelpSheet /><DialogHost layoutWidgets><SpliceOfferModal /></DialogHost></>);
+    fireEvent.keyDown(window, { key: "?" });
+    fireEvent.click(screen.getByRole("button", { name: "Troubleshooting" }));
+    expect(screen.getByRole("dialog", { name: "Troubleshooting" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Troubleshooting" })).toBeNull();
+    expect(useUiStore.getState().helpSheetOpen).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useUiStore.getState().helpSheetOpen).toBe(false);
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(dispatchActionMock.mock.calls).toEqual([[{ type: "RespondToSpliceOffer", data: { card: null } }]]);
+  });
+
+  it.each(["menu", "listbox"] as const)("lets an open %s take window Escape before the prompt", (role) => {
+    setShortcutGameState(gameStateFactory.withPlayers(0, 1).priority(0).build(), storeDispatch);
+    const answer = vi.fn();
+    renderWithShortcuts(
+      <DialogShell title="Prompt" onClose={answer}>
+        {role === "menu"
+          ? <PopoverMenu ariaLabel="Options">{() => <button>Action</button>}</PopoverMenu>
+          : <MenuSelect label="Options" items={[{ value: "a", label: "Action" }]} onSelect={vi.fn()} />}
+      </DialogShell>,
+    );
+    const trigger = screen.getByRole("button", { name: "Options" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole(role)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole(role)).toBeNull();
+    expect(trigger).toHaveFocus();
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(answer).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips a live roll only on unclaimed Escape, without also cancelling auto-pass", () => {
+    setShortcutGameState(gameStateFactory.withPlayers(0, 1).priority(0).build({ auto_pass: ARMED_AUTO_PASS }), storeDispatch);
+    useUiStore.setState({ diceRoll: { kind: "coin", playerId: 0, won: true, context: "ability" }, diceRollStalled: true });
+    renderWithShortcuts(<DiceRollOverlay />);
+    const claimed = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+    claimed.preventDefault();
+    fireEvent(window, claimed);
+    expect(useUiStore.getState().diceRoll).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useUiStore.getState().diceRoll).toBeNull();
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(dispatchActionMock.mock.calls).toEqual([[CANCEL_AUTO_PASS]]);
   });
 
   it("routes a window Escape to the session only, then resumes the prompt before gameplay", () => {

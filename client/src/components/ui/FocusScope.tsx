@@ -693,5 +693,7 @@ export function useFocusScopePortalBranch({
     if (!active || !scope) return;
     return () => scope.manager.flushRestoration();
   }, [active, scope]);
-  return scope !== null;
+  // A window Escape on a portaled menu must use the same branch ordering
+  // as a key that originated inside its owning focus scope.
+  return scope?.manager.dismissTop;
 }

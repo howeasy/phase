@@ -73,6 +73,7 @@ export function UnhandledWaitingForModal({
 
   return (
     <FocusScope
+      overlayLayer="error"
       active
       containerRef={dialogRef}
       ownerRef={overlayRef}

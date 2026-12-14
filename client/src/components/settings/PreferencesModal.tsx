@@ -368,6 +368,7 @@ export function PreferencesModal({
     <>
     {troubleshootingOpen && <TroubleshootingDialog onClose={() => setTroubleshootingOpen(false)} returnFocusRef={troubleshootingButtonRef} />}
     <ModalPanelShell
+      overlayLayer="modal"
       title={t("modal.title")}
       subtitle={t("modal.subtitle")}
       onClose={onClose}

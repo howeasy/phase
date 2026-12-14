@@ -4,8 +4,9 @@ import { useUiStore } from "../stores/uiStore.ts";
 // Root stacking contexts, not widget order. Nested scopes and portal branches
 // are resolved by the winning root's FocusScope manager.
 const bands = {
-  prompt: 40, viewer: 41, chooser: 42, popover: 50, overflow: 58, zone: 60,
-  hand: 91, menu: 110, fan: 120, map: 130, session: 140,
+  prompt: 40, viewer: 41, chooser: 42, modal: 50, popover: 50, roll: 55,
+  overflow: 58, zone: 60, hand: 91, error: 100, menu: 110,
+  fan: 120, help: 120, popup: 120, map: 130, diagnostics: 130, session: 140,
 };
 export type OverlayLayer = keyof typeof bands;
 interface Owner {
@@ -29,7 +30,7 @@ function updateStack() {
   top = undefined;
   for (const owner of owners) {
     if (!top || above(owner, top)) top = owner;
-    if (owner.layer === "map" || owner.layer === "popover" || owner.layer === "menu") continue;
+    if (owner.layer === "map" || owner.layer === "popover" || owner.layer === "menu" || owner.layer === "popup") continue;
     if (!blocker || above(owner, blocker)) blocker = owner;
   }
   for (const owner of owners) {
@@ -46,7 +47,9 @@ export function handleOverlayEscape(event: KeyboardEvent): boolean {
   event.preventDefault();
   event.stopImmediatePropagation();
   const ui = useUiStore.getState();
-  if (ui.flexEditMode && top.layer !== "session") ui.setFlexEditMode(false);
+  const editingPanel = top.layer === "prompt" || top.layer === "viewer" || top.layer === "chooser"
+    || top.layer === "zone" || top.layer === "overflow" || top.layer === "fan";
+  if (ui.flexEditMode && editingPanel) ui.setFlexEditMode(false);
   else top.escape();
   return true;
 }

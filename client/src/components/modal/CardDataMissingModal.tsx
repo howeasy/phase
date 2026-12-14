@@ -16,6 +16,7 @@ export function CardDataMissingModal({ onContinue }: CardDataMissingModalProps) 
   const title = t("cardDataMissing.title");
   return (
     <FocusScope
+      overlayLayer="modal"
       active
       containerRef={dialogRef}
       ownerRef={overlayRef}

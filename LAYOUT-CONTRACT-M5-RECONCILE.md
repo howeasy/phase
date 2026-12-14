@@ -515,3 +515,24 @@ now computes the highest blocking root separately; a popup can take Escape
 without disabling the viewer. `DungeonBadge.map.test.tsx` opens the real
 zone shell after pinning, checks focus and the backdrop's inert ancestry,
 then dismisses via the backdrop.
+
+**1 — confirmed, gameplay Escape through chrome.** Audited
+`addEventListener.*keydown` in `client`, not just modal components. On the
+base `HelpSheet.tsx:180-207`, `PopoverMenu.tsx:245-299`,
+`DiceRollOverlay.tsx:139-152` and `MenuSelect.tsx:356-384` could race
+`useKeyboardShortcuts.ts:98`. Those surfaces now use the shared owner;
+Help and PopoverMenu retain Tab handling, yielding dice do not register,
+and focused menu branches delegate to their scope. `DebugCardContextMenu`
+now competes at its actual z-120, tied with the fan by DOM order. Help's
+diagnostics, in-game settings, card report, library and error modals also
+participate when Escape originates outside their scopes. Regression cases
+in `DialogHost.keyboardBoundary.test.tsx` use real Splice, Help, diagnostics,
+popup, select and dice components. `AttachmentFan.test.tsx` checks a later
+debug menu over the fan.
+
+Remaining global dismissals on the base are route-specific (deck builder,
+My Decks text/precon dialogs, lobby server picker), not gameplay overlays.
+`useAimDrag.ts:108-113` and `useFreeWidgetGesture.ts:96-101` cancel a live
+gesture in capture and stop propagation before overlay/gameplay routing.
+Other audited listeners handle activation, modifiers, Tab, debug bounds,
+attention or audio, not Escape dismissal.
