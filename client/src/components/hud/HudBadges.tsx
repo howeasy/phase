@@ -1,6 +1,5 @@
 import type { ParseKeys, TFunction } from "i18next";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 import { useTranslation } from "react-i18next";
 
 import { HordeRulesPopover } from "./HordeRulesPopover.tsx";
@@ -289,7 +288,6 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
   }, [cancelClose]);
   useEffect(() => () => cancelClose(), [cancelClose]);
 
-  useOverlayOwner(pinned ? "popover" : undefined, panelRef, () => setPinned(false));
   // Dismiss a pinned panel on the next outside click or on Escape — the two
   // gestures a latched overlay has to answer to.
   useEffect(() => {
@@ -344,7 +342,8 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
       </button>
       {open && chipRef.current ? (
         <span onMouseEnter={onEnter} onMouseLeave={onLeave}>
-          <DungeonMapPopover anchorEl={chipRef.current} view={room} panelRef={panelRef} />
+          <DungeonMapPopover anchorEl={chipRef.current} view={room} panelRef={panelRef}
+            onEscape={pinned ? () => setPinned(false) : undefined} />
         </span>
       ) : null}
     </>

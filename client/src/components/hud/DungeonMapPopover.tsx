@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { useDungeonCardImage } from "../../hooks/useDungeonCardImage.ts";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 import type { DungeonRoomView } from "../../adapter/types.ts";
 
 interface Props {
@@ -12,6 +13,7 @@ interface Props {
    *  INSIDE the panel as outside and dismiss it. Touch has no hover to fall
    *  back on, so without this the pinning gesture defeats itself. */
   panelRef?: RefObject<HTMLDivElement | null>;
+  onEscape?: () => void;
   /** Engine projection of the dungeon and where this player's marker sits.
    *  Every value rendered here is engine-authored (CR 309.4); this component
    *  positions and styles them and computes nothing about the game. */
@@ -52,7 +54,7 @@ const CARD_ASPECT = 680 / 488;
  * `pointer-events-none` — it is hoverable so the pointer can travel from the
  * badge into the card without dismissing it.
  */
-export function DungeonMapPopover({ anchorEl, view, panelRef, announceAllRooms }: Props) {
+export function DungeonMapPopover({ anchorEl, view, panelRef, announceAllRooms, onEscape }: Props) {
   const { t } = useTranslation("game");
   const [pos, setPos] = useState<{
     left: number;
@@ -87,6 +89,7 @@ export function DungeonMapPopover({ anchorEl, view, panelRef, announceAllRooms }
     return new Set(current?.next_rooms ?? []);
   }, [view.rooms, view.room.index]);
 
+  useOverlayOwner(pos && onEscape ? "map" : undefined, panelRef, onEscape);
   if (!pos) return null;
 
   const transform =

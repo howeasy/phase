@@ -58,7 +58,7 @@ export function TakebackRequestDialog({
           {isOpen && (
             <div
               ref={overlayRef}
-              className="fixed inset-0 z-[130] flex items-center justify-center"
+              className="fixed inset-0 z-[140] flex items-center justify-center"
               onKeyDown={onKeyDown}
             >
               <motion.button

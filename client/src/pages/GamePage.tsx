@@ -2212,7 +2212,7 @@ function GamePageContent({
               {({ onKeyDown }) => (
                 <div ref={disconnectRef} tabIndex={-1} role="alertdialog" aria-modal="true"
                   aria-label={t("gamePage.opponentDisconnected.title")} onKeyDown={onKeyDown}
-                  className="fixed inset-0 z-[130] flex items-center justify-center">
+                  className="fixed inset-0 z-[140] flex items-center justify-center">
                   <div className="absolute inset-0 bg-black/60" />
                   <div className="relative z-10 w-full max-w-sm rounded-[12px] border border-yellow-400/30 bg-[#0b1020] p-6 text-center shadow-[0_18px_48px_rgba(0,0,0,0.48)]">
                     <h2 className="mb-2 text-lg font-bold text-yellow-400">

@@ -5,7 +5,7 @@ import { useUiStore } from "../stores/uiStore.ts";
 // are resolved by the winning root's FocusScope manager.
 const bands = {
   prompt: 40, viewer: 41, chooser: 42, popover: 50, overflow: 58, zone: 60,
-  hand: 91, menu: 110, fan: 120, session: 130,
+  hand: 91, menu: 110, fan: 120, map: 130, session: 140,
 };
 export type OverlayLayer = keyof typeof bands;
 interface Owner {
@@ -45,13 +45,13 @@ export function handleOverlayEscape(event: KeyboardEvent): boolean {
  * Escape; it must not answer the decision behind it. */
 export function useOverlayOwner(
   layer: OverlayLayer | undefined,
-  root: RefObject<HTMLElement | null>,
+  root: RefObject<HTMLElement | null> | undefined,
   onEscape?: () => void,
 ) {
   const callback = useRef(onEscape);
   useLayoutEffect(() => { callback.current = onEscape; });
   useLayoutEffect(() => {
-    if (!layer || !root.current) return;
+    if (!layer || !root?.current) return;
     const owner = { layer, root: root.current, escape: () => callback.current?.() };
     owners.push(owner);
     if (owners.length === 1) window.addEventListener("keydown", handleOverlayEscape);
