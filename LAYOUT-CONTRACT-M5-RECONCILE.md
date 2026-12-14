@@ -255,3 +255,99 @@ magi-12a2dfa0) was requested but had not returned as of this writing —
 queued behind that peer's live Slice 2 work. This document should be
 updated with that review's results once it lands, before implementation
 starts in earnest.
+
+## Update 2026-12-13: lead's ruling on Q3, and concrete registry additions
+
+Lead session (`local_e570834a...`) decided **Q3 (mobile hand drawer
+inheritance) without escalating to Howard**: the mobile hand drawer
+(`MobileHandDrawer.tsx`) inherits the fixed-hand-placement exception —
+applying COORDINATION items 86/91 consistently to the hand's mobile
+presentation is not a new product question, since the drawer *is* the
+hand, just in a different form factor. Keep its existing dismissal gesture
+untouched; it does not become a free-placement widget. Q1, Q2, Q4 remain
+with Howard; Q5 needs no action now. Implementation may start on whatever
+doesn't depend on Q1/Q2/Q4's answers.
+
+**What's still blocked on Q1/Q2/Q4:** full modeless-window support for
+inspectors (Q1), the pending-decision forced-recovery policy and the
+Resume control's visual design (Q2), and session-dialog (takeback/
+concession/disconnect) geometry persistence scope (Q4). None of that is
+started.
+
+**What's NOT blocked, but IS blocked on M2 landing:** M2
+(`feat/layout-contract-m2`, head `c205a49414` as of this check) has
+already landed the real widget registry this design assumed
+(`client/src/components/flexlayout/widgetRegistry.ts`,
+`hooks/useWidgetSurface.ts`, `useWidgetGesture.ts`, `useWidgetAnchor.ts`,
+and the `Reservation`/`WidgetPlacement`/`WidgetOverride`/`WidgetId` types
+in `stores/preferencesStore.ts` — all essentially as the addendum
+specified). `WidgetId` is a **closed string union** (currently 11
+members: `playerHud`, `stackPanel`, `logPanel`, `actionRail`,
+`playerPiles`, `opponentPiles`, `opponentHud:oneVsOne`,
+`opponentHud:multiplayer`, `battlefield`, `summaryTile`, `hand`) — adding
+dialog/drawer roles means extending that union and `widgetRegistry`'s
+object literal, both of which live in files M2's session is actively
+writing to (confirmed real commits on `feat/layout-contract-m2` as of this
+check: registry creation, override migration, floating-outside-board-clip,
+move/resize-without-store-writes). Editing those same files from this
+branch right now would either conflict with M2's in-flight work or require
+rebasing onto a branch that is still moving — **not done here**, per this
+initiative's own file-overlap coordination norm.
+
+Instead, here is the concrete, ready-to-apply spec for the additions M5
+needs once M2's branch stabilizes/lands (reviewed against M2's real
+current types, not guessed):
+
+```ts
+// Additions to WidgetId (stores/preferencesStore.ts):
+export type WidgetId =
+  | /* ...existing 11... */
+  | "dialog:engine"       // DialogHost's anchored inner panel (DialogShell/
+                          // ChoiceOverlay content — NOT the viewport-level
+                          // DialogHost itself, which stays the fixed anchor).
+                          // One role for the one engine-prompt slot: live
+                          // decision identity (waiting_for_identity /
+                          // chooser sequence) is separate from this
+                          // persisted placement role (Astra Q5-E).
+  | "drawer:zoneViewer"   // ZoneViewer — one `viewingZone` slot today
+                          // (GamePage.tsx ~1152-1155), one role is correct.
+  | "drawer:attachments"; // PlayerEnchantmentsDialog (which renders
+                          // AttachmentsDialog as one surface) — one role.
+                          // AttachmentFan (per-permanent, portaled) and the
+                          // battlefield overflow drawers (per-seat, per-zone)
+                          // are NOT included here — see open sub-question
+                          // below; stackPanel already exists and needs no
+                          // new entry.
+
+// Additions to widgetRegistry (components/flexlayout/widgetRegistry.ts),
+// following the existing `widget()` helper's exact pattern:
+"dialog:engine": widget("dialog:engine", "Active prompt", "viewport",
+  { kind: "intrinsic" }, { width: 280, height: 160 }),
+  // capabilities: { move: true, resize: true } (widget()'s default) —
+  // confirms Q3's answer: NOT a second hand-style exception.
+"drawer:zoneViewer": widget("drawer:zoneViewer", "Zone viewer", "viewport",
+  { kind: "intrinsic" }, { width: 320, height: 240 }),
+"drawer:attachments": widget("drawer:attachments", "Attachments", "viewport",
+  { kind: "intrinsic" }, { width: 240, height: 160 }),
+```
+
+**Open sub-question for the implementer** (not Howard-level, but real):
+should `AttachmentFan` (per-permanent, portaled, can have one instance per
+attached permanent on the board) and the battlefield overflow drawers
+(per-seat × per-zone, up to 8 seats × 3 zones) get their own registry
+roles at all, or do they stay as today's ad hoc portaled components,
+exempt from free placement because they're anchored to a specific
+board object rather than being independently relocatable UI? The existing
+`opponentHud:multiplayer` precedent (one shared role for all opponent HUD
+instances, not one per seat) suggests the registry models *roles*, not
+*instances* — but an attachment fan or overflow drawer's natural anchor
+point moves with its permanent/seat, which is a different relationship
+than a HUD's. Recommend treating these as anchored-to-board-object
+presentation (no free placement, same category as the hand, but for a
+structural reason — anchor coherence — not a gesture-direction reason)
+unless Howard says otherwise; flagging rather than deciding, since it's
+adjacent to but not identical to the hand's exception rationale.
+
+This section will need a final pass once M2 actually merges (or this
+branch rebases onto its final head) to confirm no API shape changed
+underneath it.
