@@ -197,7 +197,8 @@ for (const [width, height] of SIZES) {
   });
 }
 
-for (const [width, height] of SIZES) {
+// 2560x1440 is between 1080p and 4K, where the game menu trigger has grown by a third.
+for (const [width, height] of [...SIZES, [2560, 1440] as const]) {
   test(`the Review Board strip centres on the board with the log docked, closed and docked again at ${width}x${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await openSave(page, gameOverSave());
@@ -225,17 +226,19 @@ for (const [width, height] of SIZES) {
     }, "A very long result title for a very long match between many players ".repeat(5));
     expect(injected).toBeGreaterThan(300);
     const menu = (await page.getByRole("button", { name: "Game menu", exact: true }).boundingBox())!;
-    await expect.poll(() => page.evaluate(({ strip, menuRight }) => {
+    // 7rem (112px), and above 1080p twice the growth of the trigger's 36px chip.
+    const margin = 112 + 72 * (Math.max(1, Math.min(width / 1920, height / 1080)) - 1);
+    await expect.poll(() => page.evaluate(({ strip, menuRight, margin }) => {
       const board = document.querySelector("[data-game-board-column]")!.getBoundingClientRect();
       const box = document.querySelector(strip)!.getBoundingClientRect();
       return {
         clearOfMenu: box.left >= menuRight,
         insideBoard: box.left >= board.left && box.right <= board.right + 0.5,
         centred: Math.abs(box.left + box.width / 2 - (board.left + board.width / 2)) <= 1,
-        // The cap is what holds the strip: it is exactly the board's width less 7rem (112px), not the window's.
-        capped: Math.abs(box.width - (board.width - 112)) <= 1,
+        // The cap is what holds the strip: it is exactly the board's width less that margin, not the window's.
+        capped: Math.abs(box.width - (board.width - margin)) <= 1,
       };
-    }, { strip, menuRight: menu.x + menu.width })).toEqual({ clearOfMenu: true, insideBoard: true, centred: true, capped: true });
+    }, { strip, menuRight: menu.x + menu.width, margin })).toEqual({ clearOfMenu: true, insideBoard: true, centred: true, capped: true });
   });
 }
 
