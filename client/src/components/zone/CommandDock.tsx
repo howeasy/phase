@@ -1,5 +1,6 @@
 import { CardFoilImage } from "../animation/cardVfx/CardFoilOverlay.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -204,16 +205,7 @@ function CompactCommandDock({
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open]);
+  useOverlayOwner(open && popoverPos ? "popover" : undefined, popoverRef, () => setOpen(false));
 
   useEffect(() => {
     if (!open) return;

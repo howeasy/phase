@@ -27,6 +27,7 @@ import {
 import { useGameDispatch } from "../../hooks/useGameDispatch";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useFocusScopePortalBranch } from "../ui/FocusScope";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 import { formatCounterType } from "../../viewmodel/cardProps";
 
 // How a submenu's panel is rendered: stacked inline below its button (mobile,
@@ -180,12 +181,13 @@ function DebugCardContextMenuInner({
   // Accordion: at most one submenu open at a time. Opening another collapses it.
   const [openSubmenu, setOpenSubmenu] = useState<SubmenuName | null>(null);
 
-  useFocusScopePortalBranch({
+  const scoped = useFocusScopePortalBranch({
     active: Boolean(obj),
     containerRef: ref,
     anchorRef: anchorRef ?? fallbackAnchorRef,
     onDismiss: onClose,
   });
+  useOverlayOwner(obj && !scoped ? "menu" : undefined, ref, onClose);
 
   useLayoutEffect(() => {
     // An engine/debug snapshot can remove this object before an async action's
@@ -310,16 +312,11 @@ function DebugCardContextMenuInner({
     const handlePointerDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
     window.addEventListener("pointerdown", handlePointerDown, true);
-    window.addEventListener("keydown", handleKey);
     window.addEventListener("blur", onClose);
     window.addEventListener("resize", onClose);
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown, true);
-      window.removeEventListener("keydown", handleKey);
       window.removeEventListener("blur", onClose);
       window.removeEventListener("resize", onClose);
     };

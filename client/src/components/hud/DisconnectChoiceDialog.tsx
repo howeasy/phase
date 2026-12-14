@@ -78,6 +78,7 @@ export function DisconnectChoiceDialog({
 
   return (
     <FocusScope
+      overlayLayer="session"
       active={isOpen}
       containerRef={dialogRef}
       ownerRef={overlayRef}
@@ -89,7 +90,7 @@ export function DisconnectChoiceDialog({
           {isOpen && (
             <div
               ref={overlayRef}
-              className="fixed inset-0 z-50 flex items-center justify-center"
+              className="fixed inset-0 z-[130] flex items-center justify-center"
               onKeyDown={onKeyDown}
             >
               <motion.button

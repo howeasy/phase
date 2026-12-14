@@ -1,5 +1,6 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { FocusScope } from "../ui/FocusScope";
@@ -30,8 +31,9 @@ export function KickConfirmDialog({
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  return (
+  return createPortal(
     <FocusScope
+      overlayLayer="session"
       active={isOpen}
       containerRef={dialogRef}
       ownerRef={overlayRef}
@@ -43,7 +45,7 @@ export function KickConfirmDialog({
           {isOpen && (
             <div
               ref={overlayRef}
-              className="fixed inset-0 z-50 flex items-center justify-center"
+              className="fixed inset-0 z-[130] flex items-center justify-center"
               onKeyDown={onKeyDown}
             >
               <motion.div
@@ -94,6 +96,7 @@ export function KickConfirmDialog({
           )}
         </AnimatePresence>
       )}
-    </FocusScope>
+    </FocusScope>,
+    document.body,
   );
 }

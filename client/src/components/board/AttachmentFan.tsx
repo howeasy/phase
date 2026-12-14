@@ -1,5 +1,6 @@
 import { useObjectBack } from "../../hooks/useObjectBack.ts";
-import { type CSSProperties, useCallback, useEffect, useMemo } from "react";
+import { type CSSProperties, useCallback, useMemo, useRef } from "react";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -130,14 +131,9 @@ export function AttachmentFan() {
   }, [setAttachmentFanHost, dismissPreview]);
 
   // Esc closes, mirroring every other dismissible overlay.
-  useEffect(() => {
-    if (hostId == null) return undefined;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [hostId, close]);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const visible = host != null && (attachmentView?.cards.length ?? 0) > 0;
+  useOverlayOwner(visible ? "fan" : undefined, overlayRef, close);
 
   const handlePick = useCallback(
     (id: ObjectId) => {
@@ -203,7 +199,7 @@ export function AttachmentFan() {
 
   // A fan of just the host is not a fan. With no published membership there is
   // nothing to spread, and this display does not go looking for members itself.
-  if (hostId == null || !host || (attachmentView?.cards.length ?? 0) === 0) return null;
+  if (!visible) return null;
 
   // Shared compact whole-row fan — sized by the total card count so the host +
   // its attachments stay within the overlay's viewport budget.
@@ -218,6 +214,7 @@ export function AttachmentFan() {
       className="fixed inset-0 z-[120] flex flex-col items-center justify-center bg-black/60 backdrop-blur-[2px]"
       onClick={close}
       data-attachment-fan
+      ref={overlayRef}
     >
       {/* `items-end` + `perspective` mirror the hand container so the cards fan
           up from a shared baseline with the same held-hand feel. The sizing style

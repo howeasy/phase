@@ -16,6 +16,7 @@ import {
 } from "../../../test/helpers/shortcutBoundaryHarness.tsx";
 import { DialogHost } from "../DialogHost.tsx";
 import { DialogShell } from "../DialogShell.tsx";
+import { TakebackRequestDialog } from "../../multiplayer/TakebackRequestDialog.tsx";
 
 const dispatchActionMock = vi.hoisted(() => vi.fn<(action: GameAction) => Promise<void>>());
 vi.mock("../../../game/dispatch.ts", () => ({ dispatchAction: dispatchActionMock }));
@@ -73,6 +74,34 @@ describe("DialogHost restore tab global activation boundary", () => {
     expect(screen.queryByRole("button", { name: RESTORE })).not.toBeInTheDocument();
     expect(dispatchActionMock).not.toHaveBeenCalled();
     expect(storeDispatch).not.toHaveBeenCalled();
+  });
+
+  it("routes a window Escape to the session only, then resumes the prompt before gameplay", () => {
+    const gameState = gameStateFactory.withPlayers(0, 1).priority(0).build({ auto_pass: ARMED_AUTO_PASS });
+    setShortcutGameState(gameState, storeDispatch);
+    const decline = vi.fn();
+    const answer = vi.fn();
+    const stack = (open: boolean) => (
+      <>
+        <TakebackRequestDialog isOpen={open} requesterName="Opponent" isOwnRequest={false}
+          onDecline={decline} onApprove={vi.fn()} onCancel={vi.fn()} />
+        <DialogShell title="Prompt" onClose={answer}>Answer</DialogShell>
+      </>
+    );
+    const view = renderWithShortcuts(stack(true));
+    expect(screen.getByText("Answer").closest("[inert]")).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(decline).toHaveBeenCalledTimes(1);
+    expect(answer).not.toHaveBeenCalled();
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+    view.rerender(stack(false));
+    expect(screen.getByText("Answer").closest("[inert]")).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+    view.unmount();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(dispatchActionMock.mock.calls).toEqual([[CANCEL_AUTO_PASS]]);
   });
 
   it("leaves Escape on the restore tab to the global auto-pass cancel", () => {

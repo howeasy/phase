@@ -11,6 +11,7 @@ import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { PeekButton } from "./DialogShell.tsx";
 import type { ObjectId } from "../../adapter/types.ts";
 import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 
 type ScrollEdges = {
   canScrollUp: boolean;
@@ -120,9 +121,12 @@ export function ChoiceOverlay({
   const contentRef = useRef<HTMLDivElement>(null);
   const peek = useOptionalDialogPeek();
   const scrollEdges = useScrollEdges(contentRef, children);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useOverlayOwner(peek?.peeked ? undefined : "prompt", overlayRef);
 
   return (
     <div
+      ref={overlayRef}
       className="fixed inset-0 z-50 flex flex-col px-0 py-0 lg:items-center lg:justify-center lg:px-4 lg:py-6"
       data-card-preview-dock="side"
     >

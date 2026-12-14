@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 
 interface BoardContextMenuProps {
   x: number;
@@ -26,6 +27,7 @@ export function BoardContextMenu({
 }: BoardContextMenuProps) {
   const { t } = useTranslation("game");
   const ref = useRef<HTMLDivElement | null>(null);
+  useOverlayOwner("menu", ref, onClose);
   const [position, setPosition] = useState({ left: x, top: y });
 
   useLayoutEffect(() => {
@@ -44,16 +46,11 @@ export function BoardContextMenu({
     const handlePointerDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
     window.addEventListener("pointerdown", handlePointerDown, true);
-    window.addEventListener("keydown", handleKey);
     window.addEventListener("blur", onClose);
     window.addEventListener("resize", onClose);
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown, true);
-      window.removeEventListener("keydown", handleKey);
       window.removeEventListener("blur", onClose);
       window.removeEventListener("resize", onClose);
     };

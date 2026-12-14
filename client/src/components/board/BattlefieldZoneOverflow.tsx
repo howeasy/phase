@@ -20,6 +20,7 @@ import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
 import { ResizeHandle } from "../flexlayout/ResizeHandle.tsx";
 import { KEEP_TAP_SIZE } from "./useFitSeatZoom.ts";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 
 type OverflowZone = "lands" | "support" | "creatures";
 type DrawerSide = "left" | "right";
@@ -119,16 +120,6 @@ export function BattlefieldZoneOverflow({
   const collapsed = collapseMetric > capacity || collapseMode === "on"
     || (collapseMode === "auto" && collapseMetric > threshold);
 
-  useEffect(() => {
-    if (!open) return;
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -876,9 +867,11 @@ function BattlefieldZoneDrawer({
 }: BattlefieldZoneDrawerProps) {
   const { t } = useTranslation("game");
   const objectCount = groups.reduce((total, group) => total + group.count, 0);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useOverlayOwner("overflow", overlayRef, onClose);
 
   return (
-    <div className="fixed inset-0 z-[58] overscroll-contain">
+    <div ref={overlayRef} className="fixed inset-0 z-[58] overscroll-contain">
       <button
         type="button"
         aria-label={t("battlefieldOverflow.close")}

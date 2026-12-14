@@ -14,6 +14,7 @@ import {
   tabbableElements,
   type FocusTarget,
 } from "./focusTarget";
+import { handleOverlayEscape, useOverlayOwner, type OverlayLayer } from "../../hooks/useOverlayOwner.ts";
 
 type LayerId = symbol;
 type ScopeId = symbol;
@@ -42,6 +43,7 @@ interface ScopeLayer {
   container: HTMLElement;
   owner: HTMLElement;
   restoreCandidates: FocusCandidate[];
+  overlayLayer?: OverlayLayer;
   onEscape: () => void;
 }
 
@@ -66,6 +68,7 @@ interface ScopeRegistration {
   container: HTMLElement;
   owner: HTMLElement;
   resolveReturnFocusTarget: FocusCandidate;
+  overlayLayer?: OverlayLayer;
   onEscape: () => void;
 }
 
@@ -88,6 +91,7 @@ interface FocusScopeManager {
     options?: FocusOptions,
   ) => void;
   flushRestoration: () => void;
+  dismissTop: () => void;
 }
 
 function activeElement(): FocusTarget | null {
@@ -396,6 +400,12 @@ function createFocusScopeManager(): FocusScopeManager {
     tabbable[nextIndex].focus();
   };
 
+  const dismissTop = () => {
+    const top = topLayer();
+    if (top?.kind === "portal-branch") top.onDismiss();
+    else top?.onEscape();
+  };
+
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     const target = event.target;
     const active = activeLayers();
@@ -419,9 +429,12 @@ function createFocusScopeManager(): FocusScopeManager {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
         return;
       }
-      event.preventDefault();
-      if (top.kind === "portal-branch") top.onDismiss();
-      else top.onEscape();
+      if (active.some((layer) => layer.kind === "scope" && layer.overlayLayer)) {
+        handleOverlayEscape(event.nativeEvent);
+      } else {
+        event.preventDefault();
+        dismissTop();
+      }
       return;
     }
     if (event.key !== "Tab") return;
@@ -447,7 +460,7 @@ function createFocusScopeManager(): FocusScopeManager {
   ) => {
     const top = topLayer();
     if (
-      top?.kind === "scope" &&
+      top?.kind === "scope" && !top.owner.closest("[inert]") &&
       top.scopeId === scopeId
     ) {
       if (!tryFocusTarget(target, options)) {
@@ -513,6 +526,7 @@ function createFocusScopeManager(): FocusScopeManager {
     handleKeyDown,
     focusInitial,
     flushRestoration,
+    dismissTop,
   };
 }
 
@@ -529,6 +543,7 @@ interface FocusScopeRenderProps {
 }
 
 interface FocusScopeProps {
+  overlayLayer?: OverlayLayer;
   active: boolean;
   containerRef: RefObject<HTMLElement | null>;
   ownerRef?: RefObject<HTMLElement | null>;
@@ -551,6 +566,7 @@ interface FocusScopeProps {
  * Escape even when React portals place its DOM outside the parent panel.
  */
 export function FocusScope({
+  overlayLayer,
   active,
   containerRef,
   ownerRef = containerRef,
@@ -566,6 +582,7 @@ export function FocusScope({
     ownedManagerRef.current = createFocusScopeManager();
   }
   const manager = parent?.manager ?? ownedManagerRef.current;
+  useOverlayOwner(active && !parent ? overlayLayer : undefined, ownerRef, manager.dismissTop);
   const scopeId = useRef<ScopeId>(Symbol("focus-scope")).current;
   const depth = (parent?.depth ?? -1) + 1;
   const onEscapeRef = useRef(onEscape);
@@ -579,6 +596,7 @@ export function FocusScope({
     const owner = ownerRef.current;
     if (!container || !owner) return;
     return manager.registerScope({
+      overlayLayer: parent ? undefined : overlayLayer,
       scopeId,
       parentScopeId: parent?.scopeId ?? null,
       depth,
@@ -593,8 +611,9 @@ export function FocusScope({
     containerRef,
     depth,
     manager,
+    overlayLayer,
     ownerRef,
-    parent?.scopeId,
+    parent,
     scopeId,
   ]);
 
@@ -674,4 +693,5 @@ export function useFocusScopePortalBranch({
     if (!active || !scope) return;
     return () => scope.manager.flushRestoration();
   }, [active, scope]);
+  return scope !== null;
 }

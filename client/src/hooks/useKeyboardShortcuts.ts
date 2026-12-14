@@ -14,6 +14,7 @@ import { isPassWithheld } from "../viewmodel/passAdmission";
 import { getCanActForWaitingState, getPlayerId } from "./usePlayerId";
 import { isSpectatorModeNow } from "./useSpectatorMode";
 import { useAltToggle } from "./useAltToggle";
+import { handleOverlayEscape } from "./useOverlayOwner.ts";
 import { useShiftHeld } from "./useShiftHeld";
 import {
   copyGameStateDebugSnapshot,
@@ -94,6 +95,7 @@ export function useKeyboardShortcuts({
     let tapping = false;
 
     const handler = (e: KeyboardEvent) => {
+      if (handleOverlayEscape(e)) return;
       // Don't fire shortcuts when typing in input fields
       const target = e.target as HTMLElement;
       if (

@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useDragControls, useReducedMotion } from "framer-motion";
 import {
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -17,6 +18,8 @@ import { FocusScope } from "../ui/FocusScope.tsx";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
 import { useIsNarrowViewport } from "./DialogHost.tsx";
 import { DialogWidget } from "../flexlayout/DialogWidget.tsx";
+import { DialogWidgetContext } from "../flexlayout/dialogWidgetContext.ts";
+import { useOverlayOwner } from "../../hooks/useOverlayOwner.ts";
 
 interface DialogShellProps {
   eyebrow?: ReactNode;
@@ -147,18 +150,9 @@ export function DialogShell({
   // Release containment while peeked; restore focus to the first row on return.
   const focusTrapped = trapFocus && peek?.peeked !== true;
 
-  // Esc-to-close: standard modal contract. Only attach when the dialog is
-  // dismissable (consumers like ChoiceOverlay that omit `onClose` have a
-  // different dismissal model and shouldn't intercept Escape).
-  useEffect(() => {
-    if (!onClose) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const role = useContext(DialogWidgetContext);
+  const layer = role === "dialog:ability" ? "chooser" : role === "dialog:enchantments" ? "viewer" : "prompt";
+  useOverlayOwner(!trapFocus && !peek?.peeked ? layer : undefined, constraintsRef, onClose);
 
   // While peeked the focus scope is off, so when the chooser goes away with the
   // Restore tab focused, nothing returns focus and it falls to the page. Every
@@ -280,6 +274,7 @@ export function DialogShell({
   return (
     <FocusScope
       active={focusTrapped}
+      overlayLayer={layer}
       containerRef={dialogRef}
       ownerRef={constraintsRef}
       initialFocusRef={initialFocusRef}

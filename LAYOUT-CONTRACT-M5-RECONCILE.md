@@ -430,3 +430,27 @@ placement — live, not scaffolding:
 Reported this finding to lead before proceeding further, since "M2 already
 built a real chunk of M5" seemed worth a second pair of eyes before
 committing more implementation time on top of it.
+
+## Implementation: interaction and drag trace (base d66d89739b)
+
+- `DialogShell.tsx:141-143,218-237,253` starts Framer drag only on the
+  **inner** header; constraints are the overlay. `DialogWidget.tsx:13` sets
+  `dockGesture="handle"` on a **different, outer** node.
+  `DraggableWidget.tsx:68-84,136,149` disables outer surface drag for that
+  mode. `WidgetGestureControls.tsx:21-29` stops native pointerdown on the
+  edit handles; `useFreeWidgetGesture.ts:26-32,66-73` is the geometry writer.
+  No competing persistence or shared motion value. A normal-play header
+  nudge still moves the live card relative to its saved box; the edit frame
+  can thus disagree with the visible card. **Product question:** does
+  Resolution 5 also outlaw transient, header-only nudges? Not removed.
+- `hooks/useOverlayOwner.ts` arbitrates registered roots by stacking band,
+  then DOM paint order; suspended roots are inert. `FocusScope.tsx`
+  (`dismissTop`, `handleKeyDown`) resolves the chosen root's deepest active
+  scope/portal branch, preserving descendant prevention and IME handling.
+  Window fallback and `useKeyboardShortcuts` use the same claim. Peek
+  unregisters the shell; edit gesture cancellation stays capture-first.
+- Q4: `ConcedeDialog`, `TakebackRequestDialog`, `DisconnectChoiceDialog`,
+  `KickConfirmDialog` and the server disconnect notice in `GamePage` use
+  the session band, above the fan. No placement roles. The notice has no
+  dismissal action. `DialogHost.keyboardBoundary.test.tsx` exercises
+  session → resumed prompt → gameplay on separate Escape presses.

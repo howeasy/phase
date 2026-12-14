@@ -85,6 +85,7 @@ import { CardImage } from "../components/card/CardImage.tsx";
 import { GameCardPreview } from "../components/card/GameCardPreview.tsx";
 import { CardReportDialog } from "../components/card/CardReportDialog.tsx";
 import { isFocusTargetAvailable } from "../components/ui/focusTarget.ts";
+import { FocusScope } from "../components/ui/FocusScope.tsx";
 import { ActionButton } from "../components/board/ActionButton.tsx";
 import { ActionRailStatusRow } from "../components/board/ActionRailStatusRow.tsx";
 import { PriorityModeChip } from "../components/controls/PriorityModeChip.tsx";
@@ -1160,6 +1161,7 @@ function GamePageContent({
   const gameMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const preferencesReturnFocusRef = useRef<HTMLElement | SVGElement | null>(null);
   const zoneViewerReturnFocusRef = useRef<HTMLElement | SVGElement | null>(null);
+  const disconnectRef = useRef<HTMLDivElement>(null);
   const resolvedZoneViewerReturnFocusRef = useMemo<
     RefObject<HTMLElement | SVGElement | null>
   >(
@@ -2204,17 +2206,24 @@ function GamePageContent({
             `PausedBanner` instead (see adapter §4).
           */}
           {opponentDisconnected && !pauseReason && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center">
-              <div className="absolute inset-0 bg-black/60" />
-              <div className="relative z-10 w-full max-w-sm rounded-[12px] border border-yellow-400/30 bg-[#0b1020] p-6 text-center shadow-[0_18px_48px_rgba(0,0,0,0.48)]">
-                <h2 className="mb-2 text-lg font-bold text-yellow-400">
-                  {t("gamePage.opponentDisconnected.title")}
-                </h2>
-                <p className="text-sm text-gray-300">
-                  {t("gamePage.opponentDisconnected.body")}
-                </p>
-              </div>
-            </div>
+            <FocusScope active overlayLayer="session" containerRef={disconnectRef}
+              onEscape={() => { /* Server owns reconnection; no dismissal. */ }}>
+              {({ onKeyDown }) => (
+                <div ref={disconnectRef} tabIndex={-1} role="alertdialog" aria-modal="true"
+                  aria-label={t("gamePage.opponentDisconnected.title")} onKeyDown={onKeyDown}
+                  className="fixed inset-0 z-[130] flex items-center justify-center">
+                  <div className="absolute inset-0 bg-black/60" />
+                  <div className="relative z-10 w-full max-w-sm rounded-[12px] border border-yellow-400/30 bg-[#0b1020] p-6 text-center shadow-[0_18px_48px_rgba(0,0,0,0.48)]">
+                    <h2 className="mb-2 text-lg font-bold text-yellow-400">
+                      {t("gamePage.opponentDisconnected.title")}
+                    </h2>
+                    <p className="text-sm text-gray-300">
+                      {t("gamePage.opponentDisconnected.body")}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </FocusScope>
           )}
 
           {/* P2P pause banner — visible to everyone while paused. */}
