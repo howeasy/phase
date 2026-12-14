@@ -46,6 +46,7 @@ import { useDraftStore } from "../stores/draftStore";
 import { loadActiveQuickDraft } from "../services/quickDraftPersistence";
 import type { DraftMatchResult } from "../services/quickDraftPersistence";
 import { useGameLayout } from "../hooks/useGameLayout.ts";
+import { FloatingWidgetHost } from "../components/flexlayout/FloatingWidgetHost.tsx";
 import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
 import { useDebugHandReveal } from "../hooks/useDebugHandReveal";
 import { usePublishBoardInsets } from "../hooks/boardColumnInsets";
@@ -1301,6 +1302,8 @@ function GamePageContent({
     !multiplayerSplitLayoutNudgeDismissed;
   const layout = useGameLayout(splitBoardActive, isMobile, isCompactHeight);
   const { plan } = layout;
+  const hasFloatingWidgets = usePreferencesStore((s) =>
+    Object.values(s.flexLayout.overrides).some((override) => override?.placement?.kind === "floating"));
   usePublishBoardInsets(layout.battlefield, overlayRootRef, plan.battlefield.x);
   const { gridTemplateRows, gridTemplateColumns, stack, rail } = plan;
   // The table wash is painted in the battlefield row's box and starts at the
@@ -1727,8 +1730,9 @@ function GamePageContent({
 
   return (
     <div
-      className={`game-no-select flex h-[100dvh] w-full flex-col bg-gray-950 lg:flex-row${showDebugBounds ? " debug-bounds" : ""}`}
+      className={`game-no-select flex h-[100dvh] w-full flex-col bg-gray-950 lg:flex-row${hasFloatingWidgets ? " isolate" : ""}${showDebugBounds ? " debug-bounds" : ""}`}
     >
+      <FloatingWidgetHost style={gamePageStyle}>
       <div
         ref={containerRef}
         data-log-open={logPanelOpen ? "" : undefined}
@@ -1737,7 +1741,7 @@ function GamePageContent({
         data-focus-fallback=""
         tabIndex={-1}
         data-game-board-column=""
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden contain-paint outline-none"
+        className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none${hasFloatingWidgets ? "" : " contain-paint"}`}
         data-corner-column=""
         style={gamePageStyle}
       onContextMenu={(e) => {
@@ -1819,7 +1823,7 @@ function GamePageContent({
       >
       <div
         data-board-grid=""
-        className={`relative ${boardChoiceLayerActive && !isReconnecting ? GAME_Z_LAYER.boardChoiceGrid : GAME_Z_LAYER.board} grid min-h-0 min-w-0 flex-1${isReconnecting ? " pointer-events-none [--tap-through-events:none]" : ""}`}
+        className={`relative ${hasFloatingWidgets ? "" : boardChoiceLayerActive && !isReconnecting ? GAME_Z_LAYER.boardChoiceGrid : GAME_Z_LAYER.board} grid min-h-0 min-w-0 flex-1${isReconnecting ? " pointer-events-none [--tap-through-events:none]" : ""}`}
         style={{ gridTemplateRows, gridTemplateColumns, height: plan.frameHeight }}
       >
         {/* Background layer for the table wash: the battlefield row's own box,
@@ -1909,7 +1913,7 @@ function GamePageContent({
         {/* Reserve the painted fan, but keep its resting anchor independent of
             the splitter. On phones the bottom dock is the ribbon's clip edge. */}
         <div
-          className={`relative min-h-0 min-w-0 ${slimBar ? "pointer-events-none z-[31]" : "z-20"}`}
+          className={`relative min-h-0 min-w-0 ${slimBar ? "pointer-events-none" : ""} ${hasFloatingWidgets ? "z-[37]" : slimBar ? "z-[31]" : "z-20"}`}
           style={{ gridArea: "4 / 1 / 5 / -1", width: plan.hand.width }}
           data-flex-zone="player-row"
         >
@@ -2781,6 +2785,7 @@ function GamePageContent({
       {/* This is a peer of the board and log columns: a preview opened from a
           log card must not be clipped by the paint-contained board column. */}
       <GameCardPreview />
+      </FloatingWidgetHost>
     </div>
   );
 }

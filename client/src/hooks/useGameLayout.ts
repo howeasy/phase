@@ -1,8 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { resolveGameLayout } from "../components/flexlayout/gameLayout.ts";
 import { HAND_STAGGER_SECONDS, HAND_TWEEN_SECONDS, type HandDemand } from "../components/hand/handFanPresentation.ts";
-import { usePreferencesStore } from "../stores/preferencesStore.ts";
+import { usePreferencesStore, type Reservation } from "../stores/preferencesStore.ts";
 import { observeViewportSize, screenScale } from "../utils/screenScale.ts";
+
+const NO_RESERVATION: Reservation = { kind: "none" };
 
 /** The frame is sized only by its parent. The three observed children have
  * intrinsic block sizes; never observe the tracks that consume those sizes. */
@@ -13,6 +15,10 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
   const railScale = usePreferencesStore((s) => s.flexLayout.overrides.actionRail?.scale ?? 1);
   const pileScale = usePreferencesStore((s) => s.flexLayout.overrides.playerPiles?.scale ?? 1);
   const stackSide = usePreferencesStore((s) => s.stackDockSide);
+  const railFloats = usePreferencesStore((s) => s.flexLayout.overrides.actionRail?.placement?.kind === "floating");
+  const stackFloats = usePreferencesStore((s) => s.flexLayout.overrides.stackPanel?.placement?.kind === "floating");
+  const pilesFloat = usePreferencesStore((s) => s.flexLayout.overrides.playerPiles?.placement?.kind === "floating");
+  const barFloats = usePreferencesStore((s) => s.flexLayout.overrides.playerHud?.placement?.kind === "floating");
   const [stackWidth, setStackWidth] = useState(0);
   const [hand, setHand] = useState<HandDemand>({ count: 0, cardHeight: 0, reach: 0, organizer: false });
   const [sizes, setSizes] = useState(() => ({
@@ -39,7 +45,7 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     for (const el of [frame, rail, piles, bar]) if (el) observer?.observe(el);
     return () => { stop(); observer?.disconnect(); };
-  }, [mobile, compact]);
+  }, [mobile, compact, railFloats, pilesFloat, barFloats]);
 
   const [held, setHeld] = useState({ reach: 0, count: 0, width: 0, height: 0 });
   // A different column (rotation, log, edit toolbar) has a different origin
@@ -49,7 +55,14 @@ export function useGameLayout(split: boolean, mobile: boolean, compact: boolean)
   const plan = useMemo(() => resolveGameLayout({
     ...sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock,
     piles: { width: sizes.pileWidth, height: sizes.pileHeight }, pileScale,
-  }), [sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock, pileScale]);
+    railReservation: railFloats ? NO_RESERVATION : undefined,
+    stackReservation: stackFloats ? NO_RESERVATION : undefined,
+    pilesReservation: pilesFloat ? NO_RESERVATION : undefined,
+    barReservation: barFloats ? NO_RESERVATION : undefined,
+  }), [
+    sizes, bands, split, mobile, compact, railScale, stackSide, stackWidth, hand, heldReach, previousSideDock, pileScale,
+    railFloats, stackFloats, pilesFloat, barFloats,
+  ]);
   // AnimatePresence keeps departing cards in the DOM. Grow immediately, but
   // release the old envelope only once the lift/layout/exit tween has settled.
   useLayoutEffect(() => {

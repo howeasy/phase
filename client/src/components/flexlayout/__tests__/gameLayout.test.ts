@@ -1,6 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useGameLayout } from "../../../hooks/useGameLayout.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import * as gameLayout from "../gameLayout.ts";
 import { resolveGameLayout, type GameLayoutInputs, type LayoutRect } from "../gameLayout.ts";
 
 function inputs(width: number, height: number): GameLayoutInputs {
@@ -21,6 +23,55 @@ function intersects(a: LayoutRect, b: LayoutRect) {
 }
 
 describe("game column reservations", () => {
+  it.each([[375, 812], [812, 375], [1440, 900]])(
+    "allocates no rail or stack width, row, or gutter to detached widgets at %i × %i", (width, height) => {
+      const input = inputs(width, height);
+      const floating = resolveGameLayout({
+        ...input, railHeight: 900, stackWidth: 800,
+        railReservation: { kind: "none" }, stackReservation: { kind: "none" },
+      });
+      const absent = resolveGameLayout({ ...input, railReservation: { kind: "none" } });
+      expect(floating.battlefield).toEqual(absent.battlefield);
+      expect(floating.hand).toEqual(absent.hand);
+      expect(floating.gridTemplateRows).toBe(absent.gridTemplateRows);
+      expect(floating.gridTemplateColumns).toBe(`0px minmax(0,1fr) 0px`);
+      expect(floating.rail).toMatchObject({ width: 0, height: 0 });
+      expect(floating.stack).toMatchObject({ width: 0, height: 0 });
+      expect(floating.hand.width).toBe(width);
+      expect(floating.railScroll).toBe(false);
+    },
+  );
+
+  it("does not render or resolve again when an already floating rail changes position", () => {
+    const store = usePreferencesStore;
+    const saved = store.getState().flexLayout;
+    const move = (x: number) => store.getState().setWidgetOverride("actionRail", {
+      placement: { kind: "floating", anchor: { x, y: 1.2 }, pivot: { x: 0.5, y: 1 } },
+    });
+    move(0.2);
+    let renders = 0;
+    const resolve = vi.spyOn(gameLayout, "resolveGameLayout");
+    const { result, rerender, unmount } = renderHook(() => {
+      renders++;
+      return useGameLayout(true, true, true);
+    });
+    try {
+      const { plan } = result.current;
+      const before = renders;
+      expect(resolve).toHaveBeenCalled();
+      resolve.mockClear();
+      for (const x of [0.3, -0.4, 1.2]) act(() => move(x));
+      expect(renders).toBe(before);
+      rerender();
+      expect(result.current.plan).toBe(plan);
+      expect(resolve).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      resolve.mockRestore();
+      store.setState({ flexLayout: saved });
+    }
+  });
+
   it.each([[375, 812], [812, 375], [1024, 1366], [1366, 1024], [1024, 768], [3840, 2160]])(
     "keeps the automatic rail dock clear of the board at %i × %i", (width, height) => {
       for (const split of [true, false]) for (const stackSide of ["left", "right"] as const) {

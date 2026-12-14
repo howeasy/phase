@@ -1,4 +1,9 @@
 import { motion, useTransform } from "framer-motion";
+import { useContext } from "react";
+import { createPortal } from "react-dom";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { FloatingWidget } from "./FloatingWidget.tsx";
+import { FloatingWidgetRoot } from "./floatingWidgetRoot.ts";
 
 import {
   useWidgetGesture,
@@ -38,6 +43,19 @@ export function DraggableWidget(props: DraggableWidgetProps) {
   const { capabilities } = widgetRegistry[id];
   if (!capabilities.move && !capabilities.resize) {
     return <div data-flex-zone={flexZone} className={className} style={style}>{children}</div>;
+  }
+  return <PlaceableWidget {...props} />;
+}
+
+function PlaceableWidget(props: DraggableWidgetProps) {
+  const host = useContext(FloatingWidgetRoot);
+  const floating = usePreferencesStore((s) => {
+    if (props.id === "hand") return undefined;
+    const override = s.flexLayout.overrides[props.id];
+    return override?.placement?.kind === "floating" ? override : undefined;
+  });
+  if (host && floating) {
+    return createPortal(<FloatingWidget {...props} override={floating} />, host);
   }
   return <MovableWidgetSurface {...props} />;
 }

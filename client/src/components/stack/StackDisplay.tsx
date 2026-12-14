@@ -357,6 +357,15 @@ export function StackDisplay({
   // User size multiplier over the viewport-derived auto-scale (absent ⇒ 1).
   // Cards derive width AND height from one scale, so this stays aspect-correct.
   const userStackScale = usePreferencesStore((s) => s.flexLayout.overrides.stackPanel?.scale) ?? 1;
+  const floatingWidth = usePreferencesStore((s) => {
+    const override = s.flexLayout.overrides.stackPanel;
+    return override?.placement?.kind === "floating" ? override.width ?? null : undefined;
+  });
+  const floatingHeight = usePreferencesStore((s) => {
+    const override = s.flexLayout.overrides.stackPanel;
+    return override?.placement?.kind === "floating" ? override.height : undefined;
+  });
+  const floating = floatingWidth !== undefined;
   const showOwnerPrintings = usePreferencesStore((s) => s.showOwnerPrintings);
   // Where the targeting prompt sits, both edges 0 while none is shown.
   // TargetingOverlay publishes them; see the top clamp below for their use.
@@ -618,8 +627,9 @@ export function StackDisplay({
     else if (hasStack && panelExited) onDockWidth?.(COLLAPSED_PEEK_PX);
   }, [hasStack, isCollapsed, panelExited, preferredPanelWidth, onDockWidth]);
   // Keep the collapse transform's basis when its host releases the space.
-  const panelWidth = isCollapsed && onDockWidth ? preferredPanelWidth
-    : Math.min(preferredPanelWidth, anchorWidth ?? preferredPanelWidth);
+  const panelWidth = floating ? floatingWidth ?? preferredPanelWidth
+    : isCollapsed && onDockWidth ? preferredPanelWidth
+      : Math.min(preferredPanelWidth, anchorWidth ?? preferredPanelWidth);
   // Fit the card first, then spend remaining room on the fan. Neither scaling
   // nor a deep stack may put controls beyond the panel's clipped body.
   const cardWidth = Math.min(
@@ -692,7 +702,7 @@ export function StackDisplay({
   const panelTopPx = Math.min(
     Math.max(viewportTopPx, headerFloor), Math.max(boardTopInset, boardBottomLimit - minimumHeight),
   );
-  const panelHeight = Math.min(
+  const panelHeight = floating ? floatingHeight ?? fullPanelHeight : Math.min(
     fullPanelHeight,
     Math.max(minimumHeight, panelBottomLimitPx - panelTopPx),
   );
