@@ -192,6 +192,7 @@ export function PlayerBar({
   const plateContentRef = useRef<HTMLDivElement>(null);
   // True while there is neither mana nor a badge to show: the plate is not drawn.
   const [plateEmpty, setPlateEmpty] = useState(true);
+  const [scrollStrip, setScrollStrip] = useState(false);
   const prefersReducedMotion = useReducedMotion();
   const animationSpeedMultiplier = usePreferencesStore((s) => s.animationSpeedMultiplier);
   const reduceMotion = prefersReducedMotion === true || !(animationSpeedMultiplier > 0);
@@ -437,6 +438,40 @@ export function PlayerBar({
   }, [layout]);
   // Up means there is something in it to show; shown-but-empty is the grace.
   const up = shown && !plateEmpty;
+  // A long pool may extend past the bar. Only constrain it when the centred
+  // strip would run off screen. Measure the unanimated frame for the centre
+  // and scale, so the entrance spring cannot toggle scrolling.
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    const contents = plateContentRef.current;
+    const strip = contents?.parentElement;
+    if (!up || !frame || !contents || !strip) return;
+    const measure = () => {
+      const box = frame.getBoundingClientRect();
+      if (!box.width || !frame.offsetWidth) return;
+      const center = box.left + box.width / 2;
+      const room = Math.min(center, document.documentElement.clientWidth - center);
+      const scale = box.width / frame.offsetWidth;
+      strip.style.maxWidth = `${Math.max(0, Math.floor(2 * room / scale))}px`;
+      setScrollStrip(strip.scrollWidth > strip.clientWidth);
+    };
+    measure();
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    resize?.observe(frame);
+    resize?.observe(contents);
+    resize?.observe(strip);
+    const slot = findBarSlot(frame);
+    if (slot) resize?.observe(slot);
+    const widget = frame.closest('[data-flex-zone="playerHud"]');
+    const move = widget && new MutationObserver(measure);
+    if (widget) move?.observe(widget, { attributeFilter: ["style"] });
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      resize?.disconnect();
+      move?.disconnect();
+    };
+  }, [up, layout]);
   const plateInner = (
     <>
       {mana}
@@ -598,7 +633,7 @@ export function PlayerBar({
                   {t("phaseStop.sheetTitle")}
                 </span>
                 <div data-testid="bar-phase-stops" className="flex flex-wrap gap-1">
-                  <PhaseBarTiles className="flex-wrap" />
+                  <PhaseBarTiles wrap />
                 </div>
               </div>
             )}
@@ -641,7 +676,7 @@ export function PlayerBar({
                   {trailing}
                 </div>
                 <div data-testid="bar-phase-stops" className="flex flex-wrap gap-1">
-                  <PhaseBarTiles className="flex-wrap" />
+                  <PhaseBarTiles wrap />
                 </div>
               </div>
             )}
@@ -667,6 +702,16 @@ export function PlayerBar({
             data-held={shown && plateEmpty ? "true" : "false"}
             data-drawn={drawn ? "true" : "false"}
             aria-hidden={!up}
+            tabIndex={up && scrollStrip ? 0 : undefined}
+            role={scrollStrip ? "region" : undefined}
+            aria-label={scrollStrip ? t("playerBar.detailsTitle") : undefined}
+            onKeyDown={(event) => {
+              if (!scrollStrip || event.target !== event.currentTarget) return;
+              if (event.key !== "Home" && event.key !== "End") return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.scrollLeft = event.key === "Home" ? 0 : event.currentTarget.scrollWidth;
+            }}
             onClick={onClick}
             initial={false}
             animate={
@@ -680,9 +725,9 @@ export function PlayerBar({
             }
             transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34, mass: 0.7 }}
             style={{ pointerEvents: up ? "auto" : "none", originY: 1 }}
-            className={`data-[drawn=false]:invisible flex min-h-6 w-max shrink-0 items-center justify-center gap-x-2 rounded-lg border px-2 ${HUD_TONE_CLASSES[tone]} !bg-slate-950/97 ${onClick ? "cursor-pointer" : ""}`}
+            className={`data-[drawn=false]:invisible flex min-h-6 w-max shrink-0 items-center gap-x-2 rounded-lg border px-2 ${scrollStrip ? "overflow-x-auto overscroll-x-contain py-1" : "justify-center"} ${HUD_TONE_CLASSES[tone]} !bg-slate-950/97 ${onClick ? "cursor-pointer" : ""}`}
           >
-            <motion.div layout="position" ref={plateContentRef} className="flex items-center gap-2">
+            <motion.div layout="position" ref={plateContentRef} className="flex shrink-0 items-center gap-2">
               {plateInner}
             </motion.div>
             {up && latency ? <span className="flex empty:hidden">{latency}</span> : null}

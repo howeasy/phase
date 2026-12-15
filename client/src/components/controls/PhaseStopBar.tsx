@@ -335,11 +335,13 @@ const PHASE_GROUP_BREAK_BEFORE: Partial<Record<Phase, true>> = {
   PostCombatMain: true,
 };
 
-export function PhaseBarTiles({ className = "" }: { className?: string } = {}) {
+export function PhaseBarTiles({ className = "", wrap = false }: { className?: string; wrap?: boolean } = {}) {
   return (
     <div
       data-testid="bar-phase-tiles"
-      className={`flex items-center gap-1 touch-tablet:gap-x-0.5 touch-tablet:gap-y-[18px] ${className}`}
+      className={`flex items-center gap-1 touch-tablet:gap-y-[18px] ${wrap
+        ? "flex-wrap touch-tablet:gap-x-[18px] touch-tablet:[&>button]:before:!-inset-x-[9px]"
+        : "touch-tablet:gap-x-0.5"} ${className}`}
     >
       {PHASE_TILE_ORDER.map((phase) => (
         <Fragment key={phase}>

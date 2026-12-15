@@ -4,6 +4,7 @@ import type { ManaType, ManaUnit } from "../../adapter/types.ts";
 import { ManaSymbol } from "../mana/ManaSymbol.tsx";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { SHARD_ABBREVIATION } from "../../viewmodel/costLabel.ts";
 import { groupManaPoolUnits, manaGroupTooltip } from "../../viewmodel/manaPoolGroups.ts";
 
 const EMPTY_MANA: ManaUnit[] = [];
@@ -15,15 +16,6 @@ const MANA_COLORS: Record<ManaType, string> = {
   Red: "bg-rose-500/90 text-white ring-1 ring-rose-200/25 shadow-[0_0_0_1px_rgba(255,255,255,0.06)]",
   Green: "bg-emerald-600/90 text-white ring-1 ring-emerald-200/25 shadow-[0_0_0_1px_rgba(255,255,255,0.06)]",
   Colorless: "bg-slate-300 text-slate-800 ring-1 ring-white/20 shadow-[0_0_0_1px_rgba(255,255,255,0.06)]",
-};
-
-const MANA_SHARDS: Record<ManaType, string> = {
-  White: "W",
-  Blue: "U",
-  Black: "B",
-  Red: "R",
-  Green: "G",
-  Colorless: "C",
 };
 
 /** The soft halo behind each printed symbol in the icon variant. */
@@ -84,7 +76,7 @@ export function ManaPoolSummary({ playerId, size = "default", variant = "chip" }
               group.special ? "outline-2 outline-dashed outline-offset-2 outline-white/70" : ""
             }`}
           >
-            <ManaSymbol shard={MANA_SHARDS[group.color]} size="md" className="!h-full !w-full drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]" />
+            <ManaSymbol shard={SHARD_ABBREVIATION[group.color]} size="md" className="!h-full !w-full drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]" />
             {group.pipIds.length > 1 && (
               <span className="absolute -bottom-1 -right-1.5 flex h-2.5 min-w-2.5 items-center justify-center rounded-full border border-white/25 bg-slate-950 px-px text-[7px] font-extrabold leading-none tabular-nums text-white">
                 {group.pipIds.length}

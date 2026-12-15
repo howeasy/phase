@@ -286,6 +286,12 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
   }, [cancelClose]);
   useEffect(() => () => cancelClose(), [cancelClose]);
 
+  const dismiss = useCallback(() => {
+    cancelClose();
+    setHoverOpen(false);
+    setPinned(false);
+  }, [cancelClose]);
+
   // Dismiss a pinned panel on the next outside click or on Escape — the two
   // gestures a latched overlay has to answer to.
   useEffect(() => {
@@ -302,11 +308,11 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
         && chipRef.current?.parentElement?.contains(event.target) !== true
         && panelRef.current?.contains(event.target) !== true
       ) {
-        setPinned(false);
+        dismiss();
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPinned(false);
+      if (event.key === "Escape") dismiss();
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -314,7 +320,7 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [pinned]);
+  }, [pinned, dismiss]);
 
   // CR 309.4a: the marker starts on room index 0; players count from 1.
   const position = room.room.index + 1;
@@ -350,7 +356,7 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
         onMouseLeave={onLeave}
         onFocus={onEnter}
         onBlur={onLeave}
-        onClick={() => setPinned((wasPinned) => !wasPinned)}
+        onClick={() => pinned ? dismiss() : setPinned(true)}
         onKeyDown={keepActivationKeysLocal}
         className="relative inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 overflow-hidden rounded-full bg-violet-500/85 px-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-violet-50 ring-1 ring-violet-300/70 shadow-[0_0_12px_rgba(139,92,246,0.45)] transition hover:bg-violet-400/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-violet-200"
       >
