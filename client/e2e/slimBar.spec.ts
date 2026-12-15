@@ -1178,6 +1178,13 @@ for (const [width, height, touch] of [[1024, 768, false], [1180, 820, true], [19
         const badge = row.locator("[data-plate-badges] > .group").last();
         await expect(badge).toBeInViewport({ ratio: 0.95 });
         expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        const green = row.getByLabel(`Green mana: ${count}`);
+        if (touch) await green.tap();
+        else await green.hover();
+        await expect(page.getByRole("tooltip")).toContainText(`${count} × Spend only to cast a creature spell of the chosen type`);
+        if (touch) await green.tap();
+        else await page.mouse.move(10, 10);
+        await expect(page.getByRole("tooltip")).toHaveCount(0);
         // Separately exercise the strip's overflow fallback. Widen the content
         // before the badge to reach the rail and then exceed the viewport.
         await row.locator("[data-mana-pool-summary]").evaluate((pool, span) => {

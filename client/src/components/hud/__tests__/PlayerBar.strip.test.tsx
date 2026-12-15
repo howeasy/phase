@@ -122,8 +122,13 @@ describe("the status strip above the slim bar", () => {
     const counts = strip()?.querySelectorAll("[data-mana-count]");
     expect(counts).toHaveLength(2);
     expect(screen.getByLabelText("Blue mana: 1")).toHaveTextContent(/^1$/);
-    expect(screen.getByLabelText("Green mana: 3")).toHaveTextContent(/^3$/);
+    const green = screen.getByLabelText("Green mana: 3");
+    expect(green).toHaveTextContent(/^3$/);
     expect(strip()?.querySelector("[data-mana-pool-summary] img")).toBeNull();
+    fireEvent.pointerMove(green, { pointerType: "mouse" });
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("1 × Spend only to cast spells");
+    expect(tip).toHaveTextContent("1 × Spend on this spell to make it uncounterable");
     expect(strip()?.querySelector("[data-plate-badges]")?.children).toHaveLength(0);
   });
 
