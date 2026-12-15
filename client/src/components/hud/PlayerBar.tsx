@@ -452,8 +452,10 @@ export function PlayerBar({
       const center = box.left + box.width / 2;
       const room = Math.min(center, document.documentElement.clientWidth - center);
       const scale = box.width / frame.offsetWidth;
-      strip.style.maxWidth = `${Math.max(0, Math.floor(2 * room / scale))}px`;
-      setScrollStrip(strip.scrollWidth > strip.clientWidth);
+      // Once scrolling is needed, use the bar's span. Extending the scroll
+      // endpoints to the screen edges would put them under the action rail.
+      const naturalWidth = strip.scrollWidth + strip.offsetWidth - strip.clientWidth;
+      setScrollStrip(naturalWidth * scale > 2 * room);
     };
     measure();
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
@@ -725,7 +727,7 @@ export function PlayerBar({
             }
             transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34, mass: 0.7 }}
             style={{ pointerEvents: up ? "auto" : "none", originY: 1 }}
-            className={`data-[drawn=false]:invisible flex min-h-6 w-max shrink-0 items-center gap-x-2 rounded-lg border px-2 ${scrollStrip ? "overflow-x-auto overscroll-x-contain py-1" : "justify-center"} ${HUD_TONE_CLASSES[tone]} !bg-slate-950/97 ${onClick ? "cursor-pointer" : ""}`}
+            className={`data-[drawn=false]:invisible flex min-h-6 w-max shrink-0 items-center gap-x-2 rounded-lg border px-2 ${scrollStrip ? "max-w-full touch-pan-x overflow-x-auto overscroll-x-contain py-1" : "justify-center"} ${HUD_TONE_CLASSES[tone]} !bg-slate-950/97 ${onClick ? "cursor-pointer" : ""}`}
           >
             <motion.div layout="position" ref={plateContentRef} className="flex shrink-0 items-center gap-2">
               {plateInner}
