@@ -186,15 +186,14 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   // The slim bar shows the pool as its own plate and keeps the connection
   // readout apart from it; the stacked plates keep both in one row.
   const mana = slimBar ? (
-    <ManaPoolSummary playerId={playerId} variant="icon" />
+    <ManaPoolSummary playerId={playerId} size="sm" variant="totals" touch={badgeTouch} />
   ) : (
     <div className={`flex min-w-0 items-center ${compact ? "gap-1" : "gap-2"}`}>
       <PlayerLatency playerId={playerId} />
       <ManaPoolSummary playerId={playerId} size={compact ? "sm" : "default"} />
     </div>
   );
-  // The collapsed details popover has room for the count chips, which read
-  // better than the strip's small icons.
+  // The details popover breaks each total down by spending restrictions.
   const popoverMana = slimBar ? <ManaPoolSummary playerId={playerId} /> : undefined;
   const badges = (
     <>

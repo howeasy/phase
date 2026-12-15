@@ -1,10 +1,9 @@
 import { useTranslation } from "react-i18next";
 
 import type { ManaType, ManaUnit } from "../../adapter/types.ts";
-import { ManaSymbol } from "../mana/ManaSymbol.tsx";
+import { GameplayTooltip, type TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { SHARD_ABBREVIATION } from "../../viewmodel/costLabel.ts";
 import { groupManaPoolUnits, manaGroupTooltip } from "../../viewmodel/manaPoolGroups.ts";
 
 const EMPTY_MANA: ManaUnit[] = [];
@@ -18,26 +17,14 @@ const MANA_COLORS: Record<ManaType, string> = {
   Colorless: "bg-slate-300 text-slate-800 ring-1 ring-white/20 shadow-[0_0_0_1px_rgba(255,255,255,0.06)]",
 };
 
-/** The soft halo behind each printed symbol in the icon variant. */
-const MANA_GLOW: Record<ManaType, string> = {
-  White: "#fde68a",
-  Blue: "#60a5fa",
-  Black: "#a78bfa",
-  Red: "#fb7185",
-  Green: "#4ade80",
-  Colorless: "#cbd5e1",
-};
-
 interface ManaPoolSummaryProps {
   playerId: number;
   size?: "default" | "sm";
-  /** `chip` is the coloured count pill the stacked plates use. `icon` is the
-   *  slim bar's mana container: the printed mana symbol per group with its
-   *  count, inside a container of its own. */
-  variant?: "chip" | "icon";
+  variant?: "chip" | "totals";
+  touch?: TooltipTouch;
 }
 
-export function ManaPoolSummary({ playerId, size = "default", variant = "chip" }: ManaPoolSummaryProps) {
+export function ManaPoolSummary({ playerId, size = "default", variant = "chip", touch }: ManaPoolSummaryProps) {
   const { t } = useTranslation("game");
   const manaUnits = useGameStore(
     (s) => s.gameState?.players[playerId]?.mana_pool.mana ?? EMPTY_MANA,
@@ -54,44 +41,23 @@ export function ManaPoolSummary({ playerId, size = "default", variant = "chip" }
 
   if (entries.length === 0) return null;
 
-  if (variant === "icon") {
-    return (
-      <div data-mana-pool-summary="" className="flex items-center gap-2">
-        {hasUnboundedMana && (
-          <span
-            aria-label={t("badges.unboundedManaPoolMarker")}
-            title={t("badges.unboundedManaPoolMarker")}
-            className="inline-flex items-center justify-center text-[11px] font-black leading-none text-fuchsia-200"
-          >
-            ∞
-          </span>
-        )}
-        {entries.map((group, index) => (
-          <span
-            key={index}
-            data-mana-icon=""
-            title={manaGroupTooltip((key, options) => t(key, options), group)}
-            style={{ boxShadow: `0 0 6px 1px ${MANA_GLOW[group.color]}66, 0 0 0 1px ${MANA_GLOW[group.color]}55` }}
-            className={`relative inline-flex size-4 shrink-0 items-center justify-center rounded-full ${
-              group.special ? "outline-2 outline-dashed outline-offset-2 outline-white/70" : ""
-            }`}
-          >
-            <ManaSymbol shard={SHARD_ABBREVIATION[group.color]} size="md" className="!h-full !w-full drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]" />
-            {group.pipIds.length > 1 && (
-              <span className="absolute -bottom-1 -right-1.5 flex h-2.5 min-w-2.5 items-center justify-center rounded-full border border-white/25 bg-slate-950 px-px text-[7px] font-extrabold leading-none tabular-nums text-white">
-                {group.pipIds.length}
-              </span>
-            )}
-          </span>
-        ))}
-      </div>
-    );
+  // The strip counts each color once. Keep the engine's spend groups intact
+  // for the breakdown and for the detailed view used by other HUDs.
+  const totals = variant === "totals";
+  const groups = new Map<ManaType, typeof entries>();
+  if (totals) {
+    for (const entry of entries) {
+      const sameColor = groups.get(entry.color);
+      if (sameColor) sameColor.push(entry);
+      else groups.set(entry.color, [entry]);
+    }
   }
+  const rows = totals ? Array.from(groups.values()) : entries.map(entry => [entry]);
 
   return (
     <div
       data-mana-pool-summary=""
-      className={`flex items-center ${size === "sm" ? "gap-0.5" : "gap-1"}`}
+      className={`flex items-center ${totals ? "gap-1.5" : size === "sm" ? "gap-0.5" : "gap-1"}`}
     >
       {hasUnboundedMana && (
         <span
@@ -102,22 +68,38 @@ export function ManaPoolSummary({ playerId, size = "default", variant = "chip" }
           ∞
         </span>
       )}
-      {entries.map((group, index) => {
-        const title = manaGroupTooltip((key, options) => t(key, options), group);
+      {rows.map((row, index) => {
+        const color = row[0].color;
+        const count = row.reduce((sum, group) => sum + group.pipIds.length, 0);
+        const label = totals ? t("cardChoice.manaCombination.quantity", { color, count }) : undefined;
+        const details = new Map<string, number>();
+        for (const group of row) {
+          const text = manaGroupTooltip((key, options) => t(key, options), group);
+          if (text) details.set(text, (details.get(text) ?? 0) + group.pipIds.length);
+        }
         return (
           <span
-            key={index}
-            title={title}
-            className={`relative inline-flex items-center justify-center rounded-full font-bold tabular-nums ${size === "sm" ? "h-5 min-w-5 px-1 text-[10px]" : "h-6 min-w-6 px-1.5 text-[11px]"} ${MANA_COLORS[group.color]} ${
-              group.special ? "ring-2 ring-dashed ring-white/70" : ""
-            }`}
+            key={totals ? color : index}
+            data-mana-count={totals ? color : undefined}
+            role={totals ? "img" : undefined}
+            aria-label={label}
+            title={totals ? undefined : details.keys().next().value}
+            className={`relative inline-flex items-center justify-center rounded-full font-bold tabular-nums ${size === "sm" ? "h-5 min-w-5 px-1 text-[10px]" : "h-6 min-w-6 px-1.5 text-[11px]"} ${MANA_COLORS[color]} ${details.size ? "ring-2 ring-dashed ring-white/70" : ""}`}
           >
-            {group.pipIds.length}
-            {group.special && (
+            {count}
+            {details.size > 0 && (
               <span
                 aria-hidden
                 className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-white/90 ring-1 ring-slate-900/40"
               />
+            )}
+            {totals && (
+              <GameplayTooltip touch={touch}>
+                {label}
+                {Array.from(details, ([text, quantity]) => (
+                  <span key={text} className="block">{quantity} × {text}</span>
+                ))}
+              </GameplayTooltip>
             )}
           </span>
         );

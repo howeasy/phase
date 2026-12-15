@@ -130,8 +130,7 @@ interface PlayerBarProps {
    *  avatar/life cluster answers the prompt with this seat. */
   onClick?: () => void;
   mana: ReactNode;
-  /** The pool as count chips, for the collapsed details popover, where the
-   *  strip's small icons would be too small to read. Falls back to `mana`. */
+  /** The detailed pool for the collapsed popover. Falls back to `mana`. */
   popoverMana?: ReactNode;
   trailing: ReactNode;
   nextUp: ReactNode;
