@@ -46,7 +46,12 @@ describe("PlayerBar overflow triggers and the table's shortcuts", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["Enter", "Space"])("keeps %s on the player target and answers once", async (key) => {
+  it.each([
+    ["Enter", 1280],
+    ["Space", 1280],
+    ["Enter", 820],
+    ["Space", 820],
+  ] as const)("keeps %s on the player target at %i and answers once", async (key, width) => {
     const user = userEvent.setup();
     const legal = [{ Player: 0 }];
     const waitingFor = targetSelectionWaitingForFactory
@@ -60,10 +65,12 @@ describe("PlayerBar overflow triggers and the table's shortcuts", () => {
     const original = useGameStore.getState().dispatch;
     useGameStore.setState({ waitingFor, dispatch });
     const shortcut = vi.fn();
+    vi.stubGlobal("innerWidth", width);
     window.addEventListener("keydown", shortcut);
     try {
       render(<Table />);
       const target = document.querySelector<HTMLButtonElement>("button[data-hud-target]")!;
+      expect(screen.queryByRole("button", { name: "Show more bar details" }) !== null).toBe(width === 1280);
       target.focus();
       await user.keyboard(`[${key}]`);
       expect(shortcut).not.toHaveBeenCalled();
@@ -74,6 +81,7 @@ describe("PlayerBar overflow triggers and the table's shortcuts", () => {
       });
     } finally {
       window.removeEventListener("keydown", shortcut);
+      vi.unstubAllGlobals();
       useGameStore.setState({ dispatch: original });
     }
   });
