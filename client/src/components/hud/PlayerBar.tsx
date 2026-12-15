@@ -239,11 +239,12 @@ export function PlayerBar({
   const stepChip = hasTile ? null : layout === "snug" ? (
     // Every tile and no spare room: the name of a step without a tile (Untap)
     // takes what is left. Where it does not fit it wraps below this one-line
-    // box, out of sight, and is never cut off.
+    // box, out of sight, and is never cut off. The 70px basis plus the 6px
+    // gap replaces the active tile's extra width (104px instead of 28px).
     <span
       data-testid="bar-step-name"
       title={step.step}
-      className="flex h-3.5 min-w-0 shrink-[9999] basis-[4.125rem] flex-wrap justify-center overflow-hidden text-[11px] font-bold leading-[14px] text-white"
+      className="flex h-3.5 min-w-0 shrink-[9999] basis-[4.375rem] flex-wrap justify-center overflow-hidden text-[11px] font-bold leading-[14px] text-white"
     >
       <span aria-hidden className="h-3.5 w-0" />
       <span className="whitespace-nowrap">{step.step}</span>
@@ -438,19 +439,28 @@ export function PlayerBar({
   }, [layout]);
   // Up means there is something in it to show; shown-but-empty is the grace.
   const up = shown && !plateEmpty;
-  // A long pool may extend past the bar. Only constrain it when the centred
-  // strip would run off screen. Measure the unanimated frame for the centre
+  // A long pool may extend past the bar until it reaches the reserved piles
+  // or rail. Measure the unanimated frame for the centre
   // and scale, so the entrance spring cannot toggle scrolling.
   useLayoutEffect(() => {
     const frame = frameRef.current;
     const contents = plateContentRef.current;
     const strip = contents?.parentElement;
     if (!up || !frame || !contents || !strip) return;
+    const slot = frame.closest<HTMLElement>("[data-player-bar-slot]");
     const measure = () => {
       const box = frame.getBoundingClientRect();
       if (!box.width || !frame.offsetWidth) return;
       const center = box.left + box.width / 2;
-      const room = Math.min(center, document.documentElement.clientWidth - center);
+      let room = Math.min(center, document.documentElement.clientWidth - center);
+      if (slot) {
+        const bounds = slot.getBoundingClientRect();
+        const style = getComputedStyle(slot);
+        const slotScale = bounds.width / (slot.offsetWidth || 1);
+        const left = bounds.left + parseFloat(style.paddingLeft) * slotScale;
+        const right = bounds.right - parseFloat(style.paddingRight) * slotScale;
+        room = Math.min(room, center - left, right - center);
+      }
       const scale = box.width / frame.offsetWidth;
       // Once scrolling is needed, use the bar's span. Extending the scroll
       // endpoints to the screen edges would put them under the action rail.
@@ -462,7 +472,6 @@ export function PlayerBar({
     resize?.observe(frame);
     resize?.observe(contents);
     resize?.observe(strip);
-    const slot = findBarSlot(frame);
     if (slot) resize?.observe(slot);
     const widget = frame.closest('[data-flex-zone="playerHud"]');
     const move = widget && new MutationObserver(measure);
