@@ -11,6 +11,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
+import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -492,6 +493,7 @@ export function PlayerBar({
         <TargetCluster
           type={onClick ? "button" : undefined}
           onClick={onClick}
+          onKeyDown={onClick ? keepActivationKeysLocal : undefined}
           data-hud-target=""
           data-turn-active={turnActive ? "true" : undefined}
           className={`flex min-w-0 shrink-0 items-center gap-[10px] rounded-md px-1 py-0.5 text-left ${
