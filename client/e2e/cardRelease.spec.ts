@@ -318,6 +318,9 @@ test("short desktop: the carried hand card paints above a selected higher-index 
 });
 
 test("4-player 4K: the moving return paints above the fan but below the overlapping slim bar", async ({ page }) => {
+  // Motion captures requestAnimationFrame on load. Run the real return one
+  // frame at a time so a busy 4K runner cannot skip the overlap with the bar.
+  await page.clock.install();
   await page.setViewportSize({ width: 3840, height: 2160 });
   await loadHand(page, 4);
   const [, , spell] = await shownHand(page);
@@ -351,6 +354,7 @@ test("4-player 4K: the moving return paints above the fan but below the overlapp
   await page.mouse.move(from.x, from.y - 900, { steps: 12 });
   await expect.poll(async () => before.y - (await card.boundingBox())!.y).toBeGreaterThan(500);
 
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   const frames = await card.evaluateHandle((el, homeY) => {
     const bar = document.querySelector("[data-player-bar-slot] [data-player-bar-layout]")!;
     const face = el.querySelector("[data-hand-card-face]")!;
@@ -401,7 +405,8 @@ test("4-player 4K: the moving return paints above the fan but below the overlapp
   }, before.y);
 
   await page.mouse.up();
-  await expect.poll(async () => Math.abs((await card.boundingBox())!.y - before.y)).toBeLessThan(1);
+  await page.clock.runFor(1200);
+  expect(Math.abs((await card.boundingBox())!.y - before.y)).toBeLessThan(1);
   expect(await frames.jsonValue()).toEqual({ overlappingBar: true, overlappingFan: true, wrongOrder: false });
 });
 
