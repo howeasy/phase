@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DungeonRoomView } from "../../../adapter/types.ts";
@@ -337,11 +338,22 @@ describe("DungeonBadge in the status strip", () => {
     expect(wrapper?.className).not.toContain("overflow-hidden");
   });
 
-  it("a click on the wrapper outside the button pins the chip, as the button's own click does", () => {
+  it.each(["button", "wrapper", "Enter", "Space", "Escape"])("dismisses a focused pinned panel with %s", async (control) => {
+    const user = userEvent.setup();
     render(<DungeonBadge room={lostMine()} />);
     const button = screen.getByRole("button", { name: /Lost Mine of Phandelver/ });
     expect(button).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(button.parentElement as HTMLElement);
+    await user.tab();
+    expect(button).toHaveFocus();
+    const activate = async () => {
+      if (control === "wrapper") fireEvent.click(button.parentElement as HTMLElement);
+      else if (control === "button") await user.click(button);
+      else await user.keyboard(control === "Space" ? "[Space]" : "[Enter]");
+    };
+    await activate();
     expect(button).toHaveAttribute("aria-expanded", "true");
+    if (control === "Escape") await user.keyboard("[Escape]");
+    else await activate();
+    expect(button).toHaveAttribute("aria-expanded", "false");
   });
 });

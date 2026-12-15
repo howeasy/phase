@@ -555,7 +555,7 @@ test.describe("the bar's controls on a touch tablet", () => {
           await triggers.first().click();
           const stops = page.getByTestId("bar-phase-stops").getByRole("button");
           await expect(stops).toHaveCount(11);
-          await expectPhaseTileReach(stops);
+          await expectReach44(stops);
         }
         await page.keyboard.press("Escape");
         await side.first().click();
@@ -1162,6 +1162,42 @@ for (const [width, height, touch] of [[1024, 768, false], [1180, 820, true], [19
       await expect(page.locator("[data-hand-card]")).toHaveCount(7);
     };
     const strip = (page: Page) => page.locator("[data-hud-bar-trailing]");
+    if (width === 1180 || (width === 1920 && !touch)) {
+      test("keeps an oversized restricted pool on one line with its last badge reachable", async ({ page }) => {
+        const types = ["Elf", "Human", "Goblin", "Zombie", "Angel", "Dragon", "Wizard", "Warrior",
+          "Soldier", "Vampire", "Knight", "Druid", "Merfolk", "Beast", "Cleric", "Bird"];
+        const mana = types.flatMap((type, index) => POOL_COLORS.map((color, i) => ({
+          color, source_id: 1, pip_id: index * POOL_COLORS.length + i + 1, snow: false,
+          restrictions: [{ OnlyForCreatureType: type }],
+        })));
+        await open(page, state => withSeat0(state, { mana_pool: { mana }, poison_counters: 3 }));
+        const row = strip(page);
+        await expect(row.locator("[data-mana-icon]")).toHaveCount(mana.length);
+        await expect(row).toBeInViewport({ ratio: 1 });
+        const badge = row.locator("[data-plate-badges] > .group").last();
+        await expect(badge).not.toBeInViewport();
+        if (touch) {
+          const cdp = await page.context().newCDPSession(page);
+          const box = (await row.boundingBox())!;
+          const y = box.y + box.height / 2;
+          for (let swipe = 0; swipe < 8 && !await row.evaluate(el => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1); swipe++) {
+            const x = box.x + box.width * 0.9;
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+            for (let step = 1; step <= 8; step++) {
+              await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - box.width * step / 10, y }] });
+            }
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          }
+        } else {
+          await row.focus();
+          await page.keyboard.press("End");
+        }
+        await expect(badge).toBeInViewport({ ratio: 0.95 });
+        if (touch) await badge.tap();
+        else await badge.hover();
+        await expect(page.getByRole("tooltip")).toBeVisible();
+      });
+    }
     test("stays down with nothing to show, and the bar does not move", async ({ page }) => {
       await open(page, (state) => state);
       await page.waitForTimeout(900);
@@ -1173,7 +1209,11 @@ for (const [width, height, touch] of [[1024, 768, false], [1180, 820, true], [19
       await open(page, (state) => withSeat0(state, { mana_pool: { mana: pooled(3) } }));
       await expect(strip(page)).toHaveAttribute("data-open", "true");
       // pooled(3) is two Green and one Blue: one icon per colour, with a count.
-      await expect(strip(page).locator("[data-mana-icon]")).toHaveCount(2);
+      const icons = strip(page).locator("[data-mana-icon]");
+      await expect(icons).toHaveCount(2);
+      expect(await icons.evaluateAll(nodes => nodes.map(node =>
+        node.querySelector("img")?.alt ?? node.firstElementChild?.textContent))).toEqual(["U", "G"]);
+      await expect(icons.nth(1).locator(":scope > :last-child")).toHaveText("2");
       await expect(strip(page).locator("[data-plate-badges] > *")).toHaveCount(0);
     });
     test("comes up over the bar for mana and badges, inside the bar's span", async ({ page }) => {
@@ -1447,7 +1487,9 @@ for (const [width, height, touch] of [
         // A step with no tile is named in a chip: the name is never cut off,
         // however long it is in the player's language.
         const label = bar.locator('[data-testid="bar-step-name"]:visible span:not([aria-hidden]):not(:has(span))');
-        if (phase === "Untap" && await label.count()) {
+        if (phase === "Untap") {
+          await expect(label).toHaveCount(1);
+          await expect(label).toHaveText("Untap");
           for (const text of ["Untap", "Opening hands", "Dégagement"]) {
             await label.evaluate((node, value) => { node.textContent = value; }, text);
             await page.waitForTimeout(100);

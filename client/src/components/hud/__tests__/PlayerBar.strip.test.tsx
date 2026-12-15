@@ -112,11 +112,14 @@ describe("the status strip above the slim bar", () => {
     gameState.players[0].mana_pool.mana = [
       { color: "Green", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
       { color: "Blue", source_id: 1, pip_id: 2, snow: false, restrictions: [] },
+      { color: "Green", source_id: 1, pip_id: 3, snow: false, restrictions: [] },
     ];
     act(() => useGameStore.setState({ gameState: { ...gameState } }));
     render(<PlayerHud />);
     expect(strip()).toHaveAttribute("data-open", "true");
-    expect(strip()?.querySelectorAll("[data-mana-icon]")).toHaveLength(2);
+    const icons = Array.from(document.querySelectorAll("[data-hud-bar-trailing] [data-mana-icon]"));
+    expect(icons.map(icon => icon.querySelector("img")?.alt ?? icon.firstElementChild?.textContent)).toEqual(["U", "G"]);
+    expect(icons[1].lastElementChild).toHaveTextContent("2");
     expect(strip()?.querySelector("[data-plate-badges]")?.children).toHaveLength(0);
   });
 
@@ -168,6 +171,7 @@ describe("the status strip above the slim bar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show more bar details" }));
     const pool = document.querySelector("[data-mana-pool-summary]");
     expect(pool).not.toBeNull();
+    expect(pool).toHaveTextContent(/^1$/);
     expect(pool?.querySelector("[data-mana-icon]")).toBeNull();
     vi.restoreAllMocks();
   });

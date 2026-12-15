@@ -169,7 +169,7 @@ test.describe("touch-tablet reach", () => {
   test.use({ hasTouch: true });
   for (const viewport of [{ width: 1024, height: 768 }, { width: 1024, height: 1366 }, { width: 1180, height: 820 }, { width: 1366, height: 1024 }]) {
     for (const seats of viewport.width === 1024 && viewport.height === 768 ? [3, 4] : [4]) {
-      test(`chips, menu items, Undo and phase tiles reach 44px at ${viewport.width}x${viewport.height}, ${seats} seats`, async ({ page }) => {
+      test(`chips, menu items and Undo reach 44px and inline phase tiles stay 44px tall at ${viewport.width}x${viewport.height}, ${seats} seats`, async ({ page }) => {
         await page.setViewportSize(viewport);
         const chip = await loadControl(page, seats, "open");
         expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
@@ -196,7 +196,7 @@ test.describe("touch-tablet reach", () => {
           await overflow.first().click();
           const stops = page.getByTestId("bar-phase-stops").getByRole("button");
           await expect(stops).toHaveCount(11);
-          await expectPhaseTileReach(stops);
+          await expectReach44(stops);
         } else {
           await expect(tiles).toHaveCount(11);
         }
