@@ -250,14 +250,17 @@ export function PlayerBar({
     <span
       data-testid="bar-step-name"
       title={step.step}
-      // The name is never cut off. In `full` the chip grows with a long name (and
-      // the ladder steps down if the row no longer fits); narrower, the name
-      // takes a second line.
-      className={`flex h-7 items-center justify-center rounded-[7px] border border-cyan-300/45 bg-cyan-950/82 text-[11px] font-bold text-white ${
-        layout === "full" ? "min-w-[4.125rem] shrink-0 whitespace-nowrap px-2" : "w-[6.5rem] min-w-0 max-w-full px-1"
-      }`}
+      className={`flex h-7 items-center rounded-[7px] border border-cyan-300/45 bg-cyan-950/82 px-0.5 text-[11px] font-bold text-white ${
+        tight ? "min-w-0 max-w-full" : "shrink-0"
+      } ${layout === "full" ? "w-[4.125rem]" : "w-[6.5rem]"}`}
     >
-      <span className={layout === "full" ? undefined : "min-w-0 whitespace-normal break-words text-center leading-3"}>{step.step}</span>
+      {/* The chip's width never follows the name. The name is never cut off
+          either: it takes up to two lines, and one that needs more wraps into
+          a second column, out of sight. */}
+      <span className="flex h-6 w-full flex-col flex-wrap content-start justify-center overflow-hidden">
+        <span aria-hidden className="h-0 w-full" />
+        <span className="w-full whitespace-normal break-words text-center leading-3">{step.step}</span>
+      </span>
     </span>
   );
 

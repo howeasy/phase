@@ -925,6 +925,7 @@ const widthStates: [string, (state: ReturnType<typeof stateWithHand>) => unknown
   ["3 mana in the pool", (state) => withSeat0(state, { mana_pool: { mana: pooled(3) } })],
   ["7 mana in the pool", (state) => withSeat0(state, { mana_pool: { mana: pooled(7) } })],
   ["3 poison counters", (state) => withSeat0(state, { poison_counters: 3 })],
+  ["a step with no tile", (state) => ({ ...state, phase: "Untap" })],
 ];
 for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]] as const) {
   test(`the bar keeps one width in every game state at ${width}x${height}`, async ({ page }) => {
@@ -1445,18 +1446,29 @@ for (const [width, height, touch] of [
         }
         // A step with no tile is named in a chip: the name is never cut off,
         // however long it is in the player's language.
-        const label = bar.locator('[data-testid="bar-step-name"]:visible > span:not([aria-hidden])');
+        const label = bar.locator('[data-testid="bar-step-name"]:visible span:not([aria-hidden]):not(:has(span))');
         if (phase === "Untap" && await label.count()) {
           for (const text of ["Untap", "Opening hands", "Dégagement"]) {
             await label.evaluate((node, value) => { node.textContent = value; }, text);
             await page.waitForTimeout(100);
-            expect(await label.evaluate((node) => {
-              const chip = node.parentElement!.getBoundingClientRect();
-              const name = node.getBoundingClientRect();
-              // Wrapped out of sight below a one-line box: not shown at all.
-              if (name.top >= chip.bottom - 1) return false;
-              return node.scrollWidth > node.clientWidth + 1 || name.left < chip.left - 1 || name.right > chip.right + 1 || name.bottom > chip.bottom + 1;
-            }), text).toBe(false);
+            // At the chip's own width, and squeezed far below it.
+            for (const squeeze of ["", "14px"]) {
+              expect(await label.evaluate((node, width) => {
+                const chip = node.closest<HTMLElement>('[data-testid="bar-step-name"]')!;
+                const own = chip.style.width;
+                if (width) chip.style.width = width;
+                const box = node.parentElement!.getBoundingClientRect();
+                const name = node.getBoundingClientRect();
+                // Wrapped out of the box, below or beside it: not shown at all.
+                const hidden = name.top >= box.bottom - 1 || name.left >= box.right - 1;
+                const cut = !hidden && (node.scrollWidth > node.clientWidth + 1 || name.left < box.left - 1
+                  || name.right > box.right + 1 || name.top < box.top - 1 || name.bottom > box.bottom + 1);
+                // A chip of its own width does show the short name.
+                const lost = !width && hidden && chip.offsetWidth >= 60 && node.textContent === "Untap";
+                chip.style.width = own;
+                return cut || lost;
+              }, squeeze), `${text} ${squeeze}`).toBe(false);
+            }
           }
         }
         // Nothing on the bar is clipped.
