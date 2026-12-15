@@ -1162,11 +1162,12 @@ for (const [width, height, touch] of [[1024, 768, false], [1180, 820, true], [19
       await expect(page.locator("[data-hand-card]")).toHaveCount(7);
     };
     const strip = (page: Page) => page.locator("[data-hud-bar-trailing]");
-    if (width === 1180 || (width === 1920 && !touch)) {
-      test("keeps an oversized restricted pool on one line with its last badge reachable", async ({ page }) => {
+    // The shorter pool fits the screen, but reaches under the action rail.
+    for (const count of width === 1180 ? [6, 16] : width === 1920 && !touch ? [11, 16] : []) {
+      test(`keeps an oversized restricted pool on one line with its last badge reachable (${count} types)`, async ({ page }) => {
         const types = ["Elf", "Human", "Goblin", "Zombie", "Angel", "Dragon", "Wizard", "Warrior",
           "Soldier", "Vampire", "Knight", "Druid", "Merfolk", "Beast", "Cleric", "Bird"];
-        const mana = types.flatMap((type, index) => POOL_COLORS.map((color, i) => ({
+        const mana = types.slice(0, count).flatMap((type, index) => POOL_COLORS.map((color, i) => ({
           color, source_id: 1, pip_id: index * POOL_COLORS.length + i + 1, snow: false,
           restrictions: [{ OnlyForCreatureType: type }],
         })));
@@ -1395,7 +1396,7 @@ test("a fine pointer gets no extra hit area above the strip's badges", async ({ 
 
 // A touch screen gets 44px-tall targets on 28px tiles. Where the room is there, the eleven tiles stay in
 // the row in every game state, and the bar keeps one width.
-for (const [width, height] of [[1600, 900], [1920, 1080], [2560, 1440], [3840, 2160]] as const) {
+for (const [width, height] of [[1180, 820], [1600, 900], [1920, 1080], [2560, 1440], [3840, 2160]] as const) {
   test.describe(`touch bar at ${width}x${height}`, () => {
     test.use({ hasTouch: true });
     test("keeps the full phase row and one width in every game state", async ({ page }) => {
@@ -1413,7 +1414,7 @@ for (const [width, height] of [[1600, 900], [1920, 1080], [2560, 1440], [3840, 2
         seen.push([name, await bar.getAttribute("data-player-bar-layout"), (await bar.boundingBox())!.width]);
       }
       test.info().annotations.push({ type: "layout and width by state", description: JSON.stringify(seen) });
-      expect(seen.map(([, layout]) => layout)).toEqual(seen.map(() => "full"));
+      expect(seen.map(([, layout]) => layout)).toEqual(seen.map(() => width === 1180 ? "snug" : "full"));
       const widths = seen.map(([, , w]) => w);
       expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
     });
