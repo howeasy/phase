@@ -1162,9 +1162,9 @@ for (const [width, height, touch] of [[1024, 768, false], [1180, 820, true], [19
       await expect(page.locator("[data-hand-card]")).toHaveCount(7);
     };
     const strip = (page: Page) => page.locator("[data-hud-bar-trailing]");
-    // The shorter pool fits the screen, but reaches under the action rail.
+    // Distinct spending restrictions used to produce one symbol per unit.
     for (const count of width === 1180 ? [6, 16] : width === 1920 && !touch ? [11, 16] : []) {
-      test(`keeps an oversized restricted pool on one line with its last badge reachable (${count} types)`, async ({ page }) => {
+      test(`counts restricted mana by color and keeps the last badge reachable (${count} types)`, async ({ page }) => {
         const types = ["Elf", "Human", "Goblin", "Zombie", "Angel", "Dragon", "Wizard", "Warrior",
           "Soldier", "Vampire", "Knight", "Druid", "Merfolk", "Beast", "Cleric", "Bird"];
         const mana = types.slice(0, count).flatMap((type, index) => POOL_COLORS.map((color, i) => ({
@@ -1173,9 +1173,17 @@ for (const [width, height, touch] of [[1024, 768, false], [1180, 820, true], [19
         })));
         await open(page, state => withSeat0(state, { mana_pool: { mana }, poison_counters: 3 }));
         const row = strip(page);
-        await expect(row.locator("[data-mana-icon]")).toHaveCount(mana.length);
+        await expect(row.locator("[data-mana-count]")).toHaveText(POOL_COLORS.map(() => String(count)));
         await expect(row).toBeInViewport({ ratio: 1 });
         const badge = row.locator("[data-plate-badges] > .group").last();
+        await expect(badge).toBeInViewport({ ratio: 0.95 });
+        expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        // Separately exercise the strip's overflow fallback. Widen the content
+        // before the badge to reach the rail and then exceed the viewport.
+        await row.locator("[data-mana-pool-summary]").evaluate((pool, span) => {
+          pool.style.minWidth = `${span}px`;
+        }, count * POOL_COLORS.length * 24);
+        await expect(row).toHaveAttribute("tabindex", "0");
         await expect(badge).not.toBeInViewport();
         if (touch) {
           const cdp = await page.context().newCDPSession(page);
@@ -1206,15 +1214,12 @@ for (const [width, height, touch] of [[1024, 768, false], [1180, 820, true], [19
       await expect(strip(page)).toHaveAttribute("aria-hidden", "true");
       await expect(strip(page)).toBeHidden();
     });
-    test("comes up for mana alone, with its printed symbols and no badge", async ({ page }) => {
+    test("shows a numeric count for each mana color, including one", async ({ page }) => {
       await open(page, (state) => withSeat0(state, { mana_pool: { mana: pooled(3) } }));
       await expect(strip(page)).toHaveAttribute("data-open", "true");
-      // pooled(3) is two Green and one Blue: one icon per colour, with a count.
-      const icons = strip(page).locator("[data-mana-icon]");
-      await expect(icons).toHaveCount(2);
-      expect(await icons.evaluateAll(nodes => nodes.map(node =>
-        node.querySelector("img")?.alt ?? node.firstElementChild?.textContent))).toEqual(["U", "G"]);
-      await expect(icons.nth(1).locator(":scope > :last-child")).toHaveText("2");
+      await expect(strip(page).getByLabel("Blue mana: 1")).toHaveText("1");
+      await expect(strip(page).getByLabel("Green mana: 2")).toHaveText("2");
+      await expect(strip(page).locator("[data-mana-pool-summary] img")).toHaveCount(0);
       await expect(strip(page).locator("[data-plate-badges] > *")).toHaveCount(0);
     });
     test("comes up over the bar for mana and badges, inside the bar's span", async ({ page }) => {
@@ -1462,7 +1467,7 @@ for (const [width, height, touch] of [
           await expect(strip).toBeVisible();
           expect(await strip.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
           // One line, however much it holds.
-          const middles = await strip.locator("[data-mana-icon], [data-plate-badges] > *").evaluateAll((items) => items.map((item) => {
+          const middles = await strip.locator("[data-mana-count], [data-plate-badges] > *").evaluateAll((items) => items.map((item) => {
             const box = item.getBoundingClientRect();
             return box.top + box.height / 2;
           }));

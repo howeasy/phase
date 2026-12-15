@@ -107,19 +107,23 @@ describe("the status strip above the slim bar", () => {
     expect(strip()).toHaveAttribute("data-drawn", "true");
   });
 
-  it("opens for mana alone, with no badge", () => {
+  it("counts spendable mana by color even across restrictions and grants", () => {
     const gameState = seat(0);
     gameState.players[0].mana_pool.mana = [
       { color: "Green", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
       { color: "Blue", source_id: 1, pip_id: 2, snow: false, restrictions: [] },
-      { color: "Green", source_id: 1, pip_id: 3, snow: false, restrictions: [] },
+      { color: "Green", source_id: 2, pip_id: 3, snow: false, restrictions: ["OnlyForSpell"] },
+      { color: "Green", source_id: 3, pip_id: 4, snow: false, restrictions: [], grants: ["CantBeCountered"] },
+      { color: "Blue", source_id: 4, pip_id: 5, snow: false, restrictions: ["ConvokePayment"] },
     ];
     act(() => useGameStore.setState({ gameState: { ...gameState } }));
     render(<PlayerHud />);
     expect(strip()).toHaveAttribute("data-open", "true");
-    const icons = Array.from(document.querySelectorAll("[data-hud-bar-trailing] [data-mana-icon]"));
-    expect(icons.map(icon => icon.querySelector("img")?.alt ?? icon.firstElementChild?.textContent)).toEqual(["U", "G"]);
-    expect(icons[1].lastElementChild).toHaveTextContent("2");
+    const counts = strip()?.querySelectorAll("[data-mana-count]");
+    expect(counts).toHaveLength(2);
+    expect(screen.getByLabelText("Blue mana: 1")).toHaveTextContent(/^1$/);
+    expect(screen.getByLabelText("Green mana: 3")).toHaveTextContent(/^3$/);
+    expect(strip()?.querySelector("[data-mana-pool-summary] img")).toBeNull();
     expect(strip()?.querySelector("[data-plate-badges]")?.children).toHaveLength(0);
   });
 
@@ -155,7 +159,7 @@ describe("the status strip above the slim bar", () => {
     expect(screen.getByLabelText("Speed 3")).toBeInTheDocument();
   });
 
-  it("shows the pool as count chips, not the strip's small icons, in the collapsed details popover", () => {
+  it("keeps detailed count chips in the collapsed popover", () => {
     const gameState = seat(0);
     gameState.players[0].mana_pool.mana = [
       { color: "Green", source_id: 1, pip_id: 1, snow: false, restrictions: [] },
@@ -172,7 +176,7 @@ describe("the status strip above the slim bar", () => {
     const pool = document.querySelector("[data-mana-pool-summary]");
     expect(pool).not.toBeNull();
     expect(pool).toHaveTextContent(/^1$/);
-    expect(pool?.querySelector("[data-mana-icon]")).toBeNull();
+    expect(pool?.querySelector("[data-mana-count]")).toBeNull();
     vi.restoreAllMocks();
   });
 });
