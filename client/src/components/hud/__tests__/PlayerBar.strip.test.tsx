@@ -28,7 +28,20 @@ describe("the status strip above the slim bar", () => {
 
   afterEach(() => {
     cleanup();
+    useMultiplayerStore.setState({ playerLatencies: {} });
     vi.useRealTimers();
+  });
+
+  it("keeps the latency explanation available to a mouse with the strip down and up", () => {
+    const gameState = seat(0);
+    useMultiplayerStore.setState({ playerLatencies: { 0: 0 } });
+    render(<PlayerHud />);
+    const readout = () => screen.getByTitle(/Round-trip latency to the host/);
+    expect(readout().parentElement).toHaveClass("pointer-events-none", "pointer-fine:pointer-events-auto");
+    gameState.players[0].speed = 3;
+    act(() => useGameStore.setState({ gameState: { ...gameState } }));
+    expect(strip()).toContainElement(readout());
+    expect(strip()).toHaveStyle({ pointerEvents: "auto" });
   });
 
   it("stays down, hidden from the accessibility tree, while there is nothing to show", () => {
