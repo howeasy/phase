@@ -112,7 +112,10 @@ export function EnchantmentsBadge({ playerId }: Props) {
         className="relative inline-flex shrink-0"
         onClick={(event) => {
           // A tap on the hit area outside the button is a tap on the button.
-          if (event.target === event.currentTarget) buttonRef.current?.click();
+          if (event.target !== event.currentTarget) return;
+          // The button's own click bubbles on; this one must not as well.
+          event.stopPropagation();
+          buttonRef.current?.click();
         }}
       >
       <button

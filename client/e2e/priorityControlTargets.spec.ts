@@ -241,7 +241,9 @@ for (const [width, height] of [[1440, 900], [1920, 1080]] as const) {
     const missed = await tiles.evaluateAll((buttons) => buttons.filter((button) => {
       const box = button.getBoundingClientRect();
       const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
-      return [[cx - 13.5, cy], [cx + 13.5, cy], [cx, cy - 15], [cx, cy + 15]]
+      // Only the tightened row gives up that last pixel and a half.
+      const side = button.closest('[data-player-bar-layout="snug"]') ? 13.5 : 15;
+      return [[cx - side, cy], [cx + side, cy], [cx, cy - 15], [cx, cy + 15]]
         .some(([x, y]) => !button.contains(document.elementFromPoint(x, y)));
     }).length);
     expect(missed).toBe(0);

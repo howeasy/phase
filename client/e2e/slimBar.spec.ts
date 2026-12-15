@@ -1127,15 +1127,20 @@ for (const [width, height, touch] of [
       const slot = document.querySelector("[data-player-bar-slot]")!;
       const style = getComputedStyle(slot);
       const room = slot.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
-      // The bar's last control, against the bar's own right edge: empty room
-      // would open up between them.
-      const last = document.querySelector("[data-hud-bar-content]")!.lastElementChild!;
+      // Empty room would open up between two of the row's controls, or past
+      // the last one.
       const box = bar.getBoundingClientRect();
       const scale = box.width / (bar as HTMLElement).offsetWidth;
-      return { bar: box.width, room, tail: (box.right - last.getBoundingClientRect().right) / scale };
+      const boxes = Array.from(document.querySelector("[data-hud-bar-content]")!.children)
+        .map((child) => child.getBoundingClientRect())
+        .filter((child) => child.width > 0);
+      const gaps = boxes.slice(1).map((child, i) => (child.left - boxes[i].right) / scale);
+      return { bar: box.width, room, gap: Math.max(...gaps), tail: (box.right - boxes[boxes.length - 1].right) / scale };
     });
-    test.info().annotations.push({ type: "bar, room, tail", description: `${read.bar}px, ${read.room}px, ${read.tail}px` });
+    test.info().annotations.push({ type: "bar, room, gap, tail", description: `${read.bar}px, ${read.room}px, ${read.gap}px, ${read.tail}px` });
     expect(read.bar).toBeLessThanOrEqual(read.room + 1);
+    expect(read.gap).toBeLessThanOrEqual(24);
+    expect(read.tail).toBeGreaterThanOrEqual(0);
     expect(read.tail).toBeLessThanOrEqual(12);
   });
 });
@@ -1181,7 +1186,9 @@ for (const [width, height, touch] of [[1024, 768, false], [1180, 820, true], [19
       expect(box.x + box.width).toBeLessThanOrEqual(bar.x + bar.width + 1);
       expect(box.y + box.height).toBeLessThanOrEqual(bar.y + 1);
       expect(box.y).toBeGreaterThanOrEqual(0);
-      // The bar itself keeps its one width.
+      // The bar itself keeps its one width: the same table with nothing to show.
+      await open(page, (state) => state);
+      await page.waitForTimeout(900);
       const idle = await page.evaluate(() => document.querySelector("[data-player-bar-layout]")!.getBoundingClientRect().width);
       expect(Math.abs(idle - bar.width)).toBeLessThanOrEqual(1);
     });
@@ -1345,8 +1352,7 @@ test("a fine pointer gets no extra hit area above the strip's badges", async ({ 
   expect(reach.tall).toBeLessThanOrEqual(reach.drawn + 1);
 });
 
-// A touch screen needs 44px targets and an 18px gap between the phase tiles, so
-// its full arrangement is wider. Where the room is there, the eleven tiles stay in
+// A touch screen gets 44px-tall targets on 28px tiles. Where the room is there, the eleven tiles stay in
 // the row in every game state, and the bar keeps one width.
 for (const [width, height] of [[1600, 900], [1920, 1080], [2560, 1440], [3840, 2160]] as const) {
   test.describe(`touch bar at ${width}x${height}`, () => {
@@ -1384,14 +1390,14 @@ for (const [width, height, touch] of [
 ] as const) test.describe(`every step is on the bar at ${width}x${height} by ${touch ? "touch" : "mouse"}`, () => {
   test.use({ hasTouch: touch });
   for (const log of ["open", "closed"] as const) {
-    for (const busy of [false, true]) {
-      test(`with the log ${log}${busy ? ", holding mana and badges" : ""}`, async ({ page }) => {
+    for (const [busy, phase] of [[false, "PreCombatMain"], [true, "PreCombatMain"], [false, "Untap"]] as const) {
+      test(`with the log ${log}${busy ? ", holding mana and badges" : ""}${phase === "Untap" ? ", in Untap" : ""}`, async ({ page }) => {
         await load(page, width, height, log);
-        if (busy) {
+        if (busy || phase === "Untap") {
           await page.goto("/");
           await page.getByRole("button", { name: "Load Game State", exact: true }).click();
           const base = stateWithHand(7);
-          const state = {
+          const state = !busy ? { ...base, phase } : {
             ...base, monarch: 0, initiative: 0, city_blessing: [0],
             players: base.players.map((player, seat) => (seat === 0 ? {
               ...player, energy: 4, poison_counters: 3,
@@ -1405,12 +1411,38 @@ for (const [width, height, touch] of [
         const bar = page.locator("[data-player-bar-layout]");
         const tiles = bar.getByRole("button", { name: /^Phase stop:/ }).filter({ visible: true });
         const narrow = width === 1024 && log === "open";
-        await expect(tiles).toHaveCount(narrow ? 1 : 11);
+        // Untap has no tile of its own, so the narrow bar shows its name alone.
+        await expect(tiles).toHaveCount(narrow ? (phase === "Untap" ? 0 : 1) : 11);
+        // All on one line.
+        expect(new Set(await tiles.evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().top)))).size).toBeLessThanOrEqual(1);
+        if (busy && !narrow) {
+          const strip = page.locator("[data-hud-bar-trailing]");
+          await expect(strip).toBeVisible();
+          expect(await strip.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+          // One line, however much it holds.
+          const middles = await strip.locator("[data-mana-icon], [data-plate-badges] > *").evaluateAll((items) => items.map((item) => {
+            const box = item.getBoundingClientRect();
+            return box.top + box.height / 2;
+          }));
+          expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(4);
+        }
         // No tile is squeezed below its 28px face.
-        expect(Math.min(...await tiles.evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).offsetWidth)))).toBeGreaterThanOrEqual(28);
+        if (await tiles.count()) {
+          expect(Math.min(...await tiles.evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).offsetWidth)))).toBeGreaterThanOrEqual(28);
+        }
         // The lit tile names its step in full, or shows its icon alone.
-        const name = bar.locator('[data-phase-current="true"]:visible span[aria-hidden]');
-        expect(await name.evaluateAll((spans) => spans.filter((span) => span.getClientRects().length > 0 && span.scrollWidth > span.clientWidth).length)).toBe(0);
+        // A full-width lit tile does show it.
+        const lit = await bar.locator('[data-phase-current="true"]:visible').evaluateAll((buttons) => buttons.map((button) => {
+          const line = button.querySelector("[data-phase-name-line]")!.getBoundingClientRect();
+          const name = button.querySelector("[data-phase-name-line] span")!.getBoundingClientRect();
+          const shown = name.top < line.bottom - 1;
+          return { wide: (button as HTMLElement).offsetWidth >= 96, shown, cut: shown && (name.left < line.left - 1 || name.right > line.right + 1) };
+        }));
+        expect(lit).toHaveLength(phase === "Untap" ? 0 : 1);
+        for (const tile of lit) {
+          expect(tile.cut).toBe(false);
+          if (tile.wide) expect(tile.shown).toBe(true);
+        }
         // Nothing on the bar is clipped.
         expect(await bar.locator("[data-hud-bar-content]").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(2);
       });

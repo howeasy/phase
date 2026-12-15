@@ -1,4 +1,5 @@
 import type { ParseKeys, TFunction } from "i18next";
+import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -297,7 +298,8 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
       // hover — the panel would close the moment it was touched.
       if (
         event.target instanceof Node
-        && chipRef.current?.contains(event.target) !== true
+        // The chip's wrapper too: it is the chip's own hit area.
+        && chipRef.current?.parentElement?.contains(event.target) !== true
         && panelRef.current?.contains(event.target) !== true
       ) {
         setPinned(false);
@@ -332,7 +334,10 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
         className="relative inline-flex shrink-0"
         onClick={(event) => {
           // A tap on the hit area outside the button is a tap on the button.
-          if (event.target === event.currentTarget) chipRef.current?.click();
+          if (event.target !== event.currentTarget) return;
+          // The button's own click bubbles on; this one must not as well.
+          event.stopPropagation();
+          chipRef.current?.click();
         }}
       >
       <button
@@ -346,6 +351,7 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
         onFocus={onEnter}
         onBlur={onLeave}
         onClick={() => setPinned((wasPinned) => !wasPinned)}
+        onKeyDown={keepActivationKeysLocal}
         className="relative inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 overflow-hidden rounded-full bg-violet-500/85 px-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-violet-50 ring-1 ring-violet-300/70 shadow-[0_0_12px_rgba(139,92,246,0.45)] transition hover:bg-violet-400/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-violet-200"
       >
         <span aria-hidden className="text-[12px] leading-none drop-shadow-[0_1px_1px_rgba(0,0,0,0.5)]">🏰</span>

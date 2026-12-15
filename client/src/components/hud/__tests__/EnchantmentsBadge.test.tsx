@@ -113,6 +113,15 @@ describe("EnchantmentsBadge", () => {
     expect(useUiStore.getState().enchantmentsDialogPlayer).toBe(0);
   });
 
+  it("a wrapper tap reaches a clickable ancestor once, not twice", () => {
+    seedControlledAuraChoice(0);
+    const onAncestorClick = vi.fn();
+    render(<div onClick={onAncestorClick}><EnchantmentsBadge playerId={0} /></div>);
+
+    fireEvent.click(screen.getByRole("button").parentElement as HTMLElement);
+    expect(onAncestorClick).toHaveBeenCalledTimes(1);
+  });
+
   it("does not advertise the controlled seat's decision to that seat", () => {
     seedControlledAuraChoice(1);
     render(<EnchantmentsBadge playerId={0} />);
