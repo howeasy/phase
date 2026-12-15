@@ -746,7 +746,7 @@ export function PlayerBar({
         </div>
       )}
       {latency && (!up || layout === "collapsed") ? (
-        <span className="pointer-events-none absolute -top-4 left-2 z-20 flex">{latency}</span>
+        <span className="pointer-events-none absolute -top-4 left-2 z-20 flex pointer-fine:pointer-events-auto">{latency}</span>
       ) : null}
     </div>
   );
