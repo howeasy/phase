@@ -84,7 +84,7 @@ export function ManaPoolSummary({ playerId, size = "default", variant = "chip", 
             role={totals ? "img" : undefined}
             aria-label={label}
             title={totals ? undefined : details.keys().next().value}
-            className={`relative inline-flex items-center justify-center rounded-full font-bold tabular-nums ${size === "sm" ? "h-5 min-w-5 px-1 text-[10px]" : "h-6 min-w-6 px-1.5 text-[11px]"} ${MANA_COLORS[color]} ${details.size ? "ring-2 ring-dashed ring-white/70" : ""}`}
+            className={`relative inline-flex items-center justify-center rounded-full font-bold tabular-nums ${totals ? "group" : ""} ${size === "sm" ? "h-5 min-w-5 px-1 text-[10px]" : "h-6 min-w-6 px-1.5 text-[11px]"} ${MANA_COLORS[color]} ${details.size ? "ring-2 ring-dashed ring-white/70" : ""}`}
           >
             {count}
             {details.size > 0 && (
