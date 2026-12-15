@@ -239,12 +239,13 @@ export function PlayerBar({
   const stepChip = hasTile ? null : layout === "snug" ? (
     // Every tile and no spare room: the name of a step without a tile (Untap)
     // takes what is left. Where it does not fit it wraps below this one-line
-    // box, out of sight, and is never cut off. The 70px basis plus the 6px
+    // box, out of sight, and is never cut off. A 70px width plus the 6px
     // gap replaces the active tile's extra width (104px instead of 28px).
+    // A flex basis alone leaves the bar's intrinsic width tied to the text.
     <span
       data-testid="bar-step-name"
       title={step.step}
-      className="flex h-3.5 min-w-0 shrink-[9999] basis-[4.375rem] flex-wrap justify-center overflow-hidden text-[11px] font-bold leading-[14px] text-white"
+      className="flex h-3.5 w-[4.375rem] min-w-0 shrink-[9999] flex-wrap justify-center overflow-hidden text-[11px] font-bold leading-[14px] text-white"
     >
       <span aria-hidden className="h-3.5 w-0" />
       <span className="whitespace-nowrap">{step.step}</span>
