@@ -405,6 +405,17 @@ test("4-player 4K: the moving return paints above the fan but below the overlapp
   }, before.y);
 
   await page.mouse.up();
+  // Motion handles drag end on its next frame. The refusal shake uses the
+  // browser's native timeline, so let it finish before advancing the glide.
+  await expect.poll(async () => {
+    await page.clock.runFor(16);
+    return card.evaluate(el => getComputedStyle(el).zIndex);
+  }).not.toBe("45");
+  await card.evaluate(async el => {
+    const shake = el.getAnimations().find(({ effect }) =>
+      effect instanceof KeyframeEffect && effect.getKeyframes().some(frame => "translate" in frame));
+    await shake?.finished;
+  });
   await page.clock.runFor(1200);
   expect(Math.abs((await card.boundingBox())!.y - before.y)).toBeLessThan(1);
   expect(await frames.jsonValue()).toEqual({ overlappingBar: true, overlappingFan: true, wrongOrder: false });
