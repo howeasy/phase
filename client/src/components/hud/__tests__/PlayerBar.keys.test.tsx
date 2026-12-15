@@ -4,13 +4,19 @@
  * key before the button could open its menu.
  */
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
-import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
+import {
+  buildGameState,
+  buildTargetSelectionProgress,
+  buildTargetSelectionSlot,
+  targetSelectionWaitingForFactory,
+} from "../../../test/factories/gameStateFactory.ts";
 import { PlayerHud } from "../PlayerHud.tsx";
 
 vi.mock("../../../game/dispatch.ts", async (importOriginal) => ({
@@ -38,6 +44,38 @@ describe("PlayerBar overflow triggers and the table's shortcuts", () => {
     cleanup();
     vi.mocked(dispatchAction).mockClear();
     vi.restoreAllMocks();
+  });
+
+  it.each(["Enter", "Space"])("keeps %s on the player target and answers once", async (key) => {
+    const user = userEvent.setup();
+    const legal = [{ Player: 0 }];
+    const waitingFor = targetSelectionWaitingForFactory
+      .withData({
+        selection: buildTargetSelectionProgress({ current_legal_targets: legal }),
+        target_slots: [buildTargetSelectionSlot({ legal_targets: legal })],
+      })
+      .forPlayer(0)
+      .build();
+    const dispatch = vi.fn().mockResolvedValue([]);
+    const original = useGameStore.getState().dispatch;
+    useGameStore.setState({ waitingFor, dispatch });
+    const shortcut = vi.fn();
+    window.addEventListener("keydown", shortcut);
+    try {
+      render(<Table />);
+      const target = document.querySelector<HTMLButtonElement>("button[data-hud-target]")!;
+      target.focus();
+      await user.keyboard(`[${key}]`);
+      expect(shortcut).not.toHaveBeenCalled();
+      expect(dispatchAction).not.toHaveBeenCalled();
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith({
+        type: "ChooseTarget",
+        data: { target: { Player: 0 } },
+      });
+    } finally {
+      window.removeEventListener("keydown", shortcut);
+      useGameStore.setState({ dispatch: original });
+    }
   });
 
   it("passes priority on Space pressed on the page itself", () => {
