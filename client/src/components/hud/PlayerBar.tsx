@@ -250,13 +250,14 @@ export function PlayerBar({
     <span
       data-testid="bar-step-name"
       title={step.step}
-      className={`flex h-7 items-center rounded-[7px] border border-cyan-300/45 bg-cyan-950/82 px-2 text-[11px] font-bold text-white ${
-        tight ? "min-w-0 max-w-full" : "shrink-0 whitespace-nowrap"
-      } ${
-        layout === "full" ? "w-[4.125rem] justify-center overflow-hidden" : "w-[6.5rem] justify-center"
+      // The name is never cut off. In `full` the chip grows with a long name (and
+      // the ladder steps down if the row no longer fits); narrower, the name
+      // takes a second line.
+      className={`flex h-7 items-center justify-center rounded-[7px] border border-cyan-300/45 bg-cyan-950/82 text-[11px] font-bold text-white ${
+        layout === "full" ? "min-w-[4.125rem] shrink-0 whitespace-nowrap px-2" : "w-[6.5rem] min-w-0 max-w-full px-1"
       }`}
     >
-      <span className={tight ? "min-w-0 truncate" : undefined}>{step.step}</span>
+      <span className={layout === "full" ? undefined : "min-w-0 whitespace-normal break-words text-center leading-3"}>{step.step}</span>
     </span>
   );
 
@@ -321,8 +322,8 @@ export function PlayerBar({
     if (empty !== plateEmpty) setPlateEmpty(empty);
   });
 
-  // Giving room back only happens on a slot resize: that is the one input the
-  // bar cannot see in its own box. `ResizeObserver` reports the slot's
+  // A slot resize gives room back (so does each new game state, above): it is
+  // the one input the bar cannot see in its own box. `ResizeObserver` reports the slot's
   // content box, so a log toggle or a reserve change counts.
   useEffect(() => {
     const frame = frameRef.current;
@@ -525,9 +526,9 @@ export function PlayerBar({
               />
             ) : null}
           </span>
-          {/* One life-block width at every name length. Only the final,
-              collapsed layout shortens it to reserve the persistent mode and
-              Manual chips; the turn owner's full name remains its tooltip. */}
+          {/* One life-block width at every name length. The tightened layouts
+              (`snug`, `collapsed`) shorten it; the turn owner's full name
+              remains its tooltip. */}
           <div className={`flex flex-col items-start ${tight ? "w-[76px] min-w-[76px]" : "w-[104px] min-w-[104px]"}`}>
             <span className="flex max-w-full items-center gap-1">
               <span
@@ -647,10 +648,10 @@ export function PlayerBar({
         </div>
         </div>
       </div>
-      {/* The status strip: a second bar directly above the slim bar, the same
-          width, that pops up only while there is floating mana or an icon to
-          show (monarch, initiative, energy, poison and the rest). It takes no
-          room from the bar, so the bar keeps one length, and it accepts
+      {/* The status strip: a second bar directly above the slim bar, as wide as
+          what it holds, that pops up only while there is floating mana or an
+          icon to show (monarch, initiative, energy, poison and the rest). It
+          takes no room from the bar, so the bar keeps one length, and it accepts
           covering some of the hand while it is up. It is fixed in place. */}
       {layout !== "collapsed" && (
         <div className="pointer-events-none absolute inset-x-0 bottom-full z-20 mb-1 flex justify-center">

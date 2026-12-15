@@ -1443,6 +1443,22 @@ for (const [width, height, touch] of [
           expect(tile.cut).toBe(false);
           if (tile.wide) expect(tile.shown).toBe(true);
         }
+        // A step with no tile is named in a chip: the name is never cut off,
+        // however long it is in the player's language.
+        const label = bar.locator('[data-testid="bar-step-name"]:visible > span:not([aria-hidden])');
+        if (phase === "Untap" && await label.count()) {
+          for (const text of ["Untap", "Opening hands", "Dégagement"]) {
+            await label.evaluate((node, value) => { node.textContent = value; }, text);
+            await page.waitForTimeout(100);
+            expect(await label.evaluate((node) => {
+              const chip = node.parentElement!.getBoundingClientRect();
+              const name = node.getBoundingClientRect();
+              // Wrapped out of sight below a one-line box: not shown at all.
+              if (name.top >= chip.bottom - 1) return false;
+              return node.scrollWidth > node.clientWidth + 1 || name.left < chip.left - 1 || name.right > chip.right + 1 || name.bottom > chip.bottom + 1;
+            }), text).toBe(false);
+          }
+        }
         // Nothing on the bar is clipped.
         expect(await bar.locator("[data-hud-bar-content]").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(2);
       });

@@ -221,7 +221,7 @@ function PhaseDot({
   // The slim bar uses 28px tiles (mock-up `.tile`); the row density stays the
   // landscape phone's larger, tap-friendlier size.
   const sizing = density === "bar"
-    // On a touch tablet the tap area is 46px tall and 30px wide: all eleven fit
+    // On a touch tablet the tap area is 44px tall and 30px wide: all eleven fit
     // one row, and each takes its own half of the 2px gap beside it.
     // The lit tile is one width for every step name, so the bar does not move
     // as the turn goes on.
