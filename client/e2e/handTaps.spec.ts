@@ -526,19 +526,21 @@ for (const [name, viewport, touch] of [["touch", { width: 768, height: 1024 }, t
 
     if (!touch) {
       test("the slim HUD plate takes nothing while gated, and works again after", async ({ page }) => {
-        await loadBoard(page, 7);
+        const connection = await onlineHand(page);
         const grid = page.locator("[data-board-grid]");
         const plate = grid.locator("[data-player-bar-slot] [data-hud-plate]");
-        const box = (await plate.boundingBox())!;
-        const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-        const takesPointer = () => page.evaluate(({ x, y }) =>
-          Boolean(document.elementFromPoint(x, y)?.closest("[data-hud-plate]")), at);
-
-        expect(await takesPointer()).toBe(true);
-        await grid.evaluate((element, classes) => element.classList.add(...classes), RECONNECT_GATE);
+        // The online board can still be fitting when the hand appears.
+        // Hit-test the live plate at each stage, including while inert.
+        const takesPointer = () => plate.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          if (!box.width || !box.height) return null;
+          return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        });
+        await expect.poll(takesPointer).toBe(true);
+        await connection.disconnect();
         expect(await takesPointer()).toBe(false);
-        await grid.evaluate((element, classes) => element.classList.remove(...classes), RECONNECT_GATE);
-        expect(await takesPointer()).toBe(true);
+        await connection.recover();
+        await expect.poll(takesPointer).toBe(true);
       });
     }
   });
