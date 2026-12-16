@@ -1761,13 +1761,18 @@ for (const [width, height, side] of [[812, 375, 0], [812, 375, 44], [568, 320, 0
       await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left: side, right: side, bottom: height === 254 ? 22 : side ? 21 : 0 } });
       await page.getByLabel(PEEK).tap();
       await openLog(page);
+      // Slice 1 exposes a board scrollport on short screens. Bring the
+      // count just inside its lower edge, leaving the fixed menu clear.
+      const expand = page.getByRole("button", { name: "Expand Mountain group", exact: true });
+      await expand.evaluate((el) => el.scrollIntoView({ block: "nearest", inline: "nearest" }));
+      await expect(expand).toBeInViewport({ ratio: 0.95 });
       const tab = await probe(page, RESTORE);
       expect(tab.exactReach, "the restore tab keeps 44px").toBeCloseTo(44, 1);
       expect(tab.reach.w, "touches reach that width").toBeGreaterThanOrEqual(43);
       expect(tab.tall, "and that height").toBeGreaterThanOrEqual(43);
       expect(tab.stolen, "its added area covers no control").toEqual([]);
       expect((await beneath(page)).controls, "no control lies under it").toEqual([]);
-      const count = (await page.getByRole("button", { name: "Expand Mountain group", exact: true }).boundingBox())!;
+      const count = (await expand.boundingBox())!;
       await page.touchscreen.tap(count.x + count.width / 2, count.y + count.height / 2);
       await expect(page.getByRole("button", { name: "Collapse Mountain group", exact: true }), "the pile expands").toBeVisible();
       if (width === 568) {
@@ -1814,27 +1819,12 @@ test.describe("log filter space", () => {
     await expect(play).toHaveCount(earlier.length);
     const cdp = await page.context().newCDPSession(page);
     const lift = async (id: number) => {
-      const land = handCard(id);
-      // The mobile fan takes the gesture on its hand surface. Lift the land
-      // while the filter still hides the list, without resizing to desktop.
-      const from = await land.evaluate((card) => {
-        const box = card.getBoundingClientRect();
-        const x = box.left + box.width / 2;
-        for (let y = box.top + 4; y < box.bottom; y += 4) {
-          if (document.elementFromPoint(x, y)?.closest("[data-player-hand]")) return { x, y };
-        }
-        throw new Error("Mountain is outside the hand surface");
-      });
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
-      await expect(page.locator("[data-card-preview]")).toBeVisible();
-      for (let step = 1; step <= 10; step++) {
-        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x, y: from.y - step * 20 }] });
-      }
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.getByRole("button", { name: /^View full hand/ }).first().tap();
+      const target = page.getByRole("dialog").locator(`button[data-object-id="${id}"]`);
+      await target.scrollIntoViewIfNeeded();
+      await target.tap();
       if (id === 301) await expect(page.getByLabel(PEEK)).toBeVisible();
-      else await expect(land).toHaveCount(0);
-      // Let Chromium settle the native swipe before the next touch.
-      await page.waitForTimeout(500);
+      else await expect(handCard(id)).toHaveCount(0);
     };
     await lift(312);
     await expect(play).toHaveCount(earlier.length + 1);
