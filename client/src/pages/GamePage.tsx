@@ -2117,7 +2117,8 @@ function GamePageContent({
         >
           <span aria-hidden data-hand-reference="" className="invisible pointer-events-none absolute bottom-0 h-[var(--hand-card-h)]" />
           <div
-            className={`absolute inset-x-0 ${isMobile && !cardCarried ? "overflow-clip" : ""}`}
+            data-slim-hand-band={slimBar || undefined}
+            className={`absolute inset-x-0 ${slimBar ? "flex flex-col justify-end" : ""} ${isMobile && !cardCarried ? "overflow-clip" : ""}`}
             style={{ bottom: plan.fanLift, height: plan.fanAnchor }}
           >
             <div

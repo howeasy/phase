@@ -118,6 +118,28 @@ const faceHidden = (container: HTMLElement, id: number) => face(container, id).c
 const ringOf = (container: HTMLElement, id: number) =>
   outer(container, id).querySelector<HTMLElement>('[data-ability-choice-ring="true"]');
 
+it("keeps a resting neighbour below the bar while the selected or reordered card crosses it", () => {
+  setHand(4);
+  giveHandPriority([{ type: "CastSpell", data: { object_id: 402, card_id: 1, targets: [] } }]);
+  const { container } = render(<PlayerHand slimBar />);
+  const draggedLayer = outer(container, 402).closest<HTMLElement>("[data-hand-peek]")!;
+  const neighbourLayer = outer(container, 403).closest<HTMLElement>("[data-hand-peek]")!;
+  expect(draggedLayer).toHaveAttribute("data-hand-peek", "resting");
+
+  fireEvent.click(outer(container, 402));
+  expect(draggedLayer).toHaveAttribute("data-hand-peek", "active");
+  expect(neighbourLayer).toHaveAttribute("data-hand-peek", "resting");
+
+  fireEvent.mouseLeave(container.querySelector("[data-player-hand]")!);
+  expect(draggedLayer).toHaveAttribute("data-hand-peek", "resting");
+  const zero = { x: 0, y: 0 };
+  act(() => dragStarts.get(402)!(new MouseEvent("pointerdown"), { point: zero, delta: zero, offset: zero, velocity: zero }));
+
+  expect(draggedLayer).toHaveAttribute("data-hand-peek", "active");
+  expect(neighbourLayer).toHaveAttribute("data-hand-peek", "resting");
+  expect(Number(draggedLayer.style.zIndex)).toBeGreaterThan(Number(neighbourLayer.style.zIndex));
+});
+
 /** The pieces jsdom lacks: the hovered hand card reports `:hover` and a rect. */
 function hoverCard(container: HTMLElement, id: number) {
   const source = outer(container, id);
@@ -163,17 +185,22 @@ it("keeps the battlefield anchored while a hand preview lifts and returns", asyn
   const demand = vi.fn();
   const { container } = render(<PlayerHand slimBar onDemand={demand} />);
   const source = container.querySelector<HTMLElement>('[data-hand-card][data-object-id="402"]')!;
-  const layer = Number(source.style.zIndex);
+  const surface = source.closest<HTMLElement>("[data-hand-peek]")!;
+  const layer = Number(surface.style.zIndex);
   const resting = demand.mock.lastCall?.[0].reach;
+  const peek = demand.mock.lastCall?.[0].peekHeight;
   expect(resting).toBeLessThan(0);
   fireEvent.pointerOver(source, { pointerType: "mouse", buttons: 0 });
-  await waitFor(() => expect(Number(source.style.zIndex)).toBeGreaterThan(layer));
+  await waitFor(() => expect(Number(surface.style.zIndex)).toBeGreaterThan(layer));
   expect(demand.mock.lastCall?.[0].reach).toBe(resting);
+  expect(demand.mock.lastCall?.[0].peekHeight).toBe(peek);
   act(() => useUiStore.getState().dismissPreview());
   expect(demand.mock.lastCall?.[0].reach).toBe(resting);
+  expect(demand.mock.lastCall?.[0].peekHeight).toBe(peek);
   fireEvent.pointerOut(source, { pointerType: "mouse" });
-  await waitFor(() => expect(Number(source.style.zIndex)).toBe(layer));
+  await waitFor(() => expect(Number(surface.style.zIndex)).toBe(layer));
   expect(demand.mock.lastCall?.[0].reach).toBe(resting);
+  expect(demand.mock.lastCall?.[0].peekHeight).toBe(peek);
 });
 
 // The hand fan stays visible around a hand zoom, but the one card the zoom grew

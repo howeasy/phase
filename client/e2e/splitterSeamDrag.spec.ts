@@ -161,10 +161,11 @@ const seamReading = (page: Page) => page.evaluate(() => {
 
 // The seam is a control a player really reaches: with the transparent resting
 // hand strip lying over the battlefield's lowest row, a press on the grip's visible
-// mark must still be the grip's, at every size from a tablet to 1080p, with the game
-// log closed and open. Those legs press the mark itself and fail when the strip is
-// what lies over it, even if some unpainted part of the handle still takes a drag.
-// The reserved hand band keeps even the 4K fan clear of the mark.
+// mark must still be the grip's, at every size from a tablet to 4K, with the game
+// log closed and open. The legs press the mark itself and fail when the strip or a
+// hand card is what lies over it: the resting hand peeks low enough to leave it
+// clear even at 3840x2160. The presses are real mouse events (the touch contexts
+// only set the device flags), and no style is injected to clear the way.
 const sizes = [
   [1024, 768, true], [1366, 1024, true], [1024, 1366, true], [1440, 900, false], [1920, 1080, false], [3840, 2160, false],
 ] as const;
