@@ -103,6 +103,25 @@ describe("EnchantmentsBadge", () => {
     expect(button!.getAttribute("data-actionable")).toBe("true");
   });
 
+  it("a click on the badge's hit-area wrapper, outside the button, opens the Aura dialog like the button", () => {
+    seedControlledAuraChoice(0);
+    render(<EnchantmentsBadge playerId={0} />);
+
+    const wrapper = screen.getByRole("button").parentElement as HTMLElement;
+    expect(wrapper).toHaveAttribute("data-badge-hit");
+    fireEvent.click(wrapper);
+    expect(useUiStore.getState().enchantmentsDialogPlayer).toBe(0);
+  });
+
+  it("a wrapper tap reaches a clickable ancestor once, not twice", () => {
+    seedControlledAuraChoice(0);
+    const onAncestorClick = vi.fn();
+    render(<div onClick={onAncestorClick}><EnchantmentsBadge playerId={0} /></div>);
+
+    fireEvent.click(screen.getByRole("button").parentElement as HTMLElement);
+    expect(onAncestorClick).toHaveBeenCalledTimes(1);
+  });
+
   it("does not advertise the controlled seat's decision to that seat", () => {
     seedControlledAuraChoice(1);
     render(<EnchantmentsBadge playerId={0} />);

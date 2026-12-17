@@ -4,7 +4,7 @@
 /// <reference lib="es2024.promise" />
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { expectReach44 } from "./hitTargetReach";
+import { expectPhaseTileReach, expectReach44 } from "./hitTargetReach";
 
 // The docked desktop bar against what shares its edge: the game log, the action
 // rail and a carried hand card. Loaded through the shipped Load Game State UI.
@@ -95,8 +95,8 @@ function barLayouts(page: Page, frames = 30) {
 test("the bar widens again when the game log closes, and settles", async ({ page }) => {
   await load(page, 1440, 900, "open");
   const bar = page.locator("[data-player-bar-layout]");
-  await expect(bar).toHaveAttribute("data-player-bar-layout", "compact");
-  expect(await barLayouts(page)).toEqual(["compact"]);
+  await expect(bar).toHaveAttribute("data-player-bar-layout", "snug");
+  expect(await barLayouts(page)).toEqual(["snug"]);
   await page.getByRole("button", { name: /close/i }).first().click();
   await expect(bar).toHaveAttribute("data-player-bar-layout", "full");
   expect(await barLayouts(page)).toEqual(["full"]);
@@ -547,7 +547,7 @@ test.describe("the bar's controls on a touch tablet", () => {
         await expect(current).toHaveCount(1);
         await expect(current).toBeVisible();
         await expect(current).toHaveAttribute("aria-label", /ombat/);
-        await expectReach44(current);
+        await expectPhaseTileReach(current);
         if (width === 1024 && log === "open") {
           await expect(page.locator("[data-player-hud-side-controls]")).toHaveAttribute("data-placement", "rail");
           const railBox = (await page.locator("[data-mobile-action-right]").boundingBox())!;
@@ -562,7 +562,7 @@ test.describe("the bar's controls on a touch tablet", () => {
         )).toBeLessThanOrEqual(0);
         expect(await barLayouts(page)).toHaveLength(1);
         const tiles = bar.getByRole("button", { name: /^Phase stop:/ }).filter({ visible: true });
-        await expectReach44(tiles);
+        await expectPhaseTileReach(tiles);
         const triggers = bar.getByRole("button", { name: /Open phase stop settings\.$|^Show more bar details$/ }).filter({ visible: true });
         if (await triggers.count()) {
           await expectReach44(triggers);
@@ -703,7 +703,9 @@ for (const [width, height] of [[744, 1133], [1024, 768], [1920, 1080], [3840, 21
 // A popover is portaled to the page, so it must go when a wider slot takes its
 // trigger away.
 test("the compact stop popover closes when the bar widens past it", async ({ page }) => {
-  await load(page, 1024, 768, "closed");
+  // With the log docked, a 1024px table is too narrow for every step; a little
+  // wider and the bar is compact.
+  await load(page, 1024, 768, "open");
   const bar = page.locator("[data-player-bar-layout]");
   let width = 1024;
   while (width < 1700 && (await bar.getAttribute("data-player-bar-layout")) !== "compact") {
@@ -956,6 +958,7 @@ const widthStates: [string, (state: ReturnType<typeof stateWithHand>) => unknown
   ["3 mana in the pool", (state) => withSeat0(state, { mana_pool: { mana: pooled(3) } })],
   ["7 mana in the pool", (state) => withSeat0(state, { mana_pool: { mana: pooled(7) } })],
   ["3 poison counters", (state) => withSeat0(state, { poison_counters: 3 })],
+  ["a step with no tile", (state) => ({ ...state, phase: "Untap" })],
 ];
 for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]] as const) {
   test(`the bar keeps one width in every game state at ${width}x${height}`, async ({ page }) => {
@@ -1138,15 +1141,15 @@ test("the replay board's lit bottom-side wash spills 8% of its board below it", 
   expect(Math.abs(read.height - 0.58 * read.board)).toBeLessThanOrEqual(1);
 });
 
-// The bar's width follows the chrome scale like the rest of the chrome: 800px
-// times `--screen-scale`, and it gives way only to the slot it sits in.
+// The bar is only as wide as what it holds, at every chrome scale, and it gives
+// way to the slot it sits in.
 for (const [width, height, touch] of [
   [1024, 768, false], [1180, 820, true], [1366, 1024, true], [1366, 768, false], [1440, 900, false],
   [1920, 1080, false], [2560, 1440, false], [3200, 1800, false], [3840, 2160, false],
   [1600, 900, false], [1600, 900, true], [1920, 1080, true], [2560, 1440, true], [3840, 2160, true],
 ] as const) test.describe(`bar width at the chrome scale, ${width}x${height}${touch ? " touch" : ""}`, () => {
   test.use({ hasTouch: touch });
-  for (const log of ["closed", "open"] as const) test(`is 800px (970px on a touch tablet) times the scale, or its slot, with the log ${log}`, async ({ page }) => {
+  for (const log of ["closed", "open"] as const) test(`hugs its contents, inside its slot, with the log ${log}`, async ({ page }) => {
     await load(page, width, height, log);
     await expect(page.locator("[data-player-bar-layout]")).toBeVisible();
     // The setup did what the case says: the docked log panel is up or absent
@@ -1155,42 +1158,290 @@ for (const [width, height, touch] of [
     await page.waitForTimeout(400);
     const read = await page.evaluate(() => {
       const bar = document.querySelector("[data-player-bar-layout]")!;
-      const frame = bar.parentElement!;
-      // The room the frame can take: ask for far more and let its max-width
-      // answer, so the reading does not depend on what the bar holds.
-      const own = frame.style.width;
-      frame.style.width = "100000px";
-      const frameRoom = frame.getBoundingClientRect().width;
-      frame.style.width = own;
-      // The slot's own content box, which does not depend on the frame's cap:
-      // a frame that clamps itself too early would otherwise pass as slot pressure.
-      const slotEl = document.querySelector("[data-player-bar-slot]")!;
-      const slotStyle = getComputedStyle(slotEl);
-      const slotContent = slotEl.clientWidth - Number.parseFloat(slotStyle.paddingLeft) - Number.parseFloat(slotStyle.paddingRight);
-      const room = Math.min(frameRoom, slotContent);
-      if (Math.abs(frameRoom - slotContent) > 1) throw new Error(`frame room ${frameRoom}px differs from the slot's content width ${slotContent}px`);
-      const scale = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--screen-scale"));
-      const touchTablet = matchMedia("(pointer: coarse) and (min-width: 700px) and (min-height: 700px)").matches;
-      return { scale, touchTablet, bar: bar.getBoundingClientRect().width, slot: room };
+      const slot = document.querySelector("[data-player-bar-slot]")!;
+      const style = getComputedStyle(slot);
+      const room = slot.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+      // Empty room would open up between two of the row's controls, or past
+      // the last one.
+      const box = bar.getBoundingClientRect();
+      const scale = box.width / (bar as HTMLElement).offsetWidth;
+      const boxes = Array.from(document.querySelector("[data-hud-bar-content]")!.children)
+        .map((child) => child.getBoundingClientRect())
+        .filter((child) => child.width > 0);
+      const gaps = boxes.slice(1).map((child, i) => (child.left - boxes[i].right) / scale);
+      return { bar: box.width, room, gap: Math.max(...gaps), tail: (box.right - boxes[boxes.length - 1].right) / scale };
     });
-    // The case's own pointer decides the width it is held to, not the other way round.
-    expect(read.touchTablet).toBe(touch && width >= 700 && height >= 700);
-    const nominal = (touch ? 970 : 800) * read.scale;
-    // Where the table is far wider than the bar, only the nominal width will do:
-    // a frame that clamps itself would otherwise be its own oracle.
-    // At 1600 the open log can legitimately take the room, so there the nominal
-    // width is asserted only where the slot has it to give.
-    if (width >= 1920 || read.slot >= nominal) expect(Math.abs(read.bar - nominal)).toBeLessThanOrEqual(1);
-    const expected = Math.min(nominal, read.slot);
-    test.info().annotations.push({ type: "bar, scale, room", description: `${read.bar}px, ${read.scale}, ${read.slot}px` });
-    expect(Math.abs(read.bar - expected)).toBeLessThanOrEqual(1);
+    test.info().annotations.push({ type: "bar, room, gap, tail", description: `${read.bar}px, ${read.room}px, ${read.gap}px, ${read.tail}px` });
+    expect(read.bar).toBeLessThanOrEqual(read.room + 1);
+    expect(read.gap).toBeLessThanOrEqual(24);
+    expect(read.tail).toBeGreaterThanOrEqual(0);
+    expect(read.tail).toBeLessThanOrEqual(12);
   });
 });
 
-// A touch screen needs 44px targets and an 18px gap between the phase tiles, so
-// its full arrangement is wider. Where the room is there, the eleven tiles stay in
+// The status strip: a small bar above the slim bar that comes up only while the
+// seat has mana in the pool or a badge to show, and goes down after a short
+// grace. It never changes the bar's width, never sits outside the bar's span,
+// and its badges are tooltip triggers, not controls.
+for (const [width, height, touch] of [[1024, 768, false], [1180, 820, true], [1920, 1080, false], [1920, 1080, true], [2560, 1440, false]] as const) {
+  test.describe(`status strip at ${width}x${height}${touch ? " touch" : ""}`, () => {
+    test.use({ hasTouch: touch });
+    const open = async (page: Page, make: (state: ReturnType<typeof stateWithHand>) => unknown) => {
+      await load(page, width, height, "closed");
+      await page.goto("/");
+      await page.getByRole("button", { name: "Load Game State", exact: true }).click();
+      await page.getByRole("textbox").fill(JSON.stringify(make(stateWithHand(7))));
+      await page.getByRole("button", { name: "Load", exact: true }).click();
+      await expect(page.locator("[data-hand-card]")).toHaveCount(7);
+    };
+    const strip = (page: Page) => page.locator("[data-hud-bar-trailing]");
+    // Distinct spending restrictions used to produce one symbol per unit.
+    for (const count of width === 1180 ? [6, 16] : width === 1920 && !touch ? [11, 16] : []) {
+      test(`counts restricted mana by color and keeps the last badge reachable (${count} types)`, async ({ page }) => {
+        const types = ["Elf", "Human", "Goblin", "Zombie", "Angel", "Dragon", "Wizard", "Warrior",
+          "Soldier", "Vampire", "Knight", "Druid", "Merfolk", "Beast", "Cleric", "Bird"];
+        const mana = types.slice(0, count).flatMap((type, index) => POOL_COLORS.map((color, i) => ({
+          color, source_id: 1, pip_id: index * POOL_COLORS.length + i + 1, snow: false,
+          restrictions: [{ OnlyForCreatureType: type }],
+        })));
+        await open(page, state => withSeat0(state, { mana_pool: { mana }, poison_counters: 3 }));
+        const row = strip(page);
+        await expect(row.locator("[data-mana-count]")).toHaveText(POOL_COLORS.map(() => String(count)));
+        await expect(row).toBeInViewport({ ratio: 1 });
+        const badge = row.locator("[data-plate-badges] > .group").last();
+        await expect(badge).toBeInViewport({ ratio: 0.95 });
+        expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        const green = row.getByLabel(`Green mana: ${count}`);
+        if (touch) await green.tap();
+        else await green.hover();
+        await expect(page.getByRole("tooltip")).toContainText(`${count} × Spend only to cast a creature spell of the chosen type`);
+        if (touch) await green.tap();
+        else await page.mouse.move(10, 10);
+        await expect(page.getByRole("tooltip")).toHaveCount(0);
+        // Separately exercise the strip's overflow fallback. Widen the content
+        // before the badge to reach the rail and then exceed the viewport.
+        await row.locator("[data-mana-pool-summary]").evaluate((pool, span) => {
+          pool.style.minWidth = `${span}px`;
+        }, count * POOL_COLORS.length * 24);
+        await expect(row).toHaveAttribute("tabindex", "0");
+        await expect(badge).not.toBeInViewport();
+        if (touch) {
+          const cdp = await page.context().newCDPSession(page);
+          const box = (await row.boundingBox())!;
+          const y = box.y + box.height / 2;
+          for (let swipe = 0; swipe < 8 && !await row.evaluate(el => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1); swipe++) {
+            const x = box.x + box.width * 0.9;
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+            for (let step = 1; step <= 8; step++) {
+              await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - box.width * step / 10, y }] });
+            }
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          }
+        } else {
+          await row.focus();
+          await page.keyboard.press("End");
+        }
+        await expect(badge).toBeInViewport({ ratio: 0.95 });
+        if (touch) await badge.tap();
+        else await badge.hover();
+        await expect(page.getByRole("tooltip")).toBeVisible();
+      });
+    }
+    test("stays down with nothing to show, and the bar does not move", async ({ page }) => {
+      await open(page, (state) => state);
+      await page.waitForTimeout(900);
+      await expect(strip(page)).toHaveAttribute("data-open", "false");
+      await expect(strip(page)).toHaveAttribute("aria-hidden", "true");
+      await expect(strip(page)).toBeHidden();
+    });
+    test("shows a numeric count for each mana color, including one", async ({ page }) => {
+      await open(page, (state) => withSeat0(state, { mana_pool: { mana: pooled(3) } }));
+      await expect(strip(page)).toHaveAttribute("data-open", "true");
+      await expect(strip(page).getByLabel("Blue mana: 1")).toHaveText("1");
+      await expect(strip(page).getByLabel("Green mana: 2")).toHaveText("2");
+      await expect(strip(page).locator("[data-mana-pool-summary] img")).toHaveCount(0);
+      await expect(strip(page).locator("[data-plate-badges] > *")).toHaveCount(0);
+    });
+    test("comes up over the bar for mana and badges, inside the bar's span", async ({ page }) => {
+      await open(page, (state) => withSeat0(state, { mana_pool: { mana: pooled(7) }, poison_counters: 3 }));
+      await expect(strip(page)).toHaveAttribute("data-open", "true");
+      await expect(strip(page)).toBeVisible();
+      await page.waitForTimeout(700);
+      const bar = (await page.locator("[data-player-bar-layout]").boundingBox())!;
+      const box = (await strip(page).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(bar.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(bar.x + bar.width + 1);
+      expect(box.y + box.height).toBeLessThanOrEqual(bar.y + 1);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      // The bar itself keeps its one width: the same table with nothing to show.
+      await open(page, (state) => state);
+      await page.waitForTimeout(900);
+      const idle = await page.evaluate(() => document.querySelector("[data-player-bar-layout]")!.getBoundingClientRect().width);
+      expect(Math.abs(idle - bar.width)).toBeLessThanOrEqual(1);
+    });
+  });
+}
+
+// Phone sizes (the phone gate): there the HUD is the stacked one, not the slim
+// bar, so the status strip does not exist and mana and badges stay in the
+// plate's own row, as on main. The page does not scroll sideways.
+for (const [width, height] of [[375, 812], [390, 844], [812, 375], [568, 320]] as const) {
+  test.describe(`status strip at the phone size ${width}x${height} touch`, () => {
+    test.use({ hasTouch: true });
+    test("is not drawn: the stacked HUD keeps mana and badges in its own row", async ({ page }) => {
+      await load(page, width, height, "closed");
+      await page.goto("/");
+      await page.getByRole("button", { name: "Load Game State", exact: true }).click();
+      const base = stateWithHand(7);
+      const state = withSeat0(base, { mana_pool: { mana: pooled(3) }, energy: 4 });
+      await page.getByRole("textbox").fill(JSON.stringify(state));
+      await page.getByRole("button", { name: "Load", exact: true }).click();
+      await expect(page.locator("[data-hand-card]").first()).toBeVisible();
+      await page.waitForTimeout(900);
+      await expect(page.locator("[data-hud-bar-trailing]")).toHaveCount(0);
+      await expect(page.locator("[data-player-bar-layout]")).toHaveCount(0);
+      await expect(page.locator("[data-mana-pool-summary]").first()).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+    });
+  });
+}
+
+// Badges in the strip, as read from the page: their wrappers (the tooltip
+// triggers, and the wrappers of the badges that are buttons) in row order.
+const STRIP_BADGES = "[data-plate-badges] > :is(.group, [data-badge-hit])";
+const loadStripBadges = async (page: Page, width: number, height: number) => {
+  await load(page, width, height, "closed");
+  await page.goto("/");
+  await page.getByRole("button", { name: "Load Game State", exact: true }).click();
+  const base = stateWithHand(7);
+  // An Aura attached to the player: its badge is a button, not a tooltip trigger.
+  const aura = {
+    ...Object.values(base.objects)[0], id: 90, card_id: 90, owner: 1, controller: 1, zone: "Battlefield",
+    name: "Curse", attached_to: { type: "Player", data: 0 },
+    card_types: { supertypes: [], core_types: ["Enchantment"], subtypes: ["Aura", "Curse"] },
+  };
+  const state = {
+    ...base, monarch: 0, initiative: 0, battlefield: [90],
+    objects: { ...base.objects, 90: aura },
+    players: base.players.map((player, seat) => (seat === 0 ? { ...player, energy: 4, poison_counters: 3 } : player)),
+  };
+  await page.getByRole("textbox").fill(JSON.stringify(state));
+  await page.getByRole("button", { name: "Load", exact: true }).click();
+  await expect(page.locator("[data-hand-card]")).toHaveCount(7);
+  await expect(page.locator("[data-hud-bar-trailing]")).toHaveAttribute("data-open", "true");
+  await page.waitForTimeout(900);
+};
+
+// On a touch screen each badge in the strip has an invisible hit area: the strip's
+// own box around the badge plus the 4px gap under it, as wide as the badge's own
+// slice of the row. It never reaches above the strip, where the resting hand's
+// cards keep their taps, and never down onto the bar. (It is not 44px: see the
+// PR's known limits.)
+for (const [width, height] of [[1180, 820], [1920, 1080]] as const) {
+  test.describe(`status strip badge hit areas at ${width}x${height} touch`, () => {
+    test.use({ hasTouch: true });
+    test("every point of every badge's slice, within the strip's box and the gap under it, is its own", async ({ page }) => {
+      await loadStripBadges(page, width, height);
+      // Preconditions: a coarse pointer, several badges, one of them a wrapped button.
+      expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+      const read = await page.evaluate((selector) => {
+        const wrappers = Array.from(document.querySelectorAll(selector));
+        const boxes = wrappers.map((node) => node.getBoundingClientRect());
+        const strip = document.querySelector("[data-hud-bar-trailing]")!.getBoundingClientRect();
+        const barTop = document.querySelector("[data-player-bar-layout]")!.getBoundingClientRect().top;
+        return {
+          strip: { top: strip.top, bottom: strip.bottom }, barTop,
+          wrapped: document.querySelectorAll("[data-plate-badges] > [data-badge-hit]").length,
+          badges: wrappers.map((node, index) => {
+            const box = boxes[index];
+            // The badge's slice: edges at the midpoints between neighbours, 2px
+            // out at the ends of the row.
+            const left = index === 0 ? box.left - 2 : (boxes[index - 1].right + box.left) / 2;
+            const right = index === wrappers.length - 1 ? box.right + 2 : (box.right + boxes[index + 1].left) / 2;
+            const own = (x: number, y: number) => {
+              const hit = document.elementFromPoint(x, y);
+              return hit !== null && node.contains(hit);
+            };
+            const cx = box.left + box.width / 2;
+            const cy = box.top + box.height / 2;
+            // How far the hit area really reaches, by hit-testing from the badge.
+            let top = cy;
+            while (top > 0 && own(cx, top - 1)) top -= 1;
+            let bottom = cy;
+            while (bottom < window.innerHeight && own(cx, bottom + 1)) bottom += 1;
+            let misses = 0;
+            let samples = 0;
+            for (let y = top + 1; y < bottom; y += 2) {
+              for (let x = left + 1; x < right - 1; x += 1) {
+                samples += 1;
+                if (!own(x, y)) misses += 1;
+              }
+            }
+            return { index, left: box.left, top, bottom, samples, misses };
+          }),
+        };
+      }, STRIP_BADGES);
+      test.info().annotations.push({ type: "badge hit areas", description: JSON.stringify(read) });
+      expect(read.badges.length).toBeGreaterThanOrEqual(4);
+      expect(read.wrapped).toBeGreaterThanOrEqual(1);
+      expect(read.badges.map((badge) => badge.left)).toEqual([...read.badges.map((badge) => badge.left)].sort((a, b) => a - b));
+      for (const badge of read.badges) {
+        // Reaches the strip's own box top and bottom, so it is at least as tall as the strip.
+        expect(badge.top).toBeLessThanOrEqual(read.strip.top + 1);
+        expect(badge.bottom).toBeGreaterThanOrEqual(read.strip.bottom - 1);
+        // Never above the strip (the hand's), and never down onto the bar.
+        expect(badge.top).toBeGreaterThanOrEqual(read.strip.top - 1);
+        expect(badge.bottom).toBeLessThanOrEqual(Math.min(read.strip.bottom + 5, read.barTop));
+        expect(badge.samples).toBeGreaterThan(20);
+        expect(badge.misses).toBe(0);
+      }
+    });
+    for (const [name, up] of [["a tap just above the strip goes to the hand card there, not to a badge", true], ["a tap in the strip's own box opens the badge", false]] as const) {
+      test(name, async ({ page }) => {
+        await loadStripBadges(page, width, height);
+        await expect(page.getByRole("tooltip")).toHaveCount(0);
+        const points = await page.evaluate((selector) => {
+          const node = document.querySelector(selector)!;
+          const box = node.getBoundingClientRect();
+          const strip = document.querySelector("[data-hud-bar-trailing]")!.getBoundingClientRect();
+          const cx = box.left + box.width / 2;
+          const above = { x: cx, y: strip.top - 3 };
+          const card = document.elementFromPoint(above.x, above.y)?.closest("[data-hand-card]") ?? null;
+          return { above, inStrip: { x: cx, y: strip.top + 3 }, overCard: card !== null, onBadge: node.contains(document.elementFromPoint(above.x, above.y)) };
+        }, `[data-plate-badges] > .group`);
+        if (up) {
+          // Precondition: the point above the strip is on a resting hand card.
+          expect(points.overCard).toBe(true);
+          expect(points.onBadge).toBe(false);
+          await page.touchscreen.tap(points.above.x, points.above.y);
+          await expect(page.getByRole("tooltip")).toHaveCount(0);
+        } else {
+          await page.touchscreen.tap(points.inStrip.x, points.inStrip.y);
+          await expect(page.getByRole("tooltip")).toHaveCount(1);
+        }
+      });
+    }
+  });
+}
+
+test("a fine pointer gets no extra hit area above the strip's badges", async ({ page }) => {
+  await loadStripBadges(page, 1920, 1080);
+  expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(false);
+  const reach = await page.evaluate((selector) => {
+    const node = document.querySelector(selector)!;
+    const box = node.getBoundingClientRect();
+    const cx = box.left + box.width / 2;
+    let top = box.bottom;
+    while (top > 0 && node.contains(document.elementFromPoint(cx, top - 1))) top -= 1;
+    return { tall: box.bottom - top, drawn: box.height };
+  }, STRIP_BADGES);
+  expect(reach.tall).toBeLessThanOrEqual(reach.drawn + 1);
+});
+
+// A touch screen gets 44px-tall targets on 28px tiles. Where the room is there, the eleven tiles stay in
 // the row in every game state, and the bar keeps one width.
-for (const [width, height] of [[1600, 900], [1920, 1080], [2560, 1440], [3840, 2160]] as const) {
+for (const [width, height] of [[1180, 820], [1600, 900], [1920, 1080], [2560, 1440], [3840, 2160]] as const) {
   test.describe(`touch bar at ${width}x${height}`, () => {
     test.use({ hasTouch: true });
     test("keeps the full phase row and one width in every game state", async ({ page }) => {
@@ -1208,9 +1459,110 @@ for (const [width, height] of [[1600, 900], [1920, 1080], [2560, 1440], [3840, 2
         seen.push([name, await bar.getAttribute("data-player-bar-layout"), (await bar.boundingBox())!.width]);
       }
       test.info().annotations.push({ type: "layout and width by state", description: JSON.stringify(seen) });
-      expect(seen.map(([, layout]) => layout)).toEqual(seen.map(() => "full"));
+      expect(seen.map(([, layout]) => layout)).toEqual(seen.map(() => width === 1180 ? "snug" : "full"));
       const widths = seen.map(([, , w]) => w);
       expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
     });
   });
 }
+
+// Every step stays on the bar at every desktop and tablet size, with the log
+// open or closed and with or without mana and badges. The one exception is a
+// 1024px-wide table with the log docked: the bar's slot is about 300px, too
+// narrow for eleven tiles, so it shows the current step, never a cut-off name.
+const POOL_COLORS = ["White", "Blue", "Black", "Red", "Green", "Colorless"];
+for (const [width, height, touch] of [
+  [1024, 768, true], [1280, 720, true], [1280, 720, false], [1366, 1024, true], [1024, 1366, true],
+  [1920, 1080, false], [1920, 1080, true], [3840, 2160, false],
+] as const) test.describe(`every step is on the bar at ${width}x${height} by ${touch ? "touch" : "mouse"}`, () => {
+  test.use({ hasTouch: touch });
+  for (const log of ["open", "closed"] as const) {
+    for (const [busy, phase] of [[false, "PreCombatMain"], [true, "PreCombatMain"], [false, "Untap"]] as const) {
+      test(`with the log ${log}${busy ? ", holding mana and badges" : ""}${phase === "Untap" ? ", in Untap" : ""}`, async ({ page }) => {
+        await load(page, width, height, log);
+        if (busy || phase === "Untap") {
+          await page.goto("/");
+          await page.getByRole("button", { name: "Load Game State", exact: true }).click();
+          const base = stateWithHand(7);
+          const state = !busy ? { ...base, phase } : {
+            ...base, monarch: 0, initiative: 0, city_blessing: [0],
+            players: base.players.map((player, seat) => (seat === 0 ? {
+              ...player, energy: 4, poison_counters: 3,
+              mana_pool: { mana: POOL_COLORS.map((color, i) => ({ color, source_id: 1, pip_id: i + 1, snow: false, restrictions: [] })) },
+            } : player)),
+          };
+          await page.getByRole("textbox").fill(JSON.stringify(state));
+          await page.getByRole("button", { name: "Load", exact: true }).click();
+          await expect(page.locator("[data-hand-card]")).toHaveCount(7);
+        }
+        const bar = page.locator("[data-player-bar-layout]");
+        const tiles = bar.getByRole("button", { name: /^Phase stop:/ }).filter({ visible: true });
+        const narrow = width === 1024 && log === "open";
+        // Untap has no tile of its own, so the narrow bar shows its name alone.
+        await expect(tiles).toHaveCount(narrow ? (phase === "Untap" ? 0 : 1) : 11);
+        // All on one line.
+        expect(new Set(await tiles.evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().top)))).size).toBeLessThanOrEqual(1);
+        if (busy && !narrow) {
+          const strip = page.locator("[data-hud-bar-trailing]");
+          await expect(strip).toBeVisible();
+          // Polled: the content slides to its place while the strip comes up.
+          await expect.poll(() => strip.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+          // One line, however much it holds.
+          const middles = await strip.locator("[data-mana-count], [data-plate-badges] > *").evaluateAll((items) => items.map((item) => {
+            const box = item.getBoundingClientRect();
+            return box.top + box.height / 2;
+          }));
+          expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(4);
+        }
+        // No tile is squeezed below its 28px face.
+        if (await tiles.count()) {
+          expect(Math.min(...await tiles.evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).offsetWidth)))).toBeGreaterThanOrEqual(28);
+        }
+        // The lit tile names its step in full, or shows its icon alone.
+        // A full-width lit tile does show it.
+        const lit = await bar.locator('[data-phase-current="true"]:visible').evaluateAll((buttons) => buttons.map((button) => {
+          const line = button.querySelector("[data-phase-name-line]")!.getBoundingClientRect();
+          const name = button.querySelector("[data-phase-name-line] span")!.getBoundingClientRect();
+          const shown = name.top < line.bottom - 1;
+          return { wide: (button as HTMLElement).offsetWidth >= 96, shown, cut: shown && (name.left < line.left - 1 || name.right > line.right + 1) };
+        }));
+        expect(lit).toHaveLength(phase === "Untap" ? 0 : 1);
+        for (const tile of lit) {
+          expect(tile.cut).toBe(false);
+          if (tile.wide) expect(tile.shown).toBe(true);
+        }
+        // A step with no tile is named in a chip: the name is never cut off,
+        // however long it is in the player's language.
+        const label = bar.locator('[data-testid="bar-step-name"]:visible span:not([aria-hidden]):not(:has(span))');
+        if (phase === "Untap") {
+          await expect(label).toHaveCount(1);
+          await expect(label).toHaveText("Untap");
+          for (const text of ["Untap", "Opening hands", "Dégagement"]) {
+            await label.evaluate((node, value) => { node.textContent = value; }, text);
+            await page.waitForTimeout(100);
+            // At the chip's own width, and squeezed far below it.
+            for (const squeeze of ["", "14px"]) {
+              expect(await label.evaluate((node, width) => {
+                const chip = node.closest<HTMLElement>('[data-testid="bar-step-name"]')!;
+                const own = chip.style.width;
+                if (width) chip.style.width = width;
+                const box = node.parentElement!.getBoundingClientRect();
+                const name = node.getBoundingClientRect();
+                // Wrapped out of the box, below or beside it: not shown at all.
+                const hidden = name.top >= box.bottom - 1 || name.left >= box.right - 1;
+                const cut = !hidden && (node.scrollWidth > node.clientWidth + 1 || name.left < box.left - 1
+                  || name.right > box.right + 1 || name.top < box.top - 1 || name.bottom > box.bottom + 1);
+                // A chip of its own width does show the short name.
+                const lost = !width && hidden && chip.offsetWidth >= 60 && node.textContent === "Untap";
+                chip.style.width = own;
+                return cut || lost;
+              }, squeeze), `${text} ${squeeze}`).toBe(false);
+            }
+          }
+        }
+        // Nothing on the bar is clipped.
+        expect(await bar.locator("[data-hud-bar-content]").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(2);
+      });
+    }
+  }
+});

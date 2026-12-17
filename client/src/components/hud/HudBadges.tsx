@@ -1,4 +1,5 @@
 import type { ParseKeys, TFunction } from "i18next";
+import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -285,6 +286,12 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
   }, [cancelClose]);
   useEffect(() => () => cancelClose(), [cancelClose]);
 
+  const dismiss = useCallback(() => {
+    cancelClose();
+    setHoverOpen(false);
+    setPinned(false);
+  }, [cancelClose]);
+
   // Dismiss a pinned panel on the next outside click or on Escape — the two
   // gestures a latched overlay has to answer to.
   useEffect(() => {
@@ -297,14 +304,15 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
       // hover — the panel would close the moment it was touched.
       if (
         event.target instanceof Node
-        && chipRef.current?.contains(event.target) !== true
+        // The chip's wrapper too: it is the chip's own hit area.
+        && chipRef.current?.parentElement?.contains(event.target) !== true
         && panelRef.current?.contains(event.target) !== true
       ) {
-        setPinned(false);
+        dismiss();
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPinned(false);
+      if (event.key === "Escape") dismiss();
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -312,7 +320,7 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [pinned]);
+  }, [pinned, dismiss]);
 
   // CR 309.4a: the marker starts on room index 0; players count from 1.
   const position = room.room.index + 1;
@@ -325,6 +333,19 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
   const open = hoverOpen || pinned;
   return (
     <>
+      {/* The wrapper carries the status strip's coarse-pointer hit area: the
+          button clips its own overflow, so it cannot. */}
+      <span
+        data-badge-hit=""
+        className="relative inline-flex shrink-0"
+        onClick={(event) => {
+          // A tap on the hit area outside the button is a tap on the button.
+          if (event.target !== event.currentTarget) return;
+          // The button's own click bubbles on; this one must not as well.
+          event.stopPropagation();
+          chipRef.current?.click();
+        }}
+      >
       <button
         type="button"
         ref={chipRef}
@@ -335,13 +356,15 @@ export function DungeonBadge({ room }: DungeonBadgeProps) {
         onMouseLeave={onLeave}
         onFocus={onEnter}
         onBlur={onLeave}
-        onClick={() => setPinned((wasPinned) => !wasPinned)}
+        onClick={() => pinned ? dismiss() : setPinned(true)}
+        onKeyDown={keepActivationKeysLocal}
         className="relative inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 overflow-hidden rounded-full bg-violet-500/85 px-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-violet-50 ring-1 ring-violet-300/70 shadow-[0_0_12px_rgba(139,92,246,0.45)] transition hover:bg-violet-400/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-violet-200"
       >
         <span aria-hidden className="text-[12px] leading-none drop-shadow-[0_1px_1px_rgba(0,0,0,0.5)]">🏰</span>
         <span className="relative truncate">{room.dungeon_name}</span>
         <span className="relative tabular-nums text-white">{position}/{room.room_count}</span>
       </button>
+      </span>
       {open && chipRef.current ? (
         <span onMouseEnter={onEnter} onMouseLeave={onLeave}>
           <DungeonMapPopover anchorEl={chipRef.current} view={room} panelRef={panelRef} />

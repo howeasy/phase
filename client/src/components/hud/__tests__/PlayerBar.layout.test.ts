@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   nextBarLayout,
-  trailingContentShrank,
   type PlayerBarLayout,
 } from "../PlayerBar.tsx";
 
@@ -13,14 +12,15 @@ import {
  */
 describe("PlayerBar measured layout ladder", () => {
   it("keeps the arrangement it is in while its measured row fits", () => {
-    const arrangements: PlayerBarLayout[] = ["full", "compact", "collapsed"];
+    const arrangements: PlayerBarLayout[] = ["full", "snug", "compact", "collapsed"];
     for (const arrangement of arrangements) {
       expect(nextBarLayout(arrangement, false)).toBe(arrangement);
     }
   });
 
   it("degrades one arrangement at a time and stays at the floor", () => {
-    expect(nextBarLayout("full", true)).toBe("compact");
+    expect(nextBarLayout("full", true)).toBe("snug");
+    expect(nextBarLayout("snug", true)).toBe("compact");
     expect(nextBarLayout("compact", true)).toBe("collapsed");
     expect(nextBarLayout("collapsed", true)).toBe("collapsed");
   });
@@ -31,14 +31,5 @@ describe("PlayerBar measured layout ladder", () => {
     expect(nextBarLayout("collapsed", false, true)).toBe("full");
     expect(nextBarLayout("compact", true, true)).toBe("full");
     expect(nextBarLayout("full", false, true)).toBe("full");
-  });
-
-  it("only treats a narrower trailing row as a content shrink", () => {
-    expect(trailingContentShrank(120, 90)).toBe(true);
-    expect(trailingContentShrank(120, 121)).toBe(false);
-    // Sub-pixel rounding is not a shrink, and a hidden/absent row says nothing.
-    expect(trailingContentShrank(120, 119)).toBe(false);
-    expect(trailingContentShrank(null, 90)).toBe(false);
-    expect(trailingContentShrank(90, null)).toBe(false);
   });
 });

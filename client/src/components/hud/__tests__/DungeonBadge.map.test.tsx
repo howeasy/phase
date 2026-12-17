@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DungeonRoomView } from "../../../adapter/types.ts";
@@ -322,5 +323,37 @@ describe("DungeonBadge map panel", () => {
       "src",
       "https://cards.scryfall.io/large/front/a/9/a9d56324-8293-4500-a9ad-fed351ccf966.jpg",
     );
+  });
+});
+
+describe("DungeonBadge in the status strip", () => {
+  afterEach(cleanup);
+
+  it("sits in a [data-badge-hit] wrapper, so the strip's coarse-pointer hit area is not clipped by the button's own overflow", () => {
+    render(<DungeonBadge room={lostMine()} />);
+    const button = screen.getByRole("button", { name: /Lost Mine of Phandelver/ });
+    const wrapper = button.parentElement;
+    expect(wrapper).toHaveAttribute("data-badge-hit");
+    expect(wrapper?.children).toHaveLength(1);
+    expect(wrapper?.className).not.toContain("overflow-hidden");
+  });
+
+  it.each(["button", "wrapper", "Enter", "Space", "Escape"])("dismisses a focused pinned panel with %s", async (control) => {
+    const user = userEvent.setup();
+    render(<DungeonBadge room={lostMine()} />);
+    const button = screen.getByRole("button", { name: /Lost Mine of Phandelver/ });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    await user.tab();
+    expect(button).toHaveFocus();
+    const activate = async () => {
+      if (control === "wrapper") fireEvent.click(button.parentElement as HTMLElement);
+      else if (control === "button") await user.click(button);
+      else await user.keyboard(control === "Space" ? "[Space]" : "[Enter]");
+    };
+    await activate();
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    if (control === "Escape") await user.keyboard("[Escape]");
+    else await activate();
+    expect(button).toHaveAttribute("aria-expanded", "false");
   });
 });

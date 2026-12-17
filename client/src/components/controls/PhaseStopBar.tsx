@@ -172,7 +172,7 @@ export function usePhaseStopCycle(phase: Phase): {
  * One phase tile. Two densities share the same read:
  * - `row`: the landscape-phone combat group behind the action rail's "more"
  *   control; the current tile widens to name its step.
- * - `bar`: the desktop slim bar's ten tiles (28px); the current one widens to
+ * - `bar`: the desktop slim bar's eleven tiles (28px); the current one widens to
  *   name its step, and the single global `PhaseTick` draws the amber mark.
  *
  * Progress (mock-up `progress`): a tile is filled with a thin underline only
@@ -221,11 +221,11 @@ function PhaseDot({
   // The slim bar uses 28px tiles (mock-up `.tile`); the row density stays the
   // landscape phone's larger, tap-friendlier size.
   const sizing = density === "bar"
-    // On a touch tablet the tap area is 44px both ways: the tiles spread to give
-    // each its own half of the gap beside it, and the drawn tile stays 28px.
+    // On a touch tablet the tap area is 44px tall and 30px wide: all eleven fit
+    // one row, and each takes its own half of the 2px gap beside it.
     // The lit tile is one width for every step name, so the bar does not move
     // as the turn goes on.
-    ? `h-7 rounded-[7px] p-0 before:absolute before:-inset-[3px] before:content-[''] touch-tablet:before:-inset-[9px] ${isActive ? "w-[6.5rem] min-w-0 gap-1.5 px-2 touch-tablet:min-w-7" : "w-7"}`
+    ? `h-7 rounded-[7px] p-0 before:absolute before:-inset-[3px] before:content-[''] touch-tablet:before:-inset-x-[2px] touch-tablet:before:-inset-y-[9px] ${isActive ? "w-[6.5rem] min-w-7 px-1.5" : "w-7 shrink-0"}`
     : `h-6 w-6 gap-1.5 rounded-[7px] lg:h-8 lg:p-1 ${
         isActive ? "lg:w-auto lg:min-w-8 lg:px-2" : "lg:w-8"
       }`;
@@ -262,18 +262,24 @@ function PhaseDot({
       className={`group relative flex items-center justify-center border transition-colors duration-150 ${sizing} ${border} ${fill} ${dimmed} ${flash ? "phase-tile-flash" : ""}`}
       style={flash ? { animationDuration: `${PHASE_FLASH_MS * speed}ms` } : undefined}
     >
-      <PhaseIconFor phase={phase} className={iconClass} />
-      {isActive && (
-        <span
-          aria-hidden
-          className={
-            density === "bar"
-              ? "min-w-0 truncate text-[11px] font-bold"
-              : "hidden whitespace-nowrap text-[11px] font-bold lg:inline"
-          }
-        >
-          {t(`phaseShortName.${phase}`)}
+      {density === "bar" && isActive ? (
+        // A name that does not fit wraps below this one-line box, out of sight:
+        // the tile shows its icon alone, never a cut-off name.
+        <span data-phase-name-line="" className="flex h-3.5 min-w-0 flex-wrap justify-center gap-x-1.5 overflow-hidden">
+          <PhaseIconFor phase={phase} className={iconClass} />
+          <span aria-hidden className="whitespace-nowrap text-[11px] font-bold leading-[14px]">
+            {t(`phaseShortName.${phase}`)}
+          </span>
         </span>
+      ) : (
+        <>
+          <PhaseIconFor phase={phase} className={iconClass} />
+          {isActive && (
+            <span aria-hidden className="hidden whitespace-nowrap text-[11px] font-bold lg:inline">
+              {t(`phaseShortName.${phase}`)}
+            </span>
+          )}
+        </>
       )}
       {isDone && !isActive && (
         <span
@@ -320,8 +326,8 @@ export function PhaseIndicatorRight() {
   );
 }
 
-/** The ten tiles, in step order, on the desktop slim bar. The three groups the
- *  old stacked row split into stay visually grouped: 3px between tiles and a
+/** The eleven tiles, in step order, on the desktop slim bar. The three groups the
+ *  old stacked row split into stay visually grouped: a gap between tiles and a
  *  5px spacer before Begin Combat and before the second main (mock-up
  *  `tiles`). */
 const PHASE_GROUP_BREAK_BEFORE: Partial<Record<Phase, true>> = {
@@ -329,11 +335,13 @@ const PHASE_GROUP_BREAK_BEFORE: Partial<Record<Phase, true>> = {
   PostCombatMain: true,
 };
 
-export function PhaseBarTiles({ className = "" }: { className?: string } = {}) {
+export function PhaseBarTiles({ className = "", wrap = false }: { className?: string; wrap?: boolean } = {}) {
   return (
     <div
       data-testid="bar-phase-tiles"
-      className={`flex items-center gap-1 touch-tablet:gap-[18px] ${className}`}
+      className={`flex items-center gap-1 touch-tablet:gap-y-[18px] ${wrap
+        ? "flex-wrap touch-tablet:gap-x-[18px] touch-tablet:[&>button]:before:!-inset-x-[9px]"
+        : "touch-tablet:gap-x-0.5"} ${className}`}
     >
       {PHASE_TILE_ORDER.map((phase) => (
         <Fragment key={phase}>
@@ -349,8 +357,8 @@ export function PhaseBarTiles({ className = "" }: { className?: string } = {}) {
 
 /**
  * The one phase tile the slim bar keeps when the hand area is too narrow for
- * all ten. It still carries its own stop control; the bar's overflow popover
- * exposes the other nine steps' stops.
+ * all eleven. It still carries its own stop control; the bar's popover exposes
+ * the other steps' stops.
  */
 export function PhaseCurrentTile({ phase }: { phase: Phase }) {
   return <PhaseDot phase={phase} density="bar" />;
