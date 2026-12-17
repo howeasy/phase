@@ -1505,7 +1505,8 @@ for (const [width, height, touch] of [
         if (busy && !narrow) {
           const strip = page.locator("[data-hud-bar-trailing]");
           await expect(strip).toBeVisible();
-          expect(await strip.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+          // Polled: the content slides to its place while the strip comes up.
+          await expect.poll(() => strip.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
           // One line, however much it holds.
           const middles = await strip.locator("[data-mana-count], [data-plate-badges] > *").evaluateAll((items) => items.map((item) => {
             const box = item.getBoundingClientRect();
