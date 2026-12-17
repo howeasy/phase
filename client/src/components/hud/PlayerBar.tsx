@@ -735,7 +735,7 @@ export function PlayerBar({
                   : { opacity: 0, y: 10, scale: 0.96 }
             }
             transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34, mass: 0.7 }}
-            style={{ pointerEvents: up ? "auto" : "none", originY: 1 }}
+            style={{ pointerEvents: up ? "var(--tap-through-events, auto)" as "auto" : "none", originY: 1 }}
             className={`data-[drawn=false]:invisible flex min-h-6 w-max shrink-0 items-center gap-x-2 rounded-lg border px-2 ${scrollStrip ? "max-w-full touch-pan-x overflow-x-auto overscroll-x-contain py-1" : "justify-center"} ${HUD_TONE_CLASSES[tone]} !bg-slate-950/97 ${onClick ? "cursor-pointer" : ""}`}
           >
             <motion.div layout="position" ref={plateContentRef} className="flex shrink-0 items-center gap-2">

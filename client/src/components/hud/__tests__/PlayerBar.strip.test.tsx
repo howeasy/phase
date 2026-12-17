@@ -41,7 +41,8 @@ describe("the status strip above the slim bar", () => {
     gameState.players[0].speed = 3;
     act(() => useGameStore.setState({ gameState: { ...gameState } }));
     expect(strip()).toContainElement(readout());
-    expect(strip()).toHaveStyle({ pointerEvents: "auto" });
+    // An input gate above (reconnecting) switches the strip off with the bar.
+    expect(strip()?.style.pointerEvents).toBe("var(--tap-through-events, auto)");
   });
 
   it("stays down, hidden from the accessibility tree, while there is nothing to show", () => {
