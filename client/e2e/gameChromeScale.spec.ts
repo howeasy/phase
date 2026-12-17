@@ -1055,6 +1055,47 @@ for (const { side, seat } of [{ side: "the viewer's", seat: 0 }, { side: "the op
   });
 }
 
+// Song of the Dryads made the opponent's Nightveil Specter a Forest, and a Wild Growth joined it; the Specter, now a land, is tapped.
+for (const exiled of [true, false]) {
+  test(`4K: opening the fan of the opponent's tapped land${exiled ? ", which holds an exiled card," : ""} keeps its row inside its band`, async ({ page }) => {
+    const state = boardState(2, false, "linked-exile");
+    state.objects[899] = boardObject("wild growth", 899, 0, "Battlefield", { attached_to: { type: "Object", data: 121 } });
+    state.battlefield.push(899);
+    Object.assign(state.objects[121], { tapped: true, attachments: [198, 899] });
+    if (!exiled) Object.assign(state, { exile_links: [] });
+    await page.setViewportSize({ width: 3840, height: 2160 });
+    await loadBoard(page, { seats: 2, display: "art_crop", tapRotation: "classic", restoredState: state });
+    const host = page.locator('[data-permanent-card="121"]');
+    await expect(host).toHaveAttribute("data-tap-angle", "90", { timeout: 30_000 });
+    const band = () => host.evaluate((element) => {
+      const scroller = element.closest("[data-opponent-rows-scroller]")!;
+      const row = element.closest<HTMLElement>("[data-opponent-paint-row]")!;
+      const box = scroller.getBoundingClientRect();
+      const painted = [element, ...Array.from(element.querySelectorAll("[data-permanent-card], [data-exile-ghost]"))].map((card) => card.getBoundingClientRect());
+      return {
+        zoom: Number(row.style.zoom || 1),
+        scroll: scroller.scrollHeight - scroller.clientHeight,
+        below: box.bottom - Math.max(...painted.map((card) => card.bottom)),
+        above: Math.min(...painted.map((card) => card.top)) - box.top,
+      };
+    });
+    await page.waitForTimeout(1500);
+    const closed = await band();
+    expect(closed.scroll).toBeLessThanOrEqual(1);
+    await host.click();
+    await page.mouse.move(0, 0);
+    await expect(host).toHaveAttribute("data-fan", "true");
+    await page.waitForTimeout(2500);
+    const open = await band();
+    // The row's padding already holds the open fan's swing: the land keeps no second copy of it below, so the row neither grows
+    // past its band nor shrinks.
+    expect(open.scroll).toBeLessThanOrEqual(1);
+    expect(open.zoom).toBeCloseTo(closed.zoom, 3);
+    expect(open.below).toBeGreaterThanOrEqual(0);
+    expect(open.above).toBeGreaterThanOrEqual(0);
+  });
+}
+
 for (const [width, height, scale] of [[1920, 1080, 1], [3840, 2160, 2]] as const) {
   test(`${width}x${height}: a creature's attachment count stays between its smallest and largest size`, async ({ page }) => {
     await page.setViewportSize({ width, height });

@@ -61,7 +61,7 @@ import {
   resolveObjectActivation,
 } from "../../viewmodel/cardActionChoice.ts";
 import { attachmentPeekPx, EXILE_GHOST_OFFSET_PX, PERMANENT_SPRING, permanentKeywordStrip, permanentTapAngle, permanentTapOvershoot, tapRestOverhangCss, TILTED_CARD_Z_INDEX } from "./tapGeometry.ts";
-import { InstantMovesContext, TapRoomContext, useTiltHold } from "./useTiltHold.ts";
+import { FanRoomBelowContext, InstantMovesContext, TapRoomContext, useTiltHold } from "./useTiltHold.ts";
 import { KEEP_DECO_TAP_SIZE, KEEP_TAP_SIZE } from "./useFitSeatZoom.ts";
 
 interface PermanentCardProps {
@@ -559,6 +559,7 @@ export const PermanentCard = memo(function PermanentCard({
   const reservesTilt = useTiltHold(obj?.tapped ? 1 : 0) > 0;
   // A roomy row holds the same room for an untapped card.
   const holdsTapRoom = useContext(TapRoomContext) || reservesTilt;
+  const keepsFanRoomBelow = useContext(FanRoomBelowContext);
   const useArtCropFace = battlefieldCardDisplay === "art_crop";
 
   const exileLinks = useGameStore(
@@ -1001,7 +1002,7 @@ export const PermanentCard = memo(function PermanentCard({
   // down from the same edge, so the host keeps the larger of the two.
   const roomBelowPx = Math.max(
     visibleExileLinks.length * EXILE_GHOST_OFFSET_PX,
-    reservesTilt && tapAngle > 45 ? Math.ceil(fanReserve * Math.sin(tapAngle * Math.PI / 180)) : 0,
+    keepsFanRoomBelow && reservesTilt && tapAngle > 45 ? Math.ceil(fanReserve * Math.sin(tapAngle * Math.PI / 180)) : 0,
   );
 
   // Combat state — check both UI selection and committed combat state

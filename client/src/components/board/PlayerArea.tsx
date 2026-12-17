@@ -22,6 +22,7 @@ import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import type { PlayerBattlefieldView } from "../../viewmodel/gameStateView.ts";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
+import { FanRoomBelowContext } from "./useTiltHold.ts";
 import { BattlefieldZoneOverflow } from "./BattlefieldZoneOverflow.tsx";
 import { CompactStrip } from "./CompactStrip.tsx";
 import { CommandDock } from "../zone/CommandDock.tsx";
@@ -317,7 +318,7 @@ function OpponentPaintRow({ row, style, heightFraction, fitActual = false, child
   return (
     <>
       <div ref={rowRef} className="min-w-0 w-full" data-opponent-paint-row={row} style={style}>
-        {children}
+        <FanRoomBelowContext.Provider value={false}>{children}</FanRoomBelowContext.Provider>
       </div>
       <div aria-hidden className="pointer-events-none invisible absolute h-0 w-0 overflow-hidden" style={variables}>
         <div ref={probeRef} data-opponent-paint-probe={row} style={{ height: "var(--opponent-paint-height, 0px)" }} />

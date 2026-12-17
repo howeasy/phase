@@ -42,5 +42,9 @@ export function useHeldTapIds(tapped: readonly number[]): readonly number[] {
 /** True while a row has room for every card's tilt: each card then keeps its tap room untapped, so a tap moves nothing. */
 export const TapRoomContext = createContext(false);
 
+/** False where the row's own padding already holds the room a quarter-turned card's open fan swings down into (an opponent's
+ * fitted row reserves every attachment's swept paint there), so the card keeps no second copy of it as its margin. */
+export const FanRoomBelowContext = createContext(true);
+
 /** Cards of this row take their new places at once: a slide to another line would cross the cards between. */
 export const InstantMovesContext = createContext(false);
