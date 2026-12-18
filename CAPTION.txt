@@ -1,3 +1,0 @@
-Corner action buttons (PR A), set 5 as Howard approved it on 2026-12-18.
-Left: main 7b03ab6885. Right: the combined tree afa0eba91a, which has every in-flight UI change together (list: audit/series/action-wording-frames/combined/COMBINED.md on the author's machine).
-Real card art, art crop, 4 players. other-empty = an opponent's turn; mine-empty = your own turn; mine-stack = your own turn with a spell on the stack.

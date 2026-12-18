@@ -1,0 +1,1 @@
+Set 5 key frames on main e19c9d1f6e: left main, right PR A (labels and crossfade at main width, captured on 77ef8a0a39; the final head 0b96dc6e9e draws the same buttons). Real card art, art crop, 4 players.
