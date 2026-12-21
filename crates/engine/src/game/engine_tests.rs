@@ -12819,6 +12819,7 @@ fn mint_copy(
             controller: owner,
             donor: None,
             double_faced: None,
+            creation_origin: Default::default(),
         }),
     };
     let mut events = Vec::new();

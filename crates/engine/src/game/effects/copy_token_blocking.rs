@@ -73,8 +73,11 @@ pub fn resolve(
             extra_keywords: vec![],
             additional_modifications: vec![],
         };
-        let copy_ability =
+        let mut copy_ability =
             ResolvedAbility::new(copy_effect, vec![], ability.source_id, ability.controller);
+        // CR 111.1 + CR 608.2c: the synthetic blocking-copy instruction inherits
+        // the creating ability's origin.
+        copy_ability.inherit_creation_origin_from(ability);
         crate::game::effects::token_copy::resolve(state, &copy_ability, events)?;
 
         // CR 506.3a + CR 707.2: an animated attacker's copy may be a noncreature.

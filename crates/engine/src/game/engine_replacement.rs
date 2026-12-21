@@ -5721,6 +5721,7 @@ fn apply_copy_target_choice(
                 controller: player,
                 donor: Some(ObjectIncarnationRef::from_object(target)),
                 double_faced: None,
+                creation_origin: Default::default(),
             };
             let Some(crate::types::game_state::PendingLiminalEntryResume::OutsideGameCard {
                 mut event,
@@ -11832,6 +11833,7 @@ mod tests {
             source_id: ObjectId(1),
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            creation_origin: Default::default(),
         };
 
         let battlefield_before = state.battlefield.clone();
@@ -11968,6 +11970,7 @@ mod tests {
             source_id: replacement_source,
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            creation_origin: Default::default(),
         };
         let battlefield_before = state.battlefield.clone();
 
@@ -12136,6 +12139,7 @@ mod tests {
                 source_id: replacement_source,
                 controller: PlayerId(0),
                 attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+                creation_origin: Default::default(),
             }),
             copy: None,
             enter_tapped: crate::types::proposed_event::EtbTapState::Unspecified,
@@ -14183,6 +14187,7 @@ mod tests {
                 donor: None,
                 // Single-faced fixture values: no other face to carry.
                 double_faced: None,
+                creation_origin: Default::default(),
             }),
             enter_tapped: EtbTapState::Unspecified,
             enter_with_counters: Vec::new(),
@@ -14633,6 +14638,7 @@ mod tests {
             replacement_applied: Default::default(),
             remaining_players: Vec::new(),
             trigger_context: None,
+            creation_origin: Default::default(),
         };
         state.priority_player = PlayerId(0);
         assert!(

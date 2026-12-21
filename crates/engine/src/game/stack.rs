@@ -2821,6 +2821,17 @@ fn finish_deferred_resolution_of_departed_spell(
     DeferredFinalPart::Completed
 }
 
+/// CR 111.1 + CR 405.2 + CR 608.2c: stamp the popped stack entry's exact id and
+/// each ability node's captured source occurrence (CR 400.7 + CR 608.2h) at the
+/// resolution entry seam. `KeywordAction` and `CombatDamage` entries carry no
+/// `ResolvedAbility` and take no stamp.
+fn stamp_resolved_stack_entry_creation_origin(state: &GameState, entry: &mut StackEntry) {
+    let entry_id = entry.id;
+    if let Some(ability) = entry.ability_mut() {
+        ability.stamp_creation_origin(entry_id, state);
+    }
+}
+
 /// CR 608.2: Resolve the top object on the stack.
 ///
 /// Returns the number of entries popped: 0 if admission refused or only an
@@ -2903,7 +2914,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
 
     // CR 405.5: When all players pass in succession, the top object on the stack resolves.
     let Some(PoppedStackEntry {
-        entry,
+        mut entry,
         stack_index,
         paid_facts: paid_snapshot,
         trigger_event_batch,
@@ -2912,6 +2923,9 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
     else {
         return 0;
     };
+    // CR 111.1 + CR 405.2 + CR 608.2c: capture the exact popped stack entry id
+    // and the ability's source occurrence before the carrier clone installs.
+    stamp_resolved_stack_entry_creation_origin(state, &mut entry);
     let report = TerminalStackReport {
         object_id: entry.id,
         chapter: resolving_saga_chapter(&entry),
@@ -5933,6 +5947,7 @@ fn self_counter_ability_is_batch_candidate(ability: &ResolvedAbility) -> bool {
         optional_targeting,
         optional,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _,
         optional_player,
         optional_for,
@@ -6207,6 +6222,7 @@ fn fixed_controller_gain_life_ability_is_batch_candidate(ability: &ResolvedAbili
         optional_targeting,
         optional,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _,
         optional_player,
         optional_for,
@@ -6460,6 +6476,7 @@ fn fixed_opponent_effect_ability_is_batch_candidate(ability: &ResolvedAbility) -
         optional_targeting,
         optional,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _,
         optional_player,
         optional_for,
@@ -6932,6 +6949,7 @@ fn inert_trigger_abilities_eq_ignoring_provenance(
         optional_targeting: a_optional_targeting,
         optional: a_optional,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _,
         optional_player: a_optional_player,
         optional_for: a_optional_for,
@@ -7035,6 +7053,7 @@ fn inert_trigger_abilities_eq_ignoring_provenance(
         optional_targeting: b_optional_targeting,
         optional: b_optional,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _,
         optional_player: b_optional_player,
         optional_for: b_optional_for,
@@ -8673,6 +8692,19 @@ mod tests {
         assert!(inert_trigger_abilities_eq_ignoring_provenance(
             &a,
             &same_shape_different_provenance,
+            TargetComparison::Exact
+        ));
+
+        let mut origin_difference = a.clone();
+        origin_difference.creation_origin = crate::types::display_only::DisplayOnly::new(
+            crate::types::token_spec::TokenCreationOrigin {
+                stack_entry: Some(ObjectId(77)),
+                source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(10), 2)),
+            },
+        );
+        assert!(inert_trigger_abilities_eq_ignoring_provenance(
+            &a,
+            &origin_difference,
             TargetComparison::Exact
         ));
 
@@ -13277,6 +13309,7 @@ mod tests {
                 object_id: ObjectId(94),
                 name: "checkpoint token".to_string(),
                 source_id: ObjectId(95),
+                creation_origin: Default::default(),
             }));
             assert!(!priority_checkpoint_is_settled(&state));
             state.pending_token_battlefield_entry = None;
@@ -14489,6 +14522,7 @@ mod tests {
             let base = TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 characteristics: crate::types::proposed_event::TokenCharacteristics {
                     display_name: "Insect".to_string(),
                     power: Some(1),

@@ -19875,6 +19875,7 @@ mod tests {
         let spec = |attack_request: TokenAttackRequest| TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Goblin".to_string(),
                 power: Some(1),

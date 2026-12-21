@@ -1277,6 +1277,9 @@ fn build_token_spec(
         source_id: ability.source_id,
         controller: ability.controller,
         attach_to,
+        creation_origin: crate::types::display_only::DisplayOnly::new(
+            ability.creation_origin_or_source(state),
+        ),
     }
 }
 
@@ -2161,6 +2164,7 @@ fn apply_create_token_batch(
                     sacrifice_at: spec.sacrifice_at.clone(),
                     source_id: spec.source_id,
                     controller: spec.controller,
+                    creation_origin: spec.creation_origin,
                 },
                 PendingCounterPostAction::ContinueTokenCreation {
                     owner,
@@ -3640,6 +3644,19 @@ fn liminal_token_entry_finalization_action(
     entry: &LiminalEntry,
     entry_events: TokenEntryEventEmission,
 ) -> PendingCounterPostAction {
+    // CR 111.1 + CR 608.2c: the origin is derived from the embedded copy/spec
+    // resume payloads; the liminal entry carries no duplicate origin field.
+    let creation_origin = entry
+        .copy_resume
+        .as_deref()
+        .map(|copy| copy.creation_origin)
+        .or_else(|| {
+            entry
+                .spec_resume
+                .as_deref()
+                .map(|spec| spec.creation_origin)
+        })
+        .unwrap_or_default();
     PendingCounterPostAction::FinalizeCommittedLiminalTokenEntry {
         object_id: entry_ref,
         name: entry.name.clone(),
@@ -3657,6 +3674,7 @@ fn liminal_token_entry_finalization_action(
             LiminalTokenAbilityInjection::ResolvedToken
         },
         entry_events,
+        creation_origin,
     }
 }
 
@@ -3716,6 +3734,7 @@ pub(crate) fn finalize_committed_liminal_token_entry_from_action(
         created_ids,
         ability_injection,
         entry_events,
+        creation_origin,
     } = action
     else {
         return true;
@@ -3796,6 +3815,7 @@ pub(crate) fn finalize_committed_liminal_token_entry_from_action(
                 name,
                 source_id,
                 blocking_attacker,
+                creation_origin,
             }));
         }
     }
@@ -4687,6 +4707,7 @@ pub(crate) fn copy_probe_spec(
         ability.source_id,
         ability.controller,
         ability.duration.clone(),
+        ability.creation_origin,
         values,
     )
 }
@@ -4695,6 +4716,9 @@ pub(crate) fn copy_probe_spec_for(
     source_id: ObjectId,
     controller: PlayerId,
     sacrifice_at: Option<Duration>,
+    creation_origin: crate::types::display_only::DisplayOnly<
+        crate::types::token_spec::TokenCreationOrigin,
+    >,
     values: &crate::types::ability::CopiableValues,
 ) -> TokenSpec {
     use crate::types::proposed_event::TokenCharacteristics;
@@ -4722,6 +4746,7 @@ pub(crate) fn copy_probe_spec_for(
         attach_to: TokenHostRequest::NotRequested,
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
+        creation_origin,
     }
 }
 
@@ -6676,6 +6701,63 @@ mod tests {
     use crate::types::zones::Zone;
     use std::sync::Arc;
 
+    /// CR 608.2 + CR 608.2c: bulk-shape admission ignores presentation-only
+    /// creation origin (it lives in `DisplayOnly`), while a real gameplay
+    /// difference (a different creating player) still refuses.
+    #[test]
+    fn bulk_admission_ignores_creation_origin() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let state = GameState::new_two_player(42);
+        let ability = ResolvedAbility::new(
+            Effect::Token {
+                name: "Goblin".to_string(),
+                power: PtValue::Fixed(1),
+                toughness: PtValue::Fixed(1),
+                types: vec!["Creature".to_string(), "Goblin".to_string()],
+                colors: vec![],
+                keywords: vec![],
+                tapped: false,
+                count: QuantityExpr::Fixed { value: 1 },
+                owner: TargetFilter::Controller,
+                attach_to: None,
+                enters_attacking: false,
+                attack_destination:
+                    crate::types::ability::TokenAttackDestination::ControllerChooses,
+                enters_blocking: None,
+                supertypes: vec![],
+                static_abilities: vec![],
+                enter_with_counters: vec![],
+                additional_members: Vec::new(),
+            },
+            vec![],
+            ObjectId(1),
+            PlayerId(0),
+        );
+        let mut stamped = ability.clone();
+        stamped.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(55)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(1),
+                2,
+            )),
+        });
+        assert!(
+            !stamped.creation_origin.get().is_empty(),
+            "reach-guard: the two members differ only in non-empty creation origin"
+        );
+        assert!(admits_bulk_run(&state, &ability, &[&ability, &stamped]));
+
+        let mut different_player = ability.clone();
+        different_player.controller = PlayerId(1);
+        assert!(!admits_bulk_run(
+            &state,
+            &ability,
+            &[&ability, &different_player]
+        ));
+    }
+
     // ── CR 303.4i: the proposal drops an undefined-host Aura member ─────
 
     fn host_filter() -> TargetFilter {
@@ -6974,6 +7056,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Goblin".to_string(),
                 power: Some(1),
@@ -7241,6 +7324,7 @@ mod tests {
                 created_ids: Vec::new(),
                 ability_injection: LiminalTokenAbilityInjection::ResolvedToken,
                 entry_events: emission,
+                creation_origin: Default::default(),
             },
             &mut events,
         ));
@@ -7277,6 +7361,7 @@ mod tests {
                 object_id,
                 name: "Record Probe".to_string(),
                 source_id: ObjectId(1),
+                creation_origin: Default::default(),
             })),
             "the whole entry is parked on GameState so it survives any number of round trips"
         );
@@ -7485,6 +7570,7 @@ mod tests {
             object_id: ObjectId(7),
             name: "Record Probe".to_string(),
             source_id: ObjectId(1),
+            creation_origin: Default::default(),
         }));
         let encoded = serde_json::to_string(&state).expect("GameState serializes");
         let decoded: GameState = serde_json::from_str(&encoded).expect("GameState deserializes");
@@ -9047,6 +9133,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Gingerbrute".to_string(),
                 power: Some(1),
@@ -9457,6 +9544,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Pest".to_string(),
                 power: Some(1),
@@ -9573,13 +9661,15 @@ mod tests {
                 enters_attacking: false,
                 // Single-faced fixture values: no other face to carry.
                 double_faced: None,
+                creation_origin: Default::default(),
                 attack_request: crate::types::proposed_event::TokenAttackRequest::Unspecified,
                 sacrifice_at: None,
                 source_id: voice,
                 controller: PlayerId(0),
                 donor: None,
             };
-            let spec = copy_probe_spec_for(voice, PlayerId(0), None, &copy.values);
+            let spec =
+                copy_probe_spec_for(voice, PlayerId(0), None, Default::default(), &copy.values);
             let delivery = PendingTokenEventDelivery {
                 remaining: vec![PositionedTokenBatch {
                     position: 0,
@@ -9665,6 +9755,7 @@ mod tests {
         let creature_spec = |name: &str| TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: name.to_string(),
                 power: Some(1),
@@ -9750,6 +9841,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Treasure".to_string(),
                 power: None,
@@ -9825,6 +9917,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Royal".to_string(),
                 power: None,
@@ -9908,6 +10001,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 // The name the parser actually produces for "a Monster Role token".
                 display_name: "Monster Role".to_string(),
@@ -10112,6 +10206,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Monster Role".to_string(),
                 power: None,
@@ -10679,6 +10774,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Construct".to_string(),
                 power: Some(0),
@@ -10797,6 +10893,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Stoneforged Blade".to_string(),
                 power: Some(0),
@@ -10859,6 +10956,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Probe Curse".to_string(),
                 power: Some(0),
@@ -11015,6 +11113,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Conditional Blade".to_string(),
                 power: Some(0),
@@ -11096,6 +11195,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Meteorite".to_string(),
                 power: Some(0),
@@ -11156,6 +11256,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Hero".to_string(),
                 power: Some(1),
@@ -11668,6 +11769,7 @@ mod tests {
                     donor: None,
                     // Single-faced fixture values: no other face to carry.
                     double_faced: None,
+                    creation_origin: Default::default(),
                 })),
                 spec_resume: None,
                 enter_tapped: EtbTapState::Unspecified,
@@ -13916,5 +14018,241 @@ mod attach_host_authority_tests {
         let mut obj = art_fixture();
         obj.token_rules_text = Some("Flying".to_string());
         assert!(!obj.intrinsic_token_art().has_abilities);
+    }
+
+    /// P4: `build_token_spec` falls back to the live source occurrence for an
+    /// unstamped off-stack ability (`stack_entry: None`), and keeps a stamped
+    /// ability's stored origin.
+    #[test]
+    fn build_token_spec_off_stack_falls_back_and_stamped_ability_keeps_origin() {
+        use crate::game::zones::create_object;
+        use crate::types::identifiers::ObjectIncarnationRef;
+        let mut state = GameState::new_two_player(42);
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Maker".to_string(),
+            Zone::Battlefield,
+        );
+        let source_occurrence =
+            ObjectIncarnationRef::of(source, state.objects[&source].incarnation);
+        let ability = ResolvedAbility::new(
+            Effect::Token {
+                name: "Goblin".to_string(),
+                power: crate::types::ability::PtValue::Fixed(1),
+                toughness: crate::types::ability::PtValue::Fixed(1),
+                types: vec!["Creature".to_string(), "Goblin".to_string()],
+                colors: vec![],
+                keywords: vec![],
+                tapped: false,
+                count: crate::types::ability::QuantityExpr::Fixed { value: 1 },
+                owner: crate::types::ability::TargetFilter::Controller,
+                attach_to: None,
+                enters_attacking: false,
+                attack_destination:
+                    crate::types::ability::TokenAttackDestination::ControllerChooses,
+                enters_blocking: None,
+                supertypes: vec![],
+                static_abilities: vec![],
+                enter_with_counters: vec![],
+                additional_members: Vec::new(),
+            },
+            vec![],
+            source,
+            PlayerId(0),
+        );
+        let spec = build_token_spec(
+            "Goblin",
+            None,
+            &crate::types::ability::PtValue::Fixed(1),
+            &crate::types::ability::PtValue::Fixed(1),
+            false,
+            false,
+            TokenAttackRequest::Unspecified,
+            None,
+            Vec::new(),
+            Vec::new(),
+            TokenHostRequest::NotRequested,
+            &ability,
+            &state,
+        );
+        assert_eq!(
+            spec.creation_origin.get().stack_entry,
+            None,
+            "an unstamped ability carries no stack entry"
+        );
+        assert_eq!(
+            spec.creation_origin.get().source_incarnation,
+            Some(source_occurrence),
+            "the fallback names the live source occurrence"
+        );
+        assert_eq!(spec.source_id, source);
+
+        let mut stamped = ability.clone();
+        stamped.stamp_creation_origin(ObjectId(88), &state);
+        let stamped_spec = build_token_spec(
+            "Goblin",
+            None,
+            &crate::types::ability::PtValue::Fixed(1),
+            &crate::types::ability::PtValue::Fixed(1),
+            false,
+            false,
+            TokenAttackRequest::Unspecified,
+            None,
+            Vec::new(),
+            Vec::new(),
+            TokenHostRequest::NotRequested,
+            &stamped,
+            &state,
+        );
+        assert_eq!(
+            stamped_spec.creation_origin.get().stack_entry,
+            Some(ObjectId(88)),
+            "a stamped ability keeps its stored entry"
+        );
+        assert_eq!(
+            stamped_spec.creation_origin.get().source_incarnation,
+            Some(source_occurrence)
+        );
+    }
+
+    /// P7: liminal finalization derives the parked token entry's creation
+    /// origin from the embedded copy/spec resume payloads (copy wins), never a
+    /// duplicate liminal field.
+    #[test]
+    fn liminal_finalization_derives_creation_origin_from_embedded_resume() {
+        use crate::game::game_object::{DisplayIdentity, DisplaySource};
+        use crate::game::printed_cards::intrinsic_copiable_values;
+        use crate::game::zones::create_object;
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::identifiers::ObjectIncarnationRef;
+        use crate::types::proposed_event::TokenCharacteristics;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        let source_id = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Maker".to_string(),
+            Zone::Battlefield,
+        );
+        let (entry_ref, entrant) =
+            reserve_liminal_token_object(&mut state, PlayerId(0), "Token".to_string());
+        let mut entry = crate::types::game_state::LiminalEntry {
+            blocking_attacker: None,
+            copy_settlement: None,
+            object: crate::types::game_state::LiminalEntrant::Token(
+                crate::types::game_state::TokenProjection::materialize(entrant),
+            ),
+            name: "Token".to_string(),
+            source_id,
+            controller: PlayerId(0),
+            enters_attacking: false,
+            attack_destination: crate::types::ability::EntryAttackDestination::AnyDefender,
+            attach_to: None,
+            sacrifice_at: None,
+            remaining_count: 0,
+            created_ids: Vec::new(),
+            copy_resume: None,
+            spec_resume: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            enter_with_counters: Vec::new(),
+            kind: crate::types::game_state::LiminalEntryKind::Token,
+            replacement_applied: std::collections::HashSet::new(),
+        };
+        let spec_origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(55)),
+            source_incarnation: Some(ObjectIncarnationRef::of(source_id, 3)),
+        };
+        entry.spec_resume = Some(Box::new(TokenSpec {
+            characteristics: TokenCharacteristics {
+                display_name: "Token".to_string(),
+                power: Some(1),
+                toughness: Some(1),
+                loyalty: None,
+                core_types: vec![CoreType::Creature],
+                subtypes: vec![],
+                supertypes: vec![],
+                colors: vec![],
+                keywords: vec![],
+            },
+            script_name: "token".to_string(),
+            static_abilities: vec![],
+            enter_with_counters: vec![],
+            tapped: false,
+            enters_attacking: false,
+            attack_request: TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id,
+            controller: PlayerId(0),
+            attach_to: TokenHostRequest::NotRequested,
+            blocking_attacker: None,
+            blocking_attacker_incarnation: None,
+            creation_origin: DisplayOnly::new(spec_origin),
+        }));
+        let PendingCounterPostAction::FinalizeCommittedLiminalTokenEntry {
+            creation_origin, ..
+        } = liminal_token_entry_finalization_action(
+            entry_ref,
+            &entry,
+            crate::types::game_state::TokenEntryEventEmission::Emit,
+        )
+        else {
+            panic!("expected FinalizeCommittedLiminalTokenEntry");
+        };
+        assert_eq!(
+            *creation_origin.get(),
+            spec_origin,
+            "the spec resume payload supplies the liminal origin"
+        );
+
+        let copy_origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(77)),
+            source_incarnation: Some(ObjectIncarnationRef::of(source_id, 9)),
+        };
+        let copied = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Copied".to_string(),
+            Zone::Battlefield,
+        );
+        let values = intrinsic_copiable_values(&state.objects[&copied]);
+        entry.copy_resume = Some(Box::new(CopyTokenSpec {
+            blocking_attacker: None,
+            values: Box::new(values),
+            display: DisplayIdentity {
+                display_source: DisplaySource::Token,
+                ..Default::default()
+            },
+            extra_keywords: Vec::new(),
+            additional_modifications: Vec::new(),
+            tapped: false,
+            enters_attacking: false,
+            attack_request: TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id,
+            controller: PlayerId(0),
+            donor: None,
+            double_faced: None,
+            creation_origin: DisplayOnly::new(copy_origin),
+        }));
+        let PendingCounterPostAction::FinalizeCommittedLiminalTokenEntry {
+            creation_origin, ..
+        } = liminal_token_entry_finalization_action(
+            entry_ref,
+            &entry,
+            crate::types::game_state::TokenEntryEventEmission::Emit,
+        )
+        else {
+            panic!("expected FinalizeCommittedLiminalTokenEntry");
+        };
+        assert_eq!(
+            *creation_origin.get(),
+            copy_origin,
+            "the copy resume payload wins over the spec resume"
+        );
     }
 }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::card::PrintedCardRef;
 use super::card_type::CoreType;
 use super::counter::CounterType;
+use super::display_only::DisplayOnly;
 use super::events::ManaTapState;
 use super::game_state::{
     CastOccurrence, CyclingOccurrence, LKISnapshot, ManaSpentSourceSnapshot, MayTriggerOrigin,
@@ -23,6 +24,7 @@ use super::mana::{ManaColor, ManaCost, ManaType};
 use super::phase::Phase;
 use super::player::PlayerId;
 use super::proposed_event::{AppliedReplacementKey, ReplacementId};
+use super::token_spec::TokenCreationOrigin;
 use super::zones::Zone;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::object_data::DisplayIdentity;
@@ -4307,6 +4309,16 @@ pub struct ResolvedAbility {
     pub optional: bool,
     #[serde(default, skip_serializing_if = "omit_printed_clause")]
     pub printed_clause: PrintedClauseBinding,
+    /// CR 111.1 + CR 608.2c: presentation-only provenance of this resolving
+    /// instruction — the exact popped stack entry (CR 405.2) and the creator
+    /// occurrence (CR 400.7 + CR 608.2h) — propagated to the tokens it creates.
+    /// Carried only in `DisplayOnly`, so equality and the rules projection
+    /// ignore it; reset in every per-viewer filtered projection.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+    )]
+    pub creation_origin: DisplayOnly<TokenCreationOrigin>,
     /// CR 608.2d + CR 614.17b: set when this instruction's optional counter
     /// placement was accepted; its recipient must be able to receive the
     /// counters. Kept on the node so later instructions do not inherit it.
@@ -4719,6 +4731,11 @@ impl<'de> Deserialize<'de> for ResolvedAbility {
 ///
 /// Under `RenderingStrict` it compares every field its derived `Debug` renders: the raw pins,
 /// the legacy pin carrier, `announced_usage_key` and whole `cost_paid_objects` records.
+/// `creation_origin` is excluded beside `printed_clause`: it is a
+/// `DisplayOnly<TokenCreationOrigin>` whose `Debug` is the constant
+/// `"DisplayOnly(..)"` and whose `PartialEq` is always true, so excluding it
+/// is RenderingStrict-safe and keeps presentation provenance out of gameplay
+/// equality (charter Decision 6).
 impl PartialEq for ResolvedAbility {
     fn eq(&self, other: &Self) -> bool {
         let strict = crate::types::mana::rendering_strict();
@@ -4766,6 +4783,7 @@ impl PartialEq for ResolvedAbility {
             optional_targeting: a_optional_targeting,
             optional: a_optional,
             printed_clause: _,
+            creation_origin: _,
             accepted_counter_placement: a_accepted_counter_placement,
             optional_player: a_optional_player,
             optional_for: a_optional_for,
@@ -4855,6 +4873,7 @@ impl PartialEq for ResolvedAbility {
             optional_targeting: b_optional_targeting,
             optional: b_optional,
             printed_clause: _,
+            creation_origin: _,
             accepted_counter_placement: b_accepted_counter_placement,
             optional_player: b_optional_player,
             optional_for: b_optional_for,
@@ -5537,6 +5556,7 @@ impl ResolvedAbility {
             optional_targeting: false,
             optional: false,
             printed_clause: Default::default(),
+            creation_origin: Default::default(),
             accepted_counter_placement: None,
             optional_player: None,
             optional_for: None,
@@ -5690,6 +5710,76 @@ impl ResolvedAbility {
         self.printed_clause = Default::default();
         for (_, child) in self.child_links_mut() {
             child.clear_printed_clauses();
+        }
+    }
+
+    /// CR 111.1 + CR 405.2 + CR 608.2c: stamp this ability chain with the exact
+    /// popped stack entry that is resolving it, and with each node's own
+    /// effect-source occurrence (CR 400.7 + CR 608.2h). Called once at the
+    /// resolution entry seam (`stack::resolve_top`) after the entry is popped
+    /// and before it is installed as the resolution carrier; never inferred
+    /// from `state.resolving_stack_entry` or `current_ability`.
+    pub(crate) fn stamp_creation_origin(
+        &mut self,
+        stack_entry: ObjectId,
+        state: &crate::types::game_state::GameState,
+    ) {
+        self.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(stack_entry),
+            source_incarnation: self.effect_source_ref(state),
+        });
+        for (_, child) in self.child_links_mut() {
+            child.stamp_creation_origin(stack_entry, state);
+        }
+    }
+
+    /// CR 111.1 + CR 608.2c: inherit the parent instruction's creation origin
+    /// into a freshly built child ability chain (no-clobber). Synthetic token
+    /// instructions constructed during a parent's resolution (Investigate,
+    /// Gift, Populate, Myriad, Encore, blocking copies, vote/choice/die-roll
+    /// branch builds) call this so their tokens carry the parent's origin.
+    pub(crate) fn inherit_creation_origin_from(&mut self, parent: &ResolvedAbility) {
+        self.inherit_creation_origin(parent.creation_origin);
+    }
+
+    /// CR 111.1 + CR 608.2c: fill an empty creation origin on this node and
+    /// recurse through the chain. A node that already carries a non-empty
+    /// origin keeps it (no-clobber).
+    pub(crate) fn inherit_creation_origin(&mut self, origin: DisplayOnly<TokenCreationOrigin>) {
+        if self.creation_origin.get().is_empty() {
+            self.creation_origin = origin;
+        }
+        for (_, child) in self.child_links_mut() {
+            child.inherit_creation_origin(origin);
+        }
+    }
+
+    /// CR 111.1 + CR 608.2c + CR 608.2h: the creation origin for a token this
+    /// ability creates — the stamped origin when present, else an off-stack
+    /// fallback of `{ stack_entry: None, source_incarnation: effect_source_ref }`
+    /// (never the enclosing resolution entry; CR 614 replacements and static
+    /// creation are not stack resolutions).
+    pub(crate) fn creation_origin_or_source(
+        &self,
+        state: &crate::types::game_state::GameState,
+    ) -> TokenCreationOrigin {
+        let stored = *self.creation_origin.get();
+        if stored.is_empty() {
+            TokenCreationOrigin {
+                stack_entry: None,
+                source_incarnation: self.effect_source_ref(state),
+            }
+        } else {
+            stored
+        }
+    }
+
+    /// Clears this node's creation origin and every child's. Used by the
+    /// unconditional per-viewer projection reset.
+    pub(crate) fn clear_creation_origin_recursive(&mut self) {
+        self.creation_origin = DisplayOnly::default();
+        for (_, child) in self.child_links_mut() {
+            child.clear_creation_origin_recursive();
         }
     }
 
@@ -7787,6 +7877,25 @@ mod tests {
     use crate::types::events::GameEvent;
     use crate::types::game_state::{DelayedTrigger, GameState, ZoneChangeRecord};
     use crate::types::zones::{EtbTapState, Zone};
+
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin is outside
+    /// gameplay equality; a non-origin difference still compares unequal.
+    #[test]
+    fn creation_origin_is_ignored_by_resolved_ability_equality() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let plain = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        let mut stamped = plain.clone();
+        stamped.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(9)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(1), 2)),
+        });
+        assert_eq!(plain, stamped);
+        let mut different = stamped.clone();
+        different.controller = PlayerId(1);
+        assert_ne!(plain, different);
+    }
 
     /// CR 400.7: the legacy bare source and target ids decode with
     /// `LEGACY_INCARNATION`. The pinned shape round-trips unchanged.

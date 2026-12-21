@@ -8,6 +8,7 @@ use crate::game::game_object::{
 
 use super::counter::CounterType;
 use super::definitions::ReplacementIdentity;
+use super::display_only::DisplayOnly;
 
 use super::ability::{
     AbilityTag, ContinuousModification, CopiableValues, DieRollIgnoreRule, Duration,
@@ -24,7 +25,8 @@ use super::player::{PlayerCounterKind, PlayerId};
 use super::zones::Zone;
 
 pub use super::token_spec::{
-    TokenAttackRequest, TokenCharacteristics, TokenHostRequest, TokenSpec,
+    creation_origin_is_empty, TokenAttackRequest, TokenCharacteristics, TokenCreationOrigin,
+    TokenHostRequest, TokenSpec,
 };
 pub use super::zones::{ChainReferentIntent, EtbTapState};
 
@@ -546,6 +548,11 @@ pub struct CopyTokenSpec {
     /// an effect creating a token copy (each states why at its literal).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub double_faced: Option<CopiedDoubleFaces>,
+    /// CR 111.1 + CR 608.2c: presentation-only provenance of the instruction
+    /// that creates this copy token. Omitted from the wire when empty and
+    /// outside every gameplay comparison (`DisplayOnly`).
+    #[serde(default, skip_serializing_if = "creation_origin_is_empty")]
+    pub creation_origin: DisplayOnly<TokenCreationOrigin>,
 }
 
 /// CR 707.8a: the faces of a token copy of a double-faced permanent, or of a
@@ -605,6 +612,15 @@ pub struct TokenBatch {
 }
 
 impl TokenBatch {
+    /// Clears the presentation-only creation origin on this batch's spec and
+    /// copy. Used by the unconditional per-viewer projection reset.
+    pub fn clear_creation_origin(&mut self) {
+        self.spec.creation_origin = DisplayOnly::default();
+        if let Some(copy) = self.copy.as_deref_mut() {
+            copy.creation_origin = DisplayOnly::default();
+        }
+    }
+
     /// This batch as a single-batch `CreateToken` event carrying its own
     /// `applied` set.
     pub fn into_event(self) -> ProposedEvent {
@@ -1497,6 +1513,40 @@ impl EnterWithGrants {
 }
 
 impl ProposedEvent {
+    /// Clears every internal creation-origin carrier on this event: the token
+    /// batch (own and appended) and any enter-as-copy payload. A no-op for
+    /// events with no origin carrier. Used by the unconditional per-viewer
+    /// projection reset (charter Decision 7).
+    pub fn clear_token_creation_origins(&mut self) {
+        match self {
+            ProposedEvent::CreateToken {
+                spec,
+                copy,
+                appended,
+                ..
+            } => {
+                spec.creation_origin = DisplayOnly::default();
+                if let Some(copy) = copy.as_deref_mut() {
+                    copy.creation_origin = DisplayOnly::default();
+                }
+                for batch in appended {
+                    batch.clear_creation_origin();
+                }
+            }
+            ProposedEvent::ZoneChange {
+                enter_as_copy: Some(copy),
+                ..
+            }
+            | ProposedEvent::OutsideGameCardEntry {
+                enter_as_copy: Some(copy),
+                ..
+            } => {
+                copy.creation_origin = DisplayOnly::default();
+            }
+            _ => {}
+        }
+    }
+
     /// Construct a `ZoneChange` with default `enter_tapped: Unspecified` and empty `applied` set.
     pub fn zone_change(object_id: ObjectId, from: Zone, to: Zone, cause: Option<ObjectId>) -> Self {
         Self::ZoneChange {
@@ -2721,6 +2771,7 @@ mod tests {
         Box::new(TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: DisplayOnly::default(),
             characteristics: TokenCharacteristics {
                 display_name: name.to_string(),
                 power: Some(1),
@@ -3035,6 +3086,7 @@ mod tests {
         TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: DisplayOnly::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Goblin".to_string(),
                 power: Some(1),
@@ -3070,6 +3122,7 @@ mod tests {
         );
         CopyTokenSpec {
             blocking_attacker: None,
+            creation_origin: DisplayOnly::default(),
             values: Box::new(crate::game::printed_cards::intrinsic_copiable_values(
                 &state.objects[&id],
             )),
@@ -3088,6 +3141,123 @@ mod tests {
             donor: None,
             double_faced: None,
         }
+    }
+
+    /// CR 111.1 + CR 608.2c: the creation-origin carrier is display-only for
+    /// equality and the rules projection, is omitted from the wire when empty,
+    /// and the viewer reset clears every carrier on an event.
+    #[test]
+    fn creation_origin_is_display_only_and_resettable() {
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(21)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(9), 3)),
+        };
+        let plain = copy_token_spec_with(TokenAttackRequest::Unspecified);
+        let mut stamped = copy_token_spec_with(TokenAttackRequest::Unspecified);
+        stamped.creation_origin = DisplayOnly::new(origin);
+        assert_eq!(plain, stamped);
+
+        let wire = serde_json::to_value(&plain).expect("plain copy serializes");
+        assert!(wire.get("creation_origin").is_none(), "{wire}");
+        let wire = serde_json::to_value(&stamped).expect("stamped copy serializes");
+        assert_eq!(
+            wire.get("creation_origin"),
+            Some(&serde_json::json!({
+                "stack_entry": 21,
+                "source_incarnation": { "object_id": 9, "incarnation": 3 },
+            }))
+        );
+        let projected = crate::types::display_only::rules_projection(&stamped)
+            .expect("rules projection succeeds");
+        assert!(projected.get("creation_origin").is_none(), "{projected}");
+        let back: CopyTokenSpec = serde_json::from_value(wire).expect("stamped copy round-trips");
+        assert_eq!(back.creation_origin.get(), &origin);
+
+        let mut spec = token_spec_with(TokenAttackRequest::Unspecified);
+        spec.creation_origin = DisplayOnly::new(origin);
+        let copy = stamped;
+        let appended = TokenBatch {
+            owner: PlayerId(0),
+            spec: Box::new(spec.clone()),
+            copy: Some(Box::new(copy.clone())),
+            enter_tapped: EtbTapState::Unspecified,
+            count: 1,
+            redirected_to: None,
+            applied: HashSet::new(),
+        };
+        let mut event = ProposedEvent::CreateToken {
+            owner: PlayerId(0),
+            spec: Box::new(spec),
+            copy: Some(Box::new(copy.clone())),
+            enter_tapped: EtbTapState::Unspecified,
+            count: 1,
+            appended: vec![appended],
+            redirected_to: None,
+            applied: HashSet::new(),
+        };
+        event.clear_token_creation_origins();
+        let ProposedEvent::CreateToken {
+            spec,
+            copy,
+            appended,
+            ..
+        } = &event
+        else {
+            panic!("expected CreateToken");
+        };
+        assert!(spec.creation_origin.get().is_empty());
+        assert!(copy
+            .as_ref()
+            .expect("copy remains")
+            .creation_origin
+            .get()
+            .is_empty());
+        assert!(appended[0].spec.creation_origin.get().is_empty());
+        assert!(appended[0]
+            .copy
+            .as_ref()
+            .expect("appended copy remains")
+            .creation_origin
+            .get()
+            .is_empty());
+
+        let mut zone_change = ProposedEvent::ZoneChange {
+            object_id: ObjectId(3),
+            from: Zone::Hand,
+            to: Zone::Battlefield,
+            library_placement: None,
+            cause: None,
+            attach_to: None,
+            enter_tapped: EtbTapState::Unspecified,
+            enters_attacking: false,
+            enter_with_counters: Vec::new(),
+            enter_with_grants: None,
+            controller_override: None,
+            enter_transformed: false,
+            face_down_profile: None,
+            face_down_in_exile: crate::types::ability::ExileConcealment::Public,
+            chain_referent: ChainReferentIntent::default(),
+            enter_as_copy: copy.clone(),
+            enter_with_choices: None,
+            discard_frame: None,
+            performed_by: None,
+            with_entry_effect: None,
+            host_restriction: None,
+            co_entrants: None,
+            ownership_actor: EntryOwnershipActor::NoPlayer,
+            library_shuffle: crate::types::ability::LibraryShuffleMode::PerObject,
+            merged_departure: None,
+            applied: HashSet::new(),
+        };
+        zone_change.clear_token_creation_origins();
+        let ProposedEvent::ZoneChange {
+            enter_as_copy: Some(copy),
+            ..
+        } = &zone_change
+        else {
+            panic!("expected ZoneChange copy");
+        };
+        assert!(copy.creation_origin.get().is_empty());
     }
 
     /// An unspecified request is omitted from the wire, a payload without the

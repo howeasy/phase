@@ -1,0 +1,2760 @@
+//! Phase 1: internal token-creation origin capture and propagation, observed at
+//! production pauses. No public `TokenCreated` field is asserted here (those
+//! land in Phase 2/3).
+
+use engine::game::casting::activated_ability_definitions;
+use engine::game::combat::AttackTarget;
+use engine::game::deck_loading::momir_emblem_ability;
+use engine::game::effects::create_emblem::grant_emblem;
+use engine::game::object_reads::Reader;
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
+use engine::game::transform::transform_permanent;
+use engine::types::ability::{AbilityCost, Effect, PtValue, TargetRef};
+use engine::types::actions::GameAction;
+use engine::types::card::CardFace;
+use engine::types::card_type::{CardType, CoreType};
+use engine::types::counter::CounterType;
+use engine::types::events::GameEvent;
+use engine::types::game_state::{
+    CastPaymentMode, PayCostKind, WaitingFor, ZoneOpponentChooserPurpose,
+};
+use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::proposed_event::ProposedEvent;
+use engine::types::resolution::ResolutionFrame;
+use engine::types::resolved_commands::{ResolvedRulesCommand, ResolvedTokenBody};
+use engine::types::token_spec::TokenCreationOrigin;
+use engine::types::zones::Zone;
+
+use crate::support::{install_synthetic_card_db, shared_card_db};
+
+const P2: PlayerId = PlayerId(2);
+
+// Verbatim Oracle text (MTGJSON 5.3.0+20261004).
+const HEARTS_DESIRE: &str = "Create a 1/1 white Human creature token. (Then exile this card. You may cast the creature later from exile.)";
+const PEREGRIN_TOOK: &str = "If one or more tokens would be created under your control, those tokens plus an additional Food token are created instead. (It's an artifact with \"{2}, {T}, Sacrifice this token: You gain 3 life.\")\nSacrifice three Foods: Draw a card.";
+const PARALLEL_LIVES: &str = "If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.";
+const DOUBLING_SEASON: &str = "If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.\nIf an effect would put one or more counters on a permanent you control, it puts twice that many of those counters on that permanent instead.";
+const DIVINE_VISITATION: &str = "If one or more creature tokens would be created under your control, that many 4/4 white Angel creature tokens with flying and vigilance are created instead.";
+const WORDS_OF_WILDING: &str = "{1}: The next time you would draw a card this turn, create a 2/2 green Bear creature token instead.";
+const DIVINATION: &str = "Draw two cards.";
+const GOBLIN_INSTIGATOR: &str =
+    "When this creature enters, create a 1/1 red Goblin creature token.";
+const LAZOTEP_PLATING: &str = "Amass Zombies 1. (Put a +1/+1 counter on an Army you control. It's also a Zombie. If you don't control an Army, create a 0/0 black Zombie Army creature token first.)\nYou and permanents you control gain hexproof until end of turn. (You and they can't be the targets of spells or abilities your opponents control.)";
+const WARDEN_ORACLE: &str = "At the beginning of your end step, put a +1/+1 counter on this creature.\nWhenever another nontoken creature you control enters, it endures X, where X is the number of counters on this creature. (Put X +1/+1 counters on the creature that entered or create an X/X white Spirit creature token.)";
+const JACES_MACHINATIONS: &str = "Until end of turn, you may activate loyalty abilities of Jace planeswalkers you control on any player's turn any time you could cast an instant.\nEmpower Jace 8. (Put eight loyalty counters on a Jace token you control. If you don't control one, first create a blue Jace planeswalker token with \"[\u{2212}1]: Surveil 1\" and \"[\u{2212}3]: Draw a card.\")";
+const NOCTURNAL_HUNGER: &str = "Gift a Food (You may promise an opponent a gift as you cast this spell. If you do, they create a Food token before its other effects. It's an artifact with \"{2}, {T}, Sacrifice this token: You gain 3 life.\")\nDestroy target creature. If the gift wasn't promised, you lose 2 life.";
+const DELINA_ORACLE: &str = "Whenever Delina attacks, choose target creature you control, then roll a d20.\n1\u{2014}14 | Create a tapped and attacking token that's a copy of that creature, except it's not legendary and it has \"At end of combat, exile this token.\"\n15\u{2014}20 | Create one of those tokens. You may roll again.";
+const WARCHIEF_GIANT_ORACLE: &str = "Haste\nMyriad (Whenever this creature attacks, for each opponent other than defending player, you may create a token copy that's tapped and attacking that player or a planeswalker they control. Exile the tokens at end of combat.)";
+const BENTHIC_ANOMALY_ORACLE: &str = "Devoid (This card has no color.)\nWhen you cast this spell, for each opponent, choose a creature that player controls. Create a token that's a copy of one of those creatures, except its power is equal to the total power of those creatures, its toughness is equal to the total toughness of those creatures, and it's a colorless Eldrazi creature.";
+const JINNIE_FAY: &str = "If you would create one or more tokens, you may instead create that many 2/2 green Cat creature tokens with haste or that many 3/1 green Dog creature tokens with vigilance.";
+
+fn colorless_mana(count: usize) -> Vec<ManaUnit> {
+    (0..count)
+        .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+/// Put Jinnie Fay, Jetmir's Second on `player`'s battlefield. Her optional
+/// "you may instead" token replacement pauses any token creation under that
+/// player's control (CR 614.1a), so the parked proposal can be inspected.
+fn add_jinnie_fay(scenario: &mut GameScenario, player: PlayerId) {
+    scenario
+        .add_creature_from_oracle(player, "Jinnie Fay, Jetmir's Second", 3, 3, JINNIE_FAY)
+        .id();
+}
+
+/// Seed Mirror Match's {4}{U}{U} after the precombat-main pool emptied
+/// (CR 106.4), at the declare-blockers window where it can be cast.
+fn give_mirror_match_mana(runner: &mut GameRunner) {
+    let mut mana = vec![
+        ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]),
+        ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]),
+    ];
+    mana.extend(colorless_mana(4));
+    for unit in mana {
+        let _ = runner.state_mut().add_mana_to_pool(P1, unit);
+    }
+}
+
+fn proposed_create(runner: &GameRunner) -> &ProposedEvent {
+    runner
+        .state()
+        .pending_replacement
+        .as_ref()
+        .map(|pending| &pending.proposed)
+        .expect("a replacement is parked")
+}
+
+fn choose_source(runner: &mut GameRunner, source_name: &str) {
+    let WaitingFor::ReplacementChoice { candidates, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected ReplacementChoice for {source_name}, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let index = candidates
+        .iter()
+        .position(|candidate| candidate.source_name == source_name)
+        .unwrap_or_else(|| {
+            panic!(
+                "{source_name} offered: {:?}",
+                candidates
+                    .iter()
+                    .map(|candidate| candidate.source_name.as_str())
+                    .collect::<Vec<_>>()
+            )
+        });
+    runner
+        .act(GameAction::ChooseReplacement { index })
+        .expect("replacement choice accepted");
+}
+
+fn finish_priority(runner: &mut GameRunner) {
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty()
+                    && runner.state().pending_replacement.is_none() =>
+            {
+                return;
+            }
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass legal");
+            }
+            WaitingFor::ReplacementChoice { candidates, .. } => {
+                // Decline an optional replacement (Jinnie Fay) so the printed
+                // token is created; otherwise take the first ordering offer.
+                let index = candidates
+                    .iter()
+                    .position(|candidate| candidate.description == "Decline")
+                    .unwrap_or(0);
+                runner
+                    .act(GameAction::ChooseReplacement { index })
+                    .expect("replacement choice accepted");
+            }
+            WaitingFor::EmpowerJaceChoice { choices, .. } => {
+                let chosen = *choices.first().expect("a Jace token is offered");
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![chosen],
+                    })
+                    .expect("Jace token choice accepted");
+            }
+            other => panic!("unexpected decision while settling: {other:?}"),
+        }
+    }
+    panic!("stack did not settle: {:?}", runner.state().waiting_for);
+}
+
+/// Decline the live optional replacement prompt (Jinnie Fay's accept/decline),
+/// returning its events.
+fn decline_replacement(runner: &mut GameRunner) -> Vec<GameEvent> {
+    let WaitingFor::ReplacementChoice { candidates, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected Jinnie Fay's optional replacement, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let index = candidates
+        .iter()
+        .position(|candidate| candidate.description == "Decline")
+        .unwrap_or_else(|| {
+            panic!(
+                "no Decline option offered: {:?}",
+                candidates
+                    .iter()
+                    .map(|candidate| candidate.description.as_str())
+                    .collect::<Vec<_>>()
+            )
+        });
+    runner
+        .act(GameAction::ChooseReplacement { index })
+        .expect("decline replacement choice accepted")
+        .events
+}
+
+fn token_count(runner: &GameRunner, subtype: &str) -> usize {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let object = &runner.state().objects[id];
+            object.is_token && object.card_types.subtypes.iter().any(|s| s == subtype)
+        })
+        .count()
+}
+
+fn token_named(runner: &GameRunner, name: &str) -> usize {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let object = &runner.state().objects[id];
+            object.is_token && object.name == name
+        })
+        .count()
+}
+
+/// P2 + P6: Heart's Desire captures the spell's popped stack entry; Peregrin
+/// Took's appended Food carries the replacement host's occurrence with no stack
+/// entry; the Parallel Lives / Doubling Season multipliers preserve both
+/// origins and double every batch.
+#[test]
+fn hearts_desire_captures_spell_entry_and_replacement_host_origin() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let peregrin = scenario
+        .add_creature_from_oracle(P0, "Peregrin Took", 2, 3, PEREGRIN_TOOK)
+        .id();
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Heart's Desire", false, HEARTS_DESIRE)
+        .id();
+    let mut runner = scenario.build();
+
+    let commit = runner.cast(spell).commit();
+    let spell_entry = commit.state().stack.back().expect("spell on stack").id;
+    let spell_occurrence = commit
+        .state()
+        .objects
+        .get(&spell)
+        .map(|obj| obj.incarnation);
+    drop(commit);
+    runner.pass_both_players();
+
+    // First ordering prompt: the Human batch carries the spell entry and
+    // occurrence. Jinnie Fay's optional replacement does not commute with
+    // Peregrin Took's append, so all four replacements are offered.
+    let WaitingFor::ReplacementChoice { candidates, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the first ordering prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(
+        candidates.len(),
+        4,
+        "Peregrin, Parallel Lives, Doubling Season, Jinnie Fay"
+    );
+    let ProposedEvent::CreateToken { spec, count, .. } = proposed_create(&runner) else {
+        panic!("expected CreateToken");
+    };
+    let human_origin = *spec.creation_origin.get();
+    assert_eq!(human_origin.stack_entry, Some(spell_entry));
+    if let Some(incarnation) = spell_occurrence {
+        assert_eq!(
+            human_origin
+                .source_incarnation
+                .map(|source| source.incarnation),
+            Some(incarnation)
+        );
+    }
+    assert_eq!(*count, 1);
+
+    // Peregrin Took first applies the append; Parallel Lives and Doubling
+    // Season commute and auto-apply (CR 616.1e), then Jinnie Fay's optional
+    // replacement parks the proposal. The appended Food carries the host's
+    // occurrence and no stack entry; the multipliers double every batch and
+    // preserve both origins.
+    choose_source(&mut runner, "Peregrin Took");
+    let WaitingFor::ReplacementChoice { candidates, .. } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected Jinnie Fay's optional replacement prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(candidates.len(), 2, "accept and decline Jinnie Fay");
+    let ProposedEvent::CreateToken {
+        spec,
+        appended,
+        count,
+        ..
+    } = proposed_create(&runner)
+    else {
+        panic!("expected CreateToken");
+    };
+    assert_eq!(spec.creation_origin.get(), &human_origin);
+    assert_eq!(
+        *count, 4,
+        "Parallel Lives and Doubling Season doubled the Humans"
+    );
+    assert_eq!(appended.len(), 1, "Peregrin Took appended one Food batch");
+    let food_origin = *appended[0].spec.creation_origin.get();
+    assert_eq!(food_origin.stack_entry, None);
+    assert_eq!(
+        food_origin
+            .source_incarnation
+            .map(|source| source.object_id),
+        Some(peregrin)
+    );
+    assert_eq!(appended[0].spec.source_id, peregrin);
+    assert_eq!(
+        appended[0].count, 4,
+        "Parallel Lives and Doubling Season doubled the Foods"
+    );
+
+    // Decline Jinnie Fay and settle both batches to the battlefield.
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Human"), 4);
+    assert_eq!(token_count(&runner, "Food"), 4);
+}
+
+/// P6: a substitution batch gets the replacement host's occurrence with no
+/// stack entry, while the original modifiers follow existing rules.
+#[test]
+fn divine_visitation_substitute_carries_host_origin() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let visitation = scenario
+        .add_enchantment_from_oracle(P0, "Divine Visitation", DIVINE_VISITATION)
+        .id();
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Heart's Desire", false, HEARTS_DESIRE)
+        .id();
+    let mut runner = scenario.build();
+
+    let commit = runner.cast(spell).commit();
+    let spell_entry = commit.state().stack.back().expect("spell on stack").id;
+    drop(commit);
+    runner.pass_both_players();
+
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("expected CreateToken");
+    };
+    assert_eq!(spec.creation_origin.get().stack_entry, Some(spell_entry));
+
+    choose_source(&mut runner, "Divine Visitation");
+    let ProposedEvent::CreateToken { spec, copy, .. } = proposed_create(&runner) else {
+        panic!("expected CreateToken after substitution");
+    };
+    assert!(copy.is_none(), "substitution drops the copy payload");
+    assert!(
+        spec.characteristics
+            .subtypes
+            .iter()
+            .any(|subtype| subtype == "Angel"),
+        "the substitute is an Angel token"
+    );
+    let substitute_origin = *spec.creation_origin.get();
+    assert_eq!(substitute_origin.stack_entry, None);
+    assert_eq!(
+        substitute_origin
+            .source_incarnation
+            .map(|source| source.object_id),
+        Some(visitation)
+    );
+    assert_eq!(spec.source_id, visitation);
+
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Angel"), 4);
+    assert_eq!(token_count(&runner, "Human"), 0);
+}
+
+/// P4-Words: an off-stack draw replacement creates the Bear while Divination's
+/// resolution carrier is installed; the Bear's origin has no stack entry and
+/// names Words of Wilding, never Divination's entry.
+#[test]
+fn words_of_wilding_off_stack_origin_is_not_the_enclosing_stack_entry() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let words = scenario
+        .add_enchantment_from_oracle(P0, "Words of Wilding", WORDS_OF_WILDING)
+        .id();
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    scenario.with_mana_pool(P0, colorless_mana(1));
+    scenario.add_card_to_library_top(P0, "P0 Library Top");
+    let divination = scenario
+        .add_spell_to_hand_from_oracle(P0, "Divination", false, DIVINATION)
+        .id();
+    let mut runner = scenario.build();
+
+    let words_ability = activated_ability_definitions(runner.state(), words)
+        .into_iter()
+        .next()
+        .expect("Words of Wilding has an activated ability")
+        .0;
+    runner.activate(words, words_ability).resolve();
+    for _ in 0..16 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.resolve_top();
+    }
+    assert!(runner.state().stack.is_empty(), "Words activation resolved");
+
+    let commit = runner.cast(divination).commit();
+    let divination_entry = commit.state().stack.back().expect("Divination on stack").id;
+    drop(commit);
+    runner.pass_both_players();
+
+    let WaitingFor::ReplacementChoice { .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected the Bear creation ReplacementChoice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("expected CreateToken");
+    };
+    assert!(
+        spec.characteristics
+            .subtypes
+            .iter()
+            .any(|subtype| subtype == "Bear"),
+        "the replacement creates a Bear token"
+    );
+    let origin = *spec.creation_origin.get();
+    assert_eq!(
+        origin.stack_entry, None,
+        "an off-stack replacement carries no stack entry"
+    );
+    assert_eq!(
+        origin.source_incarnation.map(|source| source.object_id),
+        Some(words)
+    );
+
+    // Reach-guard: Divination's resolution carrier is installed and stamped
+    // with its own stack entry.
+    let carrier = runner
+        .state()
+        .resolving_stack_entry
+        .as_ref()
+        .expect("Divination's resolution carrier is installed");
+    let carrier_ability = carrier.ability().expect("spell ability carrier");
+    assert_eq!(
+        carrier_ability.creation_origin.get().stack_entry,
+        Some(divination_entry)
+    );
+
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Bear"), 4);
+}
+
+/// P2: an enters-the-battlefield trigger's popped stack entry is captured on
+/// the token it creates.
+#[test]
+fn goblin_instigator_trigger_entry_is_captured() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let instigator = {
+        let mut builder = scenario.add_creature_to_hand(P0, "Goblin Instigator", 1, 1);
+        builder
+            .from_oracle_text_with_keywords(&[], GOBLIN_INSTIGATOR)
+            .with_subtypes(vec!["Goblin"]);
+        builder.id()
+    };
+    let mut runner = scenario.build();
+
+    let commit = runner.cast(instigator).commit();
+    drop(commit);
+    runner.pass_both_players();
+    assert!(
+        matches!(runner.state().objects[&instigator].zone, Zone::Battlefield),
+        "Goblin Instigator resolved onto the battlefield"
+    );
+    let trigger_entry = runner
+        .state()
+        .stack
+        .back()
+        .expect("the ETB trigger is on the stack")
+        .id;
+    runner.pass_both_players();
+
+    let WaitingFor::ReplacementChoice { .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected the Goblin replacement choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("expected CreateToken");
+    };
+    let origin = *spec.creation_origin.get();
+    assert_eq!(origin.stack_entry, Some(trigger_entry));
+    assert_eq!(
+        origin.source_incarnation.map(|source| source.object_id),
+        Some(instigator)
+    );
+
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Goblin"), 4);
+}
+
+/// P4-GristMinusSix: Grist's -6 copy proposals carry the loyalty ability's
+/// stack entry and Grist's occurrence, while each donor stays a distinct
+/// graveyard card and never becomes the creator origin.
+#[test]
+fn grist_minus_six_copy_proposal_keeps_entry_and_donor_distinct() {
+    let db = shared_card_db().expect("shared card db");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let grist = scenario.add_real_card(P0, "Grist, Voracious Larva", Zone::Battlefield, db);
+    let donors = [
+        scenario.add_real_card(P0, "Hornet Nest", Zone::Graveyard, db),
+        scenario.add_real_card(P0, "Ornithopter", Zone::Graveyard, db),
+    ];
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let mut runner = scenario.build();
+    runner.state_mut().all_creature_types = db.creature_type_vocabulary().to_vec();
+    transform_permanent(runner.state_mut(), grist, &mut Vec::new())
+        .expect("transform Grist to its planeswalker face");
+    {
+        let object = runner.state_mut().objects.get_mut(&grist).unwrap();
+        object
+            .counters_mut(Reader::Outside)
+            .insert(CounterType::Loyalty, 7);
+        object.set_loyalty(Some(7));
+    }
+    let ability_index = runner.state().objects[&grist]
+        .abilities
+        .iter()
+        .position(|ability| ability.cost == Some(AbilityCost::Loyalty { amount: -6 }))
+        .expect("Grist's -6 loyalty ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: grist,
+            ability_index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Grist's -6");
+    let minus_six_entry = runner
+        .state()
+        .stack
+        .back()
+        .expect("loyalty ability on stack")
+        .id;
+    let grist_occurrence = runner.state().objects[&grist].incarnation;
+    runner.pass_both_players();
+
+    let mut donors_seen: Vec<ObjectId> = Vec::new();
+    for _ in 0..64 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ReplacementChoice { .. } => {
+                let ProposedEvent::CreateToken { copy, appended, .. } = proposed_create(&runner)
+                else {
+                    panic!("expected the -6 CreateToken copy proposal");
+                };
+                // CR 614.1a: Grist's -6 proposes one compound CreateToken event
+                // whose first batch is the event's own `copy` and whose later
+                // donors are appended copy batches. Inspect every copy batch.
+                let copies: Vec<_> = copy
+                    .as_deref()
+                    .into_iter()
+                    .chain(appended.iter().filter_map(|batch| batch.copy.as_deref()))
+                    .collect();
+                assert_eq!(
+                    copies.len(),
+                    2,
+                    "both graveyard creature cards are copy batches of the -6 event"
+                );
+                for copy in copies {
+                    let origin = *copy.creation_origin.get();
+                    assert_eq!(
+                        origin.stack_entry,
+                        Some(minus_six_entry),
+                        "each copy batch carries the -6 ability's stack entry"
+                    );
+                    assert_eq!(
+                        origin.source_incarnation.map(|source| source.incarnation),
+                        Some(grist_occurrence),
+                        "creator occurrence is Grist, not the donor"
+                    );
+                    let donor = copy.donor.expect("copy proposal keeps its donor");
+                    assert_ne!(donor.object_id, grist, "the donor is not the creator");
+                    assert!(
+                        donors.contains(&donor.object_id),
+                        "the donor is one of the graveyard creature cards"
+                    );
+                    if !donors_seen.contains(&donor.object_id) {
+                        donors_seen.push(donor.object_id);
+                    }
+                    assert_eq!(
+                        runner.state().objects[&donor.object_id].zone,
+                        Zone::Graveyard,
+                        "the donor card remains in the graveyard while copying"
+                    );
+                }
+                decline_replacement(&mut runner);
+            }
+            WaitingFor::Priority { .. }
+                if runner.state().stack.is_empty()
+                    && runner.state().pending_replacement.is_none() =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass legal");
+            }
+            other => panic!("unexpected decision while settling Grist: {other:?}"),
+        }
+    }
+    assert_eq!(
+        donors_seen.len(),
+        2,
+        "both graveyard creature cards produced a copy proposal"
+    );
+    for donor in donors {
+        assert_eq!(runner.state().objects[&donor].zone, Zone::Graveyard);
+    }
+    assert!(
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .any(|id| runner.state().objects[id].is_token),
+        "the -6 created copy tokens"
+    );
+
+    // Negative: an empty graveyard produces no copy proposal and no token.
+    let mut empty = GameScenario::new();
+    empty.at_phase(Phase::PreCombatMain);
+    let empty_grist = empty.add_real_card(P0, "Grist, Voracious Larva", Zone::Battlefield, db);
+    empty.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    empty.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    let mut runner = empty.build();
+    runner.state_mut().all_creature_types = db.creature_type_vocabulary().to_vec();
+    transform_permanent(runner.state_mut(), empty_grist, &mut Vec::new())
+        .expect("transform Grist to its planeswalker face");
+    {
+        let object = runner.state_mut().objects.get_mut(&empty_grist).unwrap();
+        object
+            .counters_mut(Reader::Outside)
+            .insert(CounterType::Loyalty, 7);
+        object.set_loyalty(Some(7));
+    }
+    let ability_index = runner.state().objects[&empty_grist]
+        .abilities
+        .iter()
+        .position(|ability| ability.cost == Some(AbilityCost::Loyalty { amount: -6 }))
+        .expect("Grist's -6 loyalty ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: empty_grist,
+            ability_index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Grist's -6 with an empty graveyard");
+    runner.pass_both_players();
+    finish_priority(&mut runner);
+    assert!(
+        runner
+            .state()
+            .objects
+            .values()
+            .all(|object| !object.is_token),
+        "an empty graveyard creates no copy tokens"
+    );
+}
+
+/// P5-Amass: Lazotep Plating's Amass instruction creates an Army token whose
+/// origin is the spell's popped stack entry; with an Army already controlled
+/// the same instruction only adds counters and raises no token proposal.
+#[test]
+fn lazotep_plating_amass_token_inherits_spell_origin() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Lazotep Plating", false, LAZOTEP_PLATING)
+        .id();
+    let mut runner = scenario.build();
+
+    let commit = runner.cast(spell).commit();
+    let spell_entry = commit.state().stack.back().expect("spell on stack").id;
+    let spell_occurrence = commit
+        .state()
+        .objects
+        .get(&spell)
+        .map(|obj| obj.incarnation);
+    drop(commit);
+    runner.pass_both_players();
+
+    let WaitingFor::ReplacementChoice { .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected the Army token ReplacementChoice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("expected the Army CreateToken");
+    };
+    let origin = *spec.creation_origin.get();
+    assert_eq!(origin.stack_entry, Some(spell_entry));
+    assert_eq!(
+        origin.source_incarnation.map(|source| source.object_id),
+        Some(spell)
+    );
+    if let Some(incarnation) = spell_occurrence {
+        assert_eq!(
+            origin.source_incarnation.map(|source| source.incarnation),
+            Some(incarnation)
+        );
+    }
+    finish_priority(&mut runner);
+    assert!(token_count(&runner, "Army") > 0);
+
+    // Negative: a controlled Army takes the counters instead of a token.
+    let mut with_army = GameScenario::new();
+    with_army.at_phase(Phase::PreCombatMain);
+    with_army.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    with_army.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    let army = {
+        // CR 704.5f: a 0/0 fixture would die to state-based actions before the
+        // spell resolves; give the pre-existing Army nonzero toughness so amass
+        // adds its counters to this object.
+        let mut builder = with_army.add_creature(P0, "Zombie Army", 2, 2);
+        builder.with_subtypes(vec!["Zombie", "Army"]);
+        builder.id()
+    };
+    let spell = with_army
+        .add_spell_to_hand_from_oracle(P0, "Lazotep Plating", false, LAZOTEP_PLATING)
+        .id();
+    let mut runner = with_army.build();
+    runner.cast(spell).commit();
+    runner.pass_both_players();
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { .. }
+        ),
+        "an existing Army creates no token proposal"
+    );
+    finish_priority(&mut runner);
+    assert_eq!(
+        runner.state().objects[&army]
+            .counters(Reader::Outside)
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(2),
+        "Doubling Season doubled amass's one +1/+1 counter"
+    );
+    assert_eq!(token_count(&runner, "Army"), 0);
+}
+
+/// P5-Endure: Warden of the Grove's parked `ChooseOneOfBranch` carries the
+/// trigger entry, the token branch's Spirit proposal carries the same entry
+/// and Warden occurrence, and picking the counters branch creates no Spirit.
+#[test]
+fn warden_endure_parked_choice_and_spirit_token_carry_trigger_origin() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let warden = scenario
+        .add_creature_from_oracle(P0, "Warden of the Grove", 2, 2, WARDEN_ORACLE)
+        .id();
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let bear = scenario
+        .add_creature_to_hand(P0, "Grizzly Bears", 2, 2)
+        .id();
+    let mut mana = colorless_mana(1);
+    mana.push(ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&warden)
+        .expect("warden on battlefield")
+        .counters_mut(Reader::Outside)
+        .insert(CounterType::Plus1Plus1, 2);
+    let card_id = runner.state().objects[&bear].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: bear,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("begin casting Grizzly Bears");
+
+    let mut trigger_entry = None;
+    let mut saw_branch = false;
+    let mut saw_spirit_proposal = false;
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if trigger_entry.is_none()
+                    && runner.state().objects[&bear].zone == Zone::Battlefield
+                {
+                    if let Some(top) = runner.state().stack.back() {
+                        trigger_entry = Some(top.id);
+                    }
+                }
+                if saw_spirit_proposal
+                    && runner.state().stack.is_empty()
+                    && runner.state().pending_replacement.is_none()
+                {
+                    break;
+                }
+                if runner.act(GameAction::PassPriority).is_err() {
+                    break;
+                }
+            }
+            WaitingFor::ChooseOneOfBranch {
+                branches,
+                creation_origin,
+                ..
+            } => {
+                let entry = trigger_entry.expect("Warden trigger entry recorded");
+                assert_eq!(creation_origin.get().stack_entry, Some(entry));
+                assert_eq!(
+                    creation_origin
+                        .get()
+                        .source_incarnation
+                        .map(|source| source.object_id),
+                    Some(warden)
+                );
+                let token_index = branches
+                    .iter()
+                    .position(|branch| {
+                        !matches!(
+                            &*branch.effect,
+                            engine::types::ability::Effect::PutCounter { .. }
+                        )
+                    })
+                    .expect("token branch present");
+                runner
+                    .act(GameAction::ChooseBranch { index: token_index })
+                    .expect("choosing the Spirit token branch succeeds");
+                saw_branch = true;
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                let entry = trigger_entry.expect("Warden trigger entry recorded");
+                let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+                    panic!("expected the Spirit CreateToken proposal");
+                };
+                let origin = *spec.creation_origin.get();
+                assert_eq!(origin.stack_entry, Some(entry));
+                assert_eq!(
+                    origin.source_incarnation.map(|source| source.object_id),
+                    Some(warden)
+                );
+                saw_spirit_proposal = true;
+                decline_replacement(&mut runner);
+            }
+            other => panic!("unexpected decision while resolving Endure: {other:?}"),
+        }
+    }
+    assert!(saw_branch, "Warden endure raised ChooseOneOfBranch");
+    assert!(
+        saw_spirit_proposal,
+        "token branch raised a Spirit token proposal"
+    );
+    assert!(token_count(&runner, "Spirit") > 0);
+}
+
+/// P5-EmpowerJace: Jace's Machinations' created Jace token carries the spell's
+/// popped stack entry; with a Jace token already controlled, the same spell
+/// adds loyalty counters and raises no token proposal.
+#[test]
+fn empower_jace_token_inherits_spell_origin() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Jace's Machinations", false, JACES_MACHINATIONS)
+        .id();
+    let mut runner = scenario.build();
+    let commit = runner.cast(spell).commit();
+    let spell_entry = commit.state().stack.back().expect("spell on stack").id;
+    let spell_occurrence = commit
+        .state()
+        .objects
+        .get(&spell)
+        .map(|obj| obj.incarnation);
+    drop(commit);
+    runner.pass_both_players();
+    let WaitingFor::ReplacementChoice { .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected the Jace token ReplacementChoice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("expected the Jace token CreateToken");
+    };
+    let origin = *spec.creation_origin.get();
+    assert_eq!(origin.stack_entry, Some(spell_entry));
+    assert_eq!(
+        origin.source_incarnation.map(|source| source.object_id),
+        Some(spell)
+    );
+    if let Some(incarnation) = spell_occurrence {
+        assert_eq!(
+            origin.source_incarnation.map(|source| source.incarnation),
+            Some(incarnation)
+        );
+    }
+    finish_priority(&mut runner);
+
+    // Negative: a second spell with a Jace token already controlled adds
+    // loyalty counters and creates no token.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario
+        .add_spell_to_hand_from_oracle(P0, "Jace's Machinations", false, JACES_MACHINATIONS)
+        .id();
+    let second = scenario
+        .add_spell_to_hand_from_oracle(P0, "Jace's Machinations", false, JACES_MACHINATIONS)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(first).commit();
+    runner.pass_both_players();
+    finish_priority(&mut runner);
+    let jace = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| {
+            let object = &runner.state().objects[id];
+            object.is_token && object.card_types.subtypes.iter().any(|s| s == "Jace")
+        })
+        .expect("first spell created the Jace token");
+    let loyalty_before = runner.state().objects[&jace]
+        .loyalty(Reader::Outside)
+        .unwrap_or(0);
+    runner.cast(second).commit();
+    runner.pass_both_players();
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { .. }
+        ),
+        "an existing Jace token creates no token proposal"
+    );
+    finish_priority(&mut runner);
+    assert_eq!(
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .filter(|id| {
+                let object = &runner.state().objects[id];
+                object.is_token && object.card_types.subtypes.iter().any(|s| s == "Jace")
+            })
+            .count(),
+        1,
+        "no second Jace token was created"
+    );
+    assert_eq!(
+        runner.state().objects[&jace].loyalty(Reader::Outside),
+        Some(loyalty_before + 8),
+        "Empower Jace added eight loyalty counters"
+    );
+}
+
+/// P5-Gift: Nocturnal Hunger's promised Gift creates P1's Food token from the
+/// spell's popped stack entry, with the spell as source occurrence.
+#[test]
+fn gift_food_token_inherits_nocturnal_hunger_spell_origin() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let target = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    scenario.add_enchantment_from_oracle(P1, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P1, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses P1's token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P1);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Nocturnal Hunger", true, NOCTURNAL_HUNGER)
+        .id();
+    let mut runner = scenario.build();
+    let commit = runner
+        .cast(spell)
+        .accept_optional()
+        .target_object(target)
+        .commit();
+    let spell_entry = commit.state().stack.back().expect("spell on stack").id;
+    let spell_occurrence = commit
+        .state()
+        .objects
+        .get(&spell)
+        .map(|obj| obj.incarnation);
+    drop(commit);
+    runner.pass_both_players();
+
+    let WaitingFor::ReplacementChoice { player, .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected P1's Food ReplacementChoice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, P1, "P1's Jinnie Fay replacement is offered to P1");
+    let ProposedEvent::CreateToken { spec, owner, .. } = proposed_create(&runner) else {
+        panic!("expected the Food CreateToken");
+    };
+    assert_eq!(*owner, PlayerId(1));
+    let origin = *spec.creation_origin.get();
+    assert_eq!(origin.stack_entry, Some(spell_entry));
+    assert_eq!(
+        origin.source_incarnation.map(|source| source.object_id),
+        Some(spell)
+    );
+    if let Some(incarnation) = spell_occurrence {
+        assert_eq!(
+            origin.source_incarnation.map(|source| source.incarnation),
+            Some(incarnation)
+        );
+    }
+    finish_priority(&mut runner);
+    assert!(token_count(&runner, "Food") > 0);
+}
+
+/// P5-Populate: Rootborn Defenses' parked `PopulateChoice` carries the spell's
+/// entry, and the resumed copy command carries the same entry and the spell
+/// occurrence. With no creature tokens, populate raises no choice or copy.
+#[test]
+fn populate_choice_and_copy_carry_spell_origin() {
+    const TWO_SOLDIERS: &str = "Create two 1/1 white Soldier creature tokens.";
+    const ROOTBORN_DEFENSES: &str = "Populate. Creatures you control gain indestructible until end of turn. (To populate, create a token that's a copy of a creature token you control.)";
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    let soldiers = scenario
+        .add_spell_to_hand_from_oracle(P0, "Raise the Alarm", false, TWO_SOLDIERS)
+        .id();
+    let populate = scenario
+        .add_spell_to_hand_from_oracle(P0, "Rootborn Defenses", false, ROOTBORN_DEFENSES)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(soldiers).commit();
+    runner.pass_both_players();
+    finish_priority(&mut runner);
+    assert!(token_count(&runner, "Soldier") >= 2);
+
+    let commit = runner.cast(populate).commit();
+    let populate_entry = commit.state().stack.back().expect("spell on stack").id;
+    let populate_occurrence = commit
+        .state()
+        .objects
+        .get(&populate)
+        .map(|obj| obj.incarnation);
+    drop(commit);
+    runner.pass_both_players();
+
+    let WaitingFor::PopulateChoice {
+        valid_tokens,
+        creation_origin,
+        source_id,
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected PopulateChoice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(source_id, populate);
+    assert_eq!(creation_origin.get().stack_entry, Some(populate_entry));
+    assert_eq!(
+        creation_origin
+            .get()
+            .source_incarnation
+            .map(|source| source.object_id),
+        Some(populate)
+    );
+    if let Some(incarnation) = populate_occurrence {
+        assert_eq!(
+            creation_origin
+                .get()
+                .source_incarnation
+                .map(|source| source.incarnation),
+            Some(incarnation)
+        );
+    }
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(valid_tokens[0])),
+        })
+        .expect("populate choice accepted");
+
+    // Pre-existing defect (known limitation): the Populate resume calls
+    // `finish_with_continuation` unconditionally, so a replacement prompt
+    // raised while creating the copy (Jinnie Fay) is overwritten before it is
+    // observable. This drive therefore has no pausing replacement; the resumed
+    // copy's origin is asserted from its journaled token-creation command.
+    let mut saw_copy = false;
+    for entry in runner.state().resolved_rules_journal.entries() {
+        let Some(ResolvedRulesCommand::TokenCreation(command)) = entry.command.as_ref() else {
+            continue;
+        };
+        let ResolvedTokenBody::Copy { copy, .. } = &command.body else {
+            continue;
+        };
+        let origin = *copy.creation_origin.get();
+        assert_eq!(
+            origin.stack_entry,
+            Some(populate_entry),
+            "the resumed populate copy keeps the spell entry"
+        );
+        assert_eq!(
+            origin.source_incarnation.map(|source| source.object_id),
+            Some(populate),
+            "the resumed populate copy names the spell"
+        );
+        if let Some(incarnation) = populate_occurrence {
+            assert_eq!(
+                origin.source_incarnation.map(|source| source.incarnation),
+                Some(incarnation),
+                "the resumed populate copy names the spell occurrence"
+            );
+        }
+        saw_copy = true;
+    }
+    assert!(
+        saw_copy,
+        "reach guard: the resumed populate copy token birth is journaled"
+    );
+    finish_priority(&mut runner);
+    assert!(token_count(&runner, "Soldier") >= 2);
+
+    // Negative: no creature tokens raises no PopulateChoice and no copy.
+    let mut empty = GameScenario::new();
+    empty.at_phase(Phase::PreCombatMain);
+    empty.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    empty.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    let populate = empty
+        .add_spell_to_hand_from_oracle(P0, "Rootborn Defenses", false, ROOTBORN_DEFENSES)
+        .id();
+    let mut runner = empty.build();
+    runner.cast(populate).commit();
+    runner.pass_both_players();
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::PopulateChoice { .. }
+        ),
+        "no creature tokens raises no PopulateChoice"
+    );
+    finish_priority(&mut runner);
+    assert!(
+        runner
+            .state()
+            .objects
+            .values()
+            .all(|object| !object.is_token),
+        "no copy token is created without a creature token to populate"
+    );
+}
+
+/// P5-Tivit: the vote prompt and each per-ballot token build carry Tivit's
+/// ETB trigger origin across the `VoteChoice` resume; evidence makes Clues,
+/// bribery makes Treasures, and a bribery-only vote creates no Clue.
+#[test]
+fn tivit_vote_tally_tokens_carry_the_trigger_origin() {
+    let db = shared_card_db().expect("shared card db");
+    let drive = |votes: &[&str], jinnie: bool| -> (usize, usize) {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let tivit = scenario.add_real_card(P0, "Tivit, Seller of Secrets", Zone::Hand, db);
+        scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+        scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+        if jinnie {
+            // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+            add_jinnie_fay(&mut scenario, P0);
+        }
+        let mut mana = vec![
+            ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]),
+            ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]),
+            ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![]),
+        ];
+        mana.extend(colorless_mana(3));
+        scenario.with_mana_pool(P0, mana);
+        let mut runner = scenario.build();
+        runner.cast(tivit).commit();
+        runner.pass_both_players();
+        assert_eq!(
+            runner.state().objects[&tivit].zone,
+            Zone::Battlefield,
+            "reach guard: Tivit resolved onto the battlefield"
+        );
+        let trigger_entry = runner
+            .state()
+            .stack
+            .back()
+            .expect("Tivit's ETB trigger is on the stack")
+            .id;
+        let tivit_occurrence = runner.state().objects[&tivit].incarnation;
+        let mut ballots = votes.iter();
+        let mut saw_treasure_proposal = false;
+        for _ in 0..256 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::VoteChoice {
+                    creation_origin,
+                    remaining_votes,
+                    ..
+                } => {
+                    assert_eq!(
+                        creation_origin.get().stack_entry,
+                        Some(trigger_entry),
+                        "the parked vote prompt keeps Tivit's trigger entry"
+                    );
+                    let origin = *creation_origin.get();
+                    assert_eq!(
+                        origin.source_incarnation.map(|source| source.object_id),
+                        Some(tivit)
+                    );
+                    assert_eq!(
+                        origin.source_incarnation.map(|source| source.incarnation),
+                        Some(tivit_occurrence)
+                    );
+                    assert!(remaining_votes >= 1);
+                    let choice = ballots.next().expect("a ballot for each prompt");
+                    runner
+                        .act(GameAction::ChooseOption {
+                            choice: choice.to_string(),
+                        })
+                        .expect("the ballot is accepted");
+                }
+                WaitingFor::ReplacementChoice { .. } => {
+                    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+                        panic!("expected a token proposal from the vote tally");
+                    };
+                    let origin = *spec.creation_origin.get();
+                    assert_eq!(
+                        origin.stack_entry,
+                        Some(trigger_entry),
+                        "each per-ballot token keeps Tivit's trigger entry"
+                    );
+                    assert_eq!(
+                        origin.source_incarnation.map(|source| source.object_id),
+                        Some(tivit),
+                        "each per-ballot token names Tivit"
+                    );
+                    assert_eq!(
+                        origin.source_incarnation.map(|source| source.incarnation),
+                        Some(tivit_occurrence),
+                        "each per-ballot token names Tivit's occurrence"
+                    );
+                    assert!(
+                        spec.characteristics
+                            .subtypes
+                            .iter()
+                            .any(|subtype| subtype == "Treasure"),
+                        "the paused per-ballot token is a Treasure"
+                    );
+                    saw_treasure_proposal = true;
+                    decline_replacement(&mut runner);
+                }
+                WaitingFor::Priority { .. } => {
+                    if runner.state().stack.is_empty()
+                        && runner.state().pending_replacement.is_none()
+                    {
+                        break;
+                    }
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("priority pass legal while the tally resolves");
+                }
+                other => panic!("unexpected decision while resolving Tivit: {other:?}"),
+            }
+        }
+        assert!(ballots.next().is_none(), "all declared ballots were cast");
+        if jinnie {
+            assert!(
+                saw_treasure_proposal,
+                "reach guard: a bribery vote paused on its Treasure proposal"
+            );
+        } else {
+            // A mixed vote's first per-ballot build can pause before the later
+            // choice's ballots run (the vote-ballot resume drains only the
+            // paused choice). Without the pause, every per-ballot build reaches
+            // its journaled token command, which carries the same origin.
+            let mut saw_clue = false;
+            let mut saw_treasure = false;
+            for entry in runner.state().resolved_rules_journal.entries() {
+                let Some(ResolvedRulesCommand::TokenCreation(command)) = entry.command.as_ref()
+                else {
+                    continue;
+                };
+                let ResolvedTokenBody::Spec { spec, .. } = &command.body else {
+                    continue;
+                };
+                let is_clue = spec
+                    .characteristics
+                    .subtypes
+                    .iter()
+                    .any(|subtype| subtype == "Clue");
+                let is_treasure = spec
+                    .characteristics
+                    .subtypes
+                    .iter()
+                    .any(|subtype| subtype == "Treasure");
+                if !is_clue && !is_treasure {
+                    continue;
+                }
+                let origin = *spec.creation_origin.get();
+                assert_eq!(
+                    origin.stack_entry,
+                    Some(trigger_entry),
+                    "each per-ballot token command keeps Tivit's trigger entry"
+                );
+                assert_eq!(
+                    origin.source_incarnation.map(|source| source.object_id),
+                    Some(tivit),
+                    "each per-ballot token command names Tivit"
+                );
+                assert_eq!(
+                    origin.source_incarnation.map(|source| source.incarnation),
+                    Some(tivit_occurrence),
+                    "each per-ballot token command names Tivit's occurrence"
+                );
+                if is_clue {
+                    saw_clue = true;
+                }
+                if is_treasure {
+                    saw_treasure = true;
+                }
+            }
+            assert!(
+                saw_clue,
+                "reach guard: an evidence vote created a Clue token"
+            );
+            assert!(
+                saw_treasure,
+                "reach guard: a bribery vote created a Treasure token"
+            );
+        }
+        (
+            token_count(&runner, "Clue"),
+            token_count(&runner, "Treasure"),
+        )
+    };
+
+    // Tivit grants its controller an extra vote: P0 evidence + P0 bribery +
+    // P1 bribery = one evidence vote and two bribery votes. The no-pause board
+    // measures both tokens and every per-ballot command's origin.
+    let (clues, treasures) = drive(&["evidence", "bribery", "bribery"], false);
+    assert_eq!(clues, 4, "one evidence vote, doubled twice");
+    assert_eq!(treasures, 8, "one Treasure per bribery vote, doubled twice");
+
+    // With Jinnie Fay pausing the first nonzero choice, the per-ballot Treasure
+    // build pauses on a Treasure proposal; only bribery votes create no Clue.
+    let (clues, treasures) = drive(&["bribery", "bribery", "bribery"], true);
+    assert_eq!(clues, 0, "only bribery votes create no Clue");
+    assert_eq!(treasures, 12, "three bribery votes doubled twice");
+}
+
+/// One Delina attack through `apply()`, returning the d20 result, whether
+/// every copy proposal carried the attack-trigger origin, and the Bear copy
+/// token count.
+fn run_delina_attack(seed: u64) -> (u32, bool, usize) {
+    let mut scenario = GameScenario::new_n_player(2, seed);
+    scenario.at_phase(Phase::PreCombatMain);
+    let delina = scenario
+        .add_creature_from_oracle(P0, "Delina, Wild Mage", 3, 2, DELINA_ORACLE)
+        .id();
+    let target = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let mut runner = scenario.build();
+    let delina_occurrence = runner.state().objects[&delina].incarnation;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(delina, AttackTarget::Player(P1))])
+        .expect("Delina attacks");
+    let mut trigger_entry = None;
+    let mut events = Vec::new();
+    let mut origin_ok = true;
+    let mut saw_proposal = false;
+    for _ in 0..120 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if trigger_entry.is_none() {
+                    if let Some(entry) = runner
+                        .state()
+                        .stack
+                        .iter()
+                        .find(|entry| entry.source_id == delina)
+                    {
+                        trigger_entry = Some(entry.id);
+                    }
+                }
+                if runner.state().stack.is_empty() && runner.state().pending_replacement.is_none() {
+                    break;
+                }
+                let result = runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass legal while Delina resolves");
+                events.extend(result.events);
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("trigger order accepted");
+            }
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                let result = runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(target)),
+                    })
+                    .expect("Delina's target is accepted");
+                events.extend(result.events);
+            }
+            WaitingFor::EntryAttackTargetChoice { valid_targets, .. } => {
+                let result = runner
+                    .act(GameAction::ChooseEntryAttackTarget {
+                        target: valid_targets[0],
+                    })
+                    .expect("the entering token's attack target is accepted");
+                events.extend(result.events);
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                let result = runner
+                    .act(GameAction::DecideOptionalEffect { accept: false })
+                    .expect("decline to roll again");
+                events.extend(result.events);
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                let entry = trigger_entry.expect("the attack trigger entry is recorded");
+                let ProposedEvent::CreateToken { copy, .. } = proposed_create(&runner) else {
+                    panic!("expected Delina's copy CreateToken");
+                };
+                let copy = copy.as_deref().expect("Delina creates a copy token");
+                let origin = *copy.creation_origin.get();
+                saw_proposal = true;
+                origin_ok &= origin.stack_entry == Some(entry)
+                    && origin.source_incarnation
+                        == Some(engine::types::identifiers::ObjectIncarnationRef::of(
+                            delina,
+                            delina_occurrence,
+                        ));
+                events.extend(decline_replacement(&mut runner));
+            }
+            other => panic!("unexpected decision while resolving Delina: {other:?}"),
+        }
+    }
+    assert!(saw_proposal, "reach guard: Delina raised a copy proposal");
+    let rolled = events
+        .iter()
+        .find_map(|event| match event {
+            GameEvent::DieRolled {
+                result, sides: 20, ..
+            } => result.map(u32::from),
+            _ => None,
+        })
+        .expect("Delina rolled a d20");
+    (rolled, origin_ok, token_named(&runner, "Grizzly Bears"))
+}
+
+/// P5-Delina: both d20 result branches inherit the attack-trigger origin, and
+/// the result is read from `DieRolled` in 1..=20 before the proposal.
+#[test]
+fn delina_d20_copy_branches_inherit_attack_trigger_origin() {
+    let mut low_branch = 0usize;
+    let mut high_branch = 0usize;
+    for seed in 1..=64 {
+        let (rolled, origin_ok, bear_tokens) = run_delina_attack(seed);
+        assert!(
+            (1..=20).contains(&rolled),
+            "seed {seed}: d20 result out of range: {rolled}"
+        );
+        assert!(origin_ok, "seed {seed}: copy origin is the attack trigger");
+        assert!(
+            bear_tokens > 0,
+            "seed {seed}: Delina created a Bear copy token"
+        );
+        if rolled <= 14 {
+            low_branch += 1;
+        } else {
+            high_branch += 1;
+        }
+        if low_branch > 0 && high_branch > 0 {
+            break;
+        }
+    }
+    assert!(low_branch > 0, "the seed loop reached the 1-14 branch");
+    assert!(high_branch > 0, "the seed loop reached the 15-20 branch");
+}
+
+/// P5-Delina negative (CR 608.2b): removing the only target before the attack
+/// trigger resolves fizzles it before any roll or copy proposal.
+#[test]
+fn delina_attack_trigger_fizzles_when_its_target_is_removed() {
+    let mut scenario = GameScenario::new_n_player(2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let delina = scenario
+        .add_creature_from_oracle(P0, "Delina, Wild Mage", 3, 2, DELINA_ORACLE)
+        .id();
+    let target = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    let removal = scenario
+        .add_spell_to_hand_from_oracle(P0, "Fatal Push", true, "Destroy target creature.")
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(delina, AttackTarget::Player(P1))])
+        .expect("Delina attacks");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(target)),
+                    })
+                    .expect("Delina's target is chosen");
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("trigger order accepted");
+            }
+            other => panic!("unexpected decision before Delina's target: {other:?}"),
+        }
+    }
+    let trigger_entry = runner
+        .state()
+        .stack
+        .iter()
+        .find(|entry| entry.source_id == delina)
+        .expect("reach guard: Delina's attack trigger is on the stack")
+        .id;
+    // The active player gets priority on the trigger; cast removal in response
+    // only after P0 holds it.
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { player } if player == P0 => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            other => panic!("unexpected decision with Delina's trigger waiting: {other:?}"),
+        }
+    }
+    let commit = runner.cast(removal).target_object(target).commit();
+    drop(commit);
+    let mut events = Vec::new();
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() && runner.state().pending_replacement.is_none() {
+                    break;
+                }
+                let result = runner.act(GameAction::PassPriority).expect("pass priority");
+                events.extend(result.events);
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("trigger order accepted");
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                panic!("a fizzled Delina trigger must not raise a copy proposal");
+            }
+            other => panic!("unexpected decision while fizzling Delina: {other:?}"),
+        }
+    }
+    assert_eq!(
+        runner.state().objects[&target].zone,
+        Zone::Graveyard,
+        "reach guard: removal destroyed Delina's target"
+    );
+    assert!(
+        !runner
+            .state()
+            .stack
+            .iter()
+            .any(|entry| entry.id == trigger_entry),
+        "the fizzled trigger left the stack"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, GameEvent::DieRolled { .. })),
+        "a fizzled trigger rolls no d20"
+    );
+    assert_eq!(
+        token_named(&runner, "Grizzly Bears"),
+        0,
+        "a fizzled trigger creates no copy token"
+    );
+}
+
+/// P5-Gift negative: declining the promised gift resolves destroy and life
+/// loss but creates no Food token or token proposal.
+#[test]
+fn declining_the_gift_promises_no_food_token() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let target = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    scenario.add_enchantment_from_oracle(P1, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P1, "Doubling Season", DOUBLING_SEASON);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Nocturnal Hunger", true, NOCTURNAL_HUNGER)
+        .id();
+    let mut runner = scenario.build();
+    let commit = runner.cast(spell).target_object(target).commit();
+    let spell_entry = commit.state().stack.back().expect("spell on stack").id;
+    drop(commit);
+    runner.pass_both_players();
+    assert!(
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { .. }
+        ),
+        "a declined gift raises no Food token proposal"
+    );
+    finish_priority(&mut runner);
+    assert_eq!(
+        runner.state().objects[&target].zone,
+        Zone::Graveyard,
+        "reach guard: the destroy effect still resolved for spell entry {spell_entry:?}"
+    );
+    assert_eq!(
+        runner
+            .state()
+            .players
+            .iter()
+            .find(|player| player.id == P0)
+            .map(|player| player.life),
+        Some(18),
+        "declining the gift loses 2 life"
+    );
+    assert_eq!(
+        token_count(&runner, "Food"),
+        0,
+        "no Food without the promised gift"
+    );
+}
+
+/// P5-Endure negative: the counters branch adds the doubled X +1/+1 counters
+/// and creates no Spirit token.
+#[test]
+fn warden_endure_counters_branch_adds_counters_and_creates_no_spirit() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let warden = scenario
+        .add_creature_from_oracle(P0, "Warden of the Grove", 2, 2, WARDEN_ORACLE)
+        .id();
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    let bear = scenario
+        .add_creature_to_hand(P0, "Grizzly Bears", 2, 2)
+        .id();
+    let mut mana = colorless_mana(1);
+    mana.push(ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&warden)
+        .expect("warden on battlefield")
+        .counters_mut(Reader::Outside)
+        .insert(CounterType::Plus1Plus1, 2);
+    let card_id = runner.state().objects[&bear].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: bear,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("begin casting Grizzly Bears");
+    let mut trigger_entry = None;
+    let mut saw_branch = false;
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if trigger_entry.is_none()
+                    && runner.state().objects[&bear].zone == Zone::Battlefield
+                {
+                    trigger_entry = runner.state().stack.back().map(|entry| entry.id);
+                }
+                if saw_branch
+                    && runner.state().stack.is_empty()
+                    && runner.state().pending_replacement.is_none()
+                {
+                    break;
+                }
+                if runner.act(GameAction::PassPriority).is_err() {
+                    break;
+                }
+            }
+            WaitingFor::ChooseOneOfBranch {
+                branches,
+                creation_origin,
+                ..
+            } => {
+                let entry = trigger_entry.expect("Warden trigger entry recorded");
+                assert_eq!(creation_origin.get().stack_entry, Some(entry));
+                let counters_index = branches
+                    .iter()
+                    .position(|branch| matches!(&*branch.effect, Effect::PutCounter { .. }))
+                    .expect("the counters branch is present");
+                runner
+                    .act(GameAction::ChooseBranch {
+                        index: counters_index,
+                    })
+                    .expect("choosing the counters branch succeeds");
+                saw_branch = true;
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                panic!("the counters branch must not create a Spirit token")
+            }
+            other => panic!("unexpected decision while resolving Endure counters: {other:?}"),
+        }
+    }
+    assert!(saw_branch, "Warden Endure raised ChooseOneOfBranch");
+    assert_eq!(
+        runner.state().objects[&bear]
+            .counters(Reader::Outside)
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
+        Some(4),
+        "X=2 counters doubled by Doubling Season landed on the entering creature"
+    );
+    assert_eq!(
+        token_count(&runner, "Spirit"),
+        0,
+        "the counters branch creates no Spirit token"
+    );
+}
+
+/// P5-Mirror: Mirror Match's blocking copy carries the spell's popped stack
+/// entry and occurrence, and the copies block their attacker.
+#[test]
+fn mirror_match_blocking_copy_inherits_spell_origin() {
+    let db = shared_card_db().expect("shared card db");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let attacker = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let mirror = scenario.add_real_card(P1, "Mirror Match", Zone::Hand, db);
+    scenario.add_enchantment_from_oracle(P1, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P1, "Doubling Season", DOUBLING_SEASON);
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("Grizzly Bears attacks");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { player }
+                if player == P1 && runner.state().phase == Phase::DeclareBlockers =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("order triggers");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: Vec::new(),
+                    })
+                    .expect("declare no blockers");
+            }
+            other => panic!("unexpected decision before Mirror Match: {other:?}"),
+        }
+    }
+    // Seed Mirror Match's mana after the precombat-main pool emptied (CR 106.4).
+    give_mirror_match_mana(&mut runner);
+    let commit = runner.cast(mirror).commit();
+    let spell_entry = commit
+        .state()
+        .stack
+        .back()
+        .expect("Mirror Match is on the stack")
+        .id;
+    let spell_occurrence = commit
+        .state()
+        .objects
+        .get(&mirror)
+        .map(|object| object.incarnation);
+    drop(commit);
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() && runner.state().pending_replacement.is_none() {
+                    break;
+                }
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority while Mirror Match resolves");
+            }
+            other => panic!("unexpected decision while resolving Mirror Match: {other:?}"),
+        }
+    }
+    // Pre-existing defect (known limitation): a replacement prompt that pauses
+    // copy creation (Jinnie Fay) leaves the post-resolve blocking loop with no
+    // created ids, so the copies never block. This no-pause drive measures the
+    // base flow: the journaled copy commands carry the spell origin and every
+    // created copy blocks the attacker.
+    let mut saw_copy = false;
+    for entry in runner.state().resolved_rules_journal.entries() {
+        let Some(ResolvedRulesCommand::TokenCreation(command)) = entry.command.as_ref() else {
+            continue;
+        };
+        let ResolvedTokenBody::Copy { copy, .. } = &command.body else {
+            continue;
+        };
+        let origin = *copy.creation_origin.get();
+        assert_eq!(origin.stack_entry, Some(spell_entry));
+        assert_eq!(
+            origin.source_incarnation.map(|source| source.object_id),
+            Some(mirror)
+        );
+        if let Some(incarnation) = spell_occurrence {
+            assert_eq!(
+                origin.source_incarnation.map(|source| source.incarnation),
+                Some(incarnation)
+            );
+        }
+        saw_copy = true;
+    }
+    assert!(
+        saw_copy,
+        "reach guard: Mirror Match's blocking copy token birth is journaled"
+    );
+    let combat = runner.state().combat.as_ref().expect("combat is active");
+    let blocking_copies: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            let object = &runner.state().objects[id];
+            object.is_token && object.name == "Grizzly Bears"
+        })
+        .collect();
+    assert_eq!(
+        blocking_copies.len(),
+        4,
+        "Parallel Lives and Doubling Season doubled the blocking copy twice"
+    );
+    assert_eq!(
+        token_named(&runner, "Grizzly Bears"),
+        4,
+        "Parallel Lives and Doubling Season doubled the blocking copy twice"
+    );
+    for copy in blocking_copies {
+        assert_eq!(
+            combat.blocker_to_attacker.get(&copy).map(Vec::as_slice),
+            Some(&[attacker][..]),
+            "the copy enters blocking the attacker"
+        );
+    }
+}
+
+/// P5-Mirror negative: Mirror Match cast while the only attacker attacks a
+/// different opponent creates no copy.
+#[test]
+fn mirror_match_creates_no_copy_when_nothing_attacks_its_caster() {
+    let db = shared_card_db().expect("shared card db");
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let attacker = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let mirror = scenario.add_real_card(P1, "Mirror Match", Zone::Hand, db);
+    scenario.add_enchantment_from_oracle(P1, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P1, "Doubling Season", DOUBLING_SEASON);
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P2))])
+        .expect("Grizzly Bears attacks the other opponent");
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { player }
+                if player == P1 && runner.state().phase == Phase::DeclareBlockers =>
+            {
+                break;
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("order triggers");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers {
+                        assignments: Vec::new(),
+                    })
+                    .expect("declare no blockers");
+            }
+            other => panic!("unexpected decision before the negative Mirror Match: {other:?}"),
+        }
+    }
+    // Seed Mirror Match's mana after the precombat-main pool emptied (CR 106.4).
+    give_mirror_match_mana(&mut runner);
+    let commit = runner.cast(mirror).commit();
+    let spell_entry = commit
+        .state()
+        .stack
+        .back()
+        .expect("Mirror Match is on the stack")
+        .id;
+    drop(commit);
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() && runner.state().pending_replacement.is_none() {
+                    break;
+                }
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority while Mirror Match resolves");
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                panic!("no creature attacks P1, so Mirror Match must raise no copy proposal");
+            }
+            other => {
+                panic!("unexpected decision while resolving the negative Mirror Match: {other:?}")
+            }
+        }
+    }
+    assert_eq!(
+        runner.state().objects[&mirror].zone,
+        Zone::Graveyard,
+        "reach guard: Mirror Match resolved for spell entry {spell_entry:?}"
+    );
+    assert_eq!(
+        token_named(&runner, "Grizzly Bears"),
+        0,
+        "no copy is created for an attacker that does not attack the caster"
+    );
+}
+
+/// P5-Encore: Eumidian Wastewaker's Encore token copy carries the activated
+/// ability's entry and the exiled card's occurrence; without activation no
+/// token is created.
+#[test]
+fn eumidian_encore_copy_inherits_activated_ability_origin() {
+    let db = shared_card_db().expect("shared card db");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let wastewaker = scenario.add_real_card(P0, "Eumidian Wastewaker", Zone::Graveyard, db);
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let mut mana = vec![
+        ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![]),
+        ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![]),
+    ];
+    mana.extend(colorless_mana(6));
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    let ability_index = activated_ability_definitions(runner.state(), wastewaker)
+        .into_iter()
+        .find(|(_, ability)| matches!(&*ability.effect, Effect::Encore))
+        .map(|(index, _)| index)
+        .expect("Eumidian Wastewaker has an Encore activated ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: wastewaker,
+            ability_index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Encore");
+    let mut encore_entry = None;
+    let mut saw_proposal = false;
+    for _ in 0..120 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ManaPayment { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("finalize mana payment");
+            }
+            WaitingFor::PayCost { .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![wastewaker],
+                    })
+                    .expect("pay the Encore exile cost");
+            }
+            WaitingFor::Priority { .. } => {
+                if encore_entry.is_none() {
+                    if let Some(entry) = runner
+                        .state()
+                        .stack
+                        .iter()
+                        .find(|entry| entry.source_id == wastewaker)
+                    {
+                        encore_entry = Some(entry.id);
+                    }
+                }
+                if runner.state().stack.is_empty() && runner.state().pending_replacement.is_none() {
+                    break;
+                }
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority while Encore resolves");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("trigger order accepted");
+            }
+            WaitingFor::EntryAttackTargetChoice { valid_targets, .. } => {
+                runner
+                    .act(GameAction::ChooseEntryAttackTarget {
+                        target: valid_targets[0],
+                    })
+                    .expect("attack target accepted");
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                let entry = encore_entry.expect("the Encore activated entry is recorded");
+                let ProposedEvent::CreateToken { copy, .. } = proposed_create(&runner) else {
+                    panic!("expected Encore's copy proposal");
+                };
+                let copy = copy.as_deref().expect("Encore copies the exiled card");
+                let origin = *copy.creation_origin.get();
+                assert_eq!(origin.stack_entry, Some(entry));
+                assert_eq!(
+                    origin.source_incarnation.map(|source| source.object_id),
+                    Some(wastewaker)
+                );
+                assert_eq!(copy.values.name, "Eumidian Wastewaker");
+                saw_proposal = true;
+                decline_replacement(&mut runner);
+            }
+            other => panic!("unexpected decision while resolving Encore: {other:?}"),
+        }
+    }
+    assert!(saw_proposal, "reach guard: Encore raised a copy proposal");
+    let tokens: Vec<ObjectId> = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            let object = &runner.state().objects[id];
+            object.is_token && object.name == "Eumidian Wastewaker"
+        })
+        .collect();
+    assert_eq!(tokens.len(), 4, "one opponent, doubled by both multipliers");
+    for token in tokens {
+        assert!(
+            runner.state().objects[&token].has_keyword(&Keyword::Haste),
+            "the Encore token gains haste"
+        );
+    }
+
+    // Negative: the card in the graveyard without the activation creates nothing.
+    let mut quiet = GameScenario::new();
+    quiet.at_phase(Phase::PreCombatMain);
+    let card = quiet.add_real_card(P0, "Eumidian Wastewaker", Zone::Graveyard, db);
+    quiet.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    quiet.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    let runner = quiet.build();
+    assert_eq!(runner.state().objects[&card].zone, Zone::Graveyard);
+    assert_eq!(
+        token_named(&runner, "Eumidian Wastewaker"),
+        0,
+        "without the Encore activation no token is created"
+    );
+}
+
+/// P5-Myriad: a Warchief Giant attack in a three-player game raises a Myriad
+/// copy proposal whose origin is the attacking-trigger entry and the Giant's
+/// occurrence; in a two-player game no copy is created.
+#[test]
+fn myriad_copy_inherits_attack_trigger_origin_in_three_player_game() {
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let giant = scenario
+        .add_creature(P0, "Warchief Giant", 5, 3)
+        .from_oracle_text_with_keywords(&["Haste", "Myriad"], WARCHIEF_GIANT_ORACLE)
+        .id();
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let mut runner = scenario.build();
+    let giant_occurrence = runner.state().objects[&giant].incarnation;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(giant, AttackTarget::Player(P1))])
+        .expect("Warchief Giant attacks P1");
+    let mut trigger_entry = None;
+    let mut saw_proposal = false;
+    for _ in 0..100 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if trigger_entry.is_none() {
+                    if let Some(entry) = runner
+                        .state()
+                        .stack
+                        .iter()
+                        .find(|entry| entry.source_id == giant)
+                    {
+                        trigger_entry = Some(entry.id);
+                    }
+                }
+                if runner.state().stack.is_empty() && runner.state().pending_replacement.is_none() {
+                    break;
+                }
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority while Myriad resolves");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("trigger order accepted");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept the Myriad copy");
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                let entry = trigger_entry.expect("the Myriad trigger entry is recorded");
+                let ProposedEvent::CreateToken { copy, .. } = proposed_create(&runner) else {
+                    panic!("expected Myriad's copy proposal");
+                };
+                let copy = copy.as_deref().expect("Myriad creates a copy token");
+                let origin = *copy.creation_origin.get();
+                assert_eq!(origin.stack_entry, Some(entry));
+                assert_eq!(
+                    origin.source_incarnation,
+                    Some(engine::types::identifiers::ObjectIncarnationRef::of(
+                        giant,
+                        giant_occurrence,
+                    ))
+                );
+                assert!(copy.tapped, "the Myriad copy enters tapped");
+                saw_proposal = true;
+                decline_replacement(&mut runner);
+            }
+            other => panic!("unexpected decision while resolving Myriad: {other:?}"),
+        }
+    }
+    assert!(
+        saw_proposal,
+        "reach guard: the three-player attack raised a Myriad copy proposal"
+    );
+    assert_eq!(
+        token_named(&runner, "Warchief Giant"),
+        4,
+        "the declined Myriad batch creates one copy per other opponent, doubled twice"
+    );
+
+    // Control: without the replacement pause, Myriad's post-creation seating
+    // puts each created copy into combat attacking the other opponent.
+    let mut control = GameScenario::new_n_player(3, 42);
+    control.at_phase(Phase::PreCombatMain);
+    control
+        .add_creature(P0, "Warchief Giant", 5, 3)
+        .from_oracle_text_with_keywords(&["Haste", "Myriad"], WARCHIEF_GIANT_ORACLE);
+    control.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    control.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    let mut runner = control.build();
+    let control_giant = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Warchief Giant")
+        .expect("Warchief Giant on the battlefield");
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(control_giant, AttackTarget::Player(P1))])
+        .expect("Warchief Giant attacks P1");
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() && runner.state().pending_replacement.is_none() {
+                    break;
+                }
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority while Myriad resolves");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("trigger order accepted");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept the Myriad copy");
+            }
+            other => panic!("unexpected decision in the unpaused Myriad control: {other:?}"),
+        }
+    }
+    let combat = runner.state().combat.as_ref().expect("combat is active");
+    let attacking_p2 = combat
+        .attackers
+        .iter()
+        .filter(|info| {
+            let object = runner.state().objects.get(&info.object_id);
+            info.attack_target == AttackTarget::Player(P2)
+                && object.is_some_and(|object| object.is_token && object.name == "Warchief Giant")
+        })
+        .count();
+    assert_eq!(
+        attacking_p2, 4,
+        "each Myriad copy attacks the other opponent"
+    );
+
+    // Negative: a two-player attack has no opponent other than defending player.
+    let mut duel = GameScenario::new();
+    duel.at_phase(Phase::PreCombatMain);
+    duel.add_creature(P0, "Warchief Giant", 5, 3)
+        .from_oracle_text_with_keywords(&["Haste", "Myriad"], WARCHIEF_GIANT_ORACLE);
+    duel.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    duel.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    let mut runner = duel.build();
+    let duel_giant = runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| runner.state().objects[id].name == "Warchief Giant")
+        .expect("Warchief Giant on the battlefield");
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(duel_giant, AttackTarget::Player(P1))])
+        .expect("Warchief Giant attacks P1");
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() && runner.state().pending_replacement.is_none() {
+                    break;
+                }
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass priority while Myriad resolves");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("trigger order accepted");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept the Myriad optional");
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                panic!("a two-player attack must create no Myriad copy proposal");
+            }
+            other => panic!("unexpected decision in the two-player Myriad negative: {other:?}"),
+        }
+    }
+    assert_eq!(
+        token_named(&runner, "Warchief Giant"),
+        0,
+        "no Myriad copy exists in a two-player game"
+    );
+}
+
+fn synthetic_creature_face(name: &str, mana_value: u32) -> CardFace {
+    CardFace {
+        name: name.to_string(),
+        mana_cost: ManaCost::Cost {
+            shards: vec![],
+            generic: mana_value,
+        },
+        card_type: CardType {
+            supertypes: vec![],
+            core_types: vec![CoreType::Creature],
+            subtypes: vec!["Beast".to_string()],
+        },
+        power: Some(PtValue::Fixed(mana_value as i32)),
+        toughness: Some(PtValue::Fixed(mana_value as i32)),
+        ..Default::default()
+    }
+}
+
+/// P5-Momir: the Momir emblem's pool-copy token carries the activated ability's
+/// popped entry and the emblem source occurrence; an X with no matching
+/// creature creates no token.
+#[test]
+fn momir_emblem_pool_copy_inherits_ability_origin() {
+    let run = |faces: &[CardFace]| -> (Vec<TokenCreationOrigin>, usize, usize) {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+        scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+        // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+        add_jinnie_fay(&mut scenario, P0);
+        let discard = scenario.add_card_to_hand(P0, "Plains");
+        scenario.with_mana_pool(P0, colorless_mana(3));
+        let mut runner = scenario.build();
+        let emblem = grant_emblem(
+            runner.state_mut(),
+            P0,
+            Vec::new(),
+            Vec::new(),
+            vec![momir_emblem_ability()],
+        );
+        let _db = install_synthetic_card_db(runner.state_mut(), faces);
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: emblem,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("activate the Momir emblem");
+        let mut ability_entry = None;
+        let mut origins = Vec::new();
+        let mut proposals = 0usize;
+        for _ in 0..80 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::ChooseXValue { .. } => {
+                    runner
+                        .act(GameAction::ChooseX { value: 3 })
+                        .expect("ChooseX accepted");
+                }
+                WaitingFor::PayCost {
+                    kind: PayCostKind::Discard,
+                    ..
+                } => {
+                    runner
+                        .act(GameAction::SelectCards {
+                            cards: vec![discard],
+                        })
+                        .expect("discard paid");
+                }
+                WaitingFor::ManaPayment { .. } => {
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("mana payment finalized");
+                }
+                WaitingFor::Priority { .. } => {
+                    if ability_entry.is_none() {
+                        if let Some(entry) = runner
+                            .state()
+                            .stack
+                            .iter()
+                            .find(|entry| entry.source_id == emblem)
+                        {
+                            ability_entry = Some(entry.id);
+                        }
+                    }
+                    if runner.state().stack.is_empty()
+                        && runner.state().pending_replacement.is_none()
+                    {
+                        break;
+                    }
+                    runner
+                        .act(GameAction::PassPriority)
+                        .expect("pass priority while the Momir ability resolves");
+                }
+                WaitingFor::ReplacementChoice { .. } => {
+                    let entry = ability_entry.expect("the emblem ability entry is recorded");
+                    let ProposedEvent::CreateToken { copy, .. } = proposed_create(&runner) else {
+                        panic!("expected the pool-copy proposal");
+                    };
+                    let copy = copy.as_deref().expect("the pool creates a copy token");
+                    let origin = *copy.creation_origin.get();
+                    assert_eq!(origin.stack_entry, Some(entry));
+                    assert_eq!(
+                        origin.source_incarnation.map(|source| source.object_id),
+                        Some(emblem)
+                    );
+                    origins.push(origin);
+                    proposals += 1;
+                    decline_replacement(&mut runner);
+                }
+                other => panic!("unexpected decision while activating Momir: {other:?}"),
+            }
+        }
+        (origins, proposals, token_named(&runner, "Hill Giant"))
+    };
+
+    let (origins, proposals, tokens) = run(&[synthetic_creature_face("Hill Giant", 3)]);
+    assert!(
+        proposals > 0 && !origins.is_empty(),
+        "reach guard: the MV-3 pool created a proposal"
+    );
+    assert_eq!(tokens, 4, "one copy token doubled twice");
+
+    // Negative: no creature with mana value 3 creates no token and no proposal.
+    let (_, proposals, tokens) = run(&[synthetic_creature_face("Gray Ogre", 2)]);
+    assert_eq!(proposals, 0, "no matching creature raises no copy proposal");
+    assert_eq!(tokens, 0, "no matching creature creates no token");
+}
+
+fn add_benthic_anomaly(scenario: &mut GameScenario) -> ObjectId {
+    let mut builder = scenario.add_creature_to_hand(P0, "Benthic Anomaly", 7, 8);
+    builder
+        .from_oracle_text_with_keywords(&["Devoid"], BENTHIC_ANOMALY_ORACLE)
+        .with_subtypes(vec!["Eldrazi", "Serpent"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 6,
+        });
+    builder.id()
+}
+
+fn cast_benthic(runner: &mut GameRunner, spell: ObjectId) -> ObjectId {
+    let pool = &mut runner
+        .state_mut()
+        .players
+        .iter_mut()
+        .find(|player| player.id == P0)
+        .expect("P0 exists")
+        .mana_pool;
+    for _ in 0..6 {
+        pool.add(ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    }
+    pool.add(ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]));
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Benthic Anomaly is cast");
+    runner
+        .state()
+        .stack
+        .back()
+        .expect("the cast trigger is on the stack")
+        .id
+}
+
+fn drive_benthic(
+    runner: &mut GameRunner,
+    trigger_entry: ObjectId,
+    anomaly: ObjectId,
+) -> (usize, usize) {
+    let mut selections = 0usize;
+    let mut proposals = 0usize;
+    for _ in 0..160 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneOpponentChooser {
+                candidates,
+                purpose: ZoneOpponentChooserPurpose::PerPlayerChoiceOrder,
+                ..
+            } => {
+                runner
+                    .act(GameAction::ChooseZoneOpponentChooser {
+                        opponent: candidates[0],
+                    })
+                    .expect("opponent order choice accepted");
+            }
+            WaitingFor::ChooseFromZoneChoice { player, cards, .. } => {
+                assert_eq!(player, P0, "the caster chooses for each opponent");
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("per-opponent creature chosen");
+            }
+            WaitingFor::EachPlayerCopyChosenSelection {
+                player,
+                eligible,
+                creation_origin,
+                ..
+            } => {
+                assert_eq!(player, P0, "the caster picks the copy source");
+                assert_eq!(
+                    creation_origin.get().stack_entry,
+                    Some(trigger_entry),
+                    "the selection prompt carries the cast trigger entry"
+                );
+                let chosen = eligible
+                    .iter()
+                    .find_map(|target| match target {
+                        TargetRef::Object(id)
+                            if runner
+                                .state()
+                                .objects
+                                .get(id)
+                                .is_some_and(|object| object.name == "Grizzly Bears") =>
+                        {
+                            Some(*id)
+                        }
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        eligible.iter().find_map(|target| match target {
+                            TargetRef::Object(id) => Some(*id),
+                            _ => None,
+                        })
+                    })
+                    .expect("an object is offered");
+                selections += 1;
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(chosen)],
+                    })
+                    .expect("copy pick accepted");
+            }
+            WaitingFor::ReplacementChoice { .. } => {
+                let ProposedEvent::CreateToken { copy, .. } = proposed_create(runner) else {
+                    panic!("expected Benthic's copy CreateToken");
+                };
+                let copy = copy.as_deref().expect("Benthic creates a copy token");
+                let origin = *copy.creation_origin.get();
+                assert_eq!(
+                    origin.stack_entry,
+                    Some(trigger_entry),
+                    "the copy proposal carries the cast trigger entry"
+                );
+                let Some(carrier) = runner
+                    .state()
+                    .resolving_stack_entry
+                    .as_ref()
+                    .and_then(|entry| entry.ability())
+                else {
+                    panic!("the cast trigger is the resolving carrier");
+                };
+                let carrier_origin = *carrier.creation_origin.get();
+                assert_eq!(
+                    carrier_origin.stack_entry,
+                    Some(trigger_entry),
+                    "the resolving trigger carries the popped entry"
+                );
+                assert_eq!(
+                    origin.source_incarnation, carrier_origin.source_incarnation,
+                    "the copy origin source occurrence matches the resolving trigger's captured source"
+                );
+                assert_eq!(
+                    origin.source_incarnation.map(|source| source.object_id),
+                    Some(anomaly),
+                    "the copy origin names Benthic Anomaly, the spell on the stack"
+                );
+                // The copy-owner child frame is parked above the APNAP walk
+                // while the replacement choice is open; inspect the parked
+                // EachPlayerCopyChosen frame itself rather than the top frame.
+                let pending = runner
+                    .state()
+                    .resolution_stack
+                    .iter()
+                    .find_map(|frame| match frame {
+                        ResolutionFrame::EachPlayerCopyChosen(pending) => Some(pending),
+                        _ => None,
+                    })
+                    .expect(
+                        "the pending EachPlayerCopyChosen frame is parked under the copy owner",
+                    );
+                assert_eq!(
+                    pending.creation_origin.get().stack_entry,
+                    Some(trigger_entry),
+                    "the parked EachPlayerCopyChosen frame carries the cast trigger entry"
+                );
+                proposals += 1;
+                decline_replacement(runner);
+            }
+            WaitingFor::Priority { .. } => {
+                if runner.state().stack.is_empty() && runner.state().pending_replacement.is_none() {
+                    break;
+                }
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority pass legal while Benthic resolves");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("trigger order accepted");
+            }
+            other => panic!("unexpected decision while resolving Benthic: {other:?}"),
+        }
+    }
+    (selections, proposals)
+}
+
+/// P5-Benthic: Benthic Anomaly's EachPlayerCopyChosen copy carries the
+/// cast-trigger origin across the selection and pending frames and through
+/// the replacement resume; with eligible creatures and no multipliers one copy
+/// is made with the same origin, and with no eligible opponent creatures no
+/// selection or copy is produced.
+#[test]
+fn benthic_each_player_copy_chosen_inherits_cast_trigger_origin() {
+    // Positive with both multipliers: the copy pauses on a ReplacementChoice.
+    let mut scenario = GameScenario::new_n_player(3, 300);
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let _wurm = scenario.add_creature(P2, "Craw Wurm", 6, 4).id();
+    scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
+    // Jinnie Fay's optional "you may instead" replacement pauses token creation (CR 614.1a).
+    add_jinnie_fay(&mut scenario, P0);
+    let anomaly = add_benthic_anomaly(&mut scenario);
+    let mut runner = scenario.build();
+    runner.state_mut().all_creature_types =
+        ["Bear", "Wurm", "Eldrazi", "Serpent", "Golem", "Human"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+    let trigger_entry = cast_benthic(&mut runner, anomaly);
+    let (selections, proposals) = drive_benthic(&mut runner, trigger_entry, anomaly);
+    assert_eq!(selections, 1, "reach guard: one copy pick was offered");
+    assert!(proposals > 0, "reach guard: the copy paused on a proposal");
+    assert_eq!(
+        token_named(&runner, "Grizzly Bears"),
+        4,
+        "the chosen Bear copy was doubled twice"
+    );
+    assert_eq!(
+        runner.state().objects[&anomaly].zone,
+        Zone::Battlefield,
+        "Benthic Anomaly itself resolved"
+    );
+
+    // Positive control without multipliers: exactly one copy, origin read from
+    // the journaled token command.
+    let mut plain = GameScenario::new_n_player(3, 300);
+    plain.at_phase(Phase::PreCombatMain);
+    plain.add_creature(P1, "Grizzly Bears", 2, 2);
+    plain.add_creature(P2, "Craw Wurm", 6, 4);
+    let anomaly = add_benthic_anomaly(&mut plain);
+    let mut runner = plain.build();
+    runner.state_mut().all_creature_types =
+        ["Bear", "Wurm", "Eldrazi", "Serpent", "Golem", "Human"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+    let trigger_entry = cast_benthic(&mut runner, anomaly);
+    let (selections, proposals) = drive_benthic(&mut runner, trigger_entry, anomaly);
+    assert_eq!(
+        selections, 1,
+        "reach guard: one copy pick without multipliers"
+    );
+    assert_eq!(proposals, 0, "no replacement pause without multipliers");
+    assert_eq!(
+        token_named(&runner, "Grizzly Bears"),
+        1,
+        "without Parallel Lives and Doubling Season one copy is created"
+    );
+    let journal_origin = runner
+        .state()
+        .resolved_rules_journal
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry.command.as_ref()? {
+            ResolvedRulesCommand::TokenCreation(command) => match &command.body {
+                ResolvedTokenBody::Copy { copy, .. } => Some(*copy.creation_origin.get()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .last()
+        .expect("the copy token birth is journaled");
+    assert_eq!(
+        journal_origin.stack_entry,
+        Some(trigger_entry),
+        "the single copy carries the cast trigger's entry"
+    );
+    assert_eq!(
+        journal_origin
+            .source_incarnation
+            .map(|source| source.object_id),
+        Some(anomaly),
+        "the single copy names Benthic Anomaly's occurrence"
+    );
+
+    // Negative: no eligible opponent creatures raises no selection prompt and
+    // no copy proposal.
+    let mut empty = GameScenario::new_n_player(3, 300);
+    empty.at_phase(Phase::PreCombatMain);
+    let anomaly = add_benthic_anomaly(&mut empty);
+    let mut runner = empty.build();
+    runner.state_mut().all_creature_types =
+        ["Bear", "Wurm", "Eldrazi", "Serpent", "Golem", "Human"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+    let trigger_entry = cast_benthic(&mut runner, anomaly);
+    let (selections, proposals) = drive_benthic(&mut runner, trigger_entry, anomaly);
+    assert_eq!(
+        selections, 0,
+        "no eligible opponent creatures raises no selection"
+    );
+    assert_eq!(
+        proposals, 0,
+        "no eligible opponent creatures raises no copy proposal"
+    );
+    assert_eq!(
+        runner.state().objects[&anomaly].zone,
+        Zone::Battlefield,
+        "reach guard: Benthic Anomaly itself still resolved"
+    );
+    assert_eq!(
+        token_named(&runner, "Grizzly Bears"),
+        0,
+        "no copy token exists without eligible opponent creatures"
+    );
+    let _ = bear;
+}

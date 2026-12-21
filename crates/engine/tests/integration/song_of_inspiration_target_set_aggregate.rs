@@ -625,6 +625,7 @@ fn resumed_keep_choice_modifier_reads_the_parked_targets() {
         keyed_target_incarnations: vec![],
         declared_player: None,
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     });
     runner.state_mut().waiting_for = WaitingFor::DieKeepChoice {
         player: P0,
@@ -738,6 +739,7 @@ fn parked_indexed_roll_resolves_slot_against_chain_root_despite_earlier_illegal_
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Undeclared),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -805,6 +807,7 @@ fn parked_indexed_roll_drops_selected_slot_stamped_illegal() {
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Undeclared),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -900,6 +903,7 @@ fn parked_indexed_roll_reads_departure_lki_for_selected_slot_with_stale_pin() {
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Undeclared),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -989,6 +993,7 @@ fn parked_indexed_roll_does_not_judge_local_fallback_by_root_pins() {
         keyed_target_incarnations: vec![],
         declared_player: None,
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -1050,6 +1055,7 @@ fn parked_indexed_roll_root_only_frame_keeps_legacy_selection() {
         keyed_target_incarnations: vec![],
         declared_player: None,
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -1121,6 +1127,7 @@ fn parked_indexed_roll_resolves_modal_slot_against_its_base() {
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Undeclared),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -1217,6 +1224,7 @@ fn parked_indexed_roll_reads_repeated_id_through_its_own_pin() {
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Undeclared),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -1320,6 +1328,7 @@ fn parked_unslotted_roll_reads_departed_member_from_departure_lki() {
         keyed_target_incarnations: vec![],
         declared_player: None,
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -1393,6 +1402,7 @@ fn parked_indexed_roll_counts_player_slots_in_declared_numbering() {
             engine::game::scenario::P1,
         )),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -1479,6 +1489,7 @@ fn parked_max_aggregate_resolves_target_opponent_axis_from_declared_player() {
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Legal(P1)),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     let rolls = resumed_die_totals(&mut state, pending);
     assert_eq!(
@@ -1540,6 +1551,7 @@ fn parked_declared_player_prefers_local_over_root() {
         keyed_target_incarnations: vec![],
         declared_player: None,
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     assert_eq!(
         resumed_die_totals(&mut state, pending),
@@ -1597,6 +1609,7 @@ fn parked_declared_player_honors_chain_illegal_stamp() {
         keyed_target_incarnations: vec![],
         declared_player: None,
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     assert_eq!(
         resumed_die_totals(&mut state, pending),
@@ -1659,6 +1672,7 @@ fn parked_declared_player_recorded_illegal_ignores_lists() {
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Illegal),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     assert_eq!(
         resumed_die_totals(&mut state, pending),
@@ -1712,6 +1726,7 @@ fn parked_declared_player_ignores_root_numbered_stamp_on_local() {
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Legal(P1)),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     assert_eq!(
         resumed_die_totals(&mut state, pending),
@@ -1764,6 +1779,7 @@ fn parked_declared_player_absent_matches_nothing() {
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Undeclared),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     assert_eq!(
         resumed_die_totals(&mut state, pending),
@@ -2567,6 +2583,7 @@ fn legacy_frame_without_capture_still_falls_back_to_local() {
         keyed_target_incarnations: vec![],
         declared_player: None,
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     });
     runner.state_mut().waiting_for = WaitingFor::DieKeepChoice {
         player: P0,
@@ -3034,6 +3051,7 @@ fn snapshot_pause_illegal_player_contributes_nothing() {
         keyed_target_incarnations: vec![],
         declared_player: Some(engine::game::filter::DeclaredPlayerTarget::Illegal),
         chain_tracked_set_id: None,
+        creation_origin: Default::default(),
     };
     assert_eq!(
         resumed_die_totals(&mut state, pending),

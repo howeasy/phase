@@ -9,8 +9,9 @@
 use engine::analysis::decision_template::{IterationCount, PinnedDecision};
 use engine::analysis::loop_check::ShortcutResponse;
 use engine::analysis::repetition_delta::{
-    certified_leaf_for_tests, insert_tally_for_tests, layout_for_tests, predicted_run_for_tests,
-    repetition_state_diff, GrowthLeaf, InsertTally, ObjectLaw, Placement,
+    certified_leaf_for_tests, clear_slice_trace, insert_tally_for_tests, layout_for_tests,
+    predicted_run_for_tests, repetition_state_diff, take_slice_trace, GrowthLeaf, InsertTally,
+    ObjectLaw, Placement,
 };
 use engine::analysis::resource::{
     ObjectGrowthVerdict, PeriodSignature, ResourceAxis, SignatureScope,
@@ -30,11 +31,12 @@ use engine::types::ability::{Effect, TapStateChange, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{CastPaymentMode, GameState, LoopDetectionMode, WaitingFor};
-use engine::types::identifiers::{CardId, ObjectId};
+use engine::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
 use engine::types::interaction::{
     InteractionShortcutPreviewEntry, InteractionShortcutPreviewFamily,
 };
 use engine::types::phase::Phase;
+use engine::types::resolved_commands::{ResolvedRulesCommand, ResolvedTokenBody};
 use engine::types::zones::Zone;
 
 use crate::loop_period_remade_token_source::{
@@ -1568,4 +1570,335 @@ fn a_performed_doubling_take_drains_its_last_run() {
         (512, 2 * (2usize.pow(8) - 1), (8, 8, 8, 0))
     );
     assert_eq!(created, vec![2, 256]);
+}
+
+/// P9-ProvenanceMovement (CR 608.2c + CR 111.1): the take of nine tallies
+/// the last repetition's 510 later Scute triggers 3..512; each tallied member's
+/// moved copy command carries its own stack entry and its own Scute occurrence,
+/// never the template member's entry.
+#[test]
+fn a_tallied_doubling_take_moves_each_members_own_stack_entry_into_its_copy_origin() {
+    let mut board = board(1, 6, &[], LoopDetectionMode::Interactive);
+    assert_eq!(board.repetition(Order::Printed), Stop::Offer);
+    let offer = board.state().clone();
+    reset_take_cost();
+    clear_slice_trace();
+    let mut taken = offer.clone();
+    let result = take_recorded(&mut taken, 9);
+    let records = take_cost_records();
+    let record = records.last().expect("the take is recorded");
+    assert_eq!(
+        (
+            record.count,
+            record.delivered,
+            record.cycles.len(),
+            record.applied
+        ),
+        (9, 9, 3, 6),
+        "reach guard: paired counts [2,2] on board G"
+    );
+    assert_eq!(created_per_repetition(&result.events), vec![2, 2]);
+    assert_eq!(named(&taken, SCUTE), 1024, "reach: 2 * 2^9 Scutes");
+    assert!(
+        record.applied > 0,
+        "reach: applied repetitions reached expand/advance_identities"
+    );
+
+    let trace = take_slice_trace();
+    let tallied: Vec<_> = trace
+        .iter()
+        .filter(|slice| slice.stage == "tally_members")
+        .collect();
+    assert!(
+        tallied.len() >= 510,
+        "reach: the last run's members 3..512 are tallied: {}",
+        tallied.len()
+    );
+    let mut members = std::collections::BTreeSet::new();
+    for slice in &tallied {
+        let member = slice.member_entry.expect("tallied member entry");
+        let template = slice.template_entry.expect("tallied template entry");
+        let binding = slice.binding_source.expect("tallied member binding source");
+        assert_ne!(member, template, "a tallied member is not the template");
+        let copy = slice
+            .tokens
+            .iter()
+            .find(|token| token.name == SCUTE)
+            .expect("each tallied Scute member moves its copy command");
+        assert_eq!(
+            copy.origin.stack_entry,
+            Some(member),
+            "the moved copy names this member's own stack entry"
+        );
+        assert_eq!(
+            copy.origin.source_incarnation,
+            Some(binding),
+            "the moved copy names this member's own Scute occurrence"
+        );
+        assert!(
+            slice
+                .tokens
+                .iter()
+                .all(|token| token.origin.stack_entry != Some(template)),
+            "no moved member inherits the template member's entry {template:?}"
+        );
+        members.insert(member);
+    }
+    assert_eq!(
+        members.len(),
+        tallied.len(),
+        "each tallied member has one own entry"
+    );
+}
+
+/// P9-KikiHostile (CR 707.2 + CR 603.6a): an applied Kiki-Jiki repetition mints
+/// a fresh Goblin Instigator copy; each repetition's Goblin token carries that
+/// repetition's ETB trigger entry and copy-token occurrence, not the template's
+/// stale pin.
+#[test]
+fn an_applied_kiki_repetition_moves_its_own_copy_occurrence_and_etb_entry() {
+    let db = shared_card_db().expect("the integration card database");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kiki = scenario.add_real_card(P0, "Kiki-Jiki, Mirror Breaker", Zone::Battlefield, db);
+    let instigator = scenario.add_real_card(P0, "Goblin Instigator", Zone::Battlefield, db);
+    scenario.add_real_card(P0, "Intruder Alarm", Zone::Battlefield, db);
+    let mut runner = scenario.build();
+    runner.state_mut().loop_detection = LoopDetectionMode::Interactive;
+    for _ in 0..6 {
+        runner.activate(kiki, 0).target_object(instigator).resolve();
+        if offered_count(runner.state()).is_some() {
+            break;
+        }
+    }
+    let offer = runner.state().clone();
+    assert!(
+        offered_count(&offer).is_some(),
+        "reach guard: the Kiki-Jiki copy period is offered: {:?}",
+        offer.waiting_for
+    );
+    reset_take_cost();
+    clear_slice_trace();
+    let mut taken = offer.clone();
+    let taken_events = take_recorded(&mut taken, 10).events;
+    let records = take_cost_records();
+    let record = records.last().expect("the take is recorded");
+    if record.applied == 0 {
+        // This board performs each repetition instead of applying it in closed
+        // form; keep the real-board row as reach evidence. The moved-origin
+        // assertion lives in `repetition_delta`'s
+        // `advance_identities_maps_both_creation_origin_identities` unit row.
+        assert_eq!(
+            record.delivered, record.count,
+            "every declared repetition was delivered: {record:?}"
+        );
+        // CR 732.1b: the action record keeps only the first and last performed
+        // repetition's events; the middle repetitions are elided. Each kept
+        // repetition creates its Kiki copy and that copy's Goblin token.
+        let retained = created_per_repetition(&taken_events);
+        assert_eq!(
+            retained,
+            vec![2, 2],
+            "the recorded events keep the first and last performed repetition's Kiki copy and Goblin token: {record:?}"
+        );
+        assert_eq!(
+            named(&taken, "Goblin Instigator"),
+            named(&offer, "Goblin Instigator") + record.delivered as usize,
+            "every performed repetition leaves one fresh copy beside the offered board's: {record:?}"
+        );
+        assert_eq!(
+            named(&taken, "Goblin"),
+            named(&offer, "Goblin") + record.delivered as usize,
+            "every performed copy's ETB creates its own Goblin token: {record:?}"
+        );
+        return;
+    }
+    assert!(
+        record.applied > 0,
+        "reach: at least one repetition applied: {record:?}"
+    );
+
+    let trace = take_slice_trace();
+    let mut pairs: Vec<(ObjectId, Option<ObjectIncarnationRef>)> = Vec::new();
+    let mut slices_with_goblins = 0usize;
+    for slice in &trace {
+        if !matches!(slice.stage, "steady" | "expand" | "rebase") {
+            continue;
+        }
+        let copies: Vec<_> = slice
+            .tokens
+            .iter()
+            .filter(|token| token.name == "Goblin Instigator")
+            .collect();
+        let goblins: Vec<_> = slice
+            .tokens
+            .iter()
+            .filter(|token| token.name == "Goblin")
+            .collect();
+        if goblins.is_empty() {
+            continue;
+        }
+        slices_with_goblins += 1;
+        assert!(
+            !copies.is_empty(),
+            "reach: the repetition also mints the Goblin Instigator copy"
+        );
+        for goblin in &goblins {
+            let entry = goblin
+                .origin
+                .stack_entry
+                .expect("each Goblin token names its ETB trigger entry");
+            let push = slice
+                .pushes
+                .iter()
+                .find(|push| push.entry == entry)
+                .expect("the repetition pushed the ETB trigger the Goblin names");
+            let source = push
+                .trigger_source
+                .expect("the pushed ETB trigger names its copy source");
+            assert_eq!(
+                goblin.origin.source_incarnation,
+                Some(source),
+                "each Goblin token names the copy whose ETB triggered it"
+            );
+            assert!(
+                copies.iter().any(|copy| copy.object == source),
+                "the ETB trigger source is a copy minted in the same repetition: {source:?}"
+            );
+            pairs.push((entry, goblin.origin.source_incarnation));
+        }
+    }
+    assert!(
+        slices_with_goblins >= 1,
+        "reach: applied repetitions carry Goblin token creations"
+    );
+    assert!(
+        !pairs.is_empty(),
+        "reach: applied repetitions carry Goblin token creations"
+    );
+    let entries: std::collections::BTreeSet<ObjectId> =
+        pairs.iter().map(|(entry, _)| *entry).collect();
+    assert!(
+        entries.iter().all(|entry| offer
+            .stack
+            .iter()
+            .all(|offer_entry| offer_entry.id != *entry)),
+        "no Goblin creation keeps a pre-take template stack entry"
+    );
+    assert!(
+        entries.len() >= 2,
+        "each applied repetition keeps its own trigger entry: {}",
+        entries.len()
+    );
+}
+
+/// P9-ReenteringCreator (CR 608.2c + CR 400.7): an applied repetition's Angel
+/// copy carries Kiki-Jiki's incarnation when that repetition's ability resolves,
+/// not the template's stale pin.
+#[test]
+fn an_applied_reentering_creator_repetition_advances_the_copy_origin_incarnation() {
+    let db = shared_card_db().expect("the integration card database");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kiki = scenario.add_real_card(P0, "Kiki-Jiki, Mirror Breaker", Zone::Battlefield, db);
+    let angel = scenario.add_real_card(P0, "Restoration Angel", Zone::Battlefield, db);
+    let mut runner = scenario.build();
+    runner.state_mut().loop_detection = LoopDetectionMode::Interactive;
+    for _ in 0..6 {
+        runner
+            .activate(kiki, 0)
+            .target_objects(&[angel, kiki])
+            .accept_optional()
+            .resolve();
+        if offered_count(runner.state()).is_some() {
+            break;
+        }
+    }
+    let offer = runner.state().clone();
+    assert!(
+        offered_count(&offer).is_some(),
+        "reach guard: the Restoration Angel blink period is offered: {:?}",
+        offer.waiting_for
+    );
+    let template_incarnation = offer
+        .resolved_rules_journal
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry.command.as_ref()? {
+            ResolvedRulesCommand::TokenCreation(command) => {
+                let ResolvedTokenBody::Copy { copy, .. } = &command.body else {
+                    return None;
+                };
+                (copy.values.name == "Restoration Angel")
+                    .then(|| {
+                        copy.creation_origin
+                            .get()
+                            .source_incarnation
+                            .map(|s| s.incarnation)
+                    })
+                    .flatten()
+            }
+            _ => None,
+        })
+        .max()
+        .expect("reach: the measured repetition's Angel copy carries an origin");
+    reset_take_cost();
+    clear_slice_trace();
+    let mut taken = offer.clone();
+    take_recorded(&mut taken, 10);
+    let records = take_cost_records();
+    let record = records.last().expect("the take is recorded");
+    assert!(
+        record.delivered >= 2,
+        "reach: the take delivered repetitions: {record:?}"
+    );
+
+    let trace = take_slice_trace();
+    let mut origins = Vec::new();
+    for slice in &trace {
+        if !matches!(slice.stage, "steady" | "expand" | "rebase") {
+            continue;
+        }
+        for token in &slice.tokens {
+            if token.name != "Restoration Angel" {
+                continue;
+            }
+            let source = token
+                .origin
+                .source_incarnation
+                .expect("the Angel copy names the Kiki-Jiki occurrence creating it");
+            assert_eq!(source.object_id, kiki, "the origin source stays Kiki-Jiki");
+            origins.push(source.incarnation);
+        }
+    }
+    if record.applied == 0 {
+        // The board was performed rather than applied: this row keeps the real
+        // board as reach evidence, and the repetition_delta unit row
+        // `creation_origin_incarnation_advances_for_a_reentered_creator`
+        // supplies the discriminating incarnation assertion.
+        assert!(
+            origins
+                .iter()
+                .all(|&incarnation| incarnation > template_incarnation),
+            "performed repetitions still advance past the template pin: {origins:?} \
+             template {template_incarnation}"
+        );
+        return;
+    }
+    assert!(
+        !origins.is_empty(),
+        "reach: each applied repetition moves its Angel copy command"
+    );
+    assert!(
+        origins
+            .iter()
+            .all(|&incarnation| incarnation > template_incarnation),
+        "applied Angel copies advance past the template incarnation: {origins:?} \
+         template {template_incarnation}"
+    );
+    let distinct: std::collections::BTreeSet<u64> = origins.iter().copied().collect();
+    assert!(
+        distinct.len() >= 2,
+        "each applied repetition's creation origin advances: {origins:?}"
+    );
 }

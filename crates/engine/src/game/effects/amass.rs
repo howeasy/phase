@@ -227,6 +227,9 @@ fn create_army_token(
         controller: ability.controller,
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
+        creation_origin: crate::types::display_only::DisplayOnly::new(
+            ability.creation_origin_or_source(state),
+        ),
     };
 
     let proposed = ProposedEvent::CreateToken {
@@ -411,6 +414,7 @@ mod tests {
                 TokenSpec {
                     blocking_attacker: None,
                     blocking_attacker_incarnation: None,
+                    creation_origin: Default::default(),
                     characteristics: TokenCharacteristics {
                         display_name: "Squirrel".to_string(),
                         power: Some(1),

@@ -305,6 +305,7 @@ fn resolve_put_sticker(
         resolved.mirror_targets_from(ability);
         resolved.context = ability.context.clone();
         resolved.set_replacement_applied_recursive(ability.replacement_applied.clone());
+        resolved.inherit_creation_origin_from(ability);
         return super::resolve_ability_chain(state, &resolved, events, 1);
     }
 
@@ -320,6 +321,7 @@ fn resolve_put_sticker(
             continuation: None,
             players: vec![ability.controller],
             trigger_context: ResolvingTriggerContext::capture(state),
+            creation_origin: ability.creation_origin,
         },
     );
     events.push(GameEvent::EffectResolved {
@@ -437,6 +439,7 @@ fn prompt_count_choice(
             continuation: None,
             players: vec![ability.controller],
             trigger_context: ResolvingTriggerContext::capture(state),
+            creation_origin: ability.creation_origin,
         },
     );
 }

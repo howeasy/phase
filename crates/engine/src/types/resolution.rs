@@ -721,6 +721,14 @@ pub struct PendingDieRoll {
     /// wire when absent; v17 and earlier payloads decode as `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chain_tracked_set_id: Option<TrackedSetId>,
+    /// CR 111.1 + CR 608.2c + CR 706.3a: presentation-only creation origin
+    /// inherited by the results-table branch ability built at resume.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+    )]
+    pub creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 /// CR 706.1 + CR 616.1: A die-roll INSTRUCTION parked across a replacement
@@ -826,6 +834,14 @@ pub struct PendingDieRollInstruction {
     /// instruction produces. `None` for frames built without a capture.
     #[serde(default)]
     pub declared_player: Option<crate::game::filter::DeclaredPlayerTarget>,
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin carried across
+    /// the CR 616.1 choice into the `PendingDieRoll` and its branches.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+    )]
+    pub creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 /// CR 706.1: Which caller finishes a parked die-roll instruction once a CR 616.1
@@ -13586,6 +13602,7 @@ mod tests {
             source_controller: PlayerId(0),
             scoped_players: Vec::new(),
             trigger_event: None,
+            creation_origin: Default::default(),
         };
         let copy_token = PendingCopyTokenResolution {
             created_ids: Vec::new(),
@@ -13664,6 +13681,7 @@ mod tests {
                 source_controller: PlayerId(0),
                 scoped_players: Vec::new(),
                 trigger_event: None,
+                creation_origin: Default::default(),
             },
         );
         crate::game::effects::each_player_copy_chosen::drain_pending(
@@ -13686,6 +13704,7 @@ mod tests {
                 replacement_applied: HashSet::new(),
                 remaining_players: Vec::new(),
                 trigger_context: None,
+                creation_origin: Default::default(),
             },
         );
         crate::game::effects::choose_one_of::resume_pending(&mut choose_one_of, &mut Vec::new());
@@ -13704,6 +13723,7 @@ mod tests {
                 source_id: ObjectId(132),
                 controller: PlayerId(0),
                 chain_root_targets: Vec::new(),
+                creation_origin: Default::default(),
             },
         );
         crate::game::effects::vote::drain_active_vote_ballot(&mut vote, &mut Vec::new());
@@ -15852,6 +15872,7 @@ mod tests {
             keyed_target_incarnations: vec![],
             declared_player: None,
             chain_tracked_set_id: Some(TrackedSetId(7)),
+            creation_origin: Default::default(),
         });
         state.waiting_for = WaitingFor::DieKeepChoice {
             player: PlayerId(0),
@@ -15928,6 +15949,86 @@ mod tests {
                 .chain_tracked_set_id,
             None
         );
+    }
+
+    /// P7: a parked die roll preserves a seeded creation origin through the
+    /// resolution wire and omits an empty one.
+    #[test]
+    fn pending_die_roll_preserves_creation_origin() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(90)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(3),
+                7,
+            )),
+        };
+        let pending = |creation_origin: DisplayOnly<TokenCreationOrigin>| PendingDieRoll {
+            source_id: ObjectId(7),
+            controller: PlayerId(0),
+            roller: PlayerId(0),
+            quantity_controller: None,
+            scoped_player: None,
+            targets: vec![],
+            sides: 1,
+            results: vec![1, 1],
+            ignore_rules: vec![crate::types::ability::DieRollIgnoreRule::Lowest],
+            results_table: vec![],
+            modifier: None,
+            die_result: None,
+            next_index: 0,
+            running_total: 0,
+            rolled_any: false,
+            forced_ignored: vec![],
+            chain_root_targets: vec![],
+            trigger_context: None,
+            illegal_target_slots: vec![],
+            chain_root_target_pins: vec![],
+            declared_capture: None,
+            local_target_pins: vec![],
+            keyed_target_incarnations: vec![],
+            declared_player: None,
+            chain_tracked_set_id: None,
+            creation_origin,
+        };
+        let mut state = GameState::new_two_player(42);
+        state.push_die_roll_frame(pending(DisplayOnly::new(origin)));
+        state.waiting_for = WaitingFor::DieKeepChoice {
+            player: PlayerId(0),
+            results: vec![1, 1],
+            ignorable_indices: vec![0, 1],
+            ignore_count: 1,
+        };
+        let wire = serde_json::to_value(ResolutionStateWire::from_game_state(state)).expect("wire");
+        let restored = serde_json::from_value::<ResolutionStateWire>(wire).expect("wire restores");
+        let restored_state = restored.into_game_state();
+        assert_eq!(
+            *restored_state
+                .resolution_stack
+                .active_die_roll()
+                .expect("die roll survives the wire")
+                .creation_origin
+                .get(),
+            origin
+        );
+
+        let empty_wire =
+            serde_json::to_value(pending(DisplayOnly::default())).expect("empty serializes");
+        assert!(
+            empty_wire.get("creation_origin").is_none(),
+            "an empty origin is omitted: {empty_wire}"
+        );
+        let seeded_wire =
+            serde_json::to_value(pending(DisplayOnly::new(origin))).expect("seeded serializes");
+        assert_eq!(
+            seeded_wire["creation_origin"]["stack_entry"].as_u64(),
+            Some(90)
+        );
+        let round: PendingDieRoll =
+            serde_json::from_value(seeded_wire).expect("seeded round-trips");
+        assert_eq!(*round.creation_origin.get(), origin);
     }
 
     #[test]
@@ -16500,6 +16601,7 @@ mod tests {
             keyed_target_incarnations: vec![],
             declared_player: None,
             chain_tracked_set_id: None,
+            creation_origin: Default::default(),
         });
         state.waiting_for = WaitingFor::DieKeepChoice {
             player: PlayerId(0),

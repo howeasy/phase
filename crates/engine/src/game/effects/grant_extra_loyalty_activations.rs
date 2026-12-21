@@ -178,6 +178,7 @@ mod tests {
             optional_targeting: false,
             optional: false,
             printed_clause: Default::default(),
+            creation_origin: Default::default(),
             accepted_counter_placement: None,
             optional_player: None,
             optional_for: None,

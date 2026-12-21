@@ -373,6 +373,11 @@ pub(crate) fn resolve_copy_token_specs(
             // bound so donor-referential exceptions halve donor values.
             donor: Some(source.incarnation),
             double_faced,
+            // CR 111.1 + CR 608.2c: the creating instruction's origin, never
+            // the donor's (donor values and provenance stay separate, CR 707.2).
+            creation_origin: crate::types::display_only::DisplayOnly::new(
+                ability.creation_origin_or_source(state),
+            ),
         });
     }
     Ok(specs)
@@ -974,6 +979,9 @@ pub(crate) fn own_source_copy_ability(effect: Effect, outer: &ResolvedAbility) -
     let mut ability = ResolvedAbility::new(effect, vec![], outer.source_id, outer.controller);
     ability.trigger_source = outer.trigger_source.clone();
     ability.source_incarnation = outer.source_incarnation;
+    // CR 111.1 + CR 608.2c: the synthetic Myriad/Encore copy instruction carries
+    // the outer ability's creation origin.
+    ability.inherit_creation_origin_from(outer);
     ability
 }
 
@@ -1707,6 +1715,7 @@ fn apply_copy_token_batch_on_board(
         controller,
         donor,
         double_faced,
+        creation_origin,
     } = copy;
     let name = values.name.clone();
     // CR 508.4: a resume carries the earlier ids so they are republished, but a
@@ -1823,6 +1832,7 @@ fn apply_copy_token_batch_on_board(
                 controller,
                 donor,
                 double_faced: double_faced.clone(),
+                creation_origin,
             });
             // CR 707.9b/9c: this seam only runs when every exception is
             // stampable onto copiable values before entry, so the body is
@@ -1959,6 +1969,7 @@ fn apply_copy_token_batch_on_board(
             controller,
             donor,
             double_faced: double_faced.clone(),
+            creation_origin,
         });
         // CR 707.9: unlike the liminal seam, this one applies its exceptions
         // AFTER the birth through `apply_token_modifications`, which is pausable,
@@ -2378,6 +2389,10 @@ struct CopyTokenFinalization {
     /// CR 608.2h + CR 707.9b: donor incarnation donor-referential exceptions
     /// (`Source`-scoped dynamic P/T) read at the stamp; `None` reads the token.
     donor: Option<ObjectIncarnationRef>,
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin forwarded
+    /// through counter-paused finalizations.
+    creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 /// CR 111.1 + CR 707.2: where a finished non-liminal copy-token entry publishes
@@ -2456,6 +2471,7 @@ fn finish_non_liminal_copy_token_entry(
         source_id,
         controller,
         donor: copy_spec.donor,
+        creation_origin: copy_spec.creation_origin,
     };
     if !apply_token_modifications(
         state,
@@ -2530,6 +2546,7 @@ fn finish_non_liminal_copy_token_entry(
                         blocking_attacker: finalization.blocking_attacker,
                         source_id,
                         controller,
+                        creation_origin: finalization.creation_origin,
                     },
                     PendingCounterPostAction::ContinueCopyTokenCreation {
                         owner: token_owner,
@@ -2874,6 +2891,9 @@ pub(crate) fn apply_remaining_token_modifications_after_counter_pause(
     controller: crate::types::player::PlayerId,
     remaining_modifications: Vec<ContinuousModification>,
     donor: Option<ObjectIncarnationRef>,
+    creation_origin: crate::types::display_only::DisplayOnly<
+        crate::types::token_spec::TokenCreationOrigin,
+    >,
     events: &mut Vec<GameEvent>,
 ) -> bool {
     let finalization = CopyTokenFinalization {
@@ -2884,6 +2904,7 @@ pub(crate) fn apply_remaining_token_modifications_after_counter_pause(
         source_id,
         controller,
         donor,
+        creation_origin,
     };
     if !apply_token_modifications(
         state,
@@ -3072,6 +3093,7 @@ fn apply_token_modifications(
                                 controller: finalization.controller,
                                 remaining_modifications: modifications[index + 1..].to_vec(),
                                 donor: finalization.donor,
+                                creation_origin: finalization.creation_origin,
                             },
                         ],
                     );
@@ -3402,6 +3424,7 @@ fn copy_entry_probe_spec(copy: &CopyTokenSpec, all_creature_types: &[String]) ->
         copy.source_id,
         copy.controller,
         copy.sacrifice_at.clone(),
+        copy.creation_origin,
         &copy.values,
     );
     if copy.additional_modifications.is_empty() && copy.extra_keywords.is_empty() {
@@ -3769,6 +3792,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            creation_origin: Default::default(),
         };
         let mut events = Vec::new();
         let status = apply_copy_token_after_replacement(
@@ -3887,6 +3911,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            creation_origin: Default::default(),
         }
     }
 
@@ -8457,6 +8482,7 @@ mod tests {
             enters_attacking: false,
             // Single-faced fixture values: no other face to carry.
             double_faced: None,
+            creation_origin: Default::default(),
             attack_request: crate::types::proposed_event::TokenAttackRequest::Unspecified,
             sacrifice_at: None,
             source_id,
@@ -8637,8 +8663,13 @@ mod tests {
         copy.tapped = false;
         copy.enters_attacking = false;
         copy.attack_request = crate::types::proposed_event::TokenAttackRequest::Unspecified;
-        let spec =
-            super::super::token::copy_probe_spec_for(source_id, PlayerId(0), None, &copy.values);
+        let spec = super::super::token::copy_probe_spec_for(
+            source_id,
+            PlayerId(0),
+            None,
+            Default::default(),
+            &copy.values,
+        );
         let proposed = ProposedEvent::CreateToken {
             redirected_to: None,
             owner: PlayerId(0),
@@ -8971,6 +9002,190 @@ mod tests {
         assert!(
             copy_token_co_entrants(&published_empty, ObjectId(1), &[]).is_empty(),
             "an empty published slot still shadows the parked frame"
+        );
+    }
+
+    /// P4: `resolve_copy_token_specs` stamps the creating ability's origin
+    /// (off-stack fallback or stored stamp) while keeping the donor occurrence
+    /// distinct from the creator.
+    #[test]
+    fn resolve_copy_token_specs_keeps_donor_distinct_and_sets_origin() {
+        use crate::types::identifiers::CardId;
+
+        let mut state = GameState::new_two_player(42);
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Maker".to_string(),
+            Zone::Battlefield,
+        );
+        let donor = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Donor".to_string(),
+            Zone::Battlefield,
+        );
+        let ability = ResolvedAbility::new(
+            Effect::CopyTokenOf {
+                target: TargetFilter::SpecificObject { id: donor },
+                owner: TargetFilter::Controller,
+                source_filter: None,
+                enters_attacking: false,
+                attack_destination:
+                    crate::types::ability::TokenAttackDestination::ControllerChooses,
+                tapped: false,
+                count: QuantityExpr::Fixed { value: 1 },
+                extra_keywords: vec![],
+                additional_modifications: vec![],
+            },
+            vec![TargetRef::Object(donor)],
+            source,
+            PlayerId(0),
+        );
+        let source_occurrence = crate::types::identifiers::ObjectIncarnationRef::of(
+            source,
+            state.objects[&source].incarnation,
+        );
+        let donor_occurrence = crate::types::identifiers::ObjectIncarnationRef::of(
+            donor,
+            state.objects[&donor].incarnation,
+        );
+        let (_, entry) = CopyEntryState::resolve(&state, &ability).expect("copy entry state");
+        let specs = resolve_copy_token_specs(&state, &ability, entry).expect("copy specs");
+        assert_eq!(specs.len(), 1);
+        assert_eq!(specs[0].creation_origin.get().stack_entry, None);
+        assert_eq!(
+            specs[0].creation_origin.get().source_incarnation,
+            Some(source_occurrence)
+        );
+        assert_eq!(specs[0].source_id, source);
+        assert_eq!(specs[0].donor, Some(donor_occurrence));
+        assert_ne!(
+            specs[0].donor,
+            Some(source_occurrence),
+            "the donor stays distinct from the creator"
+        );
+
+        let mut stamped = ability.clone();
+        stamped.stamp_creation_origin(ObjectId(99), &state);
+        let (_, entry) = CopyEntryState::resolve(&state, &stamped).expect("copy entry state");
+        let specs = resolve_copy_token_specs(&state, &stamped, entry).expect("copy specs");
+        assert_eq!(
+            specs[0].creation_origin.get().stack_entry,
+            Some(ObjectId(99)),
+            "a stamped ability's stored origin is kept"
+        );
+        assert_eq!(
+            specs[0].creation_origin.get().source_incarnation,
+            Some(source_occurrence)
+        );
+    }
+
+    /// P7: copy-token parked carriers preserve a seeded creation origin through
+    /// serialization and omit an empty one.
+    #[test]
+    fn copy_parked_carriers_preserve_creation_origin_and_omit_empty() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        let source_id = add_copy_source(&mut state, "Grizzly Bears");
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(70)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                source_id, 5,
+            )),
+        };
+        let copy = CopyTokenSpec {
+            blocking_attacker: None,
+            values: Box::new(crate::game::printed_cards::intrinsic_copiable_values(
+                &state.objects[&source_id],
+            )),
+            display: DisplayIdentity {
+                display_source: DisplaySource::Token,
+                ..Default::default()
+            },
+            extra_keywords: Vec::new(),
+            additional_modifications: Vec::new(),
+            tapped: false,
+            enters_attacking: false,
+            double_faced: None,
+            creation_origin: DisplayOnly::new(origin),
+            attack_request: crate::types::proposed_event::TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id,
+            controller: PlayerId(0),
+            donor: None,
+        };
+        let action = PendingCounterPostAction::FinalizeCopyTokenEntry {
+            object_id: ObjectId(1),
+            name: "Grizzly Bears".to_string(),
+            enters_attacking: false,
+            attack_destination: EntryAttackDestination::AnyDefender,
+            blocking_attacker: None,
+            source_id,
+            controller: PlayerId(0),
+            creation_origin: DisplayOnly::new(origin),
+        };
+        let wire = serde_json::to_value(&action).expect("action serializes");
+        assert_eq!(
+            wire["FinalizeCopyTokenEntry"]["creation_origin"]["stack_entry"].as_u64(),
+            Some(70)
+        );
+        let round: PendingCounterPostAction =
+            serde_json::from_value(wire).expect("action round-trips");
+        let PendingCounterPostAction::FinalizeCopyTokenEntry {
+            creation_origin, ..
+        } = round
+        else {
+            panic!("expected FinalizeCopyTokenEntry");
+        };
+        assert_eq!(*creation_origin.get(), origin);
+
+        let tail = CopyTokenEntryTail {
+            owner: PlayerId(0),
+            copy: Box::new(copy.clone()),
+            enter_tapped: EtbTapState::from_seeded_tapped(false),
+            enter_with_counters: Vec::new(),
+            etb_counters: Vec::new(),
+            remaining_count: 0,
+            attack_destination: EntryAttackDestination::AnyDefender,
+        };
+        let tail_wire = serde_json::to_value(&tail).expect("tail serializes");
+        assert_eq!(
+            tail_wire["copy"]["creation_origin"]["stack_entry"].as_u64(),
+            Some(70)
+        );
+        let tail_round: CopyTokenEntryTail =
+            serde_json::from_value(tail_wire).expect("tail round-trips");
+        assert_eq!(*tail_round.copy.creation_origin.get(), origin);
+        let action = PendingCounterPostAction::ContinueCopyTokenEntryAfterAuraHost {
+            object_id: ObjectId(1),
+            tail: Box::new(tail_round),
+        };
+        let action_wire = serde_json::to_value(&action).expect("aura-host action serializes");
+        assert!(
+            action_wire.to_string().contains("\"stack_entry\":70"),
+            "the resumed copy payload keeps its origin: {action_wire}"
+        );
+
+        let mut empty = copy;
+        empty.creation_origin = DisplayOnly::default();
+        let empty_tail = CopyTokenEntryTail {
+            owner: PlayerId(0),
+            copy: Box::new(empty),
+            enter_tapped: EtbTapState::from_seeded_tapped(false),
+            enter_with_counters: Vec::new(),
+            etb_counters: Vec::new(),
+            remaining_count: 0,
+            attack_destination: EntryAttackDestination::AnyDefender,
+        };
+        let empty_wire = serde_json::to_value(&empty_tail).expect("empty tail serializes");
+        assert!(
+            empty_wire["copy"].get("creation_origin").is_none(),
+            "an empty origin is omitted: {empty_wire}"
         );
     }
 }

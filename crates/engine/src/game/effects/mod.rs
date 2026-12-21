@@ -7463,6 +7463,10 @@ fn bind_parent_chain_context(
     // its pin to an otherwise empty Explore child (no-op for every other
     // child shape; see the predicate inside).
     carry_departed_event_explorer_pin(child, parent, state);
+    // CR 111.1 + CR 608.2c: a chained child instruction created by this
+    // resolution inherits the parent's captured creation origin (no-clobber),
+    // so tokens it creates name the exact resolving instruction.
+    child.inherit_creation_origin_from(parent);
 }
 
 /// CR 701.44c: carry a departed event-subject explorer pin from a resolving
@@ -11887,6 +11891,7 @@ fn instruction_outlives_declined_gate(
         optional_for,
         optional,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _, // resolution-only acceptance
         unless_pay,
         modal,
@@ -16957,7 +16962,8 @@ fn fan_out_head_is_allowlisted(head: &ResolvedAbility) -> bool {
         mode_abilities: _,
         // ---- inert for a seat: bound `_` with a one-line justification ----
         printed_clause: _,
-        accepted_counter_placement: _,   // resolution-only acceptance
+        creation_origin: _, // presentation-only D6 provenance, reset in filtered projections
+        accepted_counter_placement: _, // resolution-only acceptance
         optional_player: _, // selects the optional actor; `optional` records the choice
         sibling_condition: _, // replication marker for `condition`, evaluates nothing itself
         instruction_join: _, // CR 608.2c instruction-identity marker, read only by the instruction scope
@@ -70645,6 +70651,64 @@ mod tests {
         assert_eq!(child.context.duration_events, latched);
     }
 
+    /// CR 111.1 + CR 608.2c: the parent→child handoff inherits a non-empty
+    /// creation origin (no-clobber), recursing into nested children; a child
+    /// that already carries its own origin keeps it.
+    #[test]
+    fn parent_chain_handoff_inherits_creation_origin_without_clobbering() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        let mut parent = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(11)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(1),
+                2,
+            )),
+        };
+        parent.creation_origin = DisplayOnly::new(origin);
+        parent.context.chain_root_targets = vec![TargetRef::Player(PlayerId(1))];
+
+        // (a) A fresh empty child inherits the parent origin.
+        let mut child = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        let mut nested = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        nested.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(99)),
+            source_incarnation: None,
+        });
+        child.sub_ability = Some(Box::new(nested));
+        apply_parent_chain_context(&mut child, &parent, None, &mut state);
+        assert_eq!(
+            child.context.chain_root_targets, parent.context.chain_root_targets,
+            "reach-guard: the hand-off ran and carried the parent's chain facts"
+        );
+        assert_eq!(child.creation_origin.get(), &origin);
+        assert_eq!(
+            child
+                .sub_ability
+                .as_deref()
+                .unwrap()
+                .creation_origin
+                .get()
+                .stack_entry,
+            Some(ObjectId(99)),
+            "an explicit child origin is not clobbered"
+        );
+
+        // (b) Nested empty children inherit too.
+        let mut fresh = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        let fresh_nested = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        fresh.sub_ability = Some(Box::new(fresh_nested));
+        apply_parent_chain_context(&mut fresh, &parent, None, &mut state);
+        assert_eq!(fresh.creation_origin.get(), &origin);
+        assert_eq!(
+            fresh.sub_ability.as_deref().unwrap().creation_origin.get(),
+            &origin
+        );
+    }
+
     // SHAPE supplement to the public Chaos Warp cast regression: retain the
     // revealed-card consumer, but not an independent instruction, in this scope.
     #[test]
@@ -83284,6 +83348,7 @@ mod entry_observation_settlement_tests {
             replacement_applied: HashSet::new(),
             remaining_players: Vec::new(),
             trigger_context: None,
+            creation_origin: Default::default(),
         };
         let mut state = GameState::new_two_player(3);
         state
@@ -83377,6 +83442,7 @@ mod entry_observation_settlement_tests {
                     keyed_target_incarnations: Vec::new(),
                     declared_player: None,
                     chain_tracked_set_id: None,
+                    creation_origin: Default::default(),
                 })));
             state
         };

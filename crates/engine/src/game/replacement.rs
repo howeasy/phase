@@ -7438,6 +7438,9 @@ fn apply_create_token_replacement(
                 .unwrap_or(owner);
             extra.source_id = rid.source;
             extra.controller = source_controller;
+            // CR 614.1a + CR 614.6: the appended batch is the replacement host's
+            // own creation event — host occurrence, no stack entry.
+            extra.creation_origin = replacement_host_creation_origin(state, rid.source);
             // CR 614.1c: the added batch has its own entry state — it does not
             // inherit an `enter_tapped` override applied to the event's own
             // batch. CR 614.6: the appended spec carries the creating
@@ -7501,6 +7504,9 @@ fn apply_create_token_replacement(
                 }
                 extra.source_id = rid.source;
                 extra.controller = source_controller;
+                // CR 614.1a + CR 614.6: the ensured batch is the replacement
+                // host's own creation event — host occurrence, no stack entry.
+                extra.creation_origin = replacement_host_creation_origin(state, rid.source);
                 // CR 614.1c + CR 614.6: as for an added batch above — its own
                 // entry state, carrying the creating instruction's `tapped`.
                 extra.tapped |= spec.tapped;
@@ -7532,6 +7538,29 @@ fn apply_create_token_replacement(
         })
     } else {
         ApplyResult::Modified(event)
+    }
+}
+
+/// CR 614.1a + CR 614.6: the creation origin of a replacement host's own token
+/// batch or entry-copy payload. `stack_entry` is `None` (a replacement does not
+/// resolve on the stack), and `source_incarnation` is the host's current
+/// occurrence when known. Canonicalized to the default when empty so the wire
+/// omits it.
+pub(crate) fn replacement_host_creation_origin(
+    state: &GameState,
+    host_id: ObjectId,
+) -> crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin> {
+    let origin = crate::types::token_spec::TokenCreationOrigin {
+        stack_entry: None,
+        source_incarnation: state
+            .objects
+            .get(&host_id)
+            .map(ObjectIncarnationRef::from_object),
+    };
+    if origin.is_empty() {
+        Default::default()
+    } else {
+        crate::types::display_only::DisplayOnly::new(origin)
     }
 }
 
@@ -7616,6 +7645,9 @@ fn create_entry_copy_spec_for_replacement(
         // CR 707.8 + CR 707.8a: a token that enters as a copy of a double-faced object
         // through a replacement effect takes only the face that's up.
         double_faced: None,
+        // CR 614.1a + CR 616.1: the entry-copy payload is the replacement host's
+        // own creation event — host occurrence, no stack entry.
+        creation_origin: replacement_host_creation_origin(state, replacement_source),
     })
 }
 
@@ -18600,6 +18632,9 @@ fn same_token_kind<'a>(
     if copied_face(copy) != copied_face(other_copy) || !deferred(copy).eq(deferred(other_copy)) {
         return false;
     }
+    // Presentation provenance (`DisplayOnly<TokenCreationOrigin>`) is always
+    // equal, so two specs/copies differing only in creation origin keep the
+    // same token kind (charter Decision 6).
     if spec == other_spec && copy == other_copy {
         return true;
     }
@@ -18924,6 +18959,7 @@ fn substitute_token_batch(
                 copy.source_id,
                 copy.controller,
                 copy.sacrifice_at.clone(),
+                copy.creation_origin,
                 &copy.values,
             );
             spec.tapped = copy.tapped;
@@ -19601,6 +19637,10 @@ fn copy_token_entry_counters(
         })
 }
 
+/// CR 614.1a + CR 616.1: compare two token batches for outcome equivalence.
+/// `TokenSpec`/`CopyTokenSpec` carry creation origin in `DisplayOnly`, whose
+/// equality is always true, so presentation provenance never changes the
+/// comparison.
 fn token_batch_outcomes_equal(
     state: &GameState,
     left: &[crate::types::proposed_event::TokenBatch],
@@ -24425,6 +24465,9 @@ fn accept_token_substitute(
                     replacement_applied: HashSet::new(),
                     players: vec![controller],
                     trigger_context: None,
+                    // Fresh replacement ability (empty origin); the branch's
+                    // token creation falls back to the host occurrence.
+                    creation_origin: resolved.creation_origin,
                 },
             );
             ReplacementResult::NeedsChoice(payer)
@@ -25940,6 +25983,7 @@ mod tests {
             enters_attacking: false,
             // Single-faced fixture values: no other face to carry.
             double_faced: None,
+            creation_origin: Default::default(),
             attack_request: TokenAttackRequest::Unspecified,
             sacrifice_at: None,
             source_id: ObjectId(40),
@@ -31605,6 +31649,7 @@ mod tests {
             let spec = TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 characteristics: TokenCharacteristics {
                     display_name: "Soldier".to_string(),
                     power: Some(1),
@@ -33786,6 +33831,7 @@ mod tests {
         TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Test Token".to_string(),
                 power: Some(1),
@@ -39214,6 +39260,7 @@ mod tests {
         let squirrel_spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Squirrel".to_string(),
                 power: Some(1),
@@ -39248,6 +39295,7 @@ mod tests {
         let plant_spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Plant".to_string(),
                 power: Some(0),
@@ -39326,6 +39374,7 @@ mod tests {
             TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 characteristics: TokenCharacteristics {
                     display_name: name.to_string(),
                     power: None,
@@ -39420,6 +39469,7 @@ mod tests {
         TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: name.to_string(),
                 power: creature.then_some(1),
@@ -39653,6 +39703,7 @@ mod tests {
         let food_spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Food".to_string(),
                 power: None,
@@ -40088,6 +40139,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            creation_origin: Default::default(),
         };
         let rewritten = substitute_token_batch(view(), &TokenSubstitute::Copy(Box::new(copy)))
             .expect("a copy substitute rewrites its view");
@@ -40260,6 +40312,7 @@ mod tests {
         TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: name.to_string(),
                 power: (core == CoreType::Creature).then_some(1),
@@ -40519,6 +40572,7 @@ mod tests {
         let soldier_spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Soldier".to_string(),
                 power: Some(1),
@@ -41066,6 +41120,7 @@ mod tests {
             TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 characteristics: TokenCharacteristics {
                     display_name: name.to_string(),
                     power: None,
@@ -41190,6 +41245,7 @@ mod tests {
             TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 characteristics: TokenCharacteristics {
                     display_name: name.to_string(),
                     power: None,
@@ -41377,6 +41433,7 @@ mod tests {
             spec: Box::new(TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 characteristics: crate::types::proposed_event::TokenCharacteristics {
                     display_name: "Token".to_string(),
                     power: None,
@@ -44889,6 +44946,125 @@ mod departed_token_park_tests {
         assert!(
             pending_candidates_are_current(runner.state(), &pending),
             "the substitute park reads current"
+        );
+    }
+
+    /// P9: `same_token_kind` ignores a presentation-only creation origin and
+    /// still refuses a real token-kind difference (spec and copy payloads).
+    #[test]
+    fn same_token_kind_ignores_creation_origin_and_keeps_other_differences() {
+        use crate::game::game_object::{DisplayIdentity, DisplaySource};
+        use crate::game::printed_cards::intrinsic_copiable_values;
+        use crate::game::zones::create_object;
+        use crate::types::card_type::CoreType;
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::game_state::GameState;
+        use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
+        use crate::types::player::PlayerId;
+        use crate::types::proposed_event::{
+            CopyTokenSpec, TokenAttackRequest, TokenCharacteristics, TokenHostRequest,
+        };
+        use crate::types::token_spec::{TokenCreationOrigin, TokenSpec};
+        use crate::types::zones::Zone;
+
+        let mut state = GameState::new_two_player(42);
+        let base = TokenSpec {
+            blocking_attacker: None,
+            blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
+            characteristics: TokenCharacteristics {
+                display_name: "Test Token".to_string(),
+                power: Some(1),
+                toughness: Some(1),
+                loyalty: None,
+                core_types: vec![CoreType::Creature],
+                subtypes: vec!["Soldier".to_string()],
+                supertypes: Vec::new(),
+                colors: vec![],
+                keywords: Vec::new(),
+            },
+            script_name: "w_1_1_soldier".to_string(),
+            static_abilities: Vec::new(),
+            enter_with_counters: Vec::new(),
+            tapped: false,
+            enters_attacking: false,
+            attack_request: TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id: ObjectId(999),
+            controller: PlayerId(0),
+            attach_to: TokenHostRequest::NotRequested,
+        };
+        let mut a = base.clone();
+        let mut b = base.clone();
+        a.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(70)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(3), 2)),
+        });
+        b.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(4), 5)),
+        });
+        assert_ne!(
+            a.creation_origin.get(),
+            b.creation_origin.get(),
+            "reach: the two specs differ only in creation origin"
+        );
+        assert!(
+            super::same_token_kind(&state, &a, None, &b, None),
+            "specs differing only in creation origin keep the token kind"
+        );
+        let mut other = a.clone();
+        other.characteristics.display_name = "Other Token".to_string();
+        assert!(
+            !super::same_token_kind(&state, &a, None, &other, None),
+            "a real token-kind difference still refuses"
+        );
+
+        let donor = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Donor".to_string(),
+            Zone::Battlefield,
+        );
+        let values = intrinsic_copiable_values(&state.objects[&donor]);
+        let mk_copy = |origin: TokenCreationOrigin| CopyTokenSpec {
+            blocking_attacker: None,
+            values: Box::new(values.clone()),
+            display: DisplayIdentity {
+                display_source: DisplaySource::Token,
+                ..Default::default()
+            },
+            extra_keywords: Vec::new(),
+            additional_modifications: Vec::new(),
+            tapped: false,
+            enters_attacking: false,
+            attack_request: TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id: donor,
+            controller: PlayerId(0),
+            donor: None,
+            double_faced: None,
+            creation_origin: DisplayOnly::new(origin),
+        };
+        let copy_a = mk_copy(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(70)),
+            source_incarnation: None,
+        });
+        let copy_b = mk_copy(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(71)),
+            source_incarnation: None,
+        });
+        assert_ne!(copy_a.creation_origin.get(), copy_b.creation_origin.get());
+        assert!(
+            super::same_token_kind(&state, &base, Some(&copy_a), &base, Some(&copy_b)),
+            "copy payloads differing only in creation origin keep the token kind"
+        );
+        let mut copy_other = copy_a.clone();
+        copy_other.values.name = "Other Donor".to_string();
+        assert!(
+            !super::same_token_kind(&state, &base, Some(&copy_a), &base, Some(&copy_other)),
+            "a real copy difference still refuses"
         );
     }
 }

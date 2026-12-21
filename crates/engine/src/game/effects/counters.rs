@@ -1123,6 +1123,7 @@ fn apply_pending_counter_post_action(
             sacrifice_at,
             source_id,
             controller,
+            creation_origin: _,
         } => {
             // CR 111.1 + CR 111.10 + CR 603.6a: once ETB counters finish,
             // complete token entry exactly as the uninterrupted token path
@@ -1226,6 +1227,7 @@ fn apply_pending_counter_post_action(
             blocking_attacker,
             source_id,
             controller,
+            creation_origin: _,
         } => {
             // CR 508.4 + CR 111.1 + CR 603.6a: complete copy-token entry after
             // replacement-processed counters finish, preserving attacking
@@ -1314,6 +1316,7 @@ fn apply_pending_counter_post_action(
             controller,
             remaining_modifications,
             donor,
+            creation_origin,
         } => super::token_copy::apply_remaining_token_modifications_after_counter_pause(
             state,
             object_id,
@@ -1325,6 +1328,7 @@ fn apply_pending_counter_post_action(
             controller,
             remaining_modifications,
             donor,
+            creation_origin,
             events,
         ),
         action @ PendingCounterPostAction::FinalizeCommittedLiminalTokenEntry { .. } => {
@@ -10478,6 +10482,7 @@ mod tests {
                     ability_injection:
                         crate::types::game_state::LiminalTokenAbilityInjection::ResolvedToken,
                     entry_events,
+                    creation_origin: Default::default(),
                 };
             let action = match route {
                 Route::FinalizeCopyTokenEntry => PendingCounterPostAction::FinalizeCopyTokenEntry {
@@ -10488,6 +10493,7 @@ mod tests {
                     attack_destination: crate::types::ability::EntryAttackDestination::AnyDefender,
                     source_id,
                     controller: PlayerId(0),
+                    creation_origin: Default::default(),
                 },
                 Route::FinalizeTokenEntry => PendingCounterPostAction::FinalizeTokenEntry {
                     object_id,
@@ -10496,6 +10502,7 @@ mod tests {
                     sacrifice_at: None,
                     source_id,
                     controller: PlayerId(0),
+                    creation_origin: Default::default(),
                 },
                 // Empty `remaining_modifications`: `apply_token_modifications` returns `true` on an
                 // empty slice, so the resume reaches its emit tail — the statement under test —
@@ -10512,6 +10519,7 @@ mod tests {
                         controller: PlayerId(0),
                         remaining_modifications: Vec::new(),
                         donor: None,
+                        creation_origin: Default::default(),
                     }
                 }
                 Route::LiminalEntryEmit => {
@@ -10825,6 +10833,7 @@ mod tests {
                     attack_destination: crate::types::ability::EntryAttackDestination::AnyDefender,
                     source_id,
                     controller: PlayerId(0),
+                    creation_origin: Default::default(),
                 },
                 Route::ApplyCopyTokenModificationsAndFinalize => {
                     PendingCounterPostAction::ApplyCopyTokenModificationsAndFinalize {
@@ -10838,6 +10847,7 @@ mod tests {
                         controller: PlayerId(0),
                         remaining_modifications: Vec::new(),
                         donor: None,
+                        creation_origin: Default::default(),
                     }
                 }
             };
@@ -11417,5 +11427,118 @@ mod same_number_overflow_tests {
             });
         assert_eq!(count_on(&state, plagiarist, &charge()), 1);
         assert_eq!(count_on(&state, plagiarist, &ice()), 1);
+    }
+
+    /// P7: the four counter-pause finalization carriers preserve a seeded
+    /// creation origin through serialization and omit an empty one.
+    #[test]
+    fn counter_post_action_carriers_round_trip_creation_origin() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(70)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(3), 5)),
+        };
+        let seeded = || DisplayOnly::new(origin);
+        let actions = vec![
+            PendingCounterPostAction::FinalizeTokenEntry {
+                object_id: ObjectId(1),
+                name: "Token".to_string(),
+                attach_to: None,
+                sacrifice_at: None,
+                source_id: ObjectId(2),
+                controller: PlayerId(0),
+                creation_origin: seeded(),
+            },
+            PendingCounterPostAction::FinalizeCopyTokenEntry {
+                object_id: ObjectId(1),
+                name: "Token".to_string(),
+                enters_attacking: false,
+                attack_destination: crate::types::ability::EntryAttackDestination::AnyDefender,
+                blocking_attacker: None,
+                source_id: ObjectId(2),
+                controller: PlayerId(0),
+                creation_origin: seeded(),
+            },
+            PendingCounterPostAction::ApplyCopyTokenModificationsAndFinalize {
+                object_id: ObjectId(1),
+                name: "Token".to_string(),
+                enters_attacking: false,
+                attack_destination: crate::types::ability::EntryAttackDestination::AnyDefender,
+                blocking_attacker: None,
+                source_id: ObjectId(2),
+                controller: PlayerId(0),
+                remaining_modifications: Vec::new(),
+                donor: None,
+                creation_origin: seeded(),
+            },
+            PendingCounterPostAction::FinalizeCommittedLiminalTokenEntry {
+                object_id: ObjectId(1),
+                name: "Token".to_string(),
+                source_id: ObjectId(2),
+                controller: PlayerId(0),
+                enters_attacking: false,
+                attack_destination: crate::types::ability::EntryAttackDestination::AnyDefender,
+                blocking_attacker: None,
+                attach_to: None,
+                sacrifice_at: None,
+                created_ids: Vec::new(),
+                ability_injection:
+                    crate::types::game_state::LiminalTokenAbilityInjection::ResolvedToken,
+                entry_events: crate::types::game_state::TokenEntryEventEmission::Emit,
+                creation_origin: seeded(),
+            },
+        ];
+        for action in actions {
+            let wire = serde_json::to_value(&action).expect("action serializes");
+            let payload = wire
+                .as_object()
+                .and_then(|object| object.values().next())
+                .expect("one variant payload");
+            assert!(
+                payload.get("creation_origin").is_some(),
+                "non-empty origin is serialized: {wire}"
+            );
+            let round: PendingCounterPostAction =
+                serde_json::from_value(wire).expect("action round-trips");
+            let carried = match &round {
+                PendingCounterPostAction::FinalizeTokenEntry {
+                    creation_origin, ..
+                }
+                | PendingCounterPostAction::FinalizeCopyTokenEntry {
+                    creation_origin, ..
+                }
+                | PendingCounterPostAction::ApplyCopyTokenModificationsAndFinalize {
+                    creation_origin,
+                    ..
+                }
+                | PendingCounterPostAction::FinalizeCommittedLiminalTokenEntry {
+                    creation_origin,
+                    ..
+                } => *creation_origin,
+                other => panic!("unexpected carrier: {other:?}"),
+            };
+            assert_eq!(*carried.get(), origin);
+        }
+        let empty = PendingCounterPostAction::FinalizeTokenEntry {
+            object_id: ObjectId(1),
+            name: "Token".to_string(),
+            attach_to: None,
+            sacrifice_at: None,
+            source_id: ObjectId(2),
+            controller: PlayerId(0),
+            creation_origin: Default::default(),
+        };
+        let wire = serde_json::to_value(&empty).expect("empty action serializes");
+        let payload = wire
+            .as_object()
+            .and_then(|object| object.values().next())
+            .expect("one variant payload");
+        assert!(
+            payload.get("creation_origin").is_none(),
+            "an empty origin is omitted: {wire}"
+        );
     }
 }

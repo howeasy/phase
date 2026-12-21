@@ -421,6 +421,9 @@ pub(crate) fn resolve_step(
         local_target_pins: parked.local_pins,
         keyed_target_incarnations: parked.keyed_target_incarnations,
         declared_player: Some(parked.declared_player),
+        // CR 111.1 + CR 608.2c + CR 706.3a: carry the resolving instruction's
+        // origin to the results-table branches.
+        creation_origin: ability.creation_origin,
     };
 
     // CR 706.1 + CR 614.1a: route the instruction through the replacement
@@ -543,6 +546,7 @@ fn execute_roll(
         declared_player,
         quantity_controller,
         scoped_player,
+        creation_origin,
     } = instruction;
 
     let pending = PendingDieRoll {
@@ -577,6 +581,7 @@ fn execute_roll(
         // CR 706.3a + CR 608.2c: capture the enclosing chain's tracked set so
         // every surviving die's branch and post-roll continuation reads it.
         chain_tracked_set_id: state.chain_tracked_set_id,
+        creation_origin,
     };
 
     // CR 706.6: when the ignored set is fully determined the roller has no
@@ -833,6 +838,7 @@ pub(crate) fn resume_after_ignore(
         quantity_controller,
         scoped_player,
         chain_tracked_set_id,
+        creation_origin,
     } = pending;
 
     // CR 706.3a + CR 608.2c: On initial entry (`next_index == 0`), fall back to
@@ -968,6 +974,9 @@ pub(crate) fn resume_after_ignore(
             // CR 706.3b + CR 400.7: the row is part of the ability that rolled, so
             // it acts for the object that ability captured.
             inherit_result_branch_source_identity(state, &mut sub);
+            // CR 111.1 + CR 608.2c: the results-table branch inherits the
+            // resolving roll instruction's creation origin.
+            sub.inherit_creation_origin(creation_origin);
             // CR 706.3a + CR 608.2c: the advanced die owner is installed before the branch, so a
             // branch that suspends leaves it beneath the branch's entire child stack.
             let resumed = PendingDieRoll {
@@ -1003,6 +1012,7 @@ pub(crate) fn resume_after_ignore(
                 keyed_target_incarnations: keyed_target_incarnations.clone(),
                 declared_player,
                 chain_tracked_set_id: entry_tracked_set,
+                creation_origin,
             };
             state
                 .resolve_and_apply_frame_transition(ResolvedFrameTransition::Push {
@@ -1271,6 +1281,7 @@ mod tests {
             local_target_pins: Vec::new(),
             keyed_target_incarnations: Vec::new(),
             declared_player: None,
+            creation_origin: Default::default(),
         }));
         state
     }
@@ -2247,6 +2258,7 @@ mod tests {
             keyed_target_incarnations: vec![],
             declared_player: None,
             chain_tracked_set_id: None,
+            creation_origin: Default::default(),
         };
         let mut events = Vec::new();
         let waiting = resume_after_ignore(&mut state, pending, vec![0], &mut events, None).unwrap();
@@ -3209,6 +3221,7 @@ mod preroll_tests {
             keyed_target_incarnations: vec![],
             declared_player: None,
             chain_tracked_set_id: Some(entry_set),
+            creation_origin: Default::default(),
         };
         let mut events = Vec::new();
         let progress = resume_after_ignore(&mut state, pending, vec![], &mut events, None)
@@ -3264,12 +3277,91 @@ mod preroll_tests {
             keyed_target_incarnations: vec![],
             declared_player: None,
             chain_tracked_set_id: Some(entry_set),
+            creation_origin: Default::default(),
         });
         drain_active_die_roll(&mut state, &mut events);
         assert_eq!(
             state.chain_tracked_set_id,
             Some(entry_set),
             "drain_active_die_roll with next_index == results.len() must restore entry_tracked_set"
+        );
+    }
+
+    /// P7: a die-roll instruction preserves a seeded creation origin through
+    /// serialization and hands it to the parked `PendingDieRoll`; an empty
+    /// origin is omitted.
+    #[test]
+    fn die_roll_instruction_carries_creation_origin_into_the_parked_roll() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(61)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(7),
+                2,
+            )),
+        };
+        let instruction =
+            |creation_origin: DisplayOnly<TokenCreationOrigin>| PendingDieRollInstruction {
+                source_id: ObjectId(7),
+                controller: PlayerId(0),
+                roller: PlayerId(0),
+                targets: Vec::new(),
+                results_table: Vec::new(),
+                modifier: None,
+                die_result: None,
+                trigger_context: None,
+                continuation: DieRollContinuation::Resolution,
+                chain_root_targets: Vec::new(),
+                illegal_target_slots: Vec::new(),
+                chain_root_target_pins: Vec::new(),
+                declared_capture: None,
+                quantity_controller: None,
+                scoped_player: None,
+                local_target_pins: Vec::new(),
+                keyed_target_incarnations: Vec::new(),
+                declared_player: None,
+                creation_origin,
+            };
+        let empty_wire = serde_json::to_value(instruction(DisplayOnly::default()))
+            .expect("empty instruction serializes");
+        assert!(
+            empty_wire.get("creation_origin").is_none(),
+            "an empty origin is omitted: {empty_wire}"
+        );
+        let seeded_wire = serde_json::to_value(instruction(DisplayOnly::new(origin)))
+            .expect("seeded instruction serializes");
+        assert_eq!(
+            seeded_wire["creation_origin"]["stack_entry"].as_u64(),
+            Some(61)
+        );
+        let round: PendingDieRollInstruction =
+            serde_json::from_value(seeded_wire).expect("seeded instruction round-trips");
+        assert_eq!(*round.creation_origin.get(), origin);
+
+        let mut state = GameState::new_two_player(42);
+        let mut events = Vec::new();
+        execute_roll(
+            &mut state,
+            instruction(DisplayOnly::new(origin)),
+            1,
+            RollProposal::Execute {
+                count: 2,
+                ignore_rules: vec![crate::types::ability::DieRollIgnoreRule::Lowest],
+            },
+            &mut events,
+            None,
+        )
+        .expect("the tied one-sided roll parks for the ignore choice");
+        let parked = state
+            .resolution_stack
+            .active_die_roll()
+            .expect("the roll parked on the tie");
+        assert_eq!(
+            *parked.creation_origin.get(),
+            origin,
+            "the instruction origin reaches the parked die roll"
         );
     }
 }

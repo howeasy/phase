@@ -170,6 +170,11 @@ pub fn resolve(
             // CR 707.8a: a format-pool copy is built from one card face, so it carries no
             // other face; a double-faced pool card (Momir) is not modeled as double-faced.
             double_faced: None,
+            // CR 111.1 + CR 608.2c: the pool-copy instruction inherits the
+            // activating ability's origin.
+            creation_origin: crate::types::display_only::DisplayOnly::new(
+                ability.creation_origin_or_source(state),
+            ),
         }),
     });
 

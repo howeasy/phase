@@ -468,6 +468,7 @@ fn resolved_ability_axes(a: &ResolvedAbility, mode: ScanMode) -> Axes<'_> {
         optional_targeting: _,   // bool
         optional: _,             // bool
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _,
         optional_player,
         optional_for: _,         // OpponentMayScope: AnyOpponent/AnyPlayer, no read
@@ -10840,6 +10841,7 @@ fn scan_token_spec(spec: &TokenSpec, mode: ScanMode) -> Axes<'_> {
         attach_to: _,
         blocking_attacker: _,
         blocking_attacker_incarnation: _,
+        creation_origin: _,
     } = spec;
     let TokenCharacteristics {
         // Display name, fixed P/T/loyalty, types/subtypes/supertypes and colors
@@ -19961,6 +19963,7 @@ mod comparator_query_tests {
                 attach_to: TokenHostRequest::NotRequested,
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
             }
         };
         for carrier in ["keywords", "static_abilities", "sacrifice_at"] {

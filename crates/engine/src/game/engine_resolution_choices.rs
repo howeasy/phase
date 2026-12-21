@@ -1236,6 +1236,7 @@ fn settle_copy_chosen_selection_after_departure(
         all_choices,
         scoped_players,
         trigger_event,
+        creation_origin,
     } = &state.waiting_for
     else {
         return Ok(DepartureSettlement::NotSettled);
@@ -1255,6 +1256,7 @@ fn settle_copy_chosen_selection_after_departure(
         source_controller: *source_controller,
         scoped_players: scoped_players.clone(),
         trigger_event: trigger_event.clone(),
+        creation_origin: *creation_origin,
     };
     let previous_trigger_event = std::mem::replace(
         &mut state.current_trigger_event,
@@ -3391,6 +3393,8 @@ struct VoteRoundState {
     outcome_template: Option<Box<crate::types::ability::AbilityDefinition>>,
     visibility: crate::types::ability::VoteVisibility,
     chain_root_targets: Vec<crate::types::ability::TargetRef>,
+    creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 /// CR 701.38 + CR 608.2c: The single ballot-tally authority. Records one
@@ -3435,6 +3439,7 @@ fn append_vote_ballot_and_advance(
         outcome_template,
         visibility,
         chain_root_targets,
+        creation_origin,
     } = round;
 
     let mut new_tallies = tallies;
@@ -3473,6 +3478,7 @@ fn append_vote_ballot_and_advance(
             outcome_template,
             visibility,
             chain_root_targets,
+            creation_origin,
         });
         ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
     } else if let Some(((next_player, next_votes), rest)) = remaining_voters.split_first() {
@@ -3494,6 +3500,7 @@ fn append_vote_ballot_and_advance(
             outcome_template,
             visibility,
             chain_root_targets,
+            creation_origin,
         });
         ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
     } else {
@@ -3523,6 +3530,7 @@ fn append_vote_ballot_and_advance(
             &candidate_object_ids,
             outcome_template.as_deref(),
             &chain_root_targets,
+            creation_origin,
             events,
         );
         // CR 117.2e: no player has priority while a spell or ability is
@@ -5450,6 +5458,7 @@ pub(super) fn handle_resolution_choice(
                 player,
                 valid_tokens,
                 source_id,
+                creation_origin,
             },
             GameAction::ChooseTarget {
                 target: Some(TargetRef::Object(token_id)),
@@ -5460,12 +5469,15 @@ pub(super) fn handle_resolution_choice(
                     "Selected token not in valid populate choices".into(),
                 ));
             }
-            let dummy_ability = ResolvedAbility::new(
+            let mut dummy_ability = ResolvedAbility::new(
                 crate::types::ability::Effect::Populate,
                 vec![],
                 source_id,
                 player,
             );
+            // CR 111.1 + CR 608.2c: the resumed populate carries the parked
+            // parent instruction's creation origin.
+            dummy_ability.creation_origin = creation_origin;
             let _ = effects::populate::create_token_copy(state, token_id, &dummy_ability, events);
             ResolutionChoiceOutcome::WaitingFor(finish_with_continuation(state, player, events))
         }
@@ -5755,6 +5767,7 @@ pub(super) fn handle_resolution_choice(
                 outcome_template,
                 visibility,
                 chain_root_targets,
+                creation_origin,
             },
             GameAction::ChooseOption { choice },
         ) => {
@@ -5799,6 +5812,7 @@ pub(super) fn handle_resolution_choice(
                     outcome_template,
                     visibility,
                     chain_root_targets,
+                    creation_origin,
                 },
             )
         }
@@ -5824,6 +5838,7 @@ pub(super) fn handle_resolution_choice(
                 outcome_template,
                 visibility,
                 chain_root_targets,
+                creation_origin,
             },
             GameAction::SubmitVoteCandidate { candidate_index },
         ) => {
@@ -5855,6 +5870,7 @@ pub(super) fn handle_resolution_choice(
                     outcome_template,
                     visibility,
                     chain_root_targets,
+                    creation_origin,
                 },
             )
         }
@@ -7776,6 +7792,7 @@ pub(super) fn handle_resolution_choice(
                 replacement_applied,
                 remaining_players,
                 trigger_context,
+                creation_origin,
             },
             GameAction::ChooseBranch { index },
         ) => {
@@ -7820,6 +7837,7 @@ pub(super) fn handle_resolution_choice(
                     remaining_players,
                     trigger_context,
                     index,
+                    creation_origin,
                 },
                 events,
             )
@@ -11339,6 +11357,7 @@ pub(super) fn handle_resolution_choice(
                 mut all_choices,
                 scoped_players,
                 trigger_event,
+                creation_origin,
             },
             GameAction::SelectTargets { targets },
         ) => {
@@ -11395,6 +11414,7 @@ pub(super) fn handle_resolution_choice(
                 source_controller,
                 scoped_players,
                 trigger_event,
+                creation_origin,
             };
             advance_copy_chosen_selection(
                 state,

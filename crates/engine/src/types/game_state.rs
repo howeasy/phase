@@ -7818,6 +7818,14 @@ pub struct PendingEachPlayerCopyChosen {
     pub scoped_players: Vec<PlayerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_event: Option<crate::types::events::GameEvent>,
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin of the
+    /// resolving parent instruction, carried across the copy pause and resume.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+    )]
+    pub creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 /// CR 607.2a + CR 608.2c: one row of the exiled-"this way" population that
@@ -8104,6 +8112,14 @@ pub struct PendingChooseOneOf {
     /// PendingContinuation.trigger_context; None = no live context = no-op.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_context: Option<ResolvingTriggerContext>,
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin inherited by
+    /// every queued chooser's selected branch.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+    )]
+    pub creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 /// CR 608.2c + CR 400.7: Choice producer and pinned population while suspended.
@@ -9919,6 +9935,14 @@ pub struct PendingVoteBallotIteration {
     /// for in-flight states serialized before this field existed.
     #[serde(default)]
     pub chain_root_targets: Vec<super::ability::TargetRef>,
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin inherited by
+    /// each per-ballot ability built from `ability_template`.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+    )]
+    pub creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -13781,6 +13805,14 @@ pub struct PendingTokenBattlefieldEntry {
     /// CR 509.4: the bound attacker to block at completed battlefield entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocking_attacker: Option<ObjectIncarnationRef>,
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin carried through
+    /// the parked battlefield entry.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+    )]
+    pub creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 /// Synchronous access to the exact batch owner parked by a paused move.
@@ -14050,6 +14082,14 @@ pub enum PendingCounterPostAction {
         sacrifice_at: Option<Duration>,
         source_id: ObjectId,
         controller: PlayerId,
+        /// CR 111.1 + CR 608.2c: presentation-only creation origin forwarded to
+        /// the parked battlefield entry.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+        )]
+        creation_origin:
+            crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
     },
     FinalizeOutsideGameCardEntry {
         object_id: ObjectId,
@@ -14084,6 +14124,14 @@ pub enum PendingCounterPostAction {
         blocking_attacker: Option<ObjectIncarnationRef>,
         source_id: ObjectId,
         controller: PlayerId,
+        /// CR 111.1 + CR 608.2c: presentation-only creation origin forwarded to
+        /// the parked battlefield entry.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+        )]
+        creation_origin:
+            crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
     },
     ContinueCopyTokenCreation {
         owner: PlayerId,
@@ -14111,6 +14159,14 @@ pub enum PendingCounterPostAction {
         /// counter pause so resumed dynamic-P/T stamps halve donor values.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         donor: Option<ObjectIncarnationRef>,
+        /// CR 111.1 + CR 608.2c: presentation-only creation origin forwarded to
+        /// the parked battlefield entry.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+        )]
+        creation_origin:
+            crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
     },
     /// CR 303.4f: finish a NON-liminal copy-token entry whose CR 303.4f Aura-host
     /// choice paused it between the body's materialization and the rest of its
@@ -14160,6 +14216,14 @@ pub enum PendingCounterPostAction {
         created_ids: Vec<ObjectId>,
         ability_injection: LiminalTokenAbilityInjection,
         entry_events: TokenEntryEventEmission,
+        /// CR 111.1 + CR 608.2c: presentation-only creation origin derived from
+        /// the embedded liminal spec/copy and forwarded to the parked entry.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+        )]
+        creation_origin:
+            crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
     },
     /// CR 707.2 + CR 122.6a: create the rest of a liminal copy batch after a
     /// committed token's counter pause. Carry the creation seed, not the
@@ -29714,6 +29778,14 @@ pub enum WaitingFor {
         controller: PlayerId,
         source_id: ObjectId,
         branches: Vec<AbilityDefinition>,
+        /// CR 111.1 + CR 608.2c: presentation-only creation origin inherited by
+        /// the selected branch.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+        )]
+        creation_origin:
+            crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
         /// Display labels for each branch, derived from branch ability descriptions.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         branch_descriptions: Vec<String>,
@@ -31030,6 +31102,14 @@ pub enum WaitingFor {
         player: PlayerId,
         source_id: ObjectId,
         valid_tokens: Vec<ObjectId>,
+        /// CR 111.1 + CR 608.2c: presentation-only creation origin inherited by
+        /// the populated copy token.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+        )]
+        creation_origin:
+            crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
     },
     /// CR 701.30b: "Clash with an opponent" lets the clashing player choose
     /// which opponent to clash with. Only entered when two or more opponents
@@ -31212,6 +31292,14 @@ pub enum WaitingFor {
         /// serialized before this field existed.
         #[serde(default)]
         chain_root_targets: Vec<super::ability::TargetRef>,
+        /// CR 111.1 + CR 608.2c: presentation-only creation origin inherited by
+        /// each per-ballot / outcome sub-effect built at tally time.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+        )]
+        creation_origin:
+            crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
     },
     /// CR 608.2d + CR 700.3: "An opponent separates" — in multiplayer the
     /// controller chooses which opponent will perform the partition. With a
@@ -31450,6 +31538,14 @@ pub enum WaitingFor {
         /// Eligible objects for this chooser — either their own or their
         /// seat-neighbor's, per `choose_scope` (all public battlefield info).
         eligible: Vec<TargetRef>,
+        /// CR 111.1 + CR 608.2c: presentation-only creation origin inherited by
+        /// the copy instruction created after the choices complete.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+        )]
+        creation_origin:
+            crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
         min: u32,
         max: u32,
         choose_filter: TargetFilter,
@@ -43419,6 +43515,11 @@ impl PostReplacementDrainStack {
         self.drains.iter()
     }
 
+    /// Every drain in this frame, outermost first, mutable for operand walks.
+    pub(crate) fn drains_mut(&mut self) -> impl Iterator<Item = &mut PostReplacementDrain> {
+        self.drains.iter_mut()
+    }
+
     /// Is there a continuation that has not run yet?
     ///
     /// A `Dispatching` drain does NOT count: its continuation is already running,
@@ -44285,6 +44386,17 @@ pub enum ReplacementBoundary {
         terminal_spell_report: crate::types::events::StackResolutionOutcome,
     },
     Event(ProposedEvent),
+}
+
+impl ReplacementBoundary {
+    /// Clears every internal creation-origin carrier on the boundary's proposed
+    /// event. Used by the unconditional per-viewer projection reset.
+    pub fn clear_token_creation_origins(&mut self) {
+        match self {
+            ReplacementBoundary::FinalSpellMove { event, .. }
+            | ReplacementBoundary::Event(event) => event.clear_token_creation_origins(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -59271,6 +59383,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            creation_origin: Default::default(),
         });
         check(
             |attack_destination| CopyTokenEntryTail {
@@ -59293,6 +59406,7 @@ mod tests {
                 attack_destination,
                 source_id: object_id,
                 controller: PlayerId(0),
+                creation_origin: Default::default(),
             },
             |action| match action {
                 PendingCounterPostAction::FinalizeCopyTokenEntry {
@@ -59310,6 +59424,7 @@ mod tests {
         let spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             characteristics: crate::types::proposed_event::TokenCharacteristics {
                 display_name: "Squirrel".to_string(),
                 power: Some(1),
@@ -59636,6 +59751,7 @@ mod tests {
                         donor: None,
                         // Single-faced fixture values: no other face to carry.
                         double_faced: None,
+                        creation_origin: Default::default(),
                     }),
                 }]),
                 effect_kind: EffectKind::CopyTokenOf,
@@ -63851,6 +63967,7 @@ mod tests {
                     local_target_pins: vec![],
                     keyed_target_incarnations: vec![],
                     declared_player: None,
+                    creation_origin: Default::default(),
                 }));
                 let wire = serde_json::to_value(if trusted {
                     PersistedGameState::capture(state)
@@ -68501,6 +68618,7 @@ mod tests {
             continuation: None,
             replacement_applied: HashSet::new(),
             remaining_players: Vec::new(),
+            creation_origin: Default::default(),
         };
         let frame = PendingChooseOneOf {
             controller: PlayerId(0),
@@ -68512,6 +68630,7 @@ mod tests {
             continuation: None,
             replacement_applied: HashSet::new(),
             remaining_players: Vec::new(),
+            creation_origin: Default::default(),
         };
         let prompt_wire = serde_json::to_value(&prompt).unwrap();
         let frame_wire = serde_json::to_value(&frame).unwrap();
@@ -74930,6 +75049,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 source_controller: PlayerId(0),
                 scoped_players: Vec::new(),
                 trigger_event: Some(trigger_event),
+                creation_origin: Default::default(),
             })
         }
 
@@ -74975,6 +75095,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     local_target_pins: vec![],
                     keyed_target_incarnations: vec![],
                     declared_player: None,
+                    creation_origin: Default::default(),
                 }));
             } else {
                 state.resolution_stack.push_inner(match kind {
@@ -75017,6 +75138,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                         keyed_target_incarnations: vec![],
                         declared_player: None,
                         chain_tracked_set_id: None,
+                        creation_origin: Default::default(),
                     })),
                     _ => unreachable!(),
                 });
@@ -79709,6 +79831,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             replacement_applied: Default::default(),
             remaining_players: vec![],
             trigger_context: None,
+            creation_origin: Default::default(),
         }));
         variants.push(Box::new(WaitingFor::TriggerTargetSelection {
             player: PlayerId(0),
@@ -86021,6 +86144,7 @@ mod restored_exact_attack_authority_tests {
                             replacement_applied: Default::default(),
                             remaining_players: vec![P1],
                             trigger_context: stored.clone(),
+                            creation_origin: Default::default(),
                         }))
                         .unwrap();
                 } else {
@@ -86036,6 +86160,7 @@ mod restored_exact_attack_authority_tests {
                         replacement_applied: Default::default(),
                         remaining_players: vec![],
                         trigger_context: stored.clone(),
+                        creation_origin: Default::default(),
                     };
                 }
                 for trusted in [false, true] {
@@ -86393,6 +86518,7 @@ mod restored_exact_attack_authority_tests {
                     replacement_applied: Default::default(),
                     remaining_players: vec![P1],
                     trigger_context: ResolvingTriggerContext::capture(&state),
+                    creation_origin: Default::default(),
                 }),
                 5 => ResolutionFrame::RepeatedOptionalPayment(RepeatedOptionalPaymentFrame {
                     pending: Some(Box::new(PendingRepeatedOptionalPayment {
@@ -90275,5 +90401,92 @@ mod legacy_modular_trigger_restore_tests {
         let once = tree.clone();
         migrate_legacy_modular_trigger_origins(&mut tree);
         assert_eq!(tree, once);
+    }
+
+    #[test]
+    fn pending_token_entry_origin_is_defaulted_and_serialized_only_when_present() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+        let legacy = serde_json::json!({
+            "object_id": 1,
+            "name": "Bear",
+            "source_id": 9,
+            "blocking_attacker": null,
+        });
+        let decoded: PendingTokenBattlefieldEntry =
+            serde_json::from_value(legacy).expect("old records without creation_origin decode");
+        assert!(decoded.creation_origin.get().is_empty());
+        let encoded = serde_json::to_value(&decoded).expect("empty origin encodes");
+        assert!(encoded.get("creation_origin").is_none());
+
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(21)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(9),
+                2,
+            )),
+        };
+        let carried = PendingTokenBattlefieldEntry {
+            object_id: ObjectId(1),
+            name: "Bear".to_string(),
+            source_id: ObjectId(9),
+            blocking_attacker: None,
+            creation_origin: DisplayOnly::new(origin),
+        };
+        let json = serde_json::to_value(&carried).expect("seeded origin encodes");
+        assert!(json.get("creation_origin").is_some());
+        let round: PendingTokenBattlefieldEntry =
+            serde_json::from_value(json).expect("seeded origin round-trips");
+        assert_eq!(round.creation_origin.get(), &origin);
+    }
+
+    #[test]
+    fn populate_choice_origin_is_defaulted_and_serialized_only_when_present() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+        let legacy = serde_json::json!({
+            "type": "PopulateChoice",
+            "data": {
+                "player": 0,
+                "source_id": 9,
+                "valid_tokens": [1],
+            }
+        });
+        let decoded: WaitingFor =
+            serde_json::from_value(legacy).expect("old PopulateChoice without origin decodes");
+        let WaitingFor::PopulateChoice {
+            creation_origin, ..
+        } = &decoded
+        else {
+            panic!("expected PopulateChoice");
+        };
+        assert!(creation_origin.get().is_empty());
+        let encoded = serde_json::to_value(&decoded).expect("empty origin encodes");
+        assert!(encoded["data"].get("creation_origin").is_none());
+
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(21)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(9),
+                2,
+            )),
+        };
+        let carried = WaitingFor::PopulateChoice {
+            player: PlayerId(0),
+            source_id: ObjectId(9),
+            valid_tokens: vec![ObjectId(1)],
+            creation_origin: DisplayOnly::new(origin),
+        };
+        let json = serde_json::to_value(&carried).expect("seeded origin encodes");
+        assert!(json["data"].get("creation_origin").is_some());
+        let round: WaitingFor =
+            serde_json::from_value(json).expect("seeded PopulateChoice round-trips");
+        let WaitingFor::PopulateChoice {
+            creation_origin, ..
+        } = &round
+        else {
+            panic!("expected PopulateChoice");
+        };
+        assert_eq!(creation_origin.get(), &origin);
     }
 }

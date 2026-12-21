@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::ability::{Duration, EntryAttackDestination, StaticDefinition};
 use super::card_type::{CoreType, Supertype};
 use super::counter::CounterType;
+use super::display_only::DisplayOnly;
 use super::identifiers::{ObjectId, ObjectIncarnationRef, LEGACY_INCARNATION};
 use super::keywords::Keyword;
 use super::mana::ManaColor;
@@ -49,6 +50,35 @@ pub struct TokenCharacteristics {
     pub supertypes: Vec<Supertype>,
     pub colors: Vec<ManaColor>,
     pub keywords: Vec<Keyword>,
+}
+
+/// CR 111.1 + CR 405.2 + CR 608.2c: presentation-only provenance of the
+/// resolving instruction that created a token.
+///
+/// `stack_entry` is the exact popped `StackEntry.id` when the producing
+/// instruction resolves on the stack; `None` for off-stack creation (CR 614
+/// replacement hosts, turn-based and debug creation). `source_incarnation` is
+/// the creator occurrence when known (CR 400.7 + CR 608.2h). Carried only in
+/// `DisplayOnly`, so no gameplay equality or rules projection reads it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenCreationOrigin {
+    /// CR 405.2 + CR 608.2c: the resolving stack entry whose instruction
+    /// created the token.
+    pub stack_entry: Option<ObjectId>,
+    /// CR 400.7 + CR 608.2h: the exact creator occurrence when known.
+    pub source_incarnation: Option<ObjectIncarnationRef>,
+}
+
+impl TokenCreationOrigin {
+    /// Whether this origin carries no provenance at all.
+    pub fn is_empty(&self) -> bool {
+        self.stack_entry.is_none() && self.source_incarnation.is_none()
+    }
+}
+
+/// Serde skip predicate for a `DisplayOnly<TokenCreationOrigin>` carrier field.
+pub fn creation_origin_is_empty(origin: &DisplayOnly<TokenCreationOrigin>) -> bool {
+    origin.get().is_empty()
 }
 
 /// CR 111.1 + CR 111.4 + CR 111.10: Fully-resolved token creation specification.
@@ -105,6 +135,11 @@ pub struct TokenSpec {
     /// Incarnation pinned by new proposals. Main saves only the attacker ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocking_attacker_incarnation: Option<u64>,
+    /// CR 111.1 + CR 608.2c: presentation-only provenance of the instruction
+    /// that created this token. Omitted from the wire when empty and outside
+    /// every gameplay comparison (`DisplayOnly`).
+    #[serde(default, skip_serializing_if = "creation_origin_is_empty")]
+    pub creation_origin: DisplayOnly<TokenCreationOrigin>,
 }
 
 impl TokenSpec {
@@ -280,5 +315,98 @@ impl TokenHostRequest {
             (true, None) => Self::Unbound,
             (false, None) => Self::NotRequested,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> TokenSpec {
+        TokenSpec {
+            characteristics: TokenCharacteristics {
+                display_name: "Bear Token".to_string(),
+                power: Some(2),
+                toughness: Some(2),
+                loyalty: None,
+                core_types: vec![CoreType::Creature],
+                subtypes: vec!["Bear".to_string()],
+                supertypes: Vec::new(),
+                colors: vec![ManaColor::Green],
+                keywords: Vec::new(),
+            },
+            script_name: "Bear".to_string(),
+            static_abilities: Vec::new(),
+            enter_with_counters: Vec::new(),
+            tapped: false,
+            enters_attacking: false,
+            attack_request: TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id: ObjectId(7),
+            controller: PlayerId(0),
+            attach_to: TokenHostRequest::NotRequested,
+            blocking_attacker: None,
+            blocking_attacker_incarnation: None,
+            creation_origin: DisplayOnly::default(),
+        }
+    }
+
+    #[test]
+    fn token_creation_origin_default_is_empty() {
+        let origin = TokenCreationOrigin::default();
+        assert!(origin.is_empty());
+        assert!(creation_origin_is_empty(&DisplayOnly::default()));
+        let stamped = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(11)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(7), 2)),
+        };
+        assert!(!stamped.is_empty());
+        assert!(!creation_origin_is_empty(&DisplayOnly::new(stamped)));
+    }
+
+    #[test]
+    fn display_only_creation_origin_is_ignored_by_equality_and_debug() {
+        let plain = spec();
+        let mut stamped = spec();
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(11)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(7), 2)),
+        };
+        stamped.creation_origin = DisplayOnly::new(origin);
+        assert_eq!(plain, stamped);
+        assert_eq!(format!("{:?}", stamped.creation_origin), "DisplayOnly(..)");
+    }
+
+    #[test]
+    fn token_spec_serializes_creation_origin_only_when_present() {
+        let plain = spec();
+        let json = serde_json::to_value(&plain).expect("spec serializes");
+        assert!(json.get("creation_origin").is_none());
+
+        let mut stamped = spec();
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(11)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(7), 2)),
+        };
+        stamped.creation_origin = DisplayOnly::new(origin);
+        let json = serde_json::to_value(&stamped).expect("stamped spec serializes");
+        assert_eq!(
+            json.get("creation_origin"),
+            Some(&serde_json::json!({
+                "stack_entry": 11,
+                "source_incarnation": { "object_id": 7, "incarnation": 2 },
+            }))
+        );
+        let back: TokenSpec = serde_json::from_value(json).expect("stamped spec round-trips");
+        assert_eq!(back.creation_origin.get(), &origin);
+
+        let mut legacy = serde_json::to_value(&stamped).expect("stamped spec serializes");
+        legacy
+            .as_object_mut()
+            .expect("object")
+            .remove("creation_origin");
+        let decoded: TokenSpec =
+            serde_json::from_value(legacy).expect("legacy spec decodes without the key");
+        assert!(decoded.creation_origin.get().is_empty());
     }
 }

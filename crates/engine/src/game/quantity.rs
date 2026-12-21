@@ -25192,6 +25192,7 @@ mod tests {
             keyed_target_incarnations: captured.keyed_target_incarnations,
             declared_player: Some(captured.declared_player),
             chain_tracked_set_id: None,
+            creation_origin: Default::default(),
         };
         let mut events = Vec::new();
         crate::game::effects::roll_die::resume_after_ignore(
@@ -25385,6 +25386,7 @@ mod tests {
             keyed_target_incarnations: captured.keyed_target_incarnations,
             declared_player: Some(captured.declared_player),
             chain_tracked_set_id: None,
+            creation_origin: Default::default(),
         };
         let mut events = Vec::new();
         crate::game::effects::roll_die::resume_after_ignore(
@@ -25542,6 +25544,7 @@ mod tests {
                 keyed_target_incarnations: captured.keyed_target_incarnations.clone(),
                 declared_player: Some(captured.declared_player),
                 chain_tracked_set_id: None,
+                creation_origin: Default::default(),
             };
             let mut events = Vec::new();
             crate::game::effects::roll_die::resume_after_ignore(
@@ -25655,6 +25658,7 @@ mod tests {
                 keyed_target_incarnations: captured.keyed_target_incarnations.clone(),
                 declared_player: Some(captured.declared_player),
                 chain_tracked_set_id: None,
+                creation_origin: Default::default(),
             };
             let mut events = Vec::new();
             crate::game::effects::roll_die::resume_after_ignore(
@@ -25828,6 +25832,7 @@ mod tests {
             keyed_target_incarnations: captured.keyed_target_incarnations,
             declared_player: Some(captured.declared_player),
             chain_tracked_set_id: None,
+            creation_origin: Default::default(),
         };
         let mut events = Vec::new();
         crate::game::effects::roll_die::resume_after_ignore(
@@ -26054,6 +26059,7 @@ mod tests {
             keyed_target_incarnations: captured.keyed_target_incarnations,
             declared_player: Some(captured.declared_player),
             chain_tracked_set_id: None,
+            creation_origin: Default::default(),
         };
         let mut events = Vec::new();
         crate::game::effects::roll_die::resume_after_ignore(
@@ -31389,6 +31395,7 @@ mod tests {
             keyed_target_incarnations: Vec::new(),
             declared_player: None,
             chain_tracked_set_id: None,
+            creation_origin: Default::default(),
         };
 
         let mut events = Vec::new();
@@ -31559,6 +31566,7 @@ mod tests {
             source_id: spell,
             controller: root.controller,
             chain_root_targets: root.context.chain_root_targets.clone(),
+            creation_origin: Default::default(),
         });
 
         let mut events = Vec::new();

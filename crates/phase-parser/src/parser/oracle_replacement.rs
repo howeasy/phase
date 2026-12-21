@@ -14815,6 +14815,7 @@ fn token_description_to_spec(
         // Replacement-created tokens carry no blocking rider either.
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
+        creation_origin: crate::types::display_only::DisplayOnly::default(),
     })
 }
 

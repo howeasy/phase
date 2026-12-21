@@ -1,6 +1,6 @@
 use crate::game::ability_utils::build_resolved_from_def_with_chain_root;
 use crate::game::zone_pipeline::{self, BatchMoveResult, ZoneMoveRequest};
-use crate::types::ability::{Effect, EffectError, EffectKind, ResolvedAbility};
+use crate::types::ability::{AbilityDefinition, Effect, EffectError, EffectKind, ResolvedAbility};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{BatchCompletion, GameState};
 use crate::types::identifiers::ObjectId;
@@ -137,17 +137,12 @@ fn finish(
         // CR 608.2c + CR 109.5: the winner performs the winner's instruction, bound
         // as the acting player the way a `player_scope` iteration binds its seat;
         // the printed controller stays recorded so "you" references are stable.
-        let mut chain = build_resolved_from_def_with_chain_root(
+        let chain = build_winner_chain(
+            ability,
             winner_effect,
-            ability.source_id,
-            ability.controller,
-            ability.context.chain_root_targets.clone(),
-        );
-        chain.set_original_controller_recursive(
             ability.original_controller.unwrap_or(ability.controller),
+            winner,
         );
-        chain.set_controller_recursive(winner);
-        chain.set_scoped_player_recursive(winner);
         // An `EffectError` only signals a malformed winner chain; the contest
         // itself still completes.
         let _ = resolve_ability_chain(state, &chain, events, 1);
@@ -159,6 +154,28 @@ fn finish(
         subject: None,
     });
     BatchMoveResult::Done
+}
+
+/// CR 608.2c + CR 109.5 + CR 111.1: the winner's instruction, bound to the
+/// acting winner while keeping the printed controller, and inheriting the
+/// contest ability's creation origin.
+fn build_winner_chain(
+    ability: &ResolvedAbility,
+    winner_effect: &AbilityDefinition,
+    original_controller: PlayerId,
+    winner: PlayerId,
+) -> ResolvedAbility {
+    let mut chain = build_resolved_from_def_with_chain_root(
+        winner_effect,
+        ability.source_id,
+        ability.controller,
+        ability.context.chain_root_targets.clone(),
+    );
+    chain.set_original_controller_recursive(original_controller);
+    chain.set_controller_recursive(winner);
+    chain.set_scoped_player_recursive(winner);
+    chain.inherit_creation_origin_from(ability);
+    chain
 }
 
 #[cfg(test)]
@@ -223,6 +240,35 @@ mod tests {
             .iter()
             .map(|ExtraTurn { player, .. }| *player)
             .collect()
+    }
+
+    /// CR 111.1 + CR 608.2c: the winner chain built by `finish` inherits the
+    /// contest ability's non-empty creation origin.
+    #[test]
+    fn winner_chain_inherits_contest_creation_origin() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut ability = contest_ability();
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(100)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(100),
+                1,
+            )),
+        };
+        ability.creation_origin = DisplayOnly::new(origin);
+        assert!(!ability.creation_origin.get().is_empty(), "reach-guard");
+        let winner_effect = AbilityDefinition::new(AbilityKind::Spell, Effect::NoOp);
+        let chain = build_winner_chain(
+            &ability,
+            &winner_effect,
+            ability.original_controller.unwrap_or(ability.controller),
+            PlayerId(1),
+        );
+        assert_eq!(chain.creation_origin.get(), &origin);
+        assert_eq!(chain.controller, PlayerId(1));
+        assert_eq!(chain.scoped_player, Some(PlayerId(1)));
     }
 
     #[test]

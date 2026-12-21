@@ -2285,6 +2285,7 @@ mod tests {
             outcome_template: None,
             visibility: VoteVisibility::Open,
             chain_root_targets: Vec::new(),
+            creation_origin: Default::default(),
         };
 
         // The engine issues the vote's candidates itself, by index.
