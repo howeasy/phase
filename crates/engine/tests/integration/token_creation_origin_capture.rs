@@ -2711,7 +2711,7 @@ fn benthic_each_player_copy_chosen_inherits_cast_trigger_origin() {
             },
             _ => None,
         })
-        .last()
+        .next_back()
         .expect("the copy token birth is journaled");
     assert_eq!(
         journal_origin.stack_entry,
