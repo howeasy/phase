@@ -8867,8 +8867,9 @@ fn walk_slice_origins(
 
 /// Resolve captured sources only after values have advanced. CR 400.7: the identity route
 /// selects an object; only a full pair, a paired record, or exact start pins establish its
-/// occurrence. An off-stack source renamed only by the allocator or by an unanchored card
-/// pair is left absent: the unmoved token body still names the original host.
+/// occurrence.
+/// An off-stack source whose object ID the route changes is left absent: no recorded body
+/// moves with it, so nothing shows the renamed object was the host.
 fn finish_creation_origin_sources(
     original: &RepetitionSlice,
     advanced: &mut RepetitionSlice,
@@ -8929,9 +8930,9 @@ fn finish_creation_origin_sources(
             } => (id, successor_incarnations),
         };
         let epoch = 'evidence: {
-            // Without a full pair or a stack entry, even an exact occurrence of the
-            // renamed object cannot establish that it was the host that made the token.
-            if anchors.is_none() && origin.stack_entry.is_none() && id != source.object_id {
+            // Without a stack entry, even an exact occurrence of the renamed object cannot
+            // establish that it was the host that made the token.
+            if origin.stack_entry.is_none() && id != source.object_id {
                 break 'evidence None;
             }
             if let Some([old, new]) = anchors {
@@ -18742,17 +18743,25 @@ mod tests {
         }
     }
 
-    fn carried_origin_frames() -> ([GameState; 4], [ObjectId; 3]) {
+    fn carried_origin_frames(
+        stack_entry: fn(ObjectId) -> Option<ObjectId>,
+    ) -> ([GameState; 4], [ObjectId; 3]) {
         let mut predecessor = GameState::new_two_player(7);
         let a = origin_fixture_card(&mut predecessor, Zone::Library, 3);
         let b = origin_fixture_card(&mut predecessor, Zone::Library, 2);
         let c = origin_fixture_card(&mut predecessor, Zone::Library, 2);
         *predecessor.library_of_mut(PlayerId(0)) = [a, b, c].into_iter().collect();
-        let repeat = |start: &GameState, mill, origin| {
+        let repeat = |start: &GameState, mill, source_incarnation: Option<ObjectIncarnationRef>| {
             let mut end = start.clone();
             crate::game::zones::move_to_zone(&mut end, mill, Zone::Graveyard, &mut Vec::new());
-            let object = ObjectIncarnationRef::of(ObjectId(end.next_object_id), 1);
-            end.next_object_id += 1;
+            let entry_id = ObjectId(end.next_object_id);
+            let origin = TokenCreationOrigin {
+                stack_entry: source_incarnation.and_then(|_| stack_entry(entry_id)),
+                source_incarnation,
+            };
+            // Reserve the entry's ID even in the off-stack twin so the allocator route agrees.
+            let object = ObjectIncarnationRef::of(ObjectId(entry_id.0 + 1), 1);
+            end.next_object_id += 2;
             let journal = &mut end.resolved_rules_journal;
             let cause = journal.begin_proposal().unwrap();
             journal
@@ -18760,9 +18769,9 @@ mod tests {
                 .unwrap();
             end
         };
-        let s0 = repeat(&predecessor, a, TokenCreationOrigin::default());
-        let s1 = repeat(&s0, b, off_stack_origin(captured_occurrence(&s0, a)));
-        let s2 = repeat(&s1, c, off_stack_origin(captured_occurrence(&s1, b)));
+        let s0 = repeat(&predecessor, a, None);
+        let s1 = repeat(&s0, b, Some(captured_occurrence(&s0, a)));
+        let s2 = repeat(&s1, c, Some(captured_occurrence(&s1, b)));
         ([predecessor, s0, s1, s2], [a, b, c])
     }
 
@@ -18786,53 +18795,81 @@ mod tests {
 
     #[test]
     fn measured_creation_origin_offsets_a_carried_source_once() {
-        let ([pred, s0, s1, s2], [a, b, c]) = carried_origin_frames();
-        let first = slice_between(&s0, &s1).unwrap();
-        let second = slice_between(&s1, &s2).unwrap();
-        let old_source = departure_occurrence(&pred, &s0, a);
-        let live_source = departure_occurrence(&s0, &s1, b);
-        assert_eq!(spec_origins(&first), vec![off_stack_origin(old_source)]);
-        assert_eq!(spec_origins(&second), vec![off_stack_origin(live_source)]);
-        let (positional, _) = positional_cards(&first, &s0);
-        let old_carried = carried_cards(&s0, pred.zone_changes_this_turn.len(), &positional);
-        let [old] = old_carried.as_slice() else {
-            panic!("one carried departure");
-        };
-        assert_eq!(
-            (old.card.id, old.card.incarnation, old.partner.id),
-            (a, 4, b)
-        );
+        // The offset row needs a stack entry: the off-stack twin is blank by rule because
+        // the unmoved token body still names the original creator.
+        for stack_entry in [Some as fn(ObjectId) -> Option<ObjectId>, |_| None] {
+            let ([pred, s0, s1, s2], [a, b, c]) = carried_origin_frames(stack_entry);
+            let first = slice_between(&s0, &s1).unwrap();
+            let second = slice_between(&s1, &s2).unwrap();
+            let old_source = departure_occurrence(&pred, &s0, a);
+            let live_source = departure_occurrence(&s0, &s1, b);
+            let original = TokenCreationOrigin {
+                stack_entry: stack_entry(ObjectId(s0.next_object_id)),
+                source_incarnation: Some(old_source),
+            };
+            let performed = TokenCreationOrigin {
+                stack_entry: stack_entry(ObjectId(s1.next_object_id)),
+                source_incarnation: Some(live_source),
+            };
+            assert_eq!(spec_origins(&first), vec![original]);
+            assert_eq!(spec_origins(&second), vec![performed]);
+            let (positional, _) = positional_cards(&first, &s0);
+            let old_carried = carried_cards(&s0, pred.zone_changes_this_turn.len(), &positional);
+            let [old] = old_carried.as_slice() else {
+                panic!("one carried departure");
+            };
+            assert_eq!(
+                (old.card.id, old.card.incarnation, old.partner.id),
+                (a, 4, b)
+            );
+            assert_eq!(
+                old_source,
+                ObjectIncarnationRef::of(old.card.id, old.card.incarnation)
+            );
 
-        let measured = Measured::of(
-            [&s0, &s1, &s2],
-            &GameState::clone,
-            PlayerId(0),
-            Predictions::Enabled,
-            |_| {},
-        )
-        .expect("the measured pair has one shape");
-        assert_eq!(library_ids(&measured.positional), vec![c]);
-        let [next] = &measured.carried[..] else {
-            panic!("one carried departure for the next step");
-        };
-        assert_eq!(
-            (next.card.id, next.card.incarnation, next.partner.id),
-            (b, 3, c)
-        );
-        assert!(!has_incarnation_slot(&measured.advanced, &[c], b));
-        assert_eq!(spec_origins(&measured.advanced), spec_origins(&second));
+            let measured = Measured::of(
+                [&s0, &s1, &s2],
+                &GameState::clone,
+                PlayerId(0),
+                Predictions::Enabled,
+                |_| {},
+            )
+            .expect("the measured pair has one shape");
+            assert_eq!(library_ids(&measured.positional), vec![c]);
+            let [next] = &measured.carried[..] else {
+                panic!("one carried departure for the next step");
+            };
+            assert_eq!(
+                (next.card.id, next.card.incarnation, next.partner.id),
+                (b, 3, c)
+            );
+            // `carried_into` builds the actual substitution with these two departure anchors.
+            assert_eq!(next.card.id, old.partner.id);
+            assert_eq!(
+                live_source,
+                ObjectIncarnationRef::of(next.card.id, next.card.incarnation)
+            );
+            assert!(!has_incarnation_slot(&measured.advanced, &[c], b));
+            let expected = if original.stack_entry.is_some() {
+                performed
+            } else {
+                TokenCreationOrigin::default()
+            };
+            assert_eq!(spec_origins(&measured.advanced), vec![expected]);
 
-        let delta = measured.delta_from([&s0, &s1, &s2], Segment::default(), Settles::AtEachPoint);
-        let Stride::Steady {
-            template_objects, ..
-        } = delta.stride
-        else {
-            panic!("the measured pair produces a steady delta");
-        };
-        assert_ne!(s0.objects[&b].incarnation, s1.objects[&b].incarnation);
-        assert_ne!(s2.objects[&c].incarnation, s1.objects[&c].incarnation);
-        assert_eq!(template_objects[&b].incarnation, live_source.incarnation);
-        assert_eq!(template_objects[&c].incarnation, s1.objects[&c].incarnation);
+            let delta =
+                measured.delta_from([&s0, &s1, &s2], Segment::default(), Settles::AtEachPoint);
+            let Stride::Steady {
+                template_objects, ..
+            } = delta.stride
+            else {
+                panic!("the measured pair produces a steady delta");
+            };
+            assert_ne!(s0.objects[&b].incarnation, s1.objects[&b].incarnation);
+            assert_ne!(s2.objects[&c].incarnation, s1.objects[&c].incarnation);
+            assert_eq!(template_objects[&b].incarnation, live_source.incarnation);
+            assert_eq!(template_objects[&c].incarnation, s1.objects[&c].incarnation);
+        }
     }
 
     #[test]
@@ -18891,6 +18928,28 @@ mod tests {
                 units: &[],
                 destination: &destination,
             };
+            let captured = spec_origins(&slice);
+            assert_eq!(captured.as_slice(), origins);
+            if let Some((from, to)) = renamed {
+                let twin = captured.last().unwrap().source_incarnation.unwrap();
+                assert_ne!(twin, from.source.identity.reference);
+                let Some((id, MoverOriginRoute::Member(anchors))) =
+                    mover.origin_route(twin.object_id, Place::Rest(0))
+                else {
+                    panic!("the off-stack twin uses the full member pair");
+                };
+                assert_ne!(id, twin.object_id);
+                assert_eq!(
+                    (id, anchors),
+                    (
+                        to.id(),
+                        [
+                            from.source.identity.reference.incarnation,
+                            to.source.identity.reference.incarnation,
+                        ],
+                    ),
+                );
+            }
             let measured = [Footprint::of(start, 0), Footprint::of(start, 1)];
             let advanced = Template::move_records(
                 start,
@@ -18940,85 +18999,110 @@ mod tests {
         };
         let from = binding(&member_start, a);
         let to = binding(&live, b);
+        // The offset row needs a stack entry: the off-stack twin is blank by rule because
+        // the unmoved token body still names the original creator.
+        let member_pin = off_stack_origin(ObjectIncarnationRef::of(a, 5));
         assert_eq!(
             move_origins(
                 &member_start,
                 &[],
                 Some((&from, &to)),
                 &[
-                    off_stack_origin(ObjectIncarnationRef::of(a, 5)),
+                    TokenCreationOrigin {
+                        stack_entry: on_stack.stack_entry,
+                        ..member_pin
+                    },
                     off_stack_origin(from.source.identity.reference),
+                    member_pin,
                 ],
             ),
             vec![
-                off_stack_origin(ObjectIncarnationRef::of(b, next.incarnation + 1)),
+                TokenCreationOrigin {
+                    stack_entry: on_stack.stack_entry,
+                    source_incarnation: Some(ObjectIncarnationRef::of(b, next.incarnation + 1)),
+                },
                 off_stack_origin(next),
+                TokenCreationOrigin::default(),
             ],
         );
     }
 
     #[test]
     fn grouped_rebase_creation_origin_offsets_a_carried_source_once() {
-        let ([pred, s0, s1, s2], [a, b, c]) = carried_origin_frames();
-        let slice = slice_between(&s0, &s1).unwrap();
-        let performed = slice_between(&s1, &s2).unwrap();
-        let footprint = Footprint::of(&s0, 1);
-        let shape = Shape::of(&slice, &footprint.marks, &Marks::of(&s1)).expect("shape");
-        let old = Footprint::of(&pred, 0);
-        let live_pred = Footprint::of(&s0, 0);
-        let live = Footprint::of(&s1, 1);
-        let (old_cards, _) = positional_cards(&slice, &s0);
-        let (live_cards, _) = positional_cards(&performed, &s1);
-        for (carried, source, partner) in [
-            (
-                carried_cards(&s0, pred.zone_changes_this_turn.len(), &old_cards),
-                departure_occurrence(&pred, &s0, a),
-                b,
-            ),
-            (
-                carried_cards(&s1, s0.zone_changes_this_turn.len(), &live_cards),
-                departure_occurrence(&s0, &s1, b),
-                c,
-            ),
-        ] {
-            let [carried] = &carried[..] else {
-                panic!("one carried card in each departure window");
+        // The offset row needs a stack entry: the off-stack twin is blank by rule because
+        // the unmoved token body still names the original creator.
+        for stack_entry in [Some as fn(ObjectId) -> Option<ObjectId>, |_| None] {
+            let ([pred, s0, s1, s2], [a, b, c]) = carried_origin_frames(stack_entry);
+            let slice = slice_between(&s0, &s1).unwrap();
+            let performed = slice_between(&s1, &s2).unwrap();
+            let footprint = Footprint::of(&s0, 1);
+            let shape = Shape::of(&slice, &footprint.marks, &Marks::of(&s1)).expect("shape");
+            let old = Footprint::of(&pred, 0);
+            let live_pred = Footprint::of(&s0, 0);
+            let live = Footprint::of(&s1, 1);
+            let old_source = departure_occurrence(&pred, &s0, a);
+            let live_source = departure_occurrence(&s0, &s1, b);
+            let original = TokenCreationOrigin {
+                stack_entry: stack_entry(ObjectId(s0.next_object_id)),
+                source_incarnation: Some(old_source),
             };
-            assert_eq!(
-                ObjectIncarnationRef::of(carried.card.id, carried.card.incarnation),
-                source
-            );
-            assert_eq!(carried.partner.id, partner);
-        }
+            let performed_origin = TokenCreationOrigin {
+                stack_entry: stack_entry(ObjectId(s1.next_object_id)),
+                source_incarnation: Some(live_source),
+            };
+            assert_eq!(spec_origins(&slice), vec![original]);
+            assert_eq!(spec_origins(&performed), vec![performed_origin]);
+            let (old_cards, _) = positional_cards(&slice, &s0);
+            let (live_cards, _) = positional_cards(&performed, &s1);
+            // `rebase` zips these two windows to supply both anchors for A → B.
+            for (carried, source, partner) in [
+                (
+                    carried_cards(&s0, pred.zone_changes_this_turn.len(), &old_cards),
+                    old_source,
+                    b,
+                ),
+                (
+                    carried_cards(&s1, s0.zone_changes_this_turn.len(), &live_cards),
+                    live_source,
+                    c,
+                ),
+            ] {
+                let [carried] = &carried[..] else {
+                    panic!("one carried card in each departure window");
+                };
+                assert_eq!(
+                    ObjectIncarnationRef::of(carried.card.id, carried.card.incarnation),
+                    source
+                );
+                assert_eq!(carried.partner.id, partner);
+            }
 
-        let member = Member {
-            start: s0,
-            end: s1,
-            slice,
-            predecessor: old,
-            footprint,
-            shape,
-        };
-        let (advanced, successors) = rebase(
-            &member,
-            &TemplateSide::of(&member),
-            &live_pred,
-            &member.end,
-            &live,
-            Vec::new(),
-        )
-        .expect("grouped rebase");
-        assert_eq!(library_ids(&successors), vec![c]);
-        assert!(!has_incarnation_slot(&advanced, &[c], b));
-        assert_eq!(
-            spec_origins(&performed),
-            vec![off_stack_origin(departure_occurrence(
-                &member.start,
+            let member = Member {
+                start: s0,
+                end: s1,
+                slice,
+                predecessor: old,
+                footprint,
+                shape,
+            };
+            let (advanced, successors) = rebase(
+                &member,
+                &TemplateSide::of(&member),
+                &live_pred,
                 &member.end,
-                b
-            ))],
-        );
-        assert_eq!(spec_origins(&advanced), spec_origins(&performed));
+                &live,
+                Vec::new(),
+            )
+            .expect("grouped rebase");
+            assert_eq!(library_ids(&successors), vec![c]);
+            assert!(!has_incarnation_slot(&advanced, &[c], b));
+            let expected = if original.stack_entry.is_some() {
+                performed_origin
+            } else {
+                TokenCreationOrigin::default()
+            };
+            assert_eq!(spec_origins(&advanced), vec![expected]);
+        }
     }
 
     fn only_origin_removal(slice: &RepetitionSlice) -> &StackEntry {
@@ -19035,9 +19119,12 @@ mod tests {
         entry
     }
 
-    // Board G uses `MemberBinding`/`write_bound`; this exercises steady allocator movement instead.
+    // No currently applied loop in the reviewed tests/dumps reaches this steady allocator case.
+    // Board G does apply previous-pass Scutes but uses `MemberBinding`/`write_bound`; P9 Kiki/Goblin
+    // and Kiki/Angel perform, the applying Kiki/Exarch dump activates the original Kiki, and
+    // Magda’s Xorn/Magda are stable.
     // The off-stack row has no full pair: the body still names the old replacement host, so even
-    // an exact occurrence of the allocator-renamed object is not a valid origin.
+    // an exact occurrence of the allocator-renamed object does not establish the origin.
     #[test]
     fn steady_creation_origin_follows_a_previous_pass_creator() {
         fn prior_mint(mut state: GameState) -> (GameState, ObjectId, StackEntry) {
