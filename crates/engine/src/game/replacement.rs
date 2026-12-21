@@ -21639,7 +21639,11 @@ fn auto_choice_identities(
             // CR 616.1 + CR 615.5: identity is the inline definition by value — the
             // handle cleared and the rider carried — so allocation history never
             // enters a remembered choice.
-            let (definition, rider) = state.split_replacement_rider(definition);
+            let (definition, mut rider) = state.split_replacement_rider(definition);
+            if let Some(rider) = &mut rider {
+                // Provenance belongs to the executable rider, not the key's serialized bytes.
+                rider.clear_creation_origin_recursive();
+            }
             Some(ReplacementAutoChoiceIdentity::Definition {
                 source: ObjectIncarnationRef::from_object(object),
                 index: rid.index,

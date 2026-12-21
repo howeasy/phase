@@ -74,6 +74,7 @@ use engine::types::interaction::{
 };
 use engine::types::mana::ManaCost;
 use engine::types::match_config::{MatchConfig, MatchType};
+use engine::types::token_spec::without_creation_origins;
 use engine::types::{
     ActionRejection, ActionRejectionCode, GameAction, GameState, PlayerId, ReplayHeader, ReplayLog,
 };
@@ -810,6 +811,16 @@ fn to_js<T: Serialize + ?Sized>(value: &T) -> JsValue {
     js_sys::JSON::parse(&json).unwrap_or_else(|e| panic!("JSON.parse failed: {e:?}"))
 }
 
+/// Applies the viewer origin policy to raw action results without changing
+/// other reply fields or affecting trusted state exports.
+struct ActionReply<'a, T>(&'a T);
+
+impl<T: Serialize> Serialize for ActionReply<'_, T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        without_creation_origins(|| self.0.serialize(serializer))
+    }
+}
+
 use phase_ai::config::{create_config_for_players, AiDifficulty, Platform};
 use phase_ai::{
     choose_action_with_issued_contract, score_candidates_for_parallel_worker,
@@ -1262,6 +1273,47 @@ enum SubmittedAction {
     Rejected {
         rejection: ActionRejection,
     },
+}
+
+#[cfg(test)]
+mod action_reply_tests {
+    use super::*;
+    use engine::types::display_only::DisplayOnly;
+    use engine::types::identifiers::ObjectIncarnationRef;
+    use engine::types::token_spec::TokenCreationOrigin;
+    use serde_json::Value;
+
+    #[test]
+    fn action_reply_omits_the_raw_waiting_for_creation_origin() {
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(41)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(42), 3)),
+        };
+        let reply = SubmittedAction::Applied {
+            result: Box::new(ActionResult::applied(
+                Vec::new(),
+                WaitingFor::PopulateChoice {
+                    player: PlayerId(0),
+                    source_id: ObjectId(42),
+                    valid_tokens: vec![ObjectId(43)],
+                    creation_origin: DisplayOnly::new(origin),
+                },
+            )),
+            takeback: None,
+        };
+
+        let wire = serde_json::to_value(ActionReply(&reply)).unwrap();
+        let mut expected = serde_json::to_value(&reply).unwrap();
+        let data = expected
+            .pointer_mut("/result/waiting_for/data")
+            .and_then(Value::as_object_mut)
+            .expect("submit reply contains the populated prompt");
+        assert_eq!(
+            data.remove("creation_origin"),
+            Some(serde_json::to_value(origin).unwrap())
+        );
+        assert_eq!(wire, expected, "the reply must drop only the origin");
+    }
 }
 
 /// The steps after an approved takeback installed its target, the counterpart of
@@ -2896,7 +2948,7 @@ fn initialize_game_impl(
         accepted_registrations,
         kind,
     ) {
-        Ok(result) => to_js(&result),
+        Ok(result) => to_js(&ActionReply(&result)),
         Err(error) => to_js(&error),
     }
 }
@@ -3195,7 +3247,7 @@ pub fn submit_action(actor: u8, action: JsValue) -> JsValue {
         }
     };
     match submit_action_inner(PlayerId(actor), action) {
-        Ok(submitted) => to_js(&submitted),
+        Ok(submitted) => to_js(&ActionReply(&submitted)),
         Err(error) => JsValue::from_str(&error),
     }
 }
@@ -3518,10 +3570,10 @@ pub fn submit_interaction_js(actor: u8, submission: JsValue, at_ms: Option<f64>)
     let submitted_at_ms = at_ms.and_then(|ms| if ms >= 0.0 { Some(ms as u64) } else { None });
     match submit_interaction_inner(PlayerId(actor), submission, submitted_at_ms) {
         Ok(inner) => match inner {
-            Ok((result, is_saying)) => to_js(&InteractionOutcome::Applied {
+            Ok((result, is_saying)) => to_js(&ActionReply(&InteractionOutcome::Applied {
                 result: Box::new(result),
                 is_saying,
-            }),
+            })),
             Err(rejection) => to_js(&InteractionOutcome::Rejected { rejection }),
         },
         Err(error) => JsValue::from_str(&error),
@@ -12249,11 +12301,11 @@ pub fn submit_ai_action_proposal(token: &str, actor: u8, action: JsValue) -> JsV
             });
         }
     };
-    to_js(&submit_ai_action_proposal_inner(
+    to_js(&ActionReply(&submit_ai_action_proposal_inner(
         token,
         PlayerId(actor),
         action,
-    ))
+    )))
 }
 
 /// The natively-callable body of [`submit_ai_action_proposal`]. A hosted ledger

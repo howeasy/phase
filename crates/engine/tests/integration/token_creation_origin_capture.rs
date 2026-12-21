@@ -5,21 +5,32 @@
 use engine::game::casting::activated_ability_definitions;
 use engine::game::combat::AttackTarget;
 use engine::game::deck_loading::momir_emblem_ability;
+use engine::game::derived_views::ClientGameStateRef;
 use engine::game::effects::create_emblem::grant_emblem;
+use engine::game::game_object::ObjectIncarnationRefExt;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::transform::transform_permanent;
-use engine::types::ability::{AbilityCost, Effect, PtValue, TargetRef};
-use engine::types::actions::GameAction;
+use engine::game::visibility::{
+    filter_state_for_unseated_viewer, filter_state_for_viewer,
+    filter_state_for_viewer_with_hand_disclosure, HandDisclosure,
+};
+use engine::types::ability::{
+    AbilityCost, Effect, PrintedClause, PrintedProducer, PtValue, TargetRef,
+};
+use engine::types::actions::{GameAction, ReplacementAutoChoice};
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType};
 use engine::types::counter::CounterType;
+use engine::types::display_only::DisplayOnly;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    CastPaymentMode, PayCostKind, WaitingFor, ZoneOpponentChooserPurpose,
+    CastPaymentMode, DistributionScope, DistributionUnit, GameState, PayCostKind,
+    PendingTriggerOrder, ReplacementAutoChoiceId, ReplacementAutoChoiceIdentity,
+    TrustedGameStateEnvelope, WaitingFor, ZoneOpponentChooserPurpose,
 };
-use engine::types::identifiers::ObjectId;
+use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -29,6 +40,8 @@ use engine::types::resolution::ResolutionFrame;
 use engine::types::resolved_commands::{ResolvedRulesCommand, ResolvedTokenBody};
 use engine::types::token_spec::TokenCreationOrigin;
 use engine::types::zones::Zone;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::support::{install_synthetic_card_db, shared_card_db};
 
@@ -2758,4 +2771,531 @@ fn benthic_each_player_copy_chosen_inherits_cast_trigger_origin() {
         "no copy token exists without eligible opponent creatures"
     );
     let _ = bear;
+}
+
+fn viewer_json(state: &GameState) -> [(&'static str, Value); 4] {
+    [
+        ("P0", filter_state_for_viewer(state, P0)),
+        ("P1", filter_state_for_viewer(state, P1)),
+        ("unseated", filter_state_for_unseated_viewer(state)),
+        (
+            "debug P1",
+            filter_state_for_viewer_with_hand_disclosure(state, P1, HandDisclosure::DebugRevealAll),
+        ),
+    ]
+    .map(|(viewer, state)| {
+        (
+            viewer,
+            serde_json::to_value(state).expect("filtered state serializes"),
+        )
+    })
+}
+
+fn find_creation_origin_keys(value: &Value, path: &str, found: &mut Vec<String>) {
+    match value {
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                let path = format!("{path}/{key}");
+                if key == "creation_origin" {
+                    found.push(path);
+                } else {
+                    find_creation_origin_keys(value, &path, found);
+                }
+            }
+        }
+        Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                find_creation_origin_keys(value, &format!("{path}/{index}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn parked_trigger_resume_creation_origin_is_retained_only_by_trusted_serialization() {
+    let mut runner = GameScenario::new().build();
+    let origin = TokenCreationOrigin {
+        stack_entry: Some(ObjectId(41)),
+        source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(42), 3)),
+    };
+    // The viewer's typed WaitingFor reset does not visit this suspended prompt.
+    runner.state_mut().pending_trigger_order = Some(PendingTriggerOrder {
+        groups: Vec::new(),
+        resume_after_ordering: Some(Box::new(WaitingFor::PopulateChoice {
+            player: P0,
+            source_id: ObjectId(42),
+            valid_tokens: Vec::new(),
+            creation_origin: DisplayOnly::new(origin),
+        })),
+    });
+    let state = runner.state();
+    let resume = "/pending_trigger_order/resume_after_ordering";
+    let origin_path = format!("{resume}/data/creation_origin");
+
+    let raw = serde_json::to_value(state).expect("trusted full state serializes");
+    let expected_origin = serde_json::to_value(origin).unwrap();
+    assert_eq!(raw.pointer(&origin_path), Some(&expected_origin));
+
+    let assert_redacted = |viewer: &str, projected: &Value| {
+        let prompt = projected.pointer(resume).expect("suspended prompt remains");
+        assert_eq!(prompt["type"], "PopulateChoice", "{viewer}");
+        let mut found = Vec::new();
+        find_creation_origin_keys(projected, viewer, &mut found);
+        assert!(found.is_empty(), "viewer JSON exposes {found:#?}");
+    };
+    for (viewer, projected) in viewer_json(state) {
+        assert_redacted(viewer, &projected);
+    }
+    let envelope = serde_json::to_value(ClientGameStateRef::wrap(state, Some(P0)))
+        .expect("client envelope serializes");
+    assert_redacted("client envelope", &envelope["state"]);
+
+    let saved = serde_json::to_value(TrustedGameStateEnvelope::capture(state.clone()))
+        .expect("trusted save serializes");
+    assert_eq!(saved["state"].pointer(&origin_path), Some(&expected_origin));
+    let restored = serde_json::from_value::<TrustedGameStateEnvelope>(saved)
+        .expect("trusted save deserializes")
+        .into_game_state();
+    let Some(WaitingFor::PopulateChoice {
+        creation_origin, ..
+    }) = restored
+        .pending_trigger_order
+        .as_ref()
+        .and_then(|order| order.resume_after_ordering.as_deref())
+    else {
+        panic!("trusted save restores the suspended prompt");
+    };
+    assert_eq!(*creation_origin.get(), origin);
+}
+
+// Cards in these scenarios come from the committed MTGJSON integration fixture;
+// no replacement definitions, token specs or pending prompts are synthesized.
+fn test_of_faith_damage_board() -> (GameRunner, ObjectId, ObjectId) {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_real_card(P0, "Furnace of Rath", Zone::Battlefield, db);
+    let creature = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let faith = scenario.add_real_card(P0, "Test of Faith", Zone::Hand, db);
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
+    let mut mana = colorless_mana(1);
+    mana.extend(
+        [ManaType::White, ManaType::Red]
+            .map(|color| ManaUnit::new(color, ObjectId(0), false, vec![])),
+    );
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    runner.state_mut().debug_mode = true;
+    runner.state_mut().debug_permitted.insert(P1);
+
+    runner.cast(faith).target_object(creature).resolve();
+    assert_eq!(runner.state().objects[&faith].zone, Zone::Graveyard);
+    (runner, bolt, creature)
+}
+
+fn bolt_damage_prompt(
+    runner: &mut GameRunner,
+    bolt: ObjectId,
+    creature: ObjectId,
+) -> ReplacementAutoChoice {
+    runner.cast(bolt).target_object(creature).commit();
+    runner.pass_both_players();
+
+    let WaitingFor::ReplacementChoice {
+        player,
+        candidates,
+        remember_identity: Some(key),
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!("P1 must get a rememberable damage replacement order");
+    };
+    assert_eq!(
+        (*player, candidates.len(), key.candidates.len()),
+        (P1, 2, 2)
+    );
+    let furnace = candidates
+        .iter()
+        .position(|candidate| candidate.source_name == "Furnace of Rath")
+        .expect("Furnace of Rath is one of the two choices");
+    ReplacementAutoChoice::Order {
+        order: vec![1 - furnace, furnace],
+    }
+}
+
+#[test]
+fn replacement_preference_creation_origin_is_absent_from_every_viewer() {
+    let (mut runner, bolt, creature) = test_of_faith_damage_board();
+    let choice = bolt_damage_prompt(&mut runner, bolt, creature);
+    let prompt = viewer_json(runner.state());
+    runner
+        .act(GameAction::ChooseReplacementAndRemember { choice })
+        .expect("P1 orders the replacements and remembers the choice");
+    finish_priority(&mut runner);
+    assert_eq!(runner.state().replacement_auto_choices.len(), 1);
+    let remembered = viewer_json(runner.state());
+
+    let mut found = Vec::new();
+    for (stage, views, record_pointer) in [
+        (
+            "prompt",
+            prompt,
+            "/waiting_for/data/remember_identity/candidates",
+        ),
+        (
+            "remembered",
+            remembered,
+            "/replacement_auto_choices/0/key/candidates",
+        ),
+    ] {
+        for (viewer, value) in views {
+            if matches!(viewer, "P1" | "debug P1") {
+                let candidates = value
+                    .pointer(record_pointer)
+                    .and_then(Value::as_array)
+                    .unwrap_or_else(|| panic!("{stage}: {viewer} sees the replacement identity"));
+                assert_eq!(candidates.len(), 2, "{stage}: {viewer}");
+                assert!(
+                    candidates
+                        .iter()
+                        .any(|candidate| candidate["data"]["rider"].is_object()),
+                    "{stage}: {viewer} sees the Test of Faith rider"
+                );
+            }
+            find_creation_origin_keys(&value, &format!("{stage}/{viewer}"), &mut found);
+        }
+    }
+    assert!(found.is_empty(), "viewer JSON exposes {found:#?}");
+}
+
+#[test]
+fn replacement_preference_id_ignores_the_riders_creation_origin() {
+    let (mut stamped, bolt, creature) = test_of_faith_damage_board();
+    let mut blank = GameRunner::from_state(stamped.state().clone());
+    // No game action can alter only provenance. Change that field on the
+    // installed rider before Bolt constructs either prompt and identity.
+    let arena = &mut blank.state_mut().replacement_continuations;
+    assert_eq!(arena.len(), 1, "only Test of Faith installs a rider");
+    let rider = arena.get_mut(0).expect("Test of Faith's installed rider");
+    assert!(!rider.creation_origin.get().is_empty());
+    rider.creation_origin = Default::default();
+
+    let remember = |runner: &mut GameRunner| -> ReplacementAutoChoiceId {
+        let choice = bolt_damage_prompt(runner, bolt, creature);
+        runner
+            .act(GameAction::ChooseReplacementAndRemember { choice })
+            .expect("remember the replacement order");
+        let [record] = runner.state().replacement_auto_choices.as_slice() else {
+            panic!("exactly one remembered choice");
+        };
+        record.id.clone()
+    };
+    assert_eq!(
+        remember(&mut stamped),
+        remember(&mut blank),
+        "the same remembered replacement order has the same selector"
+    );
+}
+
+#[test]
+fn replacement_preference_id_preserves_the_base_bytes_for_an_origin_free_rider() {
+    let (mut runner, bolt, creature) = test_of_faith_damage_board();
+    let rider = runner
+        .state_mut()
+        .replacement_continuations
+        .get_mut(0)
+        .expect("Test of Faith's installed rider");
+    rider.creation_origin = DisplayOnly::default();
+    rider.printed_clause = DisplayOnly::new(Some(Box::new(PrintedClause {
+        face_name: "Test of Faith".into(),
+        producer: PrintedProducer::Spell(0),
+        depth: 1,
+        fragment: "put a +1/+1 counter on that creature".into(),
+    })));
+    let original_rider = rider.clone();
+
+    let choice = bolt_damage_prompt(&mut runner, bolt, creature);
+    let WaitingFor::ReplacementChoice {
+        remember_identity: Some(mut base_key),
+        ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!("P1 gets a rememberable replacement order");
+    };
+    let mut riders = base_key.candidates.iter_mut().filter_map(|candidate| {
+        if let ReplacementAutoChoiceIdentity::Definition {
+            rider: Some(rider), ..
+        } = candidate
+        {
+            Some(rider.as_mut())
+        } else {
+            None
+        }
+    });
+    let inline_rider = riders.next().expect("Test of Faith's rider");
+    assert!(riders.next().is_none(), "only Test of Faith has a rider");
+    // Base hashes the ordinary key JSON with the arena rider copied by value,
+    // including its printed clause. Do not take the expected rider from the prompt.
+    *inline_rider = original_rider;
+    let bytes = serde_json::to_vec(&base_key).expect("base key serializes");
+    let expected = ReplacementAutoChoiceId(format!("r{:x}", Sha256::digest(bytes)));
+
+    runner
+        .act(GameAction::ChooseReplacementAndRemember { choice })
+        .expect("remember the replacement order");
+    assert_eq!(runner.state().replacement_auto_choices[0].id, expected);
+}
+
+#[test]
+fn resolution_damage_division_creation_origin_is_absent_from_every_viewer() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let master = scenario.add_real_card(P0, "Master of the Wild Hunt", Zone::Battlefield, db);
+    let nighthawk = scenario.add_real_card(P1, "Vampire Nighthawk", Zone::Battlefield, db);
+    let unsummon = scenario.add_real_card(P0, "Unsummon", Zone::Hand, db);
+    let wolves = ["First Wolf", "Second Wolf"].map(|name| {
+        scenario
+            .add_creature(P0, name, 1, 2)
+            .with_subtypes(vec!["Wolf"])
+            .id()
+    });
+    scenario.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![])],
+    );
+    let mut runner = scenario.build();
+    runner.state_mut().debug_mode = true;
+    runner.state_mut().debug_permitted.insert(P1);
+
+    let battlefield_master = ObjectIncarnationRef::from_object(&runner.state().objects[&master]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: master,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Master");
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(nighthawk)),
+        })
+        .expect("target Vampire Nighthawk");
+    let entry = runner.state().stack.back().expect("Master on stack").id;
+    runner.cast(unsummon).target_object(master).commit();
+    runner.pass_both_players();
+    assert_eq!(runner.state().objects[&master].zone, Zone::Hand);
+    assert_eq!(
+        runner.state().stack.back().map(|entry| entry.id),
+        Some(entry)
+    );
+    runner.pass_both_players();
+
+    let WaitingFor::DistributeAmong {
+        player,
+        total,
+        targets,
+        unit,
+        scope: DistributionScope::ResolutionCandidates { pending_effect },
+    } = &runner.state().waiting_for
+    else {
+        panic!("expected Nighthawk's resolution-time damage division");
+    };
+    assert_eq!((*player, *total), (P1, 2));
+    assert_eq!(unit, &DistributionUnit::Damage);
+    assert_eq!(targets.len(), wolves.len());
+    assert!(wolves
+        .iter()
+        .all(|&wolf| targets.contains(&TargetRef::Object(wolf))));
+    assert_eq!(
+        *pending_effect.creation_origin.get(),
+        TokenCreationOrigin {
+            stack_entry: Some(entry),
+            source_incarnation: Some(battlefield_master),
+        }
+    );
+
+    let authoritative = serde_json::to_value(runner.state()).expect("trusted state serializes");
+    let mut found = Vec::new();
+    for (viewer, value) in viewer_json(runner.state()) {
+        assert_eq!(value["waiting_for"]["type"], "DistributeAmong", "{viewer}");
+        find_creation_origin_keys(&value, viewer, &mut found);
+    }
+    assert_eq!(
+        serde_json::to_value(runner.state()).expect("trusted state serializes"),
+        authoritative,
+        "filtering does not mutate the authoritative state"
+    );
+    runner
+        .act(GameAction::DistributeAmong {
+            distribution: wolves.map(|wolf| (TargetRef::Object(wolf), 1)).to_vec(),
+        })
+        .expect("P1 can resume the damage division");
+    assert!(found.is_empty(), "viewer JSON exposes {found:#?}");
+}
+
+#[test]
+fn words_of_wilding_creation_origin_never_uses_its_graveyard_occurrence() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let words = scenario.add_real_card(P0, "Words of Wilding", Zone::Battlefield, db);
+    let naturalize = scenario.add_real_card(P0, "Naturalize", Zone::Hand, db);
+    let divination = scenario.add_real_card(P0, "Divination", Zone::Hand, db);
+    add_jinnie_fay(&mut scenario, P0);
+    scenario.add_card_to_library_top(P0, "Divination's remaining draw");
+    let mut mana = colorless_mana(4);
+    mana.extend(
+        [ManaType::Green, ManaType::Blue]
+            .map(|color| ManaUnit::new(color, ObjectId(0), false, vec![])),
+    );
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    let battlefield_words = ObjectIncarnationRef::from_object(&runner.state().objects[&words]);
+
+    runner.activate(words, 0).resolve();
+    runner.cast(naturalize).target_object(words).resolve();
+    let object = &runner.state().objects[&words];
+    assert_eq!(object.zone, Zone::Graveyard);
+    let graveyard_words = ObjectIncarnationRef::from_object(object);
+    assert_ne!(graveyard_words, battlefield_words);
+
+    runner.cast(divination).resolve();
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("Words of Wilding replaces a draw with token creation");
+    };
+    assert!(spec.characteristics.subtypes.iter().any(|s| s == "Bear"));
+    let origin = *spec.creation_origin.get();
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Bear"), 1);
+    assert_eq!(origin.stack_entry, None);
+    assert!(
+        origin.source_incarnation.is_none() || origin.source_incarnation == Some(battlefield_words),
+        "Bear's source must be absent or {battlefield_words:?}, not {graveyard_words:?}; got {origin:?}"
+    );
+}
+
+#[test]
+fn inkshield_combat_rider_creation_origin_has_no_stack_entry() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let inkshield = scenario.add_real_card(P1, "Inkshield", Zone::Hand, db);
+    let attacker = scenario.add_creature(P0, "Attacker", 3, 3).id();
+    add_jinnie_fay(&mut scenario, P1);
+    let mut mana = colorless_mana(3);
+    mana.extend(
+        [ManaType::White, ManaType::Black]
+            .map(|color| ManaUnit::new(color, ObjectId(0), false, vec![])),
+    );
+    scenario.with_mana_pool(P1, mana);
+    let mut runner = scenario.build();
+
+    runner
+        .act(GameAction::PassPriority)
+        .expect("give P1 priority");
+    let inkshield_entry = runner
+        .cast(inkshield)
+        .commit()
+        .state()
+        .stack
+        .back()
+        .expect("Inkshield on stack")
+        .id;
+    runner.pass_both_players();
+    assert_eq!(runner.state().objects[&inkshield].zone, Zone::Graveyard);
+    assert!(runner.state().stack.is_empty());
+
+    let life = runner.life(P1);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("attack P1 with the 3/3");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes after declaring attackers");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P1 passes to blockers");
+    runner
+        .declare_blockers(&[])
+        .expect("leave the 3/3 unblocked");
+    runner.pass_both_players();
+
+    let mut origins = Vec::new();
+    while matches!(
+        runner.state().waiting_for,
+        WaitingFor::ReplacementChoice { .. }
+    ) {
+        let ProposedEvent::CreateToken { spec, appended, .. } = proposed_create(&runner) else {
+            panic!("Inkshield's prevention rider proposes Inklings");
+        };
+        for spec in std::iter::once(spec).chain(appended.iter().map(|batch| &batch.spec)) {
+            assert!(spec.characteristics.subtypes.iter().any(|s| s == "Inkling"));
+            origins.push(spec.creation_origin.get().stack_entry);
+        }
+        decline_replacement(&mut runner);
+    }
+    assert!(!origins.is_empty(), "reached an Inkling token proposal");
+    finish_priority(&mut runner);
+    assert_eq!(runner.life(P1), life);
+    assert_eq!(token_count(&runner, "Inkling"), 3);
+    assert!(
+        origins.iter().all(Option::is_none),
+        "off-stack Inkling origins must not name the spent {inkshield_entry:?}; got {origins:?}"
+    );
+}
+
+#[test]
+fn country_roads_pilot_creation_origin_uses_its_activation_not_the_graveyard() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_real_card(P0, "Sky Skiff", Zone::Battlefield, db);
+    let roads = scenario.add_real_card(P0, "Country Roads", Zone::Battlefield, db);
+    add_jinnie_fay(&mut scenario, P0);
+    let mut mana = colorless_mana(1);
+    mana.push(ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    let battlefield_roads = ObjectIncarnationRef::from_object(&runner.state().objects[&roads]);
+    assert!(
+        !runner.state().objects[&roads].tapped,
+        "P0 controls a Vehicle"
+    );
+    let ability_index = activated_ability_definitions(runner.state(), roads)
+        .into_iter()
+        .find(|(_, ability)| matches!(*ability.effect, Effect::Token { .. }))
+        .expect("Country Roads has a Pilot ability")
+        .0;
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: roads,
+            ability_index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Country Roads' Pilot ability");
+    let object = &runner.state().objects[&roads];
+    assert_eq!(object.zone, Zone::Graveyard, "sacrificed to pay the cost");
+    let graveyard_roads = ObjectIncarnationRef::from_object(object);
+    assert_ne!(graveyard_roads, battlefield_roads);
+    let entry = runner.state().stack.back().expect("Pilot ability on stack");
+    assert_eq!(entry.source_id, roads);
+    let entry = entry.id;
+
+    runner.pass_both_players();
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("Country Roads' ability proposes a Pilot");
+    };
+    assert!(spec.characteristics.subtypes.iter().any(|s| s == "Pilot"));
+    let origin = *spec.creation_origin.get();
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Pilot"), 1);
+    assert_eq!(origin.stack_entry, Some(entry));
+    assert!(
+        origin.source_incarnation.is_none() || origin.source_incarnation == Some(battlefield_roads),
+        "Pilot's source must be absent or {battlefield_roads:?}, not {graveyard_roads:?}; got {origin:?}"
+    );
 }

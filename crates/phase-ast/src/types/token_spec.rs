@@ -76,9 +76,31 @@ impl TokenCreationOrigin {
     }
 }
 
-/// Serde skip predicate for a `DisplayOnly<TokenCreationOrigin>` carrier field.
+thread_local! {
+    static OMIT_CREATION_ORIGINS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Omit token creation origins at every depth of a viewer-facing serialization.
+/// Other display fields are unaffected, and trusted serializers retain origins.
+pub fn without_creation_origins<T>(serialize: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OMIT_CREATION_ORIGINS.set(self.0);
+        }
+    }
+    let _restore = Restore(OMIT_CREATION_ORIGINS.replace(true));
+    serialize()
+}
+
+/// Whether the current serialization omits internal creation provenance.
+pub fn creation_origins_omitted() -> bool {
+    OMIT_CREATION_ORIGINS.get()
+}
+
+/// Serde skip predicate for an empty or viewer-private token creation origin.
 pub fn creation_origin_is_empty(origin: &DisplayOnly<TokenCreationOrigin>) -> bool {
-    origin.get().is_empty()
+    creation_origins_omitted() || origin.get().is_empty()
 }
 
 /// CR 111.1 + CR 111.4 + CR 111.10: Fully-resolved token creation specification.

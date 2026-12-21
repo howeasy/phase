@@ -36652,11 +36652,19 @@ macro_rules! declare_game_state {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ViewerSerialization;
 
+impl ViewerSerialization {
+    pub(crate) fn serialize<T>(serialize: impl FnOnce() -> T) -> T {
+        crate::types::token_spec::without_creation_origins(|| {
+            crate::types::ability::without_printed_clauses(serialize)
+        })
+    }
+}
+
 impl Serialize for GameState {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let serialize = || GameState::serialize(self, serializer);
         if self.viewer_serialization.is_some() {
-            crate::types::ability::without_printed_clauses(serialize)
+            ViewerSerialization::serialize(serialize)
         } else {
             serialize()
         }

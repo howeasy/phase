@@ -2453,10 +2453,27 @@ pub struct GrantedActivationPaymentSnapshot {
     pub mana_color_constraint: crate::types::mana::ActivationManaColorConstraint,
 }
 
+/// Whether an instruction may infer token provenance from its source at execution.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub enum CreationOriginLookup {
+    #[default]
+    Infer,
+    CapturedOnly,
+}
+
+impl CreationOriginLookup {
+    fn omit_for_serde(lookup: &DisplayOnly<Self>) -> bool {
+        crate::types::token_spec::creation_origins_omitted() || matches!(lookup.get(), Self::Infer)
+    }
+}
+
 /// Casting-time facts that flow with a spell from casting through resolution.
 /// Conditions in the sub_ability chain are evaluated against this context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SpellContext {
+    /// A detached instruction must not infer a later occurrence of its former host.
+    #[serde(default, skip_serializing_if = "CreationOriginLookup::omit_for_serde")]
+    pub creation_origin_lookup: DisplayOnly<CreationOriginLookup>,
     /// CR 602.2a + CR 609.4b: The activated instance's payment context, captured before costs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted_activation_mana_spending: Option<Box<GrantedActivationPaymentSnapshot>>,
@@ -5724,12 +5741,88 @@ impl ResolvedAbility {
         stack_entry: ObjectId,
         state: &crate::types::game_state::GameState,
     ) {
+        self.stamp_stack_creation_origin(stack_entry, None, state);
+    }
+
+    pub(crate) fn stamp_activation_creation_origin(
+        &mut self,
+        stack_entry: ObjectId,
+        activation_source: ObjectId,
+        state: &crate::types::game_state::GameState,
+    ) {
+        self.stamp_stack_creation_origin(stack_entry, Some(activation_source), state);
+    }
+
+    fn stamp_stack_creation_origin(
+        &mut self,
+        stack_entry: ObjectId,
+        activation_source: Option<ObjectId>,
+        state: &crate::types::game_state::GameState,
+    ) {
+        // CR 113.7 + CR 602.2a: an activation names the object that was
+        // announced, not the new occurrence created by a self-moving cost.
+        let source_incarnation = if activation_source == Some(self.source_id) {
+            self.announced_source_incarnation
+                .map(|incarnation| ObjectIncarnationRef::of(self.source_id, incarnation))
+        } else {
+            self.effect_source_ref(state)
+        };
         self.creation_origin = DisplayOnly::new(TokenCreationOrigin {
             stack_entry: Some(stack_entry),
-            source_incarnation: self.effect_source_ref(state),
+            source_incarnation,
         });
         for (_, child) in self.child_links_mut() {
-            child.stamp_creation_origin(stack_entry, state);
+            child.stamp_stack_creation_origin(stack_entry, activation_source, state);
+        }
+    }
+
+    /// CR 614.6: the detached substitute runs on its own, without the
+    /// installer's stack entry. An unknown occurrence stays unknown.
+    pub(crate) fn capture_detached_creation_origin(
+        &mut self,
+        source_incarnation: Option<ObjectIncarnationRef>,
+    ) {
+        self.context.creation_origin_lookup = DisplayOnly::new(CreationOriginLookup::CapturedOnly);
+        self.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation,
+        });
+        for (_, child) in self.child_links_mut() {
+            child.capture_detached_creation_origin(source_incarnation);
+        }
+    }
+
+    /// Detach an already-captured chain from its stack entry, retaining each
+    /// node's own source occurrence. Missing captures must not be inferred later.
+    pub(crate) fn detach_creation_origin_recursive(&mut self) {
+        // Chain handoffs can copy the parent's SpellContext wholesale. If any
+        // source is missing, carry the same no-inference policy on every node.
+        let lookup = self
+            .has_uncaptured_creation_source()
+            .then_some(DisplayOnly::new(CreationOriginLookup::CapturedOnly));
+        self.detach_creation_origin_with_lookup(lookup);
+    }
+
+    fn has_uncaptured_creation_source(&self) -> bool {
+        self.creation_origin.get().source_incarnation.is_none()
+            || self
+                .child_links()
+                .any(|(_, child)| child.has_uncaptured_creation_source())
+    }
+
+    fn detach_creation_origin_with_lookup(
+        &mut self,
+        lookup: Option<DisplayOnly<CreationOriginLookup>>,
+    ) {
+        if let Some(lookup) = lookup {
+            self.context.creation_origin_lookup = lookup;
+        }
+        self.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation: self.creation_origin.get().source_incarnation,
+        });
+        for (_, child) in self.child_links_mut() {
+            child.detach_creation_origin_with_lookup(lookup);
         }
     }
 
@@ -5739,32 +5832,54 @@ impl ResolvedAbility {
     /// Gift, Populate, Myriad, Encore, blocking copies, vote/choice/die-roll
     /// branch builds) call this so their tokens carry the parent's origin.
     pub(crate) fn inherit_creation_origin_from(&mut self, parent: &ResolvedAbility) {
-        self.inherit_creation_origin(parent.creation_origin);
+        self.inherit_captured_creation_origin(
+            parent.creation_origin,
+            parent.context.creation_origin_lookup,
+        );
     }
 
-    /// CR 111.1 + CR 608.2c: fill an empty creation origin on this node and
-    /// recurse through the chain. A node that already carries a non-empty
-    /// origin keeps it (no-clobber).
+    /// CR 111.1 + CR 608.2c: fill an uncaptured creation origin and recurse
+    /// through the chain. A captured origin, including a captured blank, wins.
     pub(crate) fn inherit_creation_origin(&mut self, origin: DisplayOnly<TokenCreationOrigin>) {
-        if self.creation_origin.get().is_empty() {
+        self.inherit_captured_creation_origin(origin, DisplayOnly::default());
+    }
+
+    fn inherit_captured_creation_origin(
+        &mut self,
+        origin: DisplayOnly<TokenCreationOrigin>,
+        lookup: DisplayOnly<CreationOriginLookup>,
+    ) {
+        if self.creation_origin.get().is_empty()
+            && matches!(
+                self.context.creation_origin_lookup.get(),
+                CreationOriginLookup::Infer
+            )
+        {
             self.creation_origin = origin;
+            if matches!(lookup.get(), CreationOriginLookup::CapturedOnly) {
+                self.context.creation_origin_lookup = lookup;
+            }
         }
         for (_, child) in self.child_links_mut() {
-            child.inherit_creation_origin(origin);
+            child.inherit_captured_creation_origin(origin, lookup);
         }
     }
 
     /// CR 111.1 + CR 608.2c + CR 608.2h: the creation origin for a token this
     /// ability creates — the stamped origin when present, else an off-stack
-    /// fallback of `{ stack_entry: None, source_incarnation: effect_source_ref }`
-    /// (never the enclosing resolution entry; CR 614 replacements and static
-    /// creation are not stack resolutions).
+    /// source fallback if this instruction allows inference. Detached
+    /// substitutes that only use captured provenance can stay blank.
     pub(crate) fn creation_origin_or_source(
         &self,
         state: &crate::types::game_state::GameState,
     ) -> TokenCreationOrigin {
         let stored = *self.creation_origin.get();
-        if stored.is_empty() {
+        if stored.is_empty()
+            && matches!(
+                self.context.creation_origin_lookup.get(),
+                CreationOriginLookup::Infer
+            )
+        {
             TokenCreationOrigin {
                 stack_entry: None,
                 source_incarnation: self.effect_source_ref(state),
@@ -5774,10 +5889,11 @@ impl ResolvedAbility {
         }
     }
 
-    /// Clears this node's creation origin and every child's. Used by the
-    /// unconditional per-viewer projection reset.
+    /// Clears this node's creation origin and every child's. Used for viewer
+    /// copies and by-value replacement preference identities.
     pub(crate) fn clear_creation_origin_recursive(&mut self) {
         self.creation_origin = DisplayOnly::default();
+        self.context.creation_origin_lookup = DisplayOnly::default();
         for (_, child) in self.child_links_mut() {
             child.clear_creation_origin_recursive();
         }

@@ -4517,6 +4517,7 @@ impl AdvanceOperands for PendingForwardedZoneResult {
 impl AdvanceOperands for SpellContext {
     fn operands(&mut self, f: &mut impl FnMut(Operand<'_>)) {
         let Self {
+            creation_origin_lookup: _,
             granted_activation_mana_spending,
             branch_instruction_card_type: _,
             revealed_cards_by_player,
@@ -19446,6 +19447,98 @@ mod tests {
         };
         assert!(!has_incarnation_slot(&slotless, &[], old.object_id));
         assert_eq!(spec_origins(&advance(slotless)), vec![absent]);
+    }
+
+    #[test]
+    fn creation_origin_blanks_conflicting_paired_records() {
+        let mut start = GameState::new_two_player(7);
+        let creator = origin_fixture_card(&mut start, Zone::Graveyard, 4);
+        let old = captured_occurrence(&start, creator);
+        let first = ObjectIncarnationRef::of(creator, 8);
+        let second = ObjectIncarnationRef::of(creator, 9);
+        let mut live = start.clone();
+        // The start snapshots would return a third occurrence if consulted.
+        live.objects.get_mut(&creator).unwrap().incarnation = 12;
+        let stack_entry = ObjectId(start.next_object_id);
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(stack_entry),
+            source_incarnation: Some(old),
+        };
+        let removal = |ordinal, id, source: ObjectIncarnationRef| {
+            let ordinal = ResolvedCommandOrdinal(ordinal);
+            let cause = RulesExecutionNodeRef::Proposal(ordinal);
+            let controller = PlayerId(0);
+            let mut ability =
+                ResolvedAbility::new(Effect::NoOp, Vec::new(), source.object_id, controller);
+            ability.source_incarnation = Some(source.incarnation);
+            Arc::new(ResolvedCommandJournalEntry {
+                ordinal,
+                node: cause,
+                command: Some(ResolvedRulesCommand::StackRemoval(Box::new(
+                    ResolvedStackRemovalCommand {
+                        entry: Box::new(StackEntry {
+                            id,
+                            source_id: source.object_id,
+                            controller,
+                            kind: StackEntryKind::ActivatedAbility {
+                                source_id: source.object_id,
+                                ability: Box::new(ability),
+                            },
+                        }),
+                        index: 0,
+                        resulting_depth: 0,
+                        cause,
+                    },
+                ))),
+            })
+        };
+        // The slices are hand-built because a steady advance moves both source records together.
+        let slice = |[a, b]: [ObjectIncarnationRef; 2]| RepetitionSlice {
+            entries: im::vector![
+                removal(0, stack_entry, a),
+                origin_token_entry(
+                    1,
+                    ObjectIncarnationRef::of(ObjectId(stack_entry.0 + 1), 1),
+                    origin,
+                ),
+                removal(2, ObjectId(stack_entry.0 + 2), b),
+            ],
+            ..RepetitionSlice::default()
+        };
+        let original = slice([old, old]);
+        let rebase = Rebase::steady(
+            &Marks::of(&start),
+            &Strides::measure(&start, &live).expect("zero strides"),
+        );
+        let finish = |witnesses| {
+            let mut advanced = slice(witnesses);
+            finish_creation_origin_sources(
+                &original,
+                &mut advanced,
+                [&start.objects, &live.objects],
+                None,
+                |source, _| advance_origin_route(&rebase, &[], &[], source.object_id),
+            );
+            spec_origins(&advanced)
+        };
+
+        assert_eq!(
+            finish([first, first]),
+            vec![TokenCreationOrigin {
+                source_incarnation: Some(first),
+                ..origin
+            }],
+        );
+
+        // Conflicting records must not select either occurrence or erase the stack entry.
+        let blank = TokenCreationOrigin {
+            source_incarnation: None,
+            ..origin
+        };
+        assert_eq!(
+            [[first, second], [second, first]].map(finish),
+            [vec![blank], vec![blank]],
+        );
     }
 
     /// An exact start pin follows the new start; a full pair offsets once, and no evidence blanks.
