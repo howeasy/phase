@@ -8865,8 +8865,10 @@ fn walk_slice_origins(
         .for_each(|unit| walk(unit, rest, &mut visit));
 }
 
-/// Resolve captured sources only after values have advanced. The identity route selects
-/// an object; only a full pair, a paired record, or exact start pins establish its occurrence.
+/// Resolve captured sources only after values have advanced. CR 400.7: the identity route
+/// selects an object; only a full pair, a paired record, or exact start pins establish its
+/// occurrence. An off-stack source renamed only by the allocator or by an unanchored card
+/// pair is left absent: the unmoved token body still names the original host.
 fn finish_creation_origin_sources(
     original: &RepetitionSlice,
     advanced: &mut RepetitionSlice,
@@ -8927,6 +8929,11 @@ fn finish_creation_origin_sources(
             } => (id, successor_incarnations),
         };
         let epoch = 'evidence: {
+            // Without a full pair or a stack entry, even an exact occurrence of the
+            // renamed object cannot establish that it was the host that made the token.
+            if anchors.is_none() && origin.stack_entry.is_none() && id != source.object_id {
+                break 'evidence None;
+            }
             if let Some([old, new]) = anchors {
                 if old == LEGACY_INCARNATION || new == LEGACY_INCARNATION {
                     break 'evidence None;
@@ -18837,24 +18844,24 @@ mod tests {
         let b = origin_fixture_card(&mut live, Zone::Battlefield, 10);
         old.next_object_id = live.next_object_id;
         assert!(!old.objects.contains_key(&b));
-        let move_pins = |start: &GameState, cards: &[_], renamed, pins: &[ObjectIncarnationRef]| {
+        let move_origins = |start: &GameState, cards: &[_], renamed, origins: &[_]| {
             let slice = RepetitionSlice {
-                entries: pins
+                entries: origins
                     .iter()
                     .enumerate()
-                    .map(|(index, &pin)| {
+                    .map(|(index, &origin)| {
                         let index = index as u64;
                         origin_token_entry(
                             index,
                             ObjectIncarnationRef::of(ObjectId(start.next_object_id + index), 1),
-                            off_stack_origin(pin),
+                            origin,
                         )
                     })
                     .collect(),
                 ..RepetitionSlice::default()
             };
             let places = Places {
-                entries: vec![Place::Rest(0); pins.len()],
+                entries: vec![Place::Rest(0); origins.len()],
                 nodes: Vec::new(),
                 settles: Vec::new(),
             };
@@ -18897,9 +18904,26 @@ mod tests {
             spec_origins(&advanced)
         };
         let next = captured_occurrence(&live, b);
+        let on_stack = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(old.next_object_id + 3)),
+            source_incarnation: Some(captured_occurrence(&old, a)),
+        };
         assert_eq!(
-            move_pins(&old, &[(a, b)], None, &[captured_occurrence(&old, a)]),
-            vec![off_stack_origin(next)],
+            move_origins(&old, &[(a, b)], None, &[on_stack]),
+            vec![TokenCreationOrigin {
+                source_incarnation: Some(next),
+                ..on_stack
+            }],
+        );
+        // This part has no full anchors and movement does not change the spec's source_id.
+        assert_eq!(
+            move_origins(
+                &old,
+                &[(a, b)],
+                None,
+                &[off_stack_origin(captured_occurrence(&old, a))],
+            ),
+            vec![TokenCreationOrigin::default()],
         );
 
         // Keep the old B at a different epoch without changing either allocator level.
@@ -18917,13 +18941,13 @@ mod tests {
         let from = binding(&member_start, a);
         let to = binding(&live, b);
         assert_eq!(
-            move_pins(
+            move_origins(
                 &member_start,
                 &[],
                 Some((&from, &to)),
                 &[
-                    ObjectIncarnationRef::of(a, 5),
-                    from.source.identity.reference
+                    off_stack_origin(ObjectIncarnationRef::of(a, 5)),
+                    off_stack_origin(from.source.identity.reference),
                 ],
             ),
             vec![
@@ -19011,10 +19035,9 @@ mod tests {
         entry
     }
 
-    // No currently applied loop in the reviewed tests/dumps reaches this steady allocator case.
-    // Board G does apply previous-pass Scutes but uses `MemberBinding`/`write_bound`; P9 Kiki/Goblin
-    // and Kiki/Angel perform, the applying Kiki/Exarch dump activates the original Kiki, and
-    // Magda’s Xorn/Magda are stable.
+    // Board G uses `MemberBinding`/`write_bound`; this exercises steady allocator movement instead.
+    // The off-stack row has no full pair: the body still names the old replacement host, so even
+    // an exact occurrence of the allocator-renamed object is not a valid origin.
     #[test]
     fn steady_creation_origin_follows_a_previous_pass_creator() {
         fn prior_mint(mut state: GameState) -> (GameState, ObjectId, StackEntry) {
@@ -19079,11 +19102,14 @@ mod tests {
                 source_incarnation: Some(new_pin),
             },
         );
-        let host_expected =
+        let host_capture =
             *crate::game::replacement::replacement_host_creation_origin(&live, b).get();
-        assert_eq!(host_expected, off_stack_origin(new_pin));
+        assert_eq!(host_capture, off_stack_origin(new_pin));
 
-        for (stack_entry, expected) in [(Some(entry.id), stacked_expected), (None, host_expected)] {
+        for (stack_entry, expected) in [
+            (Some(entry.id), stacked_expected),
+            (None, TokenCreationOrigin::default()),
+        ] {
             let token = ObjectIncarnationRef::of(ObjectId(start.next_object_id), 1);
             let mut template = RepetitionSlice {
                 entries: im::vector![origin_token_entry(
@@ -19150,6 +19176,34 @@ mod tests {
             }
             assert_eq!(spec_origins(&advanced), vec![expected]);
         }
+
+        // The same off-stack capture must stay absent even when the moved journal has an exact
+        // witness, not just matching start occurrences.
+        let mut departed = start.clone();
+        crate::game::zones::move_to_zone(&mut departed, a, Zone::Graveyard, &mut Vec::new());
+        let mut witnessed = slice_between(&start, &departed).expect("creator departure");
+        witnessed.entries.push_back(origin_token_entry(
+            departed.resolved_rules_journal.next_command_ordinal().0,
+            ObjectIncarnationRef::of(ObjectId(start.next_object_id), 1),
+            off_stack_origin(old_pin),
+        ));
+        assert!(positional_cards(&witnessed, &start).0.is_empty());
+        let delta = steady_origin_delta(witnessed, &start, &live, |_| 0);
+        let advanced = delta
+            .advancing()
+            .advance(&live)
+            .expect("steady advance with a source departure");
+        assert!(
+            advanced.entries.iter().any(|row| matches!(
+                &row.command,
+                Some(ResolvedRulesCommand::ZoneChange(command)) if command.object == new_pin
+            )),
+            "the advanced departure witnesses the renamed occurrence",
+        );
+        assert_eq!(
+            spec_origins(&advanced),
+            vec![TokenCreationOrigin::default()]
+        );
     }
 
     // No currently applied loop in the reviewed tests/dumps reaches this already-departed
