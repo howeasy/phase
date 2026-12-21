@@ -17,7 +17,7 @@ use engine::game::visibility::{
     filter_state_for_viewer_with_hand_disclosure, HandDisclosure,
 };
 use engine::types::ability::{
-    AbilityCost, Effect, PrintedClause, PrintedProducer, PtValue, TargetRef,
+    AbilityCost, CopyTargetPurpose, Effect, PrintedClause, PrintedProducer, PtValue, TargetRef,
 };
 use engine::types::actions::{GameAction, ReplacementAutoChoice};
 use engine::types::card::CardFace;
@@ -27,8 +27,9 @@ use engine::types::display_only::DisplayOnly;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
     CastPaymentMode, DistributionScope, DistributionUnit, GameState, PayCostKind,
-    PendingTriggerOrder, ReplacementAutoChoiceId, ReplacementAutoChoiceIdentity,
-    TrustedGameStateEnvelope, WaitingFor, ZoneOpponentChooserPurpose,
+    PendingTriggerOrder, PersistedGameState, ReplacementAutoChoiceId,
+    ReplacementAutoChoiceIdentity, ReplacementChoiceKind, TrustedGameStateEnvelope, WaitingFor,
+    ZoneOpponentChooserPurpose,
 };
 use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use engine::types::keywords::Keyword;
@@ -238,14 +239,11 @@ fn hearts_desire_captures_spell_entry_and_replacement_host_origin() {
         .add_spell_to_hand_from_oracle(P0, "Heart's Desire", false, HEARTS_DESIRE)
         .id();
     let mut runner = scenario.build();
+    let peregrin_occurrence = ObjectIncarnationRef::from_object(&runner.state().objects[&peregrin]);
 
     let commit = runner.cast(spell).commit();
     let spell_entry = commit.state().stack.back().expect("spell on stack").id;
-    let spell_occurrence = commit
-        .state()
-        .objects
-        .get(&spell)
-        .map(|obj| obj.incarnation);
+    let spell_occurrence = ObjectIncarnationRef::from_object(&commit.state().objects[&spell]);
     drop(commit);
     runner.pass_both_players();
 
@@ -269,14 +267,7 @@ fn hearts_desire_captures_spell_entry_and_replacement_host_origin() {
     };
     let human_origin = *spec.creation_origin.get();
     assert_eq!(human_origin.stack_entry, Some(spell_entry));
-    if let Some(incarnation) = spell_occurrence {
-        assert_eq!(
-            human_origin
-                .source_incarnation
-                .map(|source| source.incarnation),
-            Some(incarnation)
-        );
-    }
+    assert_eq!(human_origin.source_incarnation, Some(spell_occurrence));
     assert_eq!(*count, 1);
 
     // Peregrin Took first applies the append; Parallel Lives and Doubling
@@ -311,12 +302,7 @@ fn hearts_desire_captures_spell_entry_and_replacement_host_origin() {
     assert_eq!(appended.len(), 1, "Peregrin Took appended one Food batch");
     let food_origin = *appended[0].spec.creation_origin.get();
     assert_eq!(food_origin.stack_entry, None);
-    assert_eq!(
-        food_origin
-            .source_incarnation
-            .map(|source| source.object_id),
-        Some(peregrin)
-    );
+    assert_eq!(food_origin.source_incarnation, Some(peregrin_occurrence));
     assert_eq!(appended[0].spec.source_id, peregrin);
     assert_eq!(
         appended[0].count, 4,
@@ -3135,15 +3121,14 @@ fn resolution_damage_division_creation_origin_is_absent_from_every_viewer() {
     assert!(found.is_empty(), "viewer JSON exposes {found:#?}");
 }
 
-#[test]
-fn words_of_wilding_creation_origin_never_uses_its_graveyard_occurrence() {
+fn words_of_wilding_waiting_after_naturalize() -> (GameRunner, ObjectId, ObjectIncarnationRef) {
     let db = shared_card_db().expect("integration card fixture");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let words = scenario.add_real_card(P0, "Words of Wilding", Zone::Battlefield, db);
     let naturalize = scenario.add_real_card(P0, "Naturalize", Zone::Hand, db);
     let divination = scenario.add_real_card(P0, "Divination", Zone::Hand, db);
-    add_jinnie_fay(&mut scenario, P0);
+    scenario.add_real_card(P0, "Jinnie Fay, Jetmir's Second", Zone::Battlefield, db);
     scenario.add_card_to_library_top(P0, "Divination's remaining draw");
     let mut mana = colorless_mana(4);
     mana.extend(
@@ -3158,9 +3143,13 @@ fn words_of_wilding_creation_origin_never_uses_its_graveyard_occurrence() {
     runner.cast(naturalize).target_object(words).resolve();
     let object = &runner.state().objects[&words];
     assert_eq!(object.zone, Zone::Graveyard);
-    let graveyard_words = ObjectIncarnationRef::from_object(object);
-    assert_ne!(graveyard_words, battlefield_words);
+    assert_ne!(ObjectIncarnationRef::from_object(object), battlefield_words);
+    (runner, divination, battlefield_words)
+}
 
+#[test]
+fn words_of_wilding_creation_origin_never_uses_its_graveyard_occurrence() {
+    let (mut runner, divination, battlefield_words) = words_of_wilding_waiting_after_naturalize();
     runner.cast(divination).resolve();
     let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
         panic!("Words of Wilding replaces a draw with token creation");
@@ -3170,10 +3159,7 @@ fn words_of_wilding_creation_origin_never_uses_its_graveyard_occurrence() {
     finish_priority(&mut runner);
     assert_eq!(token_count(&runner, "Bear"), 1);
     assert_eq!(origin.stack_entry, None);
-    assert!(
-        origin.source_incarnation.is_none() || origin.source_incarnation == Some(battlefield_words),
-        "Bear's source must be absent or {battlefield_words:?}, not {graveyard_words:?}; got {origin:?}"
-    );
+    assert_eq!(origin.source_incarnation, Some(battlefield_words));
 }
 
 #[test]
@@ -3195,14 +3181,9 @@ fn inkshield_combat_rider_creation_origin_has_no_stack_entry() {
     runner
         .act(GameAction::PassPriority)
         .expect("give P1 priority");
-    let inkshield_entry = runner
-        .cast(inkshield)
-        .commit()
-        .state()
-        .stack
-        .back()
-        .expect("Inkshield on stack")
-        .id;
+    runner.cast(inkshield).commit();
+    let inkshield_entry = runner.state().stack.back().expect("Inkshield on stack").id;
+    let inkshield_source = ObjectIncarnationRef::from_object(&runner.state().objects[&inkshield]);
     runner.pass_both_players();
     assert_eq!(runner.state().objects[&inkshield].zone, Zone::Graveyard);
     assert!(runner.state().stack.is_empty());
@@ -3233,7 +3214,7 @@ fn inkshield_combat_rider_creation_origin_has_no_stack_entry() {
         };
         for spec in std::iter::once(spec).chain(appended.iter().map(|batch| &batch.spec)) {
             assert!(spec.characteristics.subtypes.iter().any(|s| s == "Inkling"));
-            origins.push(spec.creation_origin.get().stack_entry);
+            origins.push(*spec.creation_origin.get());
         }
         decline_replacement(&mut runner);
     }
@@ -3242,8 +3223,14 @@ fn inkshield_combat_rider_creation_origin_has_no_stack_entry() {
     assert_eq!(runner.life(P1), life);
     assert_eq!(token_count(&runner, "Inkling"), 3);
     assert!(
-        origins.iter().all(Option::is_none),
+        origins.iter().all(|origin| origin.stack_entry.is_none()),
         "off-stack Inkling origins must not name the spent {inkshield_entry:?}; got {origins:?}"
+    );
+    assert!(
+        origins
+            .iter()
+            .all(|origin| origin.source_incarnation == Some(inkshield_source)),
+        "Inkling origins must name Inkshield's stack occurrence; got {origins:?}"
     );
 }
 
@@ -3294,8 +3281,471 @@ fn country_roads_pilot_creation_origin_uses_its_activation_not_the_graveyard() {
     finish_priority(&mut runner);
     assert_eq!(token_count(&runner, "Pilot"), 1);
     assert_eq!(origin.stack_entry, Some(entry));
-    assert!(
-        origin.source_incarnation.is_none() || origin.source_incarnation == Some(battlefield_roads),
-        "Pilot's source must be absent or {battlefield_roads:?}, not {graveyard_roads:?}; got {origin:?}"
+    assert_eq!(origin.source_incarnation, Some(battlefield_roads));
+}
+
+#[test]
+fn copied_spell_token_origin_names_the_copy() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let raise = scenario.add_real_card(P0, "Raise the Alarm", Zone::Hand, db);
+    let twincast = scenario.add_real_card(P0, "Twincast", Zone::Hand, db);
+    scenario.add_real_card(P0, "Jinnie Fay, Jetmir's Second", Zone::Battlefield, db);
+    let mut mana = colorless_mana(1);
+    mana.extend(
+        [ManaType::White, ManaType::Blue, ManaType::Blue]
+            .map(|color| ManaUnit::new(color, ObjectId(0), false, vec![])),
     );
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    runner.cast(raise).commit();
+    let original = runner
+        .state()
+        .stack
+        .back()
+        .expect("Raise the Alarm on stack")
+        .id;
+    runner.cast(twincast).target_object(raise).commit();
+    runner.pass_both_players();
+
+    assert_eq!(runner.state().stack.len(), 2, "copy and original on stack");
+    let copy = runner.state().stack.back().expect("copy on stack");
+    assert_ne!(copy.id, original);
+    assert_ne!(copy.source_id, raise);
+    let expected = TokenCreationOrigin {
+        stack_entry: Some(copy.id),
+        source_incarnation: Some(ObjectIncarnationRef::from_object(
+            &runner.state().objects[&copy.source_id],
+        )),
+    };
+    runner.pass_both_players();
+    let ProposedEvent::CreateToken { spec, count, .. } = proposed_create(&runner) else {
+        panic!("the copied spell proposes Soldier tokens");
+    };
+    assert!(spec.characteristics.subtypes.iter().any(|s| s == "Soldier"));
+    assert_eq!(*count, 2);
+    assert_eq!(*spec.creation_origin.get(), expected);
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Soldier"), 4);
+}
+
+#[test]
+fn copied_trigger_token_origin_names_the_copy_entry_and_original_host() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let goblin = scenario.add_real_card(P0, "Goblin Instigator", Zone::Hand, db);
+    let resonator = scenario.add_real_card(P0, "Strionic Resonator", Zone::Battlefield, db);
+    scenario.add_real_card(P0, "Jinnie Fay, Jetmir's Second", Zone::Battlefield, db);
+    let mut mana = colorless_mana(3);
+    mana.push(ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    runner.cast(goblin).commit();
+    runner.pass_both_players();
+    let trigger = runner
+        .state()
+        .stack
+        .back()
+        .expect("Instigator trigger on stack");
+    assert_eq!(trigger.source_id, goblin);
+    let original = trigger.id;
+    let battlefield_goblin = ObjectIncarnationRef::from_object(&runner.state().objects[&goblin]);
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: resonator,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Strionic Resonator");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(original)),
+            })
+            .expect("target the Instigator trigger");
+    }
+    runner.pass_both_players();
+
+    assert_eq!(runner.state().stack.len(), 2, "copy and original on stack");
+    let copy = runner
+        .state()
+        .stack
+        .back()
+        .expect("copied trigger on stack");
+    assert_ne!(copy.id, original);
+    assert_eq!(copy.source_id, goblin);
+    let entry = copy.id;
+    runner.pass_both_players();
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("the copied trigger proposes a Goblin token");
+    };
+    assert!(spec.characteristics.subtypes.iter().any(|s| s == "Goblin"));
+    assert_eq!(
+        *spec.creation_origin.get(),
+        TokenCreationOrigin {
+            stack_entry: Some(entry),
+            source_incarnation: Some(battlefield_goblin),
+        },
+    );
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Goblin"), 2);
+}
+
+#[test]
+fn kalitas_zombie_does_not_name_the_exiled_victim() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    scenario.add_real_card(P0, "Jinnie Fay, Jetmir's Second", Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+    let mut mana = colorless_mana(1);
+    mana.extend(
+        [ManaType::Black, ManaType::Black]
+            .map(|color| ManaUnit::new(color, ObjectId(0), false, vec![])),
+    );
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    runner.cast(murder).target_object(bear).commit();
+    runner.pass_both_players();
+
+    let ProposedEvent::CreateToken { spec, owner, .. } = proposed_create(&runner) else {
+        panic!("Jinnie Fay pauses Kalitas's Zombie proposal");
+    };
+    assert_eq!(*owner, P0);
+    assert!(spec.characteristics.subtypes.iter().any(|s| s == "Zombie"));
+    assert!(spec.creation_origin.get().is_empty());
+    finish_priority(&mut runner);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_eq!(token_count(&runner, "Zombie"), 1);
+}
+
+fn raise_the_alarm_with_jinnie() -> (GameScenario, ObjectId, ObjectId) {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let jinnie = scenario.add_real_card(P0, "Jinnie Fay, Jetmir's Second", Zone::Battlefield, db);
+    let alarm = scenario.add_real_card(P0, "Raise the Alarm", Zone::Hand, db);
+    (scenario, jinnie, alarm)
+}
+
+fn cast_alarm_to_substitute_order(runner: &mut GameRunner, alarm: ObjectId) {
+    runner.cast(alarm).commit();
+    let entry = runner
+        .state()
+        .stack
+        .back()
+        .expect("Raise the Alarm on stack")
+        .id;
+    let spell = ObjectIncarnationRef::from_object(&runner.state().objects[&alarm]);
+    runner.pass_both_players();
+    assert!(matches!(
+        &runner.state().waiting_for,
+        WaitingFor::ReplacementChoice {
+            player: P0,
+            kind: ReplacementChoiceKind::Order,
+            ..
+        }
+    ));
+    let ProposedEvent::CreateToken {
+        spec,
+        copy: None,
+        count,
+        ..
+    } = proposed_create(runner)
+    else {
+        panic!("the ordering prompt parks Raise the Alarm's Soldiers");
+    };
+    assert_eq!(*count, 2);
+    assert!(spec.characteristics.subtypes.iter().any(|s| s == "Soldier"));
+    assert_eq!(
+        *spec.creation_origin.get(),
+        TokenCreationOrigin {
+            stack_entry: Some(entry),
+            source_incarnation: Some(spell),
+        }
+    );
+}
+
+fn assert_optional_substitute(runner: &GameRunner, source: ObjectId) {
+    let WaitingFor::ReplacementChoice {
+        player: P0,
+        kind: ReplacementChoiceKind::OptionalBranch,
+        candidates,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected optional substitute from {source:?}, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(candidates.len(), 2);
+    assert!(candidates
+        .iter()
+        .all(|candidate| candidate.source_id == source));
+}
+
+fn accept_substitute(runner: &mut GameRunner, source: ObjectId) {
+    assert_optional_substitute(runner, source);
+    runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("accept the optional substitute");
+}
+
+fn esix_and_jinnie_origin_board() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let (mut scenario, jinnie, alarm) = raise_the_alarm_with_jinnie();
+    let db = shared_card_db().expect("integration card fixture");
+    let esix = scenario.add_real_card(P0, "Esix, Fractal Bloom", Zone::Battlefield, db);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let mut mana = colorless_mana(1);
+    mana.push(ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    cast_alarm_to_substitute_order(&mut runner, alarm);
+    (runner, jinnie, esix, bears)
+}
+
+fn jinnie_first_origin_prompt() -> (GameRunner, ObjectIncarnationRef, ObjectId) {
+    let (mut runner, jinnie, esix, _) = esix_and_jinnie_origin_board();
+    let host = ObjectIncarnationRef::from_object(&runner.state().objects[&jinnie]);
+    choose_source(&mut runner, "Jinnie Fay, Jetmir's Second");
+    assert_optional_substitute(&runner, jinnie);
+    (runner, host, esix)
+}
+
+fn assert_jinnie_cat_origin(mut runner: GameRunner, host: ObjectIncarnationRef, esix: ObjectId) {
+    accept_substitute(&mut runner, host.object_id);
+    assert!(matches!(
+        &runner.state().waiting_for,
+        WaitingFor::ChooseOneOfBranch { source_id, .. } if *source_id == host.object_id
+    ));
+    runner
+        .act(GameAction::ChooseBranch { index: 0 })
+        .expect("choose Jinnie Fay's Cat branch");
+
+    // Esix pauses the rewritten proposal before any tokens enter.
+    assert_optional_substitute(&runner, esix);
+    let ProposedEvent::CreateToken {
+        spec,
+        copy: None,
+        count,
+        ..
+    } = proposed_create(&runner)
+    else {
+        panic!("Esix pauses the substituted Cat proposal");
+    };
+    assert_eq!(*count, 2);
+    assert!(spec.characteristics.subtypes.iter().any(|s| s == "Cat"));
+    assert_eq!(
+        *spec.creation_origin.get(),
+        TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation: Some(host),
+        }
+    );
+    decline_replacement(&mut runner);
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Cat"), 2);
+    assert_eq!(token_count(&runner, "Soldier"), 0);
+}
+
+#[test]
+fn jinnie_fay_cat_substitute_names_its_replacement_host() {
+    let (runner, host, esix) = jinnie_first_origin_prompt();
+    assert_jinnie_cat_origin(runner, host, esix);
+}
+
+#[test]
+fn restored_jinnie_fay_accept_prompt_preserves_cat_substitute_origin() {
+    let (runner, host, esix) = jinnie_first_origin_prompt();
+    let restored = checked_restore(trusted_snapshot(&runner));
+    assert_jinnie_cat_origin(restored, host, esix);
+}
+
+fn assert_bear_copy_substitute_origin(
+    mut runner: GameRunner,
+    jinnie: ObjectId,
+    host: ObjectIncarnationRef,
+    bears: ObjectIncarnationRef,
+) {
+    // Declining Jinnie delivers this copy batch unchanged.
+    assert_optional_substitute(&runner, jinnie);
+    let ProposedEvent::CreateToken {
+        spec,
+        copy: Some(copy),
+        count,
+        ..
+    } = proposed_create(&runner)
+    else {
+        panic!("Jinnie Fay pauses the substituted Bears proposal");
+    };
+    let expected = TokenCreationOrigin {
+        stack_entry: None,
+        source_incarnation: Some(host),
+    };
+    assert_eq!(*count, 2);
+    assert_eq!(copy.values.name, "Grizzly Bears");
+    assert_eq!(copy.donor, Some(bears));
+    assert_eq!(*spec.creation_origin.get(), expected);
+    assert_eq!(*copy.creation_origin.get(), expected);
+    decline_replacement(&mut runner);
+    finish_priority(&mut runner);
+    assert_eq!(token_named(&runner, "Grizzly Bears"), 2);
+    assert_eq!(token_count(&runner, "Soldier"), 0);
+}
+
+#[test]
+fn esix_chosen_copy_substitute_names_its_replacement_host_not_the_donor() {
+    let (mut runner, jinnie, esix, bears) = esix_and_jinnie_origin_board();
+    let host = ObjectIncarnationRef::from_object(&runner.state().objects[&esix]);
+    let donor = ObjectIncarnationRef::from_object(&runner.state().objects[&bears]);
+    choose_source(&mut runner, "Esix, Fractal Bloom");
+    accept_substitute(&mut runner, esix);
+
+    let WaitingFor::CopyTargetChoice {
+        source_id,
+        valid_targets,
+        purpose: CopyTargetPurpose::CopyTokenSource,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!("Esix asks for the copy donor");
+    };
+    assert_eq!(*source_id, esix);
+    assert!(valid_targets.contains(&bears));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(bears)),
+        })
+        .expect("choose Grizzly Bears as Esix's copy donor");
+
+    assert_bear_copy_substitute_origin(runner, jinnie, host, donor);
+}
+
+#[test]
+fn moonlit_meditation_fixed_copy_substitute_names_the_aura_not_its_host() {
+    let (mut scenario, jinnie, alarm) = raise_the_alarm_with_jinnie();
+    let db = shared_card_db().expect("integration card fixture");
+    let moonlit = scenario.add_real_card(P0, "Moonlit Meditation", Zone::Hand, db);
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let mut mana = colorless_mana(2);
+    mana.push(ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    runner.cast(moonlit).target_object(bears).resolve();
+    assert_eq!(runner.state().objects[&moonlit].zone, Zone::Battlefield);
+    let aura = ObjectIncarnationRef::from_object(&runner.state().objects[&moonlit]);
+    let donor = ObjectIncarnationRef::from_object(&runner.state().objects[&bears]);
+
+    for color in [ManaType::Colorless, ManaType::White] {
+        let _ = runner
+            .state_mut()
+            .add_mana_to_pool(P0, ManaUnit::new(color, ObjectId(0), false, vec![]));
+    }
+    cast_alarm_to_substitute_order(&mut runner, alarm);
+    choose_source(&mut runner, "Moonlit Meditation");
+    accept_substitute(&mut runner, moonlit);
+    assert_bear_copy_substitute_origin(runner, jinnie, aura, donor);
+}
+
+fn trusted_snapshot(runner: &GameRunner) -> Value {
+    serde_json::to_value(TrustedGameStateEnvelope::capture(runner.state().clone()))
+        .expect("trusted save serializes")
+}
+
+fn checked_restore(saved: Value) -> GameRunner {
+    let restored = serde_json::from_value::<PersistedGameState>(saved)
+        .expect("trusted save decodes")
+        .into_game_state()
+        .expect("trusted save passes checked restore");
+    GameRunner::from_state(restored)
+}
+
+fn restore_without_creation_origins(runner: &GameRunner) -> GameRunner {
+    fn strip(value: &mut Value) -> usize {
+        match value {
+            Value::Object(fields) => {
+                let removed = usize::from(fields.remove("creation_origin").is_some());
+                removed + fields.values_mut().map(strip).sum::<usize>()
+            }
+            Value::Array(values) => values.iter_mut().map(strip).sum(),
+            _ => 0,
+        }
+    }
+
+    let mut saved = trusted_snapshot(runner);
+    assert!(
+        strip(&mut saved) > 0,
+        "checkpoint contained creation origins"
+    );
+    checked_restore(saved)
+}
+
+#[test]
+fn legacy_words_of_wilding_replacement_leaves_bear_origin_blank() {
+    let (runner, divination, _) = words_of_wilding_waiting_after_naturalize();
+    let mut runner = restore_without_creation_origins(&runner);
+    runner.cast(divination).resolve();
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("restored Words of Wilding still replaces a draw with a token");
+    };
+    assert!(spec.characteristics.subtypes.iter().any(|s| s == "Bear"));
+    assert!(spec.creation_origin.get().is_empty());
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Bear"), 1);
+}
+
+#[test]
+fn legacy_warden_endure_choice_leaves_spirit_origin_blank() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let warden = scenario.add_real_card(P0, "Warden of the Grove", Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P0, "Grizzly Bears", Zone::Hand, db);
+    scenario.add_real_card(P0, "Jinnie Fay, Jetmir's Second", Zone::Battlefield, db);
+    let mut mana = colorless_mana(1);
+    mana.push(ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&warden)
+        .expect("Warden on the battlefield")
+        .counters_mut(Reader::Outside)
+        .insert(CounterType::Plus1Plus1, 2);
+    runner.cast(bear).commit();
+    runner.pass_both_players();
+    runner.pass_both_players();
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::ChooseOneOfBranch { .. }
+    ));
+
+    let mut runner = restore_without_creation_origins(&runner);
+    let WaitingFor::ChooseOneOfBranch { branches, .. } = &runner.state().waiting_for else {
+        panic!("restore retains the parked Endure choice");
+    };
+    let index = branches
+        .iter()
+        .position(|branch| matches!(&*branch.effect, Effect::Token { .. }))
+        .expect("choose the Spirit branch");
+    runner
+        .act(GameAction::ChooseBranch { index })
+        .expect("Endure choice accepted");
+    let ProposedEvent::CreateToken { spec, .. } = proposed_create(&runner) else {
+        panic!("the restored Endure choice proposes a Spirit");
+    };
+    assert!(spec.characteristics.subtypes.iter().any(|s| s == "Spirit"));
+    assert!(spec.creation_origin.get().is_empty());
+    finish_priority(&mut runner);
+    assert_eq!(token_count(&runner, "Spirit"), 1);
 }

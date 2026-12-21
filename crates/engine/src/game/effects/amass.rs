@@ -227,9 +227,7 @@ fn create_army_token(
         controller: ability.controller,
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
-        creation_origin: crate::types::display_only::DisplayOnly::new(
-            ability.creation_origin_or_source(state),
-        ),
+        creation_origin: ability.creation_origin,
     };
 
     let proposed = ProposedEvent::CreateToken {

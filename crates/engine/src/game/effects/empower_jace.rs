@@ -56,7 +56,7 @@ pub fn resolve(
         spec: Box::new(jace_token_spec(
             controller,
             source_id,
-            crate::types::display_only::DisplayOnly::new(ability.creation_origin_or_source(state)),
+            ability.creation_origin,
         )),
         copy: None,
         enter_tapped: EtbTapState::Unspecified,

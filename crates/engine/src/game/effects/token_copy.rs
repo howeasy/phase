@@ -375,9 +375,7 @@ pub(crate) fn resolve_copy_token_specs(
             double_faced,
             // CR 111.1 + CR 608.2c: the creating instruction's origin, never
             // the donor's (donor values and provenance stay separate, CR 707.2).
-            creation_origin: crate::types::display_only::DisplayOnly::new(
-                ability.creation_origin_or_source(state),
-            ),
+            creation_origin: ability.creation_origin,
         });
     }
     Ok(specs)
@@ -9005,9 +9003,8 @@ mod tests {
         );
     }
 
-    /// P4: `resolve_copy_token_specs` stamps the creating ability's origin
-    /// (off-stack fallback or stored stamp) while keeping the donor occurrence
-    /// distinct from the creator.
+    /// Copy specs keep the creating ability's recorded origin, if any, and
+    /// track the donor occurrence independently.
     #[test]
     fn resolve_copy_token_specs_keeps_donor_distinct_and_sets_origin() {
         use crate::types::identifiers::CardId;
@@ -9056,10 +9053,7 @@ mod tests {
         let specs = resolve_copy_token_specs(&state, &ability, entry).expect("copy specs");
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].creation_origin.get().stack_entry, None);
-        assert_eq!(
-            specs[0].creation_origin.get().source_incarnation,
-            Some(source_occurrence)
-        );
+        assert_eq!(specs[0].creation_origin.get().source_incarnation, None);
         assert_eq!(specs[0].source_id, source);
         assert_eq!(specs[0].donor, Some(donor_occurrence));
         assert_ne!(

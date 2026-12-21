@@ -7363,7 +7363,8 @@ fn apply_create_token_replacement(
         // `find_applicable_replacements`, so non-creature tokens never reach here.
         if let Some(substitute) = substitute {
             // CR 201.5a: the funnel carries a granted substitute's granter stamp.
-            let ability = build_resolved_from_def(&substitute, rid.source, source_controller);
+            let mut ability = build_resolved_from_def(&substitute, rid.source, source_controller);
+            ability.creation_origin = replacement_host_creation_origin(state, rid.source);
             if let Some((mut substitute_spec, _, _, _)) =
                 crate::game::effects::token::resolve_token_spec(state, &ability)
             {
@@ -19569,7 +19570,8 @@ fn token_replacement_probe_work(
                 .iter()
                 .map(|branch| {
                     let work = EventModifiers::first_non_modifier_ability(Some(branch))?;
-                    let resolved = build_resolved_from_def(work, rid.source, controller);
+                    let mut resolved = build_resolved_from_def(work, rid.source, controller);
+                    resolved.creation_origin = replacement_host_creation_origin(state, rid.source);
                     let (spec, _, _, _) =
                         crate::game::effects::token::resolve_token_spec(state, &resolved)?;
                     Some(ChosenReplacementWork::TokenSubstitute(
@@ -24328,7 +24330,8 @@ fn fixed_copy_substitute(
     work: &AbilityDefinition,
     controller: PlayerId,
 ) -> TokenSubstitute {
-    let ability = build_resolved_from_def(work, rid.source, controller);
+    let mut ability = build_resolved_from_def(work, rid.source, controller);
+    ability.creation_origin = replacement_host_creation_origin(state, rid.source);
     let entry = crate::game::effects::token_copy::CopyEntryState::resolve(state, &ability);
     let specs = entry.map(|(_, entry)| {
         crate::game::effects::token_copy::resolve_copy_token_specs(state, &ability, entry)
@@ -24469,8 +24472,7 @@ fn accept_token_substitute(
                     replacement_applied: HashSet::new(),
                     players: vec![controller],
                     trigger_context: None,
-                    // Fresh replacement ability (empty origin); the branch's
-                    // token creation falls back to the host occurrence.
+                    // The token substitute captures the host when the answer applies.
                     creation_origin: resolved.creation_origin,
                 },
             );
@@ -24486,12 +24488,13 @@ fn chosen_copy_substitute(
     tail: &AbilityDefinition,
     donor: ObjectId,
 ) -> Option<TokenSubstitute> {
-    let resolved = build_resolved_from_def_with_targets(
+    let mut resolved = build_resolved_from_def_with_targets(
         tail,
         source,
         controller,
         vec![TargetRef::Object(donor)],
     );
+    resolved.creation_origin = replacement_host_creation_origin(state, source);
     let (_, entry) = crate::game::effects::token_copy::CopyEntryState::resolve(state, &resolved)?;
     let spec = crate::game::effects::token_copy::resolve_copy_token_specs(state, &resolved, entry)
         .ok()
@@ -24554,7 +24557,9 @@ fn continue_token_substitute(
                     return ReplacementResult::NeedsChoice(decider);
                 }
             };
-            let resolved = build_resolved_from_def(work, rec.replacement.source, decider);
+            let mut resolved = build_resolved_from_def(work, rec.replacement.source, decider);
+            resolved.creation_origin =
+                replacement_host_creation_origin(state, rec.replacement.source);
             match crate::game::effects::token::resolve_token_spec(state, &resolved) {
                 Some((spec, _, _, _)) => TokenSubstitute::Token(Box::new(spec)),
                 None => {

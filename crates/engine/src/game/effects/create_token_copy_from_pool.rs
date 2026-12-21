@@ -172,9 +172,7 @@ pub fn resolve(
             double_faced: None,
             // CR 111.1 + CR 608.2c: the pool-copy instruction inherits the
             // activating ability's origin.
-            creation_origin: crate::types::display_only::DisplayOnly::new(
-                ability.creation_origin_or_source(state),
-            ),
+            creation_origin: ability.creation_origin,
         }),
     });
 

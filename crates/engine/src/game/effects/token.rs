@@ -1277,9 +1277,7 @@ fn build_token_spec(
         source_id: ability.source_id,
         controller: ability.controller,
         attach_to,
-        creation_origin: crate::types::display_only::DisplayOnly::new(
-            ability.creation_origin_or_source(state),
-        ),
+        creation_origin: ability.creation_origin,
     }
 }
 
@@ -14020,11 +14018,10 @@ mod attach_host_authority_tests {
         assert!(!obj.intrinsic_token_art().has_abilities);
     }
 
-    /// P4: `build_token_spec` falls back to the live source occurrence for an
-    /// unstamped off-stack ability (`stack_entry: None`), and keeps a stamped
-    /// ability's stored origin.
+    /// An unstamped off-stack ability carries no token origin, even if its
+    /// rules source still exists. A stamped ability keeps its recorded origin.
     #[test]
-    fn build_token_spec_off_stack_falls_back_and_stamped_ability_keeps_origin() {
+    fn build_token_spec_keeps_only_recorded_origin() {
         use crate::game::zones::create_object;
         use crate::types::identifiers::ObjectIncarnationRef;
         let mut state = GameState::new_two_player(42);
@@ -14084,8 +14081,8 @@ mod attach_host_authority_tests {
         );
         assert_eq!(
             spec.creation_origin.get().source_incarnation,
-            Some(source_occurrence),
-            "the fallback names the live source occurrence"
+            None,
+            "an unstamped ability does not infer a creator from its rules source"
         );
         assert_eq!(spec.source_id, source);
 

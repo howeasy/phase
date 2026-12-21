@@ -284,18 +284,6 @@ mod tests {
         let mut events = Vec::new();
         resolve(&mut state, &install, &mut events).unwrap();
 
-        // This installer supplied no captured occurrence. Even after a save,
-        // execution must not look up the source's current occurrence.
-        let substitute = state
-            .replacement_rider(&state.pending_damage_replacements[0])
-            .expect("installed draw substitute");
-        let saved = serde_json::to_value(substitute).unwrap();
-        let restored: ResolvedAbility = serde_json::from_value(saved).unwrap();
-        assert_eq!(
-            restored.creation_origin_or_source(&state),
-            Default::default()
-        );
-
         let mut events = Vec::new();
         crate::game::effects::draw::resolve(&mut state, &draw_one_for(P0, source), &mut events)
             .unwrap();

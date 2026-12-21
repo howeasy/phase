@@ -4517,7 +4517,6 @@ impl AdvanceOperands for PendingForwardedZoneResult {
 impl AdvanceOperands for SpellContext {
     fn operands(&mut self, f: &mut impl FnMut(Operand<'_>)) {
         let Self {
-            creation_origin_lookup: _,
             granted_activation_mana_spending,
             branch_instruction_card_type: _,
             revealed_cards_by_player,
