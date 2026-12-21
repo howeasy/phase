@@ -3152,7 +3152,28 @@ fn walk_post_action_origins(
         | PendingCounterPostAction::FinalizeAmass { ability, .. } => {
             walk_ability_creation_origins(ability, f);
         }
-        _ => {}
+        PendingCounterPostAction::ContinueTokenEventDelivery { delivery } => {
+            for positioned in &mut delivery.remaining {
+                walk_token_batch_origins(&mut positioned.batch, f);
+            }
+        }
+        PendingCounterPostAction::EmitEffectResolved { .. }
+        | PendingCounterPostAction::RecordPlayerAction { .. }
+        | PendingCounterPostAction::AddSubtype { .. }
+        | PendingCounterPostAction::ContinueEmpowerJaceAfterTokenCreation { .. }
+        | PendingCounterPostAction::InjectPredefinedTokenAbilities { .. }
+        | PendingCounterPostAction::FinalizeOutsideGameCardEntry { .. }
+        | PendingCounterPostAction::EmitCommittedCopyTokenEntry { .. }
+        | PendingCounterPostAction::FinishCopyTargetChoiceEntry { .. }
+        | PendingCounterPostAction::FinishMeldEntry { .. }
+        | PendingCounterPostAction::ClearPendingEtbCounters { .. }
+        | PendingCounterPostAction::ContinueZoneDeliveryTail { .. }
+        | PendingCounterPostAction::RecordStationed { .. }
+        | PendingCounterPostAction::MarkMonstrous { .. }
+        | PendingCounterPostAction::MarkRenowned { .. }
+        | PendingCounterPostAction::ContinueProliferateActions { .. }
+        | PendingCounterPostAction::ContinuePlayerScopeSacrifice { .. }
+        | PendingCounterPostAction::ContinueExploreAfterCounter { .. } => {}
     }
 }
 
@@ -5591,9 +5612,6 @@ impl AdvanceOperands for ResolvedPromptTransition {
 
 impl AdvanceOperands for WaitingFor {
     fn operands(&mut self, f: &mut impl FnMut(Operand<'_>)) {
-        if let Some(pending) = self.pending_cast_mut() {
-            walk_ability_creation_origins(&mut pending.ability, f);
-        }
         match self {
             WaitingFor::TriggerTargetSelection {
                 player: _,
@@ -5658,6 +5676,31 @@ impl AdvanceOperands for WaitingFor {
                 target_slots.operands(f);
                 selection.operands(f);
             }
+            WaitingFor::ChooseXValue { pending_cast, .. }
+            | WaitingFor::ModeChoice { pending_cast, .. }
+            | WaitingFor::ChooseGiftRecipient { pending_cast, .. }
+            | WaitingFor::SpliceOffer { pending_cast, .. }
+            | WaitingFor::DefilerPayment { pending_cast, .. }
+            | WaitingFor::OrderCostReductions { pending_cast, .. }
+            | WaitingFor::ActivationCostOneOfChoice { pending_cast, .. }
+            | WaitingFor::CostTypeChoice { pending_cast, .. }
+            | WaitingFor::BlightChoice { pending_cast, .. }
+            | WaitingFor::HarmonizeTapChoice { pending_cast, .. }
+            | WaitingFor::ChooseAnnouncingOpponent { pending_cast, .. } => {
+                walk_ability_creation_origins(&mut pending_cast.ability, f);
+            }
+            WaitingFor::CollectEvidenceChoice { resume, .. } => match resume.as_mut() {
+                crate::types::game_state::CollectEvidenceResume::Casting {
+                    pending_cast, ..
+                } => {
+                    walk_ability_creation_origins(&mut pending_cast.ability, f);
+                }
+                crate::types::game_state::CollectEvidenceResume::Effect { pending_ability } => {
+                    walk_ability_creation_origins(pending_ability, f);
+                }
+                crate::types::game_state::CollectEvidenceResume::Resolution { .. }
+                | crate::types::game_state::CollectEvidenceResume::ManaAbility { .. } => {}
+            },
             WaitingFor::ChooseManaColor {
                 player: _,
                 choice: _,
@@ -5886,7 +5929,6 @@ impl AdvanceOperands for WaitingFor {
             | WaitingFor::ManaPayment { .. }
             | WaitingFor::AssistChoosePlayer { .. }
             | WaitingFor::AssistPayment { .. }
-            | WaitingFor::ChooseXValue { .. }
             | WaitingFor::DeclareAttackers { .. }
             | WaitingFor::DeclareBlockers { .. }
             | WaitingFor::UntapChoice { .. }
@@ -5933,12 +5975,7 @@ impl AdvanceOperands for WaitingFor {
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::SpellbookDraft { .. }
             | WaitingFor::DamageSourceChoice { .. }
-            | WaitingFor::ModeChoice { .. }
             | WaitingFor::DiscardToHandSize { .. }
-            | WaitingFor::ChooseGiftRecipient { .. }
-            | WaitingFor::SpliceOffer { .. }
-            | WaitingFor::DefilerPayment { .. }
-            | WaitingFor::OrderCostReductions { .. }
             | WaitingFor::CastOffer { .. }
             | WaitingFor::ModalFaceChoice { .. }
             | WaitingFor::AlternativeCastChoice { .. }
@@ -5956,16 +5993,10 @@ impl AdvanceOperands for WaitingFor {
             | WaitingFor::ChooseDungeon { .. }
             | WaitingFor::ChooseDungeonRoom { .. }
             | WaitingFor::SpecializeColor { .. }
-            | WaitingFor::ActivationCostOneOfChoice { .. }
-            | WaitingFor::CostTypeChoice { .. }
-            | WaitingFor::BlightChoice { .. }
             | WaitingFor::PayManaAbilityMana { .. }
             | WaitingFor::ManaAbilityManaPayment { .. }
-            | WaitingFor::CollectEvidenceChoice { .. }
-            | WaitingFor::HarmonizeTapChoice { .. }
             | WaitingFor::RevealUntilKeptChoice { .. }
             | WaitingFor::TopOrBottomChoice { .. }
-            | WaitingFor::ChooseAnnouncingOpponent { .. }
             | WaitingFor::ClashCardPlacement { .. }
             | WaitingFor::PhysicalContest { .. }
             | WaitingFor::SeparatePilesChooseOpponent { .. }
@@ -10282,7 +10313,7 @@ impl Mover<'_> {
                         .and_then(|next| u64::try_from(next).ok())
                         .map(ObjectId)
                     };
-                    origin.stack_entry = origin.stack_entry.and_then(|id| lookup(id));
+                    origin.stack_entry = origin.stack_entry.and_then(&lookup);
                     origin.source_incarnation = origin.source_incarnation.and_then(|source| {
                         let object_id = lookup(source.object_id)?;
                         let incarnation =
@@ -12478,21 +12509,44 @@ pub struct TracedSlice {
 }
 
 #[cfg(feature = "test-support")]
+struct SliceTrace {
+    armed: bool,
+    slices: Vec<TracedSlice>,
+}
+
+#[cfg(feature = "test-support")]
 thread_local! {
-    static SLICE_TRACE: std::cell::RefCell<Vec<TracedSlice>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    static SLICE_TRACE: std::cell::RefCell<SliceTrace> = const {
+        std::cell::RefCell::new(SliceTrace {
+            armed: false,
+            slices: Vec::new(),
+        })
+    };
 }
 
 /// The moved slices traced on this thread since the last read, reset.
 #[cfg(feature = "test-support")]
 pub fn take_slice_trace() -> Vec<TracedSlice> {
-    SLICE_TRACE.with(|trace| std::mem::take(&mut *trace.borrow_mut()))
+    SLICE_TRACE.with(|trace| {
+        let mut trace = trace.borrow_mut();
+        trace.armed = false;
+        std::mem::take(&mut trace.slices)
+    })
 }
 
-/// Clears the moved-slice trace on this thread.
+/// Clears and arms the moved-slice trace on this thread.
 #[cfg(feature = "test-support")]
 pub fn clear_slice_trace() {
-    SLICE_TRACE.with(|trace| trace.borrow_mut().clear());
+    SLICE_TRACE.with(|trace| {
+        let mut trace = trace.borrow_mut();
+        trace.slices.clear();
+        trace.armed = true;
+    });
+}
+
+#[cfg(feature = "test-support")]
+fn slice_trace_armed() -> bool {
+    SLICE_TRACE.with(|trace| trace.borrow().armed)
 }
 
 #[cfg(feature = "test-support")]
@@ -12503,6 +12557,9 @@ fn trace_slice(
     template_entry: Option<ObjectId>,
     binding_source: Option<ObjectIncarnationRef>,
 ) {
+    if !slice_trace_armed() {
+        return;
+    }
     use crate::types::resolved_commands::ResolvedTokenBody;
     let mut tokens = Vec::new();
     let mut pushes = Vec::new();
@@ -12538,7 +12595,7 @@ fn trace_slice(
         }
     }
     SLICE_TRACE.with(|trace| {
-        trace.borrow_mut().push(TracedSlice {
+        trace.borrow_mut().slices.push(TracedSlice {
             stage,
             member_entry,
             template_entry,

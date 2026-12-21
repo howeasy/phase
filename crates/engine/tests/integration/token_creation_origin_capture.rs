@@ -267,7 +267,8 @@ fn hearts_desire_captures_spell_entry_and_replacement_host_origin() {
     assert_eq!(*count, 1);
 
     // Peregrin Took first applies the append; Parallel Lives and Doubling
-    // Season commute and auto-apply (CR 616.1e), then Jinnie Fay's optional
+    // Season commute, so whichever one CR 616.1e lets the player choose gives the
+    // same event and the engine applies them without a prompt; then Jinnie Fay's optional
     // replacement parks the proposal. The appended Food carries the host's
     // occurrence and no stack entry; the multipliers double every batch and
     // preserve both origins.

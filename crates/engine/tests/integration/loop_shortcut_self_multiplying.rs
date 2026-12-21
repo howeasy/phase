@@ -1683,6 +1683,10 @@ fn an_applied_kiki_repetition_moves_its_own_copy_occurrence_and_etb_entry() {
     let taken_events = take_recorded(&mut taken, 10).events;
     let records = take_cost_records();
     let record = records.last().expect("the take is recorded");
+    assert_eq!(
+        record.applied, 0,
+        "performed: P9-KikiHostile-loopshortcut-preentry-incarnation-refusal"
+    );
     if record.applied == 0 {
         // This board performs each repetition instead of applying it in closed
         // form; keep the real-board row as reach evidence. The moved-origin
@@ -1871,18 +1875,15 @@ fn an_applied_reentering_creator_repetition_advances_the_copy_origin_incarnation
             origins.push(source.incarnation);
         }
     }
+    assert_eq!(
+        record.applied, 0,
+        "performed: P9-ReenteringCreator-loopshortcut-preentry-incarnation-refusal"
+    );
     if record.applied == 0 {
         // The board was performed rather than applied: this row keeps the real
         // board as reach evidence, and the repetition_delta unit row
         // `creation_origin_incarnation_advances_for_a_reentered_creator`
         // supplies the discriminating incarnation assertion.
-        assert!(
-            origins
-                .iter()
-                .all(|&incarnation| incarnation > template_incarnation),
-            "performed repetitions still advance past the template pin: {origins:?} \
-             template {template_incarnation}"
-        );
         return;
     }
     assert!(

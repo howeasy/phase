@@ -778,6 +778,7 @@ fn build_per_ballot_ability(
 /// each aid vote, put a +1/+1 counter on each creature you control" is one
 /// placement per creature), so every ballot runs inside the counted-repeat
 /// fence and its counter placements keep one group per recipient.
+#[allow(clippy::too_many_arguments)]
 fn resolve_ballot(
     state: &mut GameState,
     template: &AbilityDefinition,
