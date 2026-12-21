@@ -1685,7 +1685,7 @@ fn an_applied_kiki_repetition_moves_its_own_copy_occurrence_and_etb_entry() {
     let record = records.last().expect("the take is recorded");
     assert_eq!(
         record.applied, 0,
-        "performed: P9-KikiHostile-loopshortcut-preentry-incarnation-refusal"
+        "performed: X-loopshortcut-preentry-incarnation-refusal"
     );
     if record.applied == 0 {
         // This board performs each repetition instead of applying it in closed
@@ -1877,7 +1877,7 @@ fn an_applied_reentering_creator_repetition_advances_the_copy_origin_incarnation
     }
     assert_eq!(
         record.applied, 0,
-        "performed: P9-ReenteringCreator-loopshortcut-preentry-incarnation-refusal"
+        "performed: X-loopshortcut-preentry-incarnation-refusal"
     );
     if record.applied == 0 {
         // The board was performed rather than applied: this row keeps the real

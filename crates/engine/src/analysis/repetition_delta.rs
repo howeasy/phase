@@ -10313,7 +10313,7 @@ impl Mover<'_> {
                         .and_then(|next| u64::try_from(next).ok())
                         .map(ObjectId)
                     };
-                    origin.stack_entry = origin.stack_entry.and_then(&lookup);
+                    origin.stack_entry = origin.stack_entry.and_then(lookup);
                     origin.source_incarnation = origin.source_incarnation.and_then(|source| {
                         let object_id = lookup(source.object_id)?;
                         let incarnation =
