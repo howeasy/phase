@@ -3721,6 +3721,8 @@ mod tests {
                 object_id: ObjectId(1),
                 name: "Zombie".to_string(),
                 source_id: ObjectId(0),
+                stack_entry: None,
+                source_incarnation: None,
             },
             GameEvent::PowerToughnessChanged {
                 object_id: ObjectId(1),

@@ -399,6 +399,9 @@ mod tests {
         let plain = spec();
         let json = serde_json::to_value(&plain).expect("spec serializes");
         assert!(json.get("creation_origin").is_none());
+        let decoded: TokenSpec =
+            serde_json::from_value(json).expect("a spec without the key decodes");
+        assert!(decoded.creation_origin.get().is_empty());
 
         let mut stamped = spec();
         let origin = TokenCreationOrigin {
@@ -418,10 +421,11 @@ mod tests {
         assert_eq!(back.creation_origin.get(), &origin);
 
         let mut legacy = serde_json::to_value(&stamped).expect("stamped spec serializes");
-        legacy
+        let removed = legacy
             .as_object_mut()
             .expect("object")
             .remove("creation_origin");
+        assert!(removed.is_some(), "the stamped spec carried the key");
         let decoded: TokenSpec =
             serde_json::from_value(legacy).expect("legacy spec decodes without the key");
         assert!(decoded.creation_origin.get().is_empty());

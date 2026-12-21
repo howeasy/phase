@@ -3291,6 +3291,32 @@ mod tests {
         assert_eq!(back.attack_request, named);
     }
 
+    /// A copy payload without `creation_origin` decodes with an empty origin,
+    /// whether it never had one or lost the key.
+    #[test]
+    fn legacy_copy_token_spec_json_without_creation_origin_decodes_empty() {
+        let plain = serde_json::to_value(copy_token_spec_with(TokenAttackRequest::Unspecified))
+            .expect("plain copy serializes");
+        assert!(plain.get("creation_origin").is_none(), "{plain}");
+        let decoded: CopyTokenSpec =
+            serde_json::from_value(plain).expect("a copy without the key decodes");
+        assert!(decoded.creation_origin.get().is_empty());
+
+        let mut stamped = copy_token_spec_with(TokenAttackRequest::Unspecified);
+        stamped.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(21)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(9), 3)),
+        });
+        let mut legacy = serde_json::to_value(&stamped).expect("stamped copy serializes");
+        let removed = legacy
+            .as_object_mut()
+            .expect("object")
+            .remove("creation_origin");
+        assert!(removed.is_some(), "the stamped copy carried the key");
+        let decoded: CopyTokenSpec = serde_json::from_value(legacy).expect("a legacy copy decodes");
+        assert!(decoded.creation_origin.get().is_empty());
+    }
+
     /// CR 707.8a: a single-faced copy omits `double_faced` from the wire, a
     /// payload without the key reads as single-faced, and both faces round-trip.
     #[test]

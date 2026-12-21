@@ -1370,6 +1370,8 @@ fn grip_of_phyresis_attaches_before_zero_toughness_germ_dies() {
                 object_id,
                 name,
                 source_id,
+                stack_entry: _,
+                source_incarnation: _,
             } if name == "Phyrexian Germ" && *source_id == grip => Some(*object_id),
             _ => None,
         })

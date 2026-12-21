@@ -329,6 +329,8 @@ fn oversimplify_adds_no_counters_for_tarmogoyf_after_black_suns_zenith() {
                 object_id,
                 name,
                 source_id,
+                stack_entry: _,
+                source_incarnation: _,
             } if name == "Fractal" && *source_id == oversimplify => Some(*object_id),
             _ => None,
         })

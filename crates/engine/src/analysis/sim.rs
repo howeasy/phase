@@ -312,6 +312,8 @@ mod tests {
                 object_id: servo,
                 name: "Servo".to_string(),
                 source_id: ObjectId(9),
+                stack_entry: None,
+                source_incarnation: None,
             },
             GameEvent::CardDrawn {
                 player_id: PlayerId(0),

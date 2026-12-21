@@ -2058,6 +2058,15 @@ pub enum GameEvent {
         /// tokens the resolving spell itself made, distinct from tokens a
         /// replacement effect produced during the same resolution.
         source_id: ObjectId,
+        /// CR 608.1 + CR 608.2c: the exact resolving stack entry whose
+        /// instruction created this token, when known (`None` for off-stack
+        /// creation). Presentation-only; omitted from JSON when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stack_entry: Option<ObjectId>,
+        /// CR 400.7 + CR 608.2h: the exact creator occurrence when known.
+        /// Presentation-only; omitted from JSON when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_incarnation: Option<ObjectIncarnationRef>,
     },
     /// Digital-only: A card was conjured from outside the game into a zone.
     ObjectConjured {
@@ -3627,6 +3636,45 @@ mod tests {
             ],
         };
         assert_eq!(classify(&nested), Unsupported);
+    }
+
+    /// A creation event written before the origin fields existed decodes with
+    /// both absent.
+    #[test]
+    fn legacy_token_created_json_decodes_with_absent_origin_fields() {
+        let decoded: GameEvent = serde_json::from_value(serde_json::json!({
+            "type": "TokenCreated",
+            "data": { "object_id": 7, "name": "Zombie", "source_id": 3 },
+        }))
+        .expect("a keyless TokenCreated decodes");
+        assert_eq!(
+            decoded,
+            GameEvent::TokenCreated {
+                object_id: ObjectId(7),
+                name: "Zombie".into(),
+                source_id: ObjectId(3),
+                stack_entry: None,
+                source_incarnation: None,
+            }
+        );
+    }
+
+    /// Absent origin fields add no key to the wire, so the event serializes to
+    /// the same bytes as before they existed.
+    #[test]
+    fn token_created_omits_absent_origin_fields() {
+        let json = serde_json::to_string(&GameEvent::TokenCreated {
+            object_id: ObjectId(7),
+            name: "Zombie".into(),
+            source_id: ObjectId(3),
+            stack_entry: None,
+            source_incarnation: None,
+        })
+        .expect("a TokenCreated serializes");
+        assert_eq!(
+            json,
+            r#"{"type":"TokenCreated","data":{"object_id":7,"name":"Zombie","source_id":3}}"#
+        );
     }
 }
 

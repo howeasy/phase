@@ -7191,6 +7191,8 @@ impl AdvanceOperands for GameEvent {
                 object_id,
                 name: _,
                 source_id,
+                stack_entry: _,
+                source_incarnation: _,
             } => {
                 object_id.operands(f);
                 source_id.operands(f);

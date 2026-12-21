@@ -209,6 +209,8 @@ impl Trace {
                     object_id,
                     name: _,
                     source_id,
+                    stack_entry: _,
+                    source_incarnation: _,
                 } = event
                 {
                     assert_eq!(*source_id, source);

@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Add optional GameEvent::TokenCreated.stack_entry and source_incarnation fields. This phase emits neither key and continues to accept older keyless event JSON. The full-game and P2P wire versions advance together."
+}

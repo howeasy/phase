@@ -3943,6 +3943,8 @@ pub(crate) fn push_committed_token_entry_events(
             object_id,
             name,
             source_id,
+            stack_entry: None,
+            source_incarnation: None,
         });
     }
     record
@@ -7725,9 +7727,56 @@ mod tests {
     fn emits_token_created_event() {
         let (_, events) = resolve_token("w_1_1_soldier");
 
-        assert!(events
+        let created = soldier_created_event(&events);
+        let json = serde_json::to_value(created).expect("event serializes");
+        assert!(json["data"].get("stack_entry").is_none(), "{json}");
+        assert!(json["data"].get("source_incarnation").is_none(), "{json}");
+    }
+
+    fn soldier_created_event(events: &[GameEvent]) -> &GameEvent {
+        events
             .iter()
-            .any(|e| matches!(e, GameEvent::TokenCreated { name, .. } if name == "Soldier")));
+            .find(|e| {
+                matches!(
+                    e,
+                    GameEvent::TokenCreated {
+                        name,
+                        stack_entry: _,
+                        source_incarnation: _,
+                        ..
+                    } if name == "Soldier"
+                )
+            })
+            .expect("the Soldier's creation event")
+    }
+
+    /// The public event fields exist but nothing fills them yet: a recorded
+    /// origin must stay out of the event until viewer projection exists.
+    /// Replace this test when delivery lands.
+    #[test]
+    fn phase_2_only_stamped_origin_is_suppressed_from_public_fields() {
+        let mut state = GameState::new_two_player(42);
+        let source_id = create_object(
+            &mut state,
+            CardId(0),
+            PlayerId(0),
+            "Origin Probe".into(),
+            Zone::Battlefield,
+        );
+        let mut ability = token_ability("w_1_1_soldier");
+        ability.source_id = source_id;
+        ability.stamp_creation_origin(ObjectId(77), &state);
+        let origin = ability.creation_origin.get();
+        assert!(!origin.is_empty());
+        assert_eq!(origin.stack_entry, Some(ObjectId(77)));
+        assert!(origin.source_incarnation.is_some());
+
+        let mut events = Vec::new();
+        resolve(&mut state, &ability, &mut events).unwrap();
+
+        let json = serde_json::to_value(soldier_created_event(&events)).expect("event serializes");
+        assert!(json["data"].get("stack_entry").is_none(), "{json}");
+        assert!(json["data"].get("source_incarnation").is_none(), "{json}");
     }
 
     /// CR 111.1 + CR 603.6a: Token creation must emit `ZoneChanged { from: None,
