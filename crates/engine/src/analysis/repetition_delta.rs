@@ -66,7 +66,7 @@ use crate::types::game_state::{
 };
 use crate::types::identifiers::{
     DelayedInstallIdentity, DelayedTriggerOrigin, ObjectId, ObjectIdentityBinding,
-    ObjectIncarnationRef, TrackedSetId, TriggerFiring,
+    ObjectIncarnationRef, TrackedSetId, TriggerFiring, LEGACY_INCARNATION,
 };
 use crate::types::keywords::Keyword;
 use crate::types::mana::{
@@ -8376,6 +8376,7 @@ fn recapture(record: &mut ZoneChangeRecord, card: &GameObject) {
 struct MovedOnto {
     slice: RepetitionSlice,
     moved: Vec<(Positional, Positional)>,
+    carried: Vec<(Positional, Positional)>,
     prefix: SourcePrefix,
     pool: Vec<(PoolPositional, PoolPositional)>,
 }
@@ -8404,9 +8405,40 @@ fn move_onto(
     Ok(MovedOnto {
         slice,
         moved,
+        carried,
         prefix,
         pool,
     })
+}
+
+fn identity_successor<'a>(
+    moved: &'a [(Positional, Positional)],
+    carried: &'a [(Positional, Positional)],
+    id: ObjectId,
+) -> Option<&'a (Positional, Positional)> {
+    moved.iter().chain(carried).find(|(card, _)| card.id == id)
+}
+
+fn advance_origin_route(
+    rebase: &Rebase,
+    moved: &[(Positional, Positional)],
+    carried: &[(Positional, Positional)],
+    id: ObjectId,
+) -> OriginSourceMove {
+    if let Some((card, next)) = identity_successor(moved, carried, id) {
+        return OriginSourceMove::Mapped {
+            id: next.id,
+            successor_incarnations: Some([card.incarnation, next.incarnation]),
+        };
+    }
+    let mut value = id.0;
+    match rebase.advance(Allocator::Object, &mut value) {
+        Some(()) => OriginSourceMove::Mapped {
+            id: ObjectId(value),
+            successor_incarnations: None,
+        },
+        None => OriginSourceMove::Unmapped,
+    }
 }
 
 /// `template` with its identities moved to the repetition starting at `frame`: minted operands by
@@ -8421,7 +8453,7 @@ fn advance_identities(
     pool: &[(PoolPositional, PoolPositional)],
     frame: &GameState,
 ) -> Result<RepetitionSlice, BatchRefusal> {
-    let successor = |id: ObjectId| moved.iter().chain(carried).find(|(card, _)| card.id == id);
+    let successor = |id| identity_successor(moved, carried, id);
     let unit_successor = |pip: u64| {
         pool.iter()
             .find(|(unit, _)| unit.unit.pip_id.0 == pip)
@@ -8507,31 +8539,11 @@ fn advance_identities(
                 }
             }
         }
-        // CR 732.2a: rename-only origin mapping. Never changes `represented` or
-        // `drew_all`; an unmapped object or overflowing incarnation becomes None.
+        // Keep the captured source intact until the post-value occurrence pass.
         Operand::CreationOrigin(origin) => {
-            let map_object = |id: ObjectId| -> Option<ObjectId> {
-                if let Some((_, next)) = successor(id) {
-                    Some(next.id)
-                } else {
-                    let mut value = id.0;
-                    rebase
-                        .advance(Allocator::Object, &mut value)
-                        .map(|()| ObjectId(value))
-                }
-            };
-            origin.stack_entry = origin.stack_entry.and_then(map_object);
-            origin.source_incarnation = origin.source_incarnation.and_then(|source| {
-                let object_id = map_object(source.object_id)?;
-                let incarnation = match successor(source.object_id) {
-                    Some((card, next)) => source
-                        .incarnation
-                        .checked_sub(card.incarnation)
-                        .and_then(|offset| offset.checked_add(next.incarnation))?,
-                    None => source.incarnation,
-                };
-                Some(ObjectIncarnationRef::of(object_id, incarnation))
-            });
+            origin.stack_entry = origin
+                .stack_entry
+                .and_then(|id| advance_origin_route(rebase, moved, carried, id).mapped_id());
         }
         Operand::CardSnapshotEnd(record) => {
             if let Some(card) = moved
@@ -8721,50 +8733,226 @@ fn advance_values(
         .ok_or(BatchRefusal::Unrepresentable)
 }
 
-/// After `advance_values`, offsets each non-positional creation origin's
-/// `source_incarnation.incarnation` by the step the plan applies to an
-/// `Incarnation` slot naming the same object, or (when `starts` is given) by the
-/// object's incarnation difference between the two starts. A positional object,
-/// a missing start, or overflowing arithmetic sets `source_incarnation` to `None`.
-fn advance_creation_origin_incarnations(
-    slice: &mut RepetitionSlice,
-    positional: &[ObjectId],
-    plan: &[Planned],
-    starts: Option<[&GameState; 2]>,
-) {
-    let named = named_slots(slice, positional);
-    let mut steps: Vec<(ObjectId, i128)> = Vec::new();
-    for ((slot, named), planned) in named.iter().zip(plan) {
-        if slot == &planned.slot {
-            if let (&Slot::Incarnation, Named::Incarnation(id)) = (slot, named) {
-                steps.push((*id, planned.by));
-            }
+enum OriginSourceMove {
+    MemberBound,
+    Unmapped,
+    Mapped {
+        id: ObjectId,
+        successor_incarnations: Option<[u64; 2]>,
+    },
+}
+
+impl OriginSourceMove {
+    fn mapped_id(self) -> Option<ObjectId> {
+        match self {
+            Self::Mapped { id, .. } => Some(id),
+            Self::MemberBound | Self::Unmapped => None,
         }
     }
-    slice.operands(&mut |operand| {
-        let Operand::CreationOrigin(origin) = operand else {
+}
+
+/// An absent key has no witness; a present `None` has conflicting or invalid evidence.
+type OriginRecords = BTreeMap<(ObjectIncarnationRef, ObjectId), Option<u64>>;
+
+fn observe_ability_sources(
+    from: &ResolvedAbility,
+    to: &ResolvedAbility,
+    observe: &mut impl FnMut(ObjectIncarnationRef, ObjectIncarnationRef),
+) {
+    if let (Some(from), Some(to)) = (&from.trigger_source, &to.trigger_source) {
+        observe(from.identity.reference, to.identity.reference);
+    }
+    if let (Some(old), Some(new)) = (from.source_incarnation, to.source_incarnation) {
+        observe(
+            ObjectIncarnationRef::of(from.source_id, old),
+            ObjectIncarnationRef::of(to.source_id, new),
+        );
+    }
+    for (edge, from) in from.child_links() {
+        if let Some((_, to)) = to.child_links().find(|(other, _)| *other == edge) {
+            observe_ability_sources(from, to, observe);
+        }
+    }
+}
+
+fn observe_stack_sources(
+    from: &StackEntry,
+    to: &StackEntry,
+    mut observe: impl FnMut(ObjectIncarnationRef, ObjectIncarnationRef),
+) {
+    if let (Some(from), Some(to)) = (from.ability(), to.ability()) {
+        observe_ability_sources(from, to, &mut observe);
+    }
+}
+
+fn paired_origin_records(original: &RepetitionSlice, advanced: &RepetitionSlice) -> OriginRecords {
+    use ResolvedRulesCommand::{CopyCreation, StackPush, StackRemoval, TokenCreation, ZoneChange};
+
+    let mut records = OriginRecords::new();
+    let mut observe = |from: ObjectIncarnationRef, to: ObjectIncarnationRef| {
+        if from.incarnation == LEGACY_INCARNATION {
             return;
-        };
+        }
+        let epoch = (to.incarnation != LEGACY_INCARNATION).then_some(to.incarnation);
+        records
+            .entry((from, to.object_id))
+            .and_modify(|seen| {
+                if *seen != epoch {
+                    *seen = None;
+                }
+            })
+            .or_insert(epoch);
+    };
+    for (from, to) in original.entries.iter().zip(&advanced.entries) {
+        match (&from.command, &to.command) {
+            (Some(TokenCreation(from)), Some(TokenCreation(to))) => observe(from.object, to.object),
+            (Some(CopyCreation(from)), Some(CopyCreation(to))) => observe(
+                ObjectIncarnationRef::of(from.body.id, from.body.incarnation),
+                ObjectIncarnationRef::of(to.body.id, to.body.incarnation),
+            ),
+            (Some(ZoneChange(from)), Some(ZoneChange(to))) => {
+                observe(from.object, to.object);
+                observe(
+                    ObjectIncarnationRef::of(from.object.object_id, from.resulting_incarnation),
+                    ObjectIncarnationRef::of(to.object.object_id, to.resulting_incarnation),
+                );
+            }
+            (Some(StackPush(from)), Some(StackPush(to))) => {
+                observe_stack_sources(&from.entry, &to.entry, &mut observe);
+            }
+            (Some(StackRemoval(from)), Some(StackRemoval(to))) => {
+                observe_stack_sources(&from.entry, &to.entry, &mut observe);
+            }
+            _ => {}
+        }
+    }
+    records
+}
+
+fn walk_slice_origins(
+    slice: &mut RepetitionSlice,
+    places: Option<&Places>,
+    mut visit: impl FnMut(&mut crate::types::token_spec::TokenCreationOrigin, Option<Place>),
+) {
+    fn walk(
+        record: &mut impl AdvanceOperands,
+        place: Option<Place>,
+        visit: &mut impl FnMut(&mut crate::types::token_spec::TokenCreationOrigin, Option<Place>),
+    ) {
+        record.operands(&mut |operand| {
+            if let Operand::CreationOrigin(origin) = operand {
+                visit(origin, place);
+            }
+        });
+    }
+
+    let rest = Some(Place::Rest(0));
+    for (index, entry) in slice.entries.iter_mut().enumerate() {
+        let place = places.map_or(rest, |places| places.entries.get(index).copied());
+        walk(entry, place, &mut visit);
+    }
+    for (index, node) in slice.nodes.iter_mut().enumerate() {
+        let place = places.map_or(rest, |places| places.nodes.get(index).copied());
+        walk(node, place, &mut visit);
+    }
+    slice
+        .produced
+        .iter_mut()
+        .for_each(|unit| walk(unit, rest, &mut visit));
+    slice
+        .spent
+        .iter_mut()
+        .for_each(|unit| walk(unit, rest, &mut visit));
+}
+
+/// Resolve captured sources only after values have advanced. The identity route selects
+/// an object; only a full pair, a paired record, or exact start pins establish its occurrence.
+fn finish_creation_origin_sources(
+    original: &RepetitionSlice,
+    advanced: &mut RepetitionSlice,
+    starts: [&ObjectMap; 2],
+    places: Option<&Places>,
+    route: impl Fn(ObjectIncarnationRef, Place) -> OriginSourceMove,
+) {
+    let select = |source, place: Option<Place>| {
+        place.map_or(OriginSourceMove::Unmapped, |place| route(source, place))
+    };
+    // Borrow the advanced journal for the index only if an origin needs record evidence.
+    // Leave every capture intact until the final walk; a translated pin must not be routed again.
+    let mut has_capture = false;
+    let mut needs_records = false;
+    walk_slice_origins(advanced, places, |origin, place| {
+        has_capture |= origin.source_incarnation.is_some();
+        if needs_records {
+            return;
+        }
+        if let Some(source) = origin
+            .source_incarnation
+            .filter(|source| source.incarnation != LEGACY_INCARNATION)
+        {
+            if let OriginSourceMove::Mapped {
+                successor_incarnations,
+                ..
+            } = select(source, place)
+            {
+                needs_records = successor_incarnations.is_none_or(|[old, new]| {
+                    old != LEGACY_INCARNATION
+                        && new != LEGACY_INCARNATION
+                        && source.incarnation < old
+                });
+            }
+        }
+    });
+    if !has_capture {
+        return;
+    }
+    let records = needs_records.then(|| paired_origin_records(original, advanced));
+    walk_slice_origins(advanced, places, |origin, place| {
         let Some(source) = origin.source_incarnation else {
             return;
         };
-        if positional.contains(&source.object_id) {
+        if source.incarnation == LEGACY_INCARNATION {
+            origin.source_incarnation = None;
             return;
         }
-        let step = steps
-            .iter()
-            .find(|(id, _)| *id == source.object_id)
-            .map(|(_, by)| *by)
-            .or_else(|| {
-                let [from, to] = starts?;
-                let from_inc = i128::from(from.objects.get(&source.object_id)?.incarnation);
-                let to_inc = i128::from(to.objects.get(&source.object_id)?.incarnation);
-                Some(to_inc - from_inc)
-            });
-        origin.source_incarnation = step
-            .and_then(|by| i128::from(source.incarnation).checked_add(by))
-            .and_then(|next| u64::try_from(next).ok())
-            .map(|incarnation| ObjectIncarnationRef::of(source.object_id, incarnation));
+        let (id, anchors) = match select(source, place) {
+            OriginSourceMove::MemberBound => return,
+            OriginSourceMove::Unmapped => {
+                origin.source_incarnation = None;
+                return;
+            }
+            OriginSourceMove::Mapped {
+                id,
+                successor_incarnations,
+            } => (id, successor_incarnations),
+        };
+        let epoch = 'evidence: {
+            if let Some([old, new]) = anchors {
+                if old == LEGACY_INCARNATION || new == LEGACY_INCARNATION {
+                    break 'evidence None;
+                }
+                if let Some(delta) = source.incarnation.checked_sub(old) {
+                    break 'evidence new.checked_add(delta);
+                }
+            }
+            let witness = records
+                .as_ref()
+                .and_then(|records| records.get(&(source, id)));
+            if let Some(epoch) = witness {
+                break 'evidence *epoch;
+            }
+            if anchors.is_some() {
+                break 'evidence None;
+            }
+            starts[0]
+                .get(&source.object_id)
+                .filter(|from| from.incarnation == source.incarnation)
+                .and_then(|_| starts[1].get(&id))
+                .map(|to| to.incarnation)
+        };
+        origin.source_incarnation = epoch
+            .filter(|&epoch| epoch != LEGACY_INCARNATION)
+            .map(|epoch| ObjectIncarnationRef::of(id, epoch));
     });
 }
 
@@ -9162,23 +9350,25 @@ impl Measured {
             .len()
             .checked_sub(len0)
             .and_then(|stride| len0.checked_sub(stride));
-        let mut carried = Vec::new();
+        let mut next_carried = Vec::new();
+        let rebase = Rebase::steady(&Marks::of(s0), &strides);
         let MovedOnto {
             slice: mut advanced,
             moved,
+            carried,
             prefix,
             pool,
         } = move_onto(
             &first,
             (&cards, &pool_positional(&first, s0)),
             &source_prefix(&start_rows, &cards),
-            &Rebase::steady(&Marks::of(s0), &strides),
+            &rebase,
             s1,
             |moved| {
                 let measured =
                     lookback.map_or_else(Vec::new, |from| carried_cards(s0, from, &cards));
                 let (substituted, kept) = carried_into(&measured, moved, s1).unwrap_or_default();
-                carried = kept;
+                next_carried = kept;
                 Ok(substituted)
             },
         )
@@ -9186,7 +9376,7 @@ impl Measured {
         // The plan is measured against `slice`, which is in producer order, so it is fixed in
         // that order; `advance_values` keeps every order.
         restore_producer_order(&mut advanced);
-        let positional: Vec<Positional> = moved.into_iter().map(|(_, next)| next).collect();
+        let positional: Vec<Positional> = moved.iter().map(|(_, next)| *next).collect();
         let ids = library_ids(&positional);
         let (before, after) = (slot_values(&advanced, &ids), slot_values(&slice, &ids));
         if before.len() != after.len() || before.iter().zip(&after).any(|(a, b)| a.0 != b.0) {
@@ -9207,7 +9397,13 @@ impl Measured {
             predictions,
         );
         advance_values(&mut advanced, &ids, &plan, 0).ok()?;
-        advance_creation_origin_incarnations(&mut advanced, &ids, &plan, Some([s0, s1]));
+        finish_creation_origin_sources(
+            &first,
+            &mut advanced,
+            [&s0.objects, &s1.objects],
+            None,
+            |source, _| advance_origin_route(&rebase, &moved, &carried, source.object_id),
+        );
         if !frames.into_iter().all(offers_nothing) || !take_offered(&mut advanced, &slice) {
             return None;
         }
@@ -9215,7 +9411,7 @@ impl Measured {
             advanced,
             slice,
             positional,
-            carried,
+            carried: next_carried,
             pool: pool.into_iter().map(|(_, next)| next).collect(),
             prefix,
             marks: Marks::of(s1),
@@ -9291,6 +9487,7 @@ impl Measured {
             budget: (second.advanced_by(&growth, 1), growth),
             stride: Stride::Steady {
                 template: self.slice,
+                template_objects: s1.objects.clone(),
                 template_marks: self.marks,
                 positional: self.positional,
                 carried: self.carried,
@@ -9327,6 +9524,7 @@ enum Stride {
     /// advanced.
     Steady {
         template: RepetitionSlice,
+        template_objects: ObjectMap,
         template_marks: Marks,
         positional: Vec<Positional>,
         carried: Vec<Carried>,
@@ -10171,6 +10369,12 @@ impl LaidSums {
     }
 }
 
+enum MoverOriginRoute {
+    Card,
+    Member([u64; 2]),
+    Drawn,
+}
+
 impl Mover<'_> {
     fn to(&self, place: Place) -> Option<Place> {
         match (place, self.owner) {
@@ -10211,6 +10415,31 @@ impl Mover<'_> {
         } else {
             Some(value)
         }
+    }
+
+    fn origin_route(&self, id: ObjectId, own: Place) -> Option<(ObjectId, MoverOriginRoute)> {
+        if let Some(&(_, card)) = self.cards.iter().find(|(from, _)| *from == id) {
+            return Some((card, MoverOriginRoute::Card));
+        }
+        if let Some((from, to)) = self.renamed {
+            if id == from.id() {
+                return Some((
+                    to.id(),
+                    MoverOriginRoute::Member([
+                        from.source.identity.reference.incarnation,
+                        to.source.identity.reference.incarnation,
+                    ]),
+                ));
+            }
+        }
+        self.drawn(
+            SeqKey::Alloc(Allocator::Object),
+            i128::from(id.0),
+            own,
+            false,
+        )
+        .and_then(|next| u64::try_from(next).ok())
+        .map(|next| (ObjectId(next), MoverOriginRoute::Drawn))
     }
 
     /// Moves `record`'s identities and sequence readings; `false` when one cannot move.
@@ -10295,50 +10524,9 @@ impl Mover<'_> {
                 },
                 Operand::Receipt(_) => false,
                 Operand::CreationOrigin(origin) => {
-                    let lookup = |id: ObjectId| -> Option<ObjectId> {
-                        if let Some(&(_, card)) = self.cards.iter().find(|(from, _)| *from == id) {
-                            return Some(card);
-                        }
-                        if let Some((from, to)) = self.renamed {
-                            if id == from.id() {
-                                return Some(to.id());
-                            }
-                        }
-                        self.drawn(
-                            SeqKey::Alloc(Allocator::Object),
-                            i128::from(id.0),
-                            own,
-                            false,
-                        )
-                        .and_then(|next| u64::try_from(next).ok())
-                        .map(ObjectId)
-                    };
-                    origin.stack_entry = origin.stack_entry.and_then(lookup);
-                    origin.source_incarnation = origin.source_incarnation.and_then(|source| {
-                        let object_id = lookup(source.object_id)?;
-                        let incarnation =
-                            if self.cards.iter().any(|(from, _)| *from == source.object_id) {
-                                // Re-captured from the successor by `Template::move_records`.
-                                source.incarnation
-                            } else if let Some((from, to)) = self.renamed {
-                                if source.object_id == from.id() {
-                                    source
-                                        .incarnation
-                                        .checked_sub(from.source.identity.reference.incarnation)
-                                        .and_then(|offset| {
-                                            offset.checked_add(
-                                                to.source.identity.reference.incarnation,
-                                            )
-                                        })?
-                                } else {
-                                    // Drawn identity: keep the equivalent occurrence's incarnation.
-                                    source.incarnation
-                                }
-                            } else {
-                                source.incarnation
-                            };
-                        Some(ObjectIncarnationRef::of(object_id, incarnation))
-                    });
+                    origin.stack_entry = origin
+                        .stack_entry
+                        .and_then(|id| self.origin_route(id, own).map(|(id, _)| id));
                     true
                 }
                 _ => true,
@@ -10360,7 +10548,11 @@ fn bound_slots(walk: impl FnOnce(&mut dyn FnMut(Operand<'_>)), from: &MemberBind
             SourceValue::Ability(ability) => ability.trigger_source.as_ref() == Some(&from.source),
         }),
         Operand::CreationOrigin(origin) => {
-            slots.push(origin.source_incarnation == Some(from.source.identity.reference));
+            let source = from.source.identity.reference;
+            slots.push(
+                source.incarnation != LEGACY_INCARNATION
+                    && origin.source_incarnation == Some(source),
+            );
         }
         _ => {}
     });
@@ -10389,8 +10581,11 @@ fn write_bound(
             *value = to.source.identity.reference.incarnation;
         }
         Operand::CreationOrigin(origin) => {
-            if slots.next() == Some(&true) {
-                origin.source_incarnation = Some(to.source.identity.reference);
+            // A missing record place can already have cleared the capture.
+            if slots.next() == Some(&true) && origin.source_incarnation.is_some() {
+                let source = to.source.identity.reference;
+                let valid = source.incarnation != LEGACY_INCARNATION;
+                origin.source_incarnation = valid.then_some(source);
             }
             if let Some(stack_entry) = origin.stack_entry {
                 if let Some((_, next)) = renamed.iter().find(|(named, _)| *named == stack_entry) {
@@ -10901,22 +11096,6 @@ impl Template {
                     }
                 }
             }
-            Operand::CreationOrigin(origin) => {
-                if let Some(source) = origin.source_incarnation {
-                    if let Some((card, next)) = successors
-                        .iter()
-                        .find(|(_, next)| next.id == source.object_id)
-                    {
-                        origin.source_incarnation = source
-                            .incarnation
-                            .checked_sub(card.incarnation)
-                            .and_then(|offset| offset.checked_add(next.incarnation))
-                            .map(|incarnation| {
-                                ObjectIncarnationRef::of(source.object_id, incarnation)
-                            });
-                    }
-                }
-            }
             Operand::CardSnapshotEnd(record) => {
                 let next = successors
                     .iter()
@@ -10954,7 +11133,35 @@ impl Template {
             }
         }
         advance_values(&mut moved, &ids, &plan, 0).ok()?;
-        advance_creation_origin_incarnations(&mut moved, &ids, &plan, Some([s0, frame]));
+        finish_creation_origin_sources(
+            records,
+            &mut moved,
+            [&s0.objects, &frame.objects],
+            Some(places),
+            |source, own| {
+                if mover
+                    .renamed
+                    .is_some_and(|(from, _)| source == from.source.identity.reference)
+                {
+                    return OriginSourceMove::MemberBound;
+                }
+                let Some((id, route)) = mover.origin_route(source.object_id, own) else {
+                    return OriginSourceMove::Unmapped;
+                };
+                let successor_incarnations = match route {
+                    MoverOriginRoute::Card => successors
+                        .iter()
+                        .find(|(card, next)| card.id == source.object_id && next.id == id)
+                        .map(|(card, next)| [card.incarnation, next.incarnation]),
+                    MoverOriginRoute::Member(anchors) => Some(anchors),
+                    MoverOriginRoute::Drawn => None,
+                };
+                OriginSourceMove::Mapped {
+                    id,
+                    successor_incarnations,
+                }
+            },
+        );
         if let Some((from, to)) = mover.renamed {
             let slots = bound_slots(|f| records.clone().operands(&mut |o| f(o)), from);
             write_bound(|f| moved.operands(&mut |o| f(o)), &slots, to, &[], None)?;
@@ -13842,6 +14049,7 @@ impl CertifiedDelta {
         match &self.stride {
             Stride::Steady {
                 template,
+                template_objects,
                 template_marks,
                 positional,
                 carried,
@@ -13854,6 +14062,7 @@ impl CertifiedDelta {
                 strides,
                 plan,
                 template: template.clone(),
+                template_objects: template_objects.clone(),
                 marks: template_marks.clone(),
                 positional: positional.clone(),
                 carried: carried.clone(),
@@ -13892,6 +14101,7 @@ enum Next<'a> {
         strides: &'a Strides,
         plan: &'a [Planned],
         template: RepetitionSlice,
+        template_objects: ObjectMap,
         marks: Marks,
         positional: Vec<Positional>,
         carried: Vec<Carried>,
@@ -13926,6 +14136,7 @@ impl Advancing<'_> {
                 strides,
                 plan,
                 template,
+                template_objects,
                 marks,
                 positional,
                 carried,
@@ -13934,16 +14145,18 @@ impl Advancing<'_> {
                 repetition,
             } => {
                 let mut next_carried = Vec::new();
+                let rebase = Rebase::steady(marks, strides);
                 let MovedOnto {
                     mut slice,
                     moved,
+                    carried: substitutions,
                     prefix: next_prefix,
                     pool: next_pool,
                 } = move_onto(
                     template,
                     (positional, pool),
                     prefix,
-                    &Rebase::steady(marks, strides),
+                    &rebase,
                     frame,
                     |moved| {
                         let (substituted, kept) =
@@ -13953,17 +14166,26 @@ impl Advancing<'_> {
                     },
                 )?;
                 let next_positional: Vec<Positional> =
-                    moved.into_iter().map(|(_, next)| next).collect();
+                    moved.iter().map(|(_, next)| *next).collect();
                 let ids = library_ids(&next_positional);
                 *repetition += 1;
                 advance_values(&mut slice, &ids, plan, *repetition)?;
-                advance_creation_origin_incarnations(&mut slice, &ids, plan, None);
+                finish_creation_origin_sources(
+                    template,
+                    &mut slice,
+                    [template_objects, &frame.objects],
+                    None,
+                    |source, _| {
+                        advance_origin_route(&rebase, &moved, &substitutions, source.object_id)
+                    },
+                );
                 #[cfg(feature = "test-support")]
                 trace_slice(&slice, "steady", None, None, None);
                 // The next advance walks the template in the plan's order, so only the result is
                 // sorted.
                 *template = slice.clone();
                 restore_producer_order(&mut slice);
+                *template_objects = frame.objects.clone();
                 *marks = Marks::of(frame);
                 *positional = next_positional;
                 *carried = next_carried;
@@ -14721,7 +14943,10 @@ fn rebase(
     )
     .ok_or(BatchRefusal::Unrepresentable)?;
     let MovedOnto {
-        mut slice, moved, ..
+        mut slice,
+        moved,
+        carried,
+        ..
     } = move_onto(
         &template.slice,
         (&side.cards, &side.pool),
@@ -14743,7 +14968,7 @@ fn rebase(
                 .collect())
         },
     )?;
-    let successors: Vec<Positional> = moved.into_iter().map(|(_, next)| next).collect();
+    let successors: Vec<Positional> = moved.iter().map(|(_, next)| *next).collect();
     let ids = library_ids(&successors);
     let plan = subject_plan(
         side,
@@ -14754,7 +14979,13 @@ fn rebase(
         [&template.start, live],
     )?;
     advance_values(&mut slice, &ids, &plan, 0)?;
-    advance_creation_origin_incarnations(&mut slice, &ids, &plan, Some([&template.start, live]));
+    finish_creation_origin_sources(
+        &template.slice,
+        &mut slice,
+        [&template.start.objects, &live.objects],
+        None,
+        |source, _| advance_origin_route(&rebase, &moved, &carried, source.object_id),
+    );
     #[cfg(feature = "test-support")]
     trace_slice(&slice, "rebase", None, None, None);
     restore_producer_order(&mut slice);
@@ -15262,8 +15493,12 @@ pub fn growth_read_verdict_for_tests(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::display_only::DisplayOnly;
     use crate::types::identifiers::{CardId, ObjectId};
     use crate::types::player::PlayerId;
+    use crate::types::proposed_event::TokenSpec;
+    use crate::types::resolved_commands::ResolvedTokenBody;
+    use crate::types::token_spec::{TokenCharacteristics, TokenCreationOrigin};
     use crate::types::zones::Zone;
     use std::collections::{HashMap, HashSet};
 
@@ -16710,6 +16945,7 @@ mod tests {
             budget: Default::default(),
             stride: Stride::Steady {
                 template,
+                template_objects: start.objects.clone(),
                 template_marks: Marks::of(&start),
                 positional: vec![top(partner)],
                 carried: vec![Carried {
@@ -18054,13 +18290,89 @@ mod tests {
         assert_eq!(unrelated.get().stack_entry, Some(ObjectId(999)));
     }
 
-    /// CR 732.2a: `Mover::record` renames a creation origin's stack entry and
-    /// names the destination member's occurrence with the incarnation offset;
-    /// an unmapped identity becomes `None` without refusing.
+    fn origin_token_command(
+        object: ObjectIncarnationRef,
+        origin: TokenCreationOrigin,
+        cause: RulesExecutionNodeRef,
+    ) -> ResolvedTokenCreationCommand {
+        let spec = TokenSpec {
+            characteristics: TokenCharacteristics {
+                display_name: String::new(),
+                power: None,
+                toughness: None,
+                loyalty: None,
+                core_types: Vec::new(),
+                subtypes: Vec::new(),
+                supertypes: Vec::new(),
+                colors: Vec::new(),
+                keywords: Vec::new(),
+            },
+            script_name: String::new(),
+            static_abilities: Vec::new(),
+            enter_with_counters: Vec::new(),
+            tapped: false,
+            enters_attacking: false,
+            attack_request: Default::default(),
+            sacrifice_at: None,
+            source_id: origin
+                .source_incarnation
+                .map_or(ObjectId(0), |source| source.object_id),
+            controller: PlayerId(0),
+            attach_to: Default::default(),
+            blocking_attacker: None,
+            blocking_attacker_incarnation: None,
+            creation_origin: DisplayOnly::new(origin),
+        };
+        ResolvedTokenCreationCommand {
+            object,
+            owner: PlayerId(0),
+            entry_timestamp: 0,
+            entry_turn: 1,
+            body: ResolvedTokenBody::Spec {
+                spec: Box::new(spec),
+                token_image_ref: None,
+            },
+            resulting_tapped: false,
+            entry_choices: Vec::new(),
+            resulting_next_object_id: object.object_id.0 + 1,
+            entry_zone: None,
+            cause,
+        }
+    }
+
+    fn origin_token_entry(
+        ordinal: u64,
+        object: ObjectIncarnationRef,
+        origin: TokenCreationOrigin,
+    ) -> Arc<ResolvedCommandJournalEntry> {
+        let ordinal = ResolvedCommandOrdinal(ordinal);
+        let cause = RulesExecutionNodeRef::Proposal(ordinal);
+        Arc::new(ResolvedCommandJournalEntry {
+            ordinal,
+            node: cause,
+            command: Some(ResolvedRulesCommand::TokenCreation(Box::new(
+                origin_token_command(object, origin, cause),
+            ))),
+        })
+    }
+
+    fn spec_origins(slice: &RepetitionSlice) -> Vec<TokenCreationOrigin> {
+        slice
+            .entries
+            .iter()
+            .filter_map(|entry| match entry.command.as_ref()? {
+                ResolvedRulesCommand::TokenCreation(command) => match &command.body {
+                    ResolvedTokenBody::Spec { spec, .. } => Some(*spec.creation_origin.get()),
+                    ResolvedTokenBody::Copy { .. } => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Identity movement renames the stack entry but leaves both source pins for finalization.
     #[test]
     fn mover_record_maps_a_creation_origin_by_rename_and_drops_unmapped_ids() {
-        use crate::types::token_spec::TokenCreationOrigin;
-
         struct OriginHolder(TokenCreationOrigin);
         impl AdvanceOperands for OriginHolder {
             fn operands(&mut self, f: &mut impl FnMut(Operand<'_>)) {
@@ -18132,7 +18444,7 @@ mod tests {
         assert_eq!(holder.0.stack_entry, Some(second));
         assert_eq!(
             holder.0.source_incarnation,
-            Some(to.source.identity.reference)
+            Some(from.source.identity.reference)
         );
 
         let mut unmapped = OriginHolder(TokenCreationOrigin {
@@ -18144,19 +18456,48 @@ mod tests {
             "rename-only mapping never refuses"
         );
         assert_eq!(unmapped.0.stack_entry, None);
-        assert_eq!(unmapped.0.source_incarnation, None);
+        assert_eq!(
+            unmapped.0.source_incarnation,
+            Some(ObjectIncarnationRef::of(ObjectId(9998), 1))
+        );
+        let original = RepetitionSlice {
+            entries: im::vector![origin_token_entry(
+                0,
+                ObjectIncarnationRef::of(ObjectId(9999), 1),
+                unmapped.0,
+            )],
+            ..RepetitionSlice::default()
+        };
+        let mut advanced = original.clone();
+        let places = Places {
+            entries: vec![Place::Rest(0)],
+            nodes: Vec::new(),
+            settles: Vec::new(),
+        };
+        finish_creation_origin_sources(
+            &original,
+            &mut advanced,
+            [&state.objects; 2],
+            Some(&places),
+            |source, own| {
+                mover.origin_route(source.object_id, own).map_or(
+                    OriginSourceMove::Unmapped,
+                    |(id, _)| OriginSourceMove::Mapped {
+                        id,
+                        successor_incarnations: None,
+                    },
+                )
+            },
+        );
+        assert_eq!(
+            spec_origins(&advanced),
+            vec![TokenCreationOrigin::default()]
+        );
     }
 
-    /// CR 732.2a + CR 608.2c: `advance_identities` maps both creation-origin
-    /// identities — the stack entry and the creator occurrence (with its
-    /// incarnation offset) — through a successor or the re-base, drops fields
-    /// that cannot map to `None`, and never changes `represented`.
+    /// Both origin identities use the same movement route; only the source needs epoch evidence.
     #[test]
     fn advance_identities_maps_both_creation_origin_identities() {
-        use crate::types::display_only::DisplayOnly;
-        use crate::types::proposed_event::TokenSpec;
-        use crate::types::token_spec::{TokenCharacteristics, TokenCreationOrigin};
-
         let state = GameState::new_two_player(7);
         let mut live_state = state.clone();
         live_state.next_object_id = state.next_object_id.checked_add(100).expect("no overflow");
@@ -18184,56 +18525,12 @@ mod tests {
             landing: Zone::Exile,
             departure: crate::analysis::resource::LibraryDeparture::Mill,
         };
-        let token_entry = |ordinal: u64, origin: TokenCreationOrigin| {
-            let spec = TokenSpec {
-                characteristics: TokenCharacteristics {
-                    display_name: String::new(),
-                    power: None,
-                    toughness: None,
-                    loyalty: None,
-                    core_types: Vec::new(),
-                    subtypes: Vec::new(),
-                    supertypes: Vec::new(),
-                    colors: Vec::new(),
-                    keywords: Vec::new(),
-                },
-                script_name: String::new(),
-                static_abilities: Vec::new(),
-                enter_with_counters: Vec::new(),
-                tapped: false,
-                enters_attacking: false,
-                attack_request: Default::default(),
-                sacrifice_at: None,
-                source_id: creator,
-                controller: PlayerId(0),
-                attach_to: Default::default(),
-                blocking_attacker: None,
-                blocking_attacker_incarnation: None,
-                creation_origin: DisplayOnly::new(origin),
-            };
-            let cause = RulesExecutionNodeRef::Proposal(ResolvedCommandOrdinal(ordinal));
-            let token_id = ObjectId(base + 5000 + ordinal);
-            Arc::new(ResolvedCommandJournalEntry {
-                ordinal: ResolvedCommandOrdinal(ordinal),
-                node: cause,
-                command: Some(ResolvedRulesCommand::TokenCreation(Box::new(
-                    ResolvedTokenCreationCommand {
-                        object: ObjectIncarnationRef::of(token_id, 1),
-                        owner: PlayerId(0),
-                        entry_timestamp: 0,
-                        entry_turn: 1,
-                        body: crate::types::resolved_commands::ResolvedTokenBody::Spec {
-                            spec: Box::new(spec),
-                            token_image_ref: None,
-                        },
-                        resulting_tapped: false,
-                        entry_choices: Vec::new(),
-                        resulting_next_object_id: token_id.0 + 1,
-                        entry_zone: None,
-                        cause,
-                    },
-                ))),
-            })
+        let token_entry = |ordinal, origin| {
+            origin_token_entry(
+                ordinal,
+                ObjectIncarnationRef::of(ObjectId(base + 5000 + ordinal), 1),
+                origin,
+            )
         };
         let slice = RepetitionSlice {
             entries: im::vector![
@@ -18264,39 +18561,46 @@ mod tests {
                         )),
                     },
                 ),
+                token_entry(
+                    3,
+                    TokenCreationOrigin {
+                        stack_entry: Some(rebased_entry),
+                        source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(base + 31), 7)),
+                    },
+                ),
+                origin_token_entry(
+                    4,
+                    ObjectIncarnationRef::of(rebased_source, 7),
+                    TokenCreationOrigin::default(),
+                ),
             ],
             ..RepetitionSlice::default()
         };
-        let advanced = advance_identities(
+        let moved = [
+            (positional(trigger_entry, 2), positional(next_entry, 20)),
+            (
+                positional(creator, creator_incarnation),
+                positional(next_creator, next_creator_incarnation),
+            ),
+        ];
+        let mut advanced = advance_identities(&slice, &rebase, &moved, &[], &[], &state)
+            .expect("a base-representable slice: no incarnation offsets backwards");
+        finish_creation_origin_sources(
             &slice,
-            &rebase,
-            &[
-                (positional(trigger_entry, 2), positional(next_entry, 20)),
-                (
-                    positional(creator, creator_incarnation),
-                    positional(next_creator, next_creator_incarnation),
-                ),
-            ],
-            &[],
-            &[],
-            &state,
-        )
-        .expect("a base-representable slice: no incarnation offsets backwards");
-        let origins: Vec<TokenCreationOrigin> = advanced
-            .entries
-            .iter()
-            .map(|entry| match entry.command.as_ref() {
-                Some(ResolvedRulesCommand::TokenCreation(command)) => match &command.body {
-                    crate::types::resolved_commands::ResolvedTokenBody::Spec { spec, .. } => {
-                        *spec.creation_origin.get()
-                    }
-                    _ => panic!("the test builds spec token commands"),
-                },
-                _ => panic!("the test builds token commands"),
-            })
-            .collect();
+            &mut advanced,
+            [&state.objects, &live_state.objects],
+            None,
+            |source, _| advance_origin_route(&rebase, &moved, &[], source.object_id),
+        );
+        let origins = spec_origins(&advanced);
+        assert_eq!(origins.len(), 5);
         assert_eq!(
-            origins,
+            origins[4],
+            TokenCreationOrigin::default(),
+            "the birth is only a witness"
+        );
+        assert_eq!(
+            origins[..4],
             vec![
                 TokenCreationOrigin {
                     stack_entry: Some(next_entry),
@@ -18316,14 +18620,694 @@ mod tests {
                     stack_entry: None,
                     source_incarnation: None,
                 },
+                TokenCreationOrigin {
+                    stack_entry: Some(ObjectId(rebased_entry.0 + object_offset)),
+                    source_incarnation: None,
+                },
             ]
         );
     }
 
-    /// CR 732.2a + CR 400.7: after `advance_values`, a non-positional creation
-    /// origin's incarnation offsets by the source object's incarnation change
-    /// between the starts; a positional object stays, and a missing start drops
-    /// the occurrence to `None`.
+    fn steady_origin_delta(
+        template: RepetitionSlice,
+        start: &GameState,
+        live: &GameState,
+        step: impl Fn(&Named) -> i128,
+    ) -> CertifiedDelta {
+        let plan = named_slots(&template, &[])
+            .iter()
+            .map(|(slot, named)| Planned {
+                slot: *slot,
+                by: step(named),
+            })
+            .collect();
+        CertifiedDelta {
+            start: Marks::of(live),
+            start_lengths: JournalLengths::of(&live.resolved_rules_journal),
+            settles: Settles::AtEachPoint,
+            budget: Default::default(),
+            stride: Stride::Steady {
+                template,
+                template_objects: start.objects.clone(),
+                template_marks: Marks::of(start),
+                positional: Vec::new(),
+                carried: Vec::new(),
+                pool: Vec::new(),
+                prefix: Vec::new(),
+                strides: Strides::measure(start, live).expect("nonnegative strides"),
+                plan,
+                leaf: GrowthLeaf::Constant,
+                segment: Segment::default(),
+            },
+        }
+    }
+
+    fn captured_occurrence(state: &GameState, id: ObjectId) -> ObjectIncarnationRef {
+        use crate::game::game_object::ObjectIncarnationRefExt;
+
+        ObjectIncarnationRef::from_object(&state.objects[&id])
+    }
+
+    fn off_stack_origin(source: ObjectIncarnationRef) -> TokenCreationOrigin {
+        TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation: Some(source),
+        }
+    }
+
+    fn origin_fixture_card(state: &mut GameState, zone: Zone, incarnation: u64) -> ObjectId {
+        let id = crate::game::zones::create_object(
+            state,
+            CardId(1),
+            PlayerId(0),
+            "Forest".to_string(),
+            zone,
+        );
+        state.objects.get_mut(&id).unwrap().incarnation = incarnation;
+        id
+    }
+
+    fn has_incarnation_slot(slice: &RepetitionSlice, ids: &[ObjectId], source: ObjectId) -> bool {
+        named_slots(slice, ids)
+            .iter()
+            .any(|(_, named)| matches!(named, Named::Incarnation(id) if *id == source))
+    }
+
+    #[test]
+    fn steady_creation_origin_follows_a_slotless_reentered_creator() {
+        use crate::game::replacement::replacement_host_creation_origin;
+
+        let mut start = GameState::new_two_player(7);
+        let host = origin_fixture_card(&mut start, Zone::Battlefield, 4);
+        let mut next = start.clone();
+        next.objects.get_mut(&host).unwrap().incarnation = 7;
+        let mut later = next.clone();
+        later.objects.get_mut(&host).unwrap().incarnation = 12;
+        let template = RepetitionSlice {
+            entries: im::vector![
+                origin_token_entry(
+                    0,
+                    ObjectIncarnationRef::of(ObjectId(start.next_object_id), 1),
+                    *replacement_host_creation_origin(&start, host).get(),
+                ),
+                origin_token_entry(
+                    1,
+                    ObjectIncarnationRef::of(ObjectId(start.next_object_id + 1), 1),
+                    off_stack_origin(ObjectIncarnationRef::of(host, 3)),
+                ),
+            ],
+            ..RepetitionSlice::default()
+        };
+        assert!(!has_incarnation_slot(&template, &[], host));
+        let delta = steady_origin_delta(template, &start, &next, |_| 0);
+        let mut advancing = delta.advancing();
+        for live in [&next, &later] {
+            let moved = advancing.advance(live).expect("steady advance");
+            assert_eq!(moved.entries.len(), 2);
+            assert!(!has_incarnation_slot(&moved, &[], host));
+            assert_eq!(
+                spec_origins(&moved),
+                vec![
+                    *replacement_host_creation_origin(live, host).get(),
+                    TokenCreationOrigin::default(),
+                ],
+            );
+        }
+    }
+
+    fn carried_origin_frames() -> ([GameState; 4], [ObjectId; 3]) {
+        let mut predecessor = GameState::new_two_player(7);
+        let a = origin_fixture_card(&mut predecessor, Zone::Library, 3);
+        let b = origin_fixture_card(&mut predecessor, Zone::Library, 2);
+        let c = origin_fixture_card(&mut predecessor, Zone::Library, 2);
+        *predecessor.library_of_mut(PlayerId(0)) = [a, b, c].into_iter().collect();
+        let repeat = |start: &GameState, mill, origin| {
+            let mut end = start.clone();
+            crate::game::zones::move_to_zone(&mut end, mill, Zone::Graveyard, &mut Vec::new());
+            let object = ObjectIncarnationRef::of(ObjectId(end.next_object_id), 1);
+            end.next_object_id += 1;
+            let journal = &mut end.resolved_rules_journal;
+            let cause = journal.begin_proposal().unwrap();
+            journal
+                .record_token_creation(origin_token_command(object, origin, cause))
+                .unwrap();
+            end
+        };
+        let s0 = repeat(&predecessor, a, TokenCreationOrigin::default());
+        let s1 = repeat(&s0, b, off_stack_origin(captured_occurrence(&s0, a)));
+        let s2 = repeat(&s1, c, off_stack_origin(captured_occurrence(&s1, b)));
+        ([predecessor, s0, s1, s2], [a, b, c])
+    }
+
+    fn departure_occurrence(
+        start: &GameState,
+        end: &GameState,
+        id: ObjectId,
+    ) -> ObjectIncarnationRef {
+        slice_between(start, end)
+            .unwrap()
+            .entries
+            .iter()
+            .find_map(|entry| match entry.command.as_ref()? {
+                ResolvedRulesCommand::ZoneChange(command) if command.object.object_id == id => {
+                    Some(ObjectIncarnationRef::of(id, command.resulting_incarnation))
+                }
+                _ => None,
+            })
+            .expect("the performed departure records its resulting occurrence")
+    }
+
+    #[test]
+    fn measured_creation_origin_offsets_a_carried_source_once() {
+        let ([pred, s0, s1, s2], [a, b, c]) = carried_origin_frames();
+        let first = slice_between(&s0, &s1).unwrap();
+        let second = slice_between(&s1, &s2).unwrap();
+        let old_source = departure_occurrence(&pred, &s0, a);
+        let live_source = departure_occurrence(&s0, &s1, b);
+        assert_eq!(spec_origins(&first), vec![off_stack_origin(old_source)]);
+        assert_eq!(spec_origins(&second), vec![off_stack_origin(live_source)]);
+        let (positional, _) = positional_cards(&first, &s0);
+        let old_carried = carried_cards(&s0, pred.zone_changes_this_turn.len(), &positional);
+        let [old] = old_carried.as_slice() else {
+            panic!("one carried departure");
+        };
+        assert_eq!(
+            (old.card.id, old.card.incarnation, old.partner.id),
+            (a, 4, b)
+        );
+
+        let measured = Measured::of(
+            [&s0, &s1, &s2],
+            &GameState::clone,
+            PlayerId(0),
+            Predictions::Enabled,
+            |_| {},
+        )
+        .expect("the measured pair has one shape");
+        assert_eq!(library_ids(&measured.positional), vec![c]);
+        let [next] = &measured.carried[..] else {
+            panic!("one carried departure for the next step");
+        };
+        assert_eq!(
+            (next.card.id, next.card.incarnation, next.partner.id),
+            (b, 3, c)
+        );
+        assert!(!has_incarnation_slot(&measured.advanced, &[c], b));
+        assert_eq!(spec_origins(&measured.advanced), spec_origins(&second));
+
+        let delta = measured.delta_from([&s0, &s1, &s2], Segment::default(), Settles::AtEachPoint);
+        let Stride::Steady {
+            template_objects, ..
+        } = delta.stride
+        else {
+            panic!("the measured pair produces a steady delta");
+        };
+        assert_ne!(s0.objects[&b].incarnation, s1.objects[&b].incarnation);
+        assert_ne!(s2.objects[&c].incarnation, s1.objects[&c].incarnation);
+        assert_eq!(template_objects[&b].incarnation, live_source.incarnation);
+        assert_eq!(template_objects[&c].incarnation, s1.objects[&c].incarnation);
+    }
+
+    #[test]
+    fn move_records_creation_origin_uses_the_supplied_card_pair() {
+        let mut old = GameState::new_two_player(7);
+        let a = origin_fixture_card(&mut old, Zone::Battlefield, 4);
+        let mut live = GameState::new_two_player(7);
+        live.next_object_id = old.next_object_id;
+        let b = origin_fixture_card(&mut live, Zone::Battlefield, 10);
+        old.next_object_id = live.next_object_id;
+        assert!(!old.objects.contains_key(&b));
+        let move_pins = |start: &GameState, cards: &[_], renamed, pins: &[ObjectIncarnationRef]| {
+            let slice = RepetitionSlice {
+                entries: pins
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &pin)| {
+                        let index = index as u64;
+                        origin_token_entry(
+                            index,
+                            ObjectIncarnationRef::of(ObjectId(start.next_object_id + index), 1),
+                            off_stack_origin(pin),
+                        )
+                    })
+                    .collect(),
+                ..RepetitionSlice::default()
+            };
+            let places = Places {
+                entries: vec![Place::Rest(0); pins.len()],
+                nodes: Vec::new(),
+                settles: Vec::new(),
+            };
+            let law = Law {
+                start: levels(start),
+                added: BTreeMap::new(),
+                carried: BTreeMap::new(),
+                drawn: BTreeMap::new(),
+                fit: BTreeMap::new(),
+                serial: (0, 0),
+                subjects: Vec::new(),
+            };
+            let sums = [(); 2].map(|()| LaidSums {
+                at: BTreeMap::from([(Item::Rest(0), 0)]),
+                sums: BTreeMap::new(),
+            });
+            let destination = Destination {
+                start: &live,
+                footprints: [Footprint::of(&live, 0), Footprint::of(&live, 1)],
+            };
+            let mover = Mover {
+                law: &law,
+                sums: &sums,
+                owner: None,
+                renamed,
+                cards,
+                units: &[],
+                destination: &destination,
+            };
+            let measured = [Footprint::of(start, 0), Footprint::of(start, 1)];
+            let advanced = Template::move_records(
+                start,
+                [&measured[0], &measured[1]],
+                &slice,
+                &places,
+                &mover,
+            )
+            .expect("spec-token part moves");
+            assert!(!has_incarnation_slot(&advanced, &[], b));
+            spec_origins(&advanced)
+        };
+        let next = captured_occurrence(&live, b);
+        assert_eq!(
+            move_pins(&old, &[(a, b)], None, &[captured_occurrence(&old, a)]),
+            vec![off_stack_origin(next)],
+        );
+
+        // Keep the old B at a different epoch without changing either allocator level.
+        let mut member_start = old.clone();
+        member_start.next_object_id = b.0;
+        assert_eq!(
+            origin_fixture_card(&mut member_start, Zone::Battlefield, 2),
+            b
+        );
+        let binding = |state: &GameState, id| MemberBinding {
+            source: trigger_source_context_for_latch(state, &state.objects[&id]),
+            definition: None,
+            index: None,
+        };
+        let from = binding(&member_start, a);
+        let to = binding(&live, b);
+        assert_eq!(
+            move_pins(
+                &member_start,
+                &[],
+                Some((&from, &to)),
+                &[
+                    ObjectIncarnationRef::of(a, 5),
+                    from.source.identity.reference
+                ],
+            ),
+            vec![
+                off_stack_origin(ObjectIncarnationRef::of(b, next.incarnation + 1)),
+                off_stack_origin(next),
+            ],
+        );
+    }
+
+    #[test]
+    fn grouped_rebase_creation_origin_offsets_a_carried_source_once() {
+        let ([pred, s0, s1, s2], [a, b, c]) = carried_origin_frames();
+        let slice = slice_between(&s0, &s1).unwrap();
+        let performed = slice_between(&s1, &s2).unwrap();
+        let footprint = Footprint::of(&s0, 1);
+        let shape = Shape::of(&slice, &footprint.marks, &Marks::of(&s1)).expect("shape");
+        let old = Footprint::of(&pred, 0);
+        let live_pred = Footprint::of(&s0, 0);
+        let live = Footprint::of(&s1, 1);
+        let (old_cards, _) = positional_cards(&slice, &s0);
+        let (live_cards, _) = positional_cards(&performed, &s1);
+        for (carried, source, partner) in [
+            (
+                carried_cards(&s0, pred.zone_changes_this_turn.len(), &old_cards),
+                departure_occurrence(&pred, &s0, a),
+                b,
+            ),
+            (
+                carried_cards(&s1, s0.zone_changes_this_turn.len(), &live_cards),
+                departure_occurrence(&s0, &s1, b),
+                c,
+            ),
+        ] {
+            let [carried] = &carried[..] else {
+                panic!("one carried card in each departure window");
+            };
+            assert_eq!(
+                ObjectIncarnationRef::of(carried.card.id, carried.card.incarnation),
+                source
+            );
+            assert_eq!(carried.partner.id, partner);
+        }
+
+        let member = Member {
+            start: s0,
+            end: s1,
+            slice,
+            predecessor: old,
+            footprint,
+            shape,
+        };
+        let (advanced, successors) = rebase(
+            &member,
+            &TemplateSide::of(&member),
+            &live_pred,
+            &member.end,
+            &live,
+            Vec::new(),
+        )
+        .expect("grouped rebase");
+        assert_eq!(library_ids(&successors), vec![c]);
+        assert!(!has_incarnation_slot(&advanced, &[c], b));
+        assert_eq!(
+            spec_origins(&performed),
+            vec![off_stack_origin(departure_occurrence(
+                &member.start,
+                &member.end,
+                b
+            ))],
+        );
+        assert_eq!(spec_origins(&advanced), spec_origins(&performed));
+    }
+
+    fn only_origin_removal(slice: &RepetitionSlice) -> &StackEntry {
+        let mut entries =
+            slice
+                .entries
+                .iter()
+                .filter_map(|entry| match entry.command.as_ref()? {
+                    ResolvedRulesCommand::StackRemoval(command) => Some(command.entry.as_ref()),
+                    _ => None,
+                });
+        let entry = entries.next().expect("one popped entry");
+        assert!(entries.next().is_none());
+        entry
+    }
+
+    // No currently applied loop in the reviewed tests/dumps reaches this steady allocator case.
+    // Board G does apply previous-pass Scutes but uses `MemberBinding`/`write_bound`; P9 Kiki/Goblin
+    // and Kiki/Angel perform, the applying Kiki/Exarch dump activates the original Kiki, and
+    // Magda’s Xorn/Magda are stable.
+    #[test]
+    fn steady_creation_origin_follows_a_previous_pass_creator() {
+        fn prior_mint(mut state: GameState) -> (GameState, ObjectId, StackEntry) {
+            let source = origin_fixture_card(&mut state, Zone::Battlefield, 4);
+            state.objects.get_mut(&source).unwrap().is_token = true;
+            let pin = captured_occurrence(&state, source);
+            let journal = &mut state.resolved_rules_journal;
+            let cause = journal.begin_proposal().unwrap();
+            journal
+                .record_token_creation(origin_token_command(
+                    pin,
+                    TokenCreationOrigin::default(),
+                    cause,
+                ))
+                .unwrap();
+            let id = ObjectId(state.next_object_id);
+            state.next_object_id += 1;
+            let controller = PlayerId(0);
+            let mut ability = ResolvedAbility::new(Effect::NoOp, Vec::new(), source, controller);
+            ability.source_incarnation = Some(pin.incarnation);
+            ability.trigger_source = Some(trigger_source_context_for_latch(
+                &state,
+                &state.objects[&source],
+            ));
+            let entry = StackEntry {
+                id,
+                source_id: source,
+                controller,
+                kind: StackEntryKind::ActivatedAbility {
+                    source_id: source,
+                    ability: Box::new(ability),
+                },
+            };
+            (state, source, entry)
+        }
+
+        let predecessor = GameState::new_two_player(7);
+        let mut next_predecessor = predecessor.clone();
+        next_predecessor.next_object_id += 4;
+        let (start, a, entry) = prior_mint(predecessor);
+        let (live, b, mut popped) = prior_mint(next_predecessor);
+        let (old_pin, new_pin) = (
+            captured_occurrence(&start, a),
+            captured_occurrence(&live, b),
+        );
+        assert_eq!(old_pin.incarnation, new_pin.incarnation);
+        assert!(start.objects[&a].is_token && live.objects[&b].is_token);
+        assert!(!live.objects.contains_key(&a));
+        let strides = Strides::measure(&start, &live).unwrap();
+        let rebase = Rebase::steady(&Marks::of(&start), &strides);
+        let mut id = a.0;
+        assert_eq!(rebase.advance(Allocator::Object, &mut id), Some(()));
+        assert_eq!(ObjectId(id), b);
+        let popped_id = popped.id;
+        let ability = popped.ability_mut().unwrap();
+        ability.stamp_creation_origin(popped_id, &live);
+        let stacked_expected = *ability.creation_origin.get();
+        assert_eq!(
+            stacked_expected,
+            TokenCreationOrigin {
+                stack_entry: Some(popped_id),
+                source_incarnation: Some(new_pin),
+            },
+        );
+        let host_expected =
+            *crate::game::replacement::replacement_host_creation_origin(&live, b).get();
+        assert_eq!(host_expected, off_stack_origin(new_pin));
+
+        for (stack_entry, expected) in [(Some(entry.id), stacked_expected), (None, host_expected)] {
+            let token = ObjectIncarnationRef::of(ObjectId(start.next_object_id), 1);
+            let mut template = RepetitionSlice {
+                entries: im::vector![origin_token_entry(
+                    1,
+                    token,
+                    TokenCreationOrigin {
+                        stack_entry,
+                        source_incarnation: Some(old_pin),
+                    },
+                )],
+                ..RepetitionSlice::default()
+            };
+            if stack_entry.is_some() {
+                let ordinal = ResolvedCommandOrdinal(0);
+                let cause = RulesExecutionNodeRef::Proposal(ordinal);
+                template
+                    .entries
+                    .push_front(Arc::new(ResolvedCommandJournalEntry {
+                        ordinal,
+                        node: cause,
+                        command: Some(ResolvedRulesCommand::StackRemoval(Box::new(
+                            ResolvedStackRemovalCommand {
+                                entry: Box::new(entry.clone()),
+                                index: 0,
+                                resulting_depth: 0,
+                                cause,
+                            },
+                        ))),
+                    }));
+            }
+            assert!(template.entries.iter().all(|row| match &row.command {
+                Some(ResolvedRulesCommand::TokenCreation(command)) => command.object.object_id != a,
+                Some(ResolvedRulesCommand::StackRemoval(_)) => true,
+                _ => false,
+            }));
+            assert!(positional_cards(&template, &start).0.is_empty());
+            let delta = steady_origin_delta(template, &start, &live, |_| 0);
+            let Stride::Steady {
+                positional,
+                carried,
+                ..
+            } = &delta.stride
+            else {
+                panic!("steady delta");
+            };
+            assert!(positional.is_empty() && carried.is_empty());
+            let advanced = delta.advancing().advance(&live).expect("steady advance");
+            assert_eq!(
+                has_incarnation_slot(&advanced, &[], b),
+                stack_entry.is_some()
+            );
+            if stack_entry.is_some() {
+                let removal = only_origin_removal(&advanced);
+                assert_eq!(removal.id, popped_id);
+                let ability = removal.ability().unwrap();
+                assert_eq!(
+                    ability.trigger_source.as_ref().unwrap().identity.reference,
+                    new_pin
+                );
+                assert_eq!(
+                    (ability.source_id, ability.source_incarnation),
+                    (b, Some(new_pin.incarnation))
+                );
+            }
+            assert_eq!(spec_origins(&advanced), vec![expected]);
+        }
+    }
+
+    // No currently applied loop in the reviewed tests/dumps reaches this already-departed
+    // token-creating source at the pass boundary. The Ashnod’s Altar/Scute LKI test starts before
+    // the sacrifice and runs with detection off; Board G’s matched creators are live; the Kiki
+    // and Magda comparisons do not exercise a pending creator trigger whose source left before
+    // the pass.
+    #[test]
+    fn steady_creation_origin_follows_a_departed_trigger_source() {
+        use crate::game::scenario::{GameScenario, P0, P1};
+
+        let perform = |epoch| {
+            let mut scenario = GameScenario::new();
+            scenario.at_phase(crate::types::phase::Phase::PreCombatMain);
+            let traveler = scenario
+                .add_creature(P1, "Doomed Traveler", 1, 1)
+                .from_oracle_text_with_keywords(
+                    &[],
+                    "When this creature dies, create a 1/1 white Spirit creature token with flying.",
+                )
+                .id();
+            let murder = scenario
+                .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
+                .id();
+            let mut runner = scenario.build();
+            runner
+                .state_mut()
+                .objects
+                .get_mut(&traveler)
+                .unwrap()
+                .incarnation = epoch;
+            let old = captured_occurrence(runner.state(), traveler);
+            runner.cast(murder).target_object(traveler).commit();
+            runner.pass_both_players();
+
+            let start = runner.state().clone();
+            assert_eq!(
+                start.stack.len(),
+                1,
+                "only Traveler's trigger remains after Murder"
+            );
+            let pending = &start.stack[0];
+            let ability = pending.ability().unwrap();
+            assert_eq!(
+                ability.trigger_source.as_ref().unwrap().identity.reference,
+                old
+            );
+            assert_eq!(start.objects[&traveler].zone, Zone::Graveyard);
+            assert_eq!(start.objects[&traveler].incarnation, old.incarnation + 1);
+            assert!(start.current_trigger_event.is_none());
+            runner.pass_both_players();
+
+            let performed =
+                slice_between(&start, runner.state()).expect("trigger resolution journal");
+            let records = RepetitionSlice {
+                entries: performed
+                    .entries
+                    .into_iter()
+                    .filter(|row| {
+                        matches!(
+                            row.command,
+                            Some(
+                                ResolvedRulesCommand::StackRemoval(_)
+                                    | ResolvedRulesCommand::TokenCreation(_)
+                            )
+                        )
+                    })
+                    .collect(),
+                ..RepetitionSlice::default()
+            };
+            assert_eq!(records.entries.len(), 2);
+            let popped = only_origin_removal(&records);
+            assert_eq!(popped.id, pending.id);
+            let source = popped.ability().unwrap().trigger_source.as_ref().unwrap();
+            assert_eq!(source.identity.reference, old);
+            let token = records
+                .entries
+                .iter()
+                .find_map(|row| match row.command.as_ref()? {
+                    ResolvedRulesCommand::TokenCreation(command) => Some(command),
+                    _ => None,
+                })
+                .expect("the trigger makes a Spirit");
+            assert_ne!(token.object.object_id, traveler);
+            assert_eq!(
+                runner.state().objects[&token.object.object_id].name,
+                "Spirit"
+            );
+            let expected = TokenCreationOrigin {
+                stack_entry: Some(popped.id),
+                source_incarnation: Some(old),
+            };
+            assert_eq!(spec_origins(&records), vec![expected]);
+            (start, records, expected)
+        };
+        let (start, template, origin) = perform(4);
+        let (live, _, expected) = perform(8);
+        let old = origin.source_incarnation.unwrap();
+        let new = expected.source_incarnation.unwrap();
+        assert_eq!(old.object_id, new.object_id);
+        assert!(old.object_id.0 < start.next_object_id);
+        assert_eq!(
+            Marks::of(&start).numeric,
+            Marks::of(&live).numeric,
+            "zero allocator strides"
+        );
+        assert!(positional_cards(&template, &start).0.is_empty());
+        assert!(has_incarnation_slot(&template, &[], old.object_id));
+        let advance = |template| {
+            steady_origin_delta(template, &start, &live, |slot| match slot {
+                Named::Incarnation(id) if *id == old.object_id => {
+                    i128::from(new.incarnation) - i128::from(old.incarnation)
+                }
+                _ => 0,
+            })
+            .advancing()
+            .advance(&live)
+            .expect("steady advance")
+        };
+
+        let positive = advance(template.clone());
+        let popped = only_origin_removal(&positive);
+        assert_eq!(Some(popped.id), expected.stack_entry);
+        let source = popped.ability().unwrap().trigger_source.as_ref().unwrap();
+        assert_eq!(source.identity.reference, new);
+        assert_eq!(spec_origins(&positive), vec![expected]);
+
+        let mut older = template.clone();
+        let token = older
+            .entries
+            .iter_mut()
+            .find(|row| matches!(row.command, Some(ResolvedRulesCommand::TokenCreation(_))))
+            .expect("the reduced slice has the performed Spirit command");
+        token.operands(&mut |operand| {
+            if let Operand::CreationOrigin(origin) = operand {
+                origin.source_incarnation =
+                    Some(ObjectIncarnationRef::of(old.object_id, old.incarnation - 1));
+            }
+        });
+        let absent = TokenCreationOrigin {
+            source_incarnation: None,
+            ..expected
+        };
+        assert_eq!(spec_origins(&advance(older)), vec![absent]);
+
+        let slotless = RepetitionSlice {
+            entries: template
+                .entries
+                .into_iter()
+                .filter(|row| matches!(row.command, Some(ResolvedRulesCommand::TokenCreation(_))))
+                .collect(),
+            ..RepetitionSlice::default()
+        };
+        assert!(!has_incarnation_slot(&slotless, &[], old.object_id));
+        assert_eq!(spec_origins(&advance(slotless)), vec![absent]);
+    }
+
+    /// An exact start pin follows the new start; a full pair offsets once, and no evidence blanks.
     #[test]
     fn creation_origin_incarnation_advances_for_a_reentered_creator() {
         let mut scenario = crate::game::scenario::GameScenario::new();
@@ -18343,21 +19327,21 @@ mod tests {
         let before = runner.state().clone();
         runner.pass_both_players();
         let after = runner.state().clone();
-        let slice = slice_between(&before, &after).expect("one repetition window");
-        let origin = |slice: &RepetitionSlice| {
-            slice
+        let performed = slice_between(&before, &after).expect("one repetition window");
+        let slice = RepetitionSlice {
+            entries: performed
                 .entries
-                .iter()
-                .find_map(|entry| match entry.command.as_ref()? {
-                    ResolvedRulesCommand::TokenCreation(command) => match &command.body {
-                        crate::types::resolved_commands::ResolvedTokenBody::Spec {
-                            spec, ..
-                        } => Some(*spec.creation_origin.get()),
-                        _ => None,
-                    },
-                    _ => None,
+                .into_iter()
+                .filter(|entry| {
+                    matches!(entry.command, Some(ResolvedRulesCommand::TokenCreation(_)))
                 })
-                .expect("the token command carries its origin")
+                .collect(),
+            ..RepetitionSlice::default()
+        };
+        let origin = |slice: &RepetitionSlice| {
+            let origins = spec_origins(slice);
+            assert_eq!(origins.len(), 1);
+            origins[0]
         };
         let seeded = origin(&slice);
         let source = seeded
@@ -18368,29 +19352,59 @@ mod tests {
         moved.objects.get_mut(&instigator).unwrap().incarnation =
             source.incarnation.checked_add(4).expect("no overflow");
         let mut advanced = slice.clone();
-        advance_creation_origin_incarnations(&mut advanced, &[], &[], Some([&before, &moved]));
+        let same_id = |source: ObjectIncarnationRef, _| OriginSourceMove::Mapped {
+            id: source.object_id,
+            successor_incarnations: None,
+        };
+        finish_creation_origin_sources(
+            &slice,
+            &mut advanced,
+            [&before.objects, &moved.objects],
+            None,
+            same_id,
+        );
         assert_eq!(
             origin(&advanced).source_incarnation,
             Some(ObjectIncarnationRef::of(instigator, source.incarnation + 4)),
             "a re-entering creator advances its origin incarnation"
         );
 
-        let mut positional = slice.clone();
-        advance_creation_origin_incarnations(
+        let mut offset = slice.clone();
+        offset.operands(&mut |operand| {
+            if let Operand::CreationOrigin(origin) = operand {
+                origin.source_incarnation =
+                    Some(ObjectIncarnationRef::of(instigator, source.incarnation + 2));
+            }
+        });
+        let mut positional = offset.clone();
+        finish_creation_origin_sources(
+            &offset,
             &mut positional,
-            &[instigator],
-            &[],
-            Some([&before, &moved]),
+            [&before.objects, &moved.objects],
+            None,
+            |pin, _| OriginSourceMove::Mapped {
+                id: pin.object_id,
+                successor_incarnations: Some([
+                    source.incarnation,
+                    moved.objects[&instigator].incarnation,
+                ]),
+            },
         );
         assert_eq!(
             origin(&positional).source_incarnation,
-            Some(source),
-            "a positional object's origin is left to the positional card pass"
+            Some(ObjectIncarnationRef::of(instigator, source.incarnation + 6)),
+            "the full successor pair applies the offset once"
         );
 
         let mut missing = slice.clone();
         let empty = GameState::new_two_player(7);
-        advance_creation_origin_incarnations(&mut missing, &[], &[], Some([&before, &empty]));
+        finish_creation_origin_sources(
+            &slice,
+            &mut missing,
+            [&before.objects, &empty.objects],
+            None,
+            same_id,
+        );
         assert_eq!(
             origin(&missing).source_incarnation,
             None,

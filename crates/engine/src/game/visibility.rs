@@ -4579,6 +4579,25 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
     // to a viewer. Unconditional for every viewer (seated, unseated,
     // hand-disclosure), with no viewer branch and no `IdentityProjection` input.
     clear_internal_creation_origins(&mut filtered);
+    // The scalar `WaitingFor` prompt carriers are reset here on the per-viewer
+    // `filtered` copy, alongside the other viewer-only projection carriers.
+    match &mut filtered.waiting_for {
+        WaitingFor::PopulateChoice {
+            creation_origin, ..
+        }
+        | WaitingFor::VoteChoice {
+            creation_origin, ..
+        }
+        | WaitingFor::ChooseOneOfBranch {
+            creation_origin, ..
+        }
+        | WaitingFor::EachPlayerCopyChosenSelection {
+            creation_origin, ..
+        } => {
+            *creation_origin = DisplayOnly::default();
+        }
+        _ => {}
+    }
 
     // CR 401.2 + CR 401.4: a hidden ordered zone publishes no position. Masking
     // a hidden card's printed identity is not enough by itself: viewers keep
@@ -5975,10 +5994,11 @@ fn redact_public_zone_change_record(
 }
 
 /// Charter Decision 7: resets every internal creation-origin carrier on a
-/// per-viewer filtered state projection. Unconditional for all viewers: clears
-/// replacement continuations, a parked replacement event and delivery boundary,
-/// the parked die-roll instruction and token battlefield entry, and the scalar
-/// `WaitingFor` prompt carriers. Trusted state and persisted full-state
+/// per-viewer filtered state projection except the scalar `WaitingFor` prompt
+/// carriers, which `filter_state_for_scope` resets on its `filtered` copy.
+/// Unconditional for all viewers: clears replacement continuations, a parked
+/// replacement event and delivery boundary, and the parked die-roll instruction
+/// and token battlefield entry. Trusted state and persisted full-state
 /// serialization are untouched.
 fn clear_internal_creation_origins(state: &mut GameState) {
     for ability in state.replacement_continuations.iter_mut() {
@@ -5995,23 +6015,6 @@ fn clear_internal_creation_origins(state: &mut GameState) {
     }
     if let Some(entry) = state.pending_token_battlefield_entry.as_deref_mut() {
         entry.creation_origin = DisplayOnly::default();
-    }
-    match &mut state.waiting_for {
-        WaitingFor::PopulateChoice {
-            creation_origin, ..
-        }
-        | WaitingFor::VoteChoice {
-            creation_origin, ..
-        }
-        | WaitingFor::ChooseOneOfBranch {
-            creation_origin, ..
-        }
-        | WaitingFor::EachPlayerCopyChosenSelection {
-            creation_origin, ..
-        } => {
-            *creation_origin = DisplayOnly::default();
-        }
-        _ => {}
     }
 }
 
@@ -7840,7 +7843,9 @@ mod tests {
             }
         }
 
-        // The unconditional reset clears every carrier directly.
+        // The unconditional helper clears every non-prompt carrier directly;
+        // the scalar `WaitingFor` prompt carriers are reset by the projection
+        // (`filter_state_for_scope`), asserted for every viewer above.
         let mut cleared = state.clone();
         clear_internal_creation_origins(&mut cleared);
         assert!(cleared
@@ -7879,11 +7884,6 @@ mod tests {
             .creation_origin
             .get()
             .is_empty());
-        assert!(matches!(
-            &cleared.waiting_for,
-            WaitingFor::PopulateChoice { creation_origin, .. }
-                if creation_origin.get().is_empty()
-        ));
         // The source state was unaffected (a clone was reset).
         assert_eq!(
             state.replacement_continuations[0].creation_origin.get(),
