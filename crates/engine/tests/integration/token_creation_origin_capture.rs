@@ -4753,7 +4753,7 @@ fn an_exploiting_creature_is_named_even_when_it_sacrifices_itself() {
         scenario.at_phase(Phase::PreCombatMain);
         let other = scenario.add_creature(P0, "Runeclaw Bear", 2, 2).id();
         let gravecaller = scenario
-            .add_creature_to_hand_from_oracle(P0, "Rakshasa Gravecaller", 5, 6, GRAVECALLER)
+            .add_creature_to_hand_from_oracle(P0, "Rakshasa Gravecaller", 3, 6, GRAVECALLER)
             .id();
         let mut runner = scenario.build();
 
@@ -4782,6 +4782,89 @@ fn an_exploiting_creature_is_named_even_when_it_sacrifices_itself() {
             .collect();
         assert_eq!(named, [Some(maker); 2], "exploited itself: {itself}");
     }
+}
+
+/// CR 400.7 + CR 113.7: Skull Skaab watches any exploit. Blinked while its own
+/// exploit waits, the new Skaab sees the old one exploit and makes the Zombie.
+#[test]
+fn a_blinked_exploiter_names_the_permanent_that_saw_the_exploit() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let skaab = scenario.add_real_card(P0, "Skull Skaab", Zone::Hand, db);
+    let cloudshift = scenario.add_real_card(P0, "Cloudshift", Zone::Hand, db);
+    let victim = scenario.add_creature(P0, "Runeclaw Bear", 2, 2).id();
+    scenario.with_mana_pool(
+        P0,
+        [
+            ManaType::Colorless,
+            ManaType::Blue,
+            ManaType::Black,
+            ManaType::White,
+        ]
+        .map(|color| ManaUnit::new(color, ObjectId(0), false, vec![]))
+        .to_vec(),
+    );
+    let mut runner = scenario.build();
+    let choose_victim = |runner: &mut GameRunner| {
+        assert!(
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::TriggerTargetSelection { .. }
+            ),
+            "{:?}",
+            runner.state().waiting_for
+        );
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(victim)),
+            })
+            .expect("choose what to exploit");
+    };
+
+    runner.cast(skaab).commit();
+    for _ in 0..2 {
+        runner.act(GameAction::PassPriority).expect("it enters");
+    }
+    let old = occurrence(&runner, skaab);
+    choose_victim(&mut runner);
+    runner.cast(cloudshift).target_object(skaab).commit();
+    for _ in 0..2 {
+        runner.act(GameAction::PassPriority).expect("it blinks");
+    }
+    let new = occurrence(&runner, skaab);
+    assert_ne!(old, new);
+    choose_victim(&mut runner);
+
+    // The new Skaab's exploit resolves first and is declined.
+    let mut events = Vec::new();
+    for accept in [false, true] {
+        pass_until_choice_or_rest(&mut runner, &mut events);
+        events.extend(
+            runner
+                .act(GameAction::DecideOptionalEffect { accept })
+                .expect("answer the exploit")
+                .events,
+        );
+    }
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    assert_eq!(runner.state().objects[&victim].zone, Zone::Graveyard);
+    let exploiters: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::CreatureExploited {
+                exploiter_incarnation,
+                ..
+            } => *exploiter_incarnation,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(exploiters, [old.incarnation], "reach guard");
+    let created = token_creation_origins(&events);
+    let [(_, Some(_), named)] = created[..] else {
+        panic!("{created:?}");
+    };
+    assert_eq!(named, Some(new));
 }
 
 fn assert_death_trigger_maker(name: &str, oracle: &str, delayed: bool) {

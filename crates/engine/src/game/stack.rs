@@ -2839,16 +2839,21 @@ fn stamp_resolved_stack_entry_creation_origin(state: &GameState, entry: &mut Sta
             trigger_event,
             ..
         } => {
-            // CR 702.110b + CR 603.10a: a creature that exploits itself
-            // triggers from the graveyard, but the event records the permanent
-            // that exploited.
+            // CR 702.110b + CR 603.10a: a creature that left before it exploited
+            // triggers from its new zone, but the event records the permanent
+            // that exploited. One on the battlefield is its own source, even as
+            // a later occurrence of that card (CR 400.7).
             if let Some(GameEvent::CreatureExploited {
                 exploiter,
                 exploiter_incarnation: Some(incarnation),
                 ..
             }) = trigger_event
             {
-                if *exploiter == ability.source_id {
+                let left = ability
+                    .trigger_source
+                    .as_ref()
+                    .is_some_and(|source| source.identity.expected_zone != Zone::Battlefield);
+                if left && *exploiter == ability.source_id {
                     ability.capture_token_maker(Some(ObjectIncarnationRef::of(
                         *exploiter,
                         *incarnation,
