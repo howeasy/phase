@@ -207,9 +207,8 @@ export function GameLogPanel() {
   }, [gameSessionGeneration, hasGame, isMobile, logPanelLastChoice, setLogPanelOpen]);
 
   useEffect(() => {
-    // A phone's sheet would lie over the result, so there it opens only by hand.
-    if (isGameOver && !isPhone) setLogPanelOpen(true);
-  }, [isGameOver, isPhone, setLogPanelOpen]);
+    if (isGameOver) setLogPanelOpen(true);
+  }, [isGameOver, setLogPanelOpen]);
 
   // Before the prompt takes focus, and without touching the remembered choice.
   useLayoutEffect(() => {
@@ -441,11 +440,11 @@ export function GameLogPanel() {
           className={`[body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[--restore-end:calc(max(64px,3rem_+_2px)_+_48px_+_env(safe-area-inset-left,0px))] [body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[&>div:not([data-log-header])]:pl-[var(--restore-end)]! relative flex ${isPhone ? "h-full" : "h-[min(50dvh,28rem)] min-[640px]:max-lg:portrait:h-[min(30dvh,28rem)] lg:h-full lg:w-80 lg:border-l lg:border-t-0"} w-full shrink-0 flex-col border-t border-gray-700 ${isPhone ? "bg-gray-900" : "bg-gray-900/95"} pb-[env(safe-area-inset-bottom)] shadow-2xl max-lg:overflow-y-auto max-lg:[container:game-log/size] max-lg:[--spacing:4px] max-lg:[--text-sm:min(0.875rem,18px)]`}
         >
           {isPhone && (
-            <div data-log-sheet-grip="" aria-hidden="true" className="flex shrink-0 touch-none justify-center pt-2">
+            <div data-log-sheet-grip="" aria-hidden="true" className="flex shrink-0 touch-none justify-center pt-2 [@container_game-log_(height<260px)]:pt-1">
               <span className="h-1 w-10 rounded-full bg-gray-600" />
             </div>
           )}
-          <div data-log-header="" className={`${isPhone ? "touch-none " : ""}flex shrink-0 items-center gap-1 border-b border-gray-700 px-3 py-2 max-lg:[@media(max-height:380px)]:py-1 max-lg:pr-[max(12px,env(safe-area-inset-right,0px))] max-lg:[body:has([data-un-launcher])_&]:pl-[calc(64px_+_env(safe-area-inset-left,0px))]`}>
+          <div data-log-header="" className={`${isPhone ? "touch-none " : ""}flex shrink-0 items-center gap-1 border-b border-gray-700 px-3 py-2 max-lg:[@media(max-height:380px)]:py-1 [@container_game-log_(height<260px)]:py-0! max-lg:pr-[max(12px,env(safe-area-inset-right,0px))] max-lg:[body:has([data-un-launcher])_&]:pl-[calc(64px_+_env(safe-area-inset-left,0px))]`}>
             <h3 className={`ml-[max(0px,var(--restore-end,0px)_-_12px)] max-lg:[body:has([data-un-launcher])_&]:ml-[max(0px,var(--restore-end,0px)_-_64px_-_env(safe-area-inset-left,0px))] min-w-0 flex-1 truncate text-sm font-semibold text-gray-100 max-lg:text-[min(0.875rem,18px)] ${PEEK_LOG_TITLE_SLOT}`}>{t("log.title")}</h3>
             <div data-log-actions="" className="flex shrink-0 items-center gap-1 [@container_game-log_(height<105px)]:gap-0">
               <button
@@ -499,20 +498,20 @@ export function GameLogPanel() {
                 Reserve one 37px event plus 8px on each side. */}
             <div ref={bodyRef} onScroll={handleScroll} className="relative flex min-h-0 flex-1 flex-col overflow-y-auto [@container_game-log_(height<105px)]:[body:has([data-un-launcher])_&]:pl-[calc(64px_+_env(safe-area-inset-left,0px))] max-lg:pr-[env(safe-area-inset-right,0px)]">
               {searchOpen && (
-                <div className="flex shrink-0 items-center gap-2 border-b border-gray-800 px-3 py-1.5">
+                <div className="flex shrink-0 items-center gap-2 border-b border-gray-800 px-3 py-1.5 [@container_game-log_(height<260px)]:py-0">
                   <label className="sr-only" htmlFor="game-log-search">{t("log.searchLabel")}</label>
                   <input ref={focusSearchField} id="game-log-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder={t("log.searchPlaceholder")} className="block min-h-[44px] w-full min-w-0 rounded-md border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200 placeholder:text-gray-600 focus:border-cyan-500 focus:outline-none" />
                   <span className="shrink-0 text-[10px] tabular-nums text-gray-500">{filterSummary}</span>
                 </div>
               )}
-              {narrowed && (
+              {narrowed && !(isPhone && searchOpen && turnFilter == null && categoryFilter.size === 0) && (
                 <div className="flex shrink-0 items-center justify-between gap-2 border-b border-gray-800 px-3 text-[11px] text-gray-300">
                   <span className="min-w-0 truncate">{t("log.filtered")}</span>
                   <button type="button" onClick={clearAndStay} className="min-h-[44px] shrink-0 rounded px-2 text-cyan-300 hover:bg-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400">{t("log.clearFilters")}</button>
                 </div>
               )}
 
-              <div ref={scrollRef} role="region" tabIndex={0} aria-label={t("log.title")} onScroll={handleScroll} className="relative select-text [@container_game-log_(height<53px)]:py-0 flex-1 min-h-[min(100%,112px)] overflow-y-auto px-2 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400">
+              <div ref={scrollRef} role="region" tabIndex={0} aria-label={t("log.title")} onScroll={handleScroll} className={`${isPhone ? "[mask-image:linear-gradient(to_bottom,transparent,black_1.25rem)] " : ""}relative select-text [@container_game-log_(height<53px)]:py-0 flex-1 min-h-[min(100%,112px)] overflow-y-auto px-2 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400`}>
                 {rows.length === 0 ? (
                   <div className="py-4 text-center text-xs text-gray-500">
                     <p>{t("log.noMatchingEvents")}</p>

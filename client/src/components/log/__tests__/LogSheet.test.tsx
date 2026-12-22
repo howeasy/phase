@@ -71,6 +71,15 @@ describe("the game log sheet on a phone", () => {
     expect(document.querySelector("[data-log-jump]")).toBeNull();
   });
 
+  it("marks the menu button while Details is shown", () => {
+    openSheet();
+    fireEvent.click(screen.getByRole("button", { name: "Log options" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+
+    expect(screen.getByRole("button", { name: "Log options" }).querySelector("[data-log-dot]")).not.toBeNull();
+  });
+
   it("takes one Escape for the search and the next for itself", () => {
     openSheet();
     fireEvent.click(screen.getByRole("button", { name: "Search game log" }));
@@ -100,12 +109,21 @@ describe("the game log sheet on a phone", () => {
     expect(isOpen()).toBe(false);
   });
 
-  it("does not open by itself over the result when the game ends", () => {
+  it("opens when the game ends, as the docked log does", () => {
     render(<GameLogPanel />);
 
     ask({ type: "GameOver", data: { winner: 0 } } as unknown as WaitingFor);
 
+    expect(isOpen()).toBe(true);
+  });
+
+  it("closes from its X and remembers that", () => {
+    openSheet();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close game log" }));
+
     expect(isOpen()).toBe(false);
+    expect(usePreferencesStore.getState().logPanelLastChoice).toBe("closed");
   });
 
   it("stays open while another player is asked", () => {

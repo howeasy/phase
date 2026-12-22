@@ -80,7 +80,7 @@ export function LogArt({ name }: { name: string }) {
       data-log-art=""
       // A short half-height log shows one row at a time, so the tile stays
       // within its line of text there.
-      className="mt-0.5 block h-9 w-11 shrink-0 overflow-hidden rounded-md border-2 bg-slate-700 [@container_game-log_(height<160px)]:mt-0 [@container_game-log_(height<160px)]:h-5 [@container_game-log_(height<160px)]:w-6"
+      className="mt-0.5 block h-9 w-11 shrink-0 overflow-hidden rounded-md border-2 bg-slate-700 [@container_game-log_(height<260px)]:mt-0 [@container_game-log_(height<260px)]:h-6 [@container_game-log_(height<260px)]:w-8"
       style={{ borderColor: card ? frameColor(card.colors) : "transparent" }}
     >
       {card && <ArtImage name={card.name} faceIndex={card.faceIndex} />}

@@ -103,7 +103,7 @@ export function LogMenu({
           <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
             <path d="M4 11.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm6 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z" />
           </svg>
-          {narrowed && <LogFilterDot />}
+          {(narrowed || view !== "timeline") && <LogFilterDot />}
         </button>
       )}
     >
@@ -140,7 +140,7 @@ export function LogMenu({
             ))}
           </div>
           <button type="button" onClick={onClear} className={`${ROW} self-start text-cyan-300 hover:bg-gray-800`}>{t("log.clearFilters")}</button>
-          <div className="flex items-center gap-1 border-t border-white/10 pt-2">
+          <div className="sticky -bottom-1 -mx-3 -mb-2 flex items-center gap-1 border-t border-white/10 bg-[#0a0f1b] px-3 py-2">
             <button type="button" onClick={() => { onCopy(); close(); }} aria-label={t("log.copyFiltered", { count: entryCount })} className={`${ROW} min-w-[44px] bg-gray-800 text-white hover:bg-gray-700`}>{t("log.copy")}</button>
             <button type="button" onClick={() => { onExport(); close(); }} aria-label={t("log.exportFiltered", { count: entryCount })} className={`${ROW} min-w-[44px] bg-gray-800 text-white hover:bg-gray-700`}>{t("log.export")}</button>
             <span className="ml-auto text-[10px] tabular-nums text-gray-500">{t("log.filterSummary", { count: entryCount })}</span>
