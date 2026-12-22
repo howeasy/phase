@@ -1244,11 +1244,11 @@ pub fn resolve(
                     .push(crate::types::ability::ChosenAttribute::Color(color));
             }
         }
-        let recorded = *ability.creation_origin.get();
-        if !recorded.is_empty()
-            && recorded.source_incarnation != Some(source_context.identity.reference)
-        {
-            delayed_ability.capture_delayed_maker(recorded.source_incarnation);
+        // An unrecorded maker stays unknown: the rules source can be a card the
+        // creating ability only affected, or one its own cost moved.
+        let maker = ability.creation_origin.get().source_incarnation;
+        if maker != Some(source_context.identity.reference) {
+            delayed_ability.capture_delayed_maker(maker);
         }
         delayed_ability.set_trigger_source_recursive(source_context);
     }

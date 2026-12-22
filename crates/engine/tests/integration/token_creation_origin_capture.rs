@@ -4758,7 +4758,7 @@ fn assert_death_trigger_maker(name: &str, oracle: &str, delayed: bool) {
 /// copies of something else.
 #[test]
 fn tokens_reshaped_by_mystic_reflection_keep_the_spell_that_made_them() {
-    const REFLECTION: &str = "Choose target nonlegendary creature. The next time one or more creatures or planeswalkers enter this turn, they enter as copies of the chosen creature.\nForetell {4}{U} (During your turn, you may pay {2} and exile this card from your hand face down. Cast it on a later turn for its foretell cost.)";
+    const REFLECTION: &str = "Choose target nonlegendary creature. The next time one or more creatures or planeswalkers enter this turn, they enter as copies of the chosen creature.\nForetell {U} (During your turn, you may pay {2} and exile this card from your hand face down. Cast it on a later turn for its foretell cost.)";
     for (name, oracle, targets_bear, count) in [
         (
             "Raise the Alarm",
@@ -4812,4 +4812,55 @@ fn tokens_reshaped_by_mystic_reflection_keep_the_spell_that_made_them() {
             .collect();
         assert_eq!(created, vec![(Some(entry), Some(spell)); count], "{name}");
     }
+}
+
+/// CR 605.3b + CR 400.7: a mana ability records no maker for a delayed trigger
+/// it creates. The token then names none, never the card its cost put into the
+/// graveyard.
+#[test]
+fn a_delayed_token_from_a_sacrificed_mana_source_does_not_name_its_graveyard_card() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    scenario.with_library_top(P0, &["Forest", "Forest"]);
+    scenario.with_library_top(P1, &["Forest", "Forest"]);
+    let relic = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Muster Relic",
+            0,
+            1,
+            "{T}, Sacrifice this artifact: Add {G}. At the beginning of the next end step, create a 1/1 white Soldier creature token.",
+        )
+        .as_artifact()
+        .id();
+    let mut runner = scenario.build();
+    let mut events = runner
+        .act(GameAction::ActivateAbility {
+            source_id: relic,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate the mana ability")
+        .events;
+    assert_eq!(runner.state().objects[&relic].zone, Zone::Graveyard);
+    assert!(
+        runner.state().stack.is_empty(),
+        "reach guard: a mana ability does not use the stack"
+    );
+    for _ in 0..24 {
+        if token_count(&runner, "Soldier") == 1 {
+            break;
+        }
+        events.extend(
+            runner
+                .act(GameAction::PassPriority)
+                .expect("pass priority")
+                .events,
+        );
+    }
+    let created = token_creation_origins(&events);
+    let [(source, Some(_), None)] = created[..] else {
+        panic!("{created:?}");
+    };
+    assert_eq!(source, relic);
 }
