@@ -4755,6 +4755,8 @@ describe("logArtCard", () => {
       }),
       "lightning bolt": validCardEntry(),
       scrap: named("Scrap", "Instant"),
+      fire: named("Fire // Ice", "Instant // Instant", { face_names: ["fire", "ice"], oracle_id: "fire-ice" }),
+      "start // fire": named("Start // Fire", "Instant // Sorcery", { face_names: ["start", "fire"], oracle_id: "start-fire" }),
       "token:scrap": named("Scrap", "Token Artifact"),
       treasure: named("Treasure", "Card", { layout: "front_card" }),
     }));
@@ -4767,6 +4769,8 @@ describe("logArtCard", () => {
     // A token that copies the card is that card; a different one is not.
     expect(logArtCard("Llanowar Elves")).not.toBeNull();
     expect(logArtCard("Scrap")).toBeNull();
+    // Half of two different cards.
+    expect(logArtCard("Fire")).toBeNull();
     // Not the card that merely has a face of that name.
     expect(logArtCard("Lightning Bolt")).toMatchObject({ name: "Lightning Bolt", faceIndex: 0 });
     expect(logArtCard("Treasure")).toBeNull();

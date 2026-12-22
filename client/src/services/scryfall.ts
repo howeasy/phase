@@ -1436,8 +1436,12 @@ export interface LogArtCard {
 export function logArtCard(cardName: string): LogArtCard | null {
   const name = normalizeCardName(cardName).toLowerCase();
   const named = lookupEntryByName(cardName);
-  // A card's own name wins: some cards carry another card's name on a face.
-  const entry = named ?? backFaces().get(name);
+  const backed = backFaces().get(name);
+  // A card's own full name wins: some cards carry another card's name on a
+  // face. Half a name that another card also carries could mean either.
+  const own = named && normalizeCardName(named.name).toLowerCase() === name;
+  if (!own && named && backed !== undefined && backed?.oracle_id !== named.oracle_id) return null;
+  const entry = named ?? backed;
   if (!entry || entry.layout === "front_card") return null;
   const token = scryfallDataResolved?.[`token:${name}`];
   if (token && token.type_line !== `Token ${entry.type_line}`) return null;
