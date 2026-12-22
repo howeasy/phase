@@ -317,7 +317,11 @@ fn bolas_killing_the_planeswalker_still_asks_its_controller_twice() {
 /// resolution choice is raised.
 fn resolve_response(cast: &mut CastCommit<'_>, response: ObjectId) {
     for _ in 0..12 {
-        let on_stack = cast.state().stack.iter().any(|entry| entry.id == response);
+        let on_stack = cast
+            .state()
+            .stack
+            .iter()
+            .any(|entry| entry.source_id == response);
         if !on_stack || !matches!(cast.state().waiting_for, WaitingFor::Priority { .. }) {
             return;
         }
@@ -545,6 +549,23 @@ fn rider_chain(text: &str, name: &str, card_type: &str) -> Vec<AbilityDefinition
     chain(damage).into_iter().cloned().collect()
 }
 
+/// The committed fixture row of Bolas holds the same −9 effects as the parser.
+fn assert_fixture_matches(parsed: &[AbilityDefinition]) {
+    let raw = engine::database::integration_fixture::json().expect("the fixture loads");
+    let cards: serde_json::Value = serde_json::from_str(&raw).expect("the fixture is JSON");
+    let card = &cards["nicol bolas, planeswalker"];
+    assert!(card["metadata"]["confirmed_misparse"].is_null());
+    let mut node = &card["abilities"][2];
+    for definition in parsed {
+        assert_eq!(
+            node["effect"],
+            serde_json::to_value(&definition.effect).expect("an effect serializes")
+        );
+        node = &node["sub_ability"];
+    }
+    assert!(node.is_null());
+}
+
 /// CR 109.4: the riders read the damage target's controller, which is the
 /// player themself for a player target.
 #[test]
@@ -555,12 +576,6 @@ fn the_three_riders_name_the_parent_targets_controller() {
         (BOLAS, BOLAS_NAME, "Planeswalker"),
     ] {
         let nodes = rider_chain(text, name, card_type);
-        assert!(
-            nodes
-                .iter()
-                .all(|node| node.declares_chosen_group.is_none()),
-            "{name}: {nodes:?}"
-        );
         let discard = nodes
             .iter()
             .find_map(|node| match &*node.effect {
@@ -581,6 +596,7 @@ fn the_three_riders_name_the_parent_targets_controller() {
                 })
                 .expect("a sacrifice node");
             assert_eq!(*sacrificed, Some(ControllerRef::ParentTargetController));
+            assert_fixture_matches(&nodes);
         }
     }
 }

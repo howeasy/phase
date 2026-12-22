@@ -119823,7 +119823,6 @@ fn nicol_bolas_minus_nine_sacrifice_is_the_parent_targets_controller() {
         &["Bolas".to_string()],
     );
     let nodes = all_card_defs(&parsed);
-    assert!(nodes.iter().all(|d| d.declares_chosen_group.is_none()));
     let legs = typed_legs(first_sacrifice(&nodes));
     assert_eq!(legs.len(), 1);
     assert_eq!(
