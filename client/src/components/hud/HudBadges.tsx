@@ -5,7 +5,10 @@ import { useTranslation } from "react-i18next";
 import { HordeRulesPopover } from "./HordeRulesPopover.tsx";
 import { DungeonMapPopover } from "./DungeonMapPopover.tsx";
 import { RingBenefitsPopover } from "./RingBenefitsPopover.tsx";
+import { MomentCueLabel } from "./MomentCueLabel.tsx";
 import { ManaFontIcon } from "../icons/ManaFontIcon.tsx";
+import { CUE_PHASE_MS, useMomentCue } from "../../animation/momentCues.ts";
+import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { GameplayTooltip, type TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import type {
   DungeonRoomView,
@@ -99,6 +102,10 @@ export function DesignationArt({
           aria-hidden
           draggable={false}
           className={artReady ? className : "hidden"}
+          // An image the browser already holds shows at once, without a flash of the glyph.
+          ref={(img) => {
+            if (img?.complete && img.naturalWidth > 0) setLoadedSrc(src);
+          }}
           onLoad={() => setLoadedSrc(src)}
         />
       )}
@@ -112,6 +119,7 @@ export function MonarchBadge({ touch }: BadgeTouchProps) {
     <BadgeTip text={t("badges.monarchTooltip")} touch={touch}>
       <span
         role="img"
+        data-designation="monarch"
         aria-label={t("badges.monarch")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-amber-400 ring-amber-200/80 shadow-[0_0_14px_rgba(251,191,36,0.55)]"
       >
@@ -140,6 +148,7 @@ export function InitiativeBadge({ touch }: BadgeTouchProps) {
     <BadgeTip text={t("badges.initiativeTooltip")} touch={touch}>
       <span
         role="img"
+        data-designation="initiative"
         aria-label={t("badges.initiative")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-cyan-500 ring-cyan-200/80 shadow-[0_0_14px_rgba(34,211,238,0.55)]"
       >
@@ -168,6 +177,7 @@ export function CityBlessingBadge({ touch }: BadgeTouchProps) {
     <BadgeTip text={t("badges.cityBlessingTooltip")} touch={touch}>
       <span
         role="img"
+        data-designation="cityBlessing"
         aria-label={t("badges.cityBlessing")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-yellow-400 ring-yellow-200/80 shadow-[0_0_14px_rgba(250,204,21,0.6)]"
       >
@@ -196,39 +206,63 @@ export function CityBlessingBadge({ touch }: BadgeTouchProps) {
 export function DayNightBadge() {
   const { t } = useTranslation("game");
   const dayNight = useGameStore((s) => s.gameState?.day_night ?? null);
+  const cue = useMomentCue("table");
   if (dayNight == null) return null;
   const isDay = dayNight === "Day";
+  const flip = cue?.phase === "flip" ? cue : null;
   return (
     <BadgeTip text={isDay ? t("badges.dayTooltip") : t("badges.nightTooltip")} touch="toggle">
-      <span
-        role="img"
-        aria-label={isDay ? t("badges.day") : t("badges.night")}
-        className={`relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 ${
-          isDay
-            ? "bg-amber-300 ring-amber-100 shadow-[0_0_14px_rgba(252,211,77,0.6)]"
-            : "bg-slate-800 ring-slate-400/60 shadow-[0_0_14px_rgba(148,163,184,0.45)]"
-        }`}
-      >
-        <span
-          aria-hidden
-          className={`absolute inset-0 rounded-full ${
-            isDay
-              ? "bg-[radial-gradient(circle_at_50%_40%,rgba(255,255,255,0.95)_0_18%,transparent_22%),linear-gradient(135deg,#fefce8_0%,#fbbf24_42%,#92400e_100%)]"
-              : "bg-[radial-gradient(circle_at_68%_28%,rgba(226,232,240,0.9)_0_8%,transparent_10%),radial-gradient(circle_at_30%_70%,rgba(148,163,184,0.5)_0_6%,transparent_8%),linear-gradient(135deg,#1e293b_0%,#020617_100%)]"
-          }`}
-        />
-        <DesignationArt
-          art={isDay ? "day" : "night"}
-          fallback={
-            <span
-              className={`relative drop-shadow-[0_1px_1px_rgba(0,0,0,${isDay ? "0.4" : "0.6"})]`}
-            >
-              {isDay ? "☀" : "🌙"}
-            </span>
-          }
-        />
+      <span role="img" aria-label={isDay ? t("badges.day") : t("badges.night")} className="relative inline-flex shrink-0">
+        <DayNightFace isDay={flip ? flip.moment === "day" : isDay} turn={flip ? "in" : undefined} />
+        {flip?.turnsOver && (
+          <span key={flip.id} className="absolute inset-0">
+            <DayNightFace isDay={flip.moment !== "day"} turn="out" />
+          </span>
+        )}
       </span>
+      <MomentCueLabel slot="table" />
     </BadgeTip>
+  );
+}
+
+/** Each face turns for half of the flip, one after the other. */
+const FACE_TURN: Record<"in" | "out", Keyframe[]> = {
+  in: [{ transform: "scaleX(0)" }, { transform: "scaleX(0)", offset: 0.5, easing: "ease-out" }, { transform: "scaleX(1)" }],
+  out: [{ transform: "scaleX(1)", easing: "ease-in" }, { transform: "scaleX(0)", offset: 0.5 }, { transform: "scaleX(0)" }],
+};
+
+/** One side of the day/night badge, turning into or out of view while the badge flips. */
+function DayNightFace({ isDay, turn }: { isDay: boolean; turn?: "in" | "out" }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useCueAnimation(ref, turn ? FACE_TURN[turn] : null, { duration: CUE_PHASE_MS.flip });
+  return (
+    <span
+      ref={ref}
+      className={`relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 ${
+        isDay
+          ? "bg-amber-300 ring-amber-100 shadow-[0_0_14px_rgba(252,211,77,0.6)]"
+          : "bg-slate-800 ring-slate-400/60 shadow-[0_0_14px_rgba(148,163,184,0.45)]"
+      }`}
+    >
+      <span
+        aria-hidden
+        className={`absolute inset-0 rounded-full ${
+          isDay
+            ? "bg-[radial-gradient(circle_at_50%_40%,rgba(255,255,255,0.95)_0_18%,transparent_22%),linear-gradient(135deg,#fefce8_0%,#fbbf24_42%,#92400e_100%)]"
+            : "bg-[radial-gradient(circle_at_68%_28%,rgba(226,232,240,0.9)_0_8%,transparent_10%),radial-gradient(circle_at_30%_70%,rgba(148,163,184,0.5)_0_6%,transparent_8%),linear-gradient(135deg,#1e293b_0%,#020617_100%)]"
+        }`}
+      />
+      <DesignationArt
+        art={isDay ? "day" : "night"}
+        fallback={
+          <span
+            className={`relative drop-shadow-[0_1px_1px_rgba(0,0,0,${isDay ? "0.4" : "0.6"})]`}
+          >
+            {isDay ? "☀" : "🌙"}
+          </span>
+        }
+      />
+    </span>
   );
 }
 

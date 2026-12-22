@@ -1,0 +1,385 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
+import { useAnimationStore } from "../../stores/animationStore.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
+import {
+  CUE_PHASE_MS, LATE_CUE_MS, MAX_WAITING_CUES, NIGHT_FADE_MS, momentUpdateStarts, readMoments, skipCueLabel, skipCueTravel, startMomentCues,
+  travelStart, useMomentCues,
+} from "../momentCues.ts";
+
+const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
+const initiative = (player_id: PlayerId): GameEvent => ({ type: "InitiativeTaken", data: { player_id } });
+const blessing = (player_id: PlayerId): GameEvent => ({ type: "CityBlessingGained", data: { player_id } });
+const dayNight = (new_state: "Day" | "Night"): GameEvent => ({ type: "DayNightChanged", data: { new_state } });
+const lost = (player_id: PlayerId): GameEvent => ({ type: "PlayerLost", data: { player_id, reasons: [] } });
+
+const SEATS = [0, 1, 2, 3];
+const board = (overrides: Partial<GameState> = {}, out: PlayerId[] = []) => buildGameState({
+  players: SEATS.map((id) => buildPlayer({ id, is_eliminated: out.includes(id) })), seat_order: SEATS, ...overrides,
+});
+
+let seq = 0;
+let stop = () => {};
+let reduced = false;
+let motionListeners: (() => void)[] = [];
+
+/** Commits `after` the way the game does once an update has played. */
+function commit(after: GameState, events: GameEvent[], options: { presentEvents?: boolean; announcedEvents?: GameEvent[]; seq?: number } = {}) {
+  const { seq: at = ++seq, ...rest } = options;
+  useGameStore.getState().commitEngineSnapshot({ state: after, seq: at, legalResult: buildLegalActionsResult() }, { events, ...rest });
+}
+
+/** Plays `events` on the board now shown, changing it by `overrides`. */
+function play(events: GameEvent[], overrides: Partial<GameState> = {}, options = {}) {
+  commit({ ...useGameStore.getState().gameState!, ...overrides }, events, options);
+}
+
+const cues = () => useMomentCues.getState().cues;
+const shown = () => cues().filter((cue) => cue.running).map((cue) => [cue.slot, cue.moment, cue.phase]);
+const LABEL_AND_FOLD = CUE_PHASE_MS.label + CUE_PHASE_MS.fold;
+
+/** A plate for each of `seats`, 100px apart, that the browser lays out. */
+function drawPlates(seats: PlayerId[]) {
+  document.body.replaceChildren(...seats.map((seat) => {
+    const plate = document.createElement("div");
+    plate.dataset.playerHud = String(seat);
+    Object.defineProperty(plate, "offsetWidth", { value: 80 });
+    plate.getBoundingClientRect = () => new DOMRect(seat * 100, 10, 80, 40);
+    return plate;
+  }));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+  reduced = false;
+  motionListeners = [];
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media, get matches() { return reduced; },
+    addEventListener: (_: string, listener: () => void) => { motionListeners.push(listener); },
+    removeEventListener: (_: string, listener: () => void) => { motionListeners = motionListeners.filter((other) => other !== listener); },
+  }));
+  usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+  useGameStore.setState(useGameStore.getInitialState(), true);
+  seq = 0;
+  commit(board(), []);
+  drawPlates(SEATS);
+  stop = startMomentCues();
+});
+
+afterEach(() => {
+  stop();
+  document.body.replaceChildren();
+  usePreferencesStore.setState(usePreferencesStore.getInitialState(), true);
+  useGameStore.setState(useGameStore.getInitialState(), true);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("reading a batch", () => {
+  it("follows the events from the holder before them, so A to B to A is two moves", () => {
+    const before = board({ monarch: 0 });
+    const { moves, follows } = readMoments(before, [monarch(1), monarch(0)], board({ monarch: 0 }));
+    expect(moves.map(({ slot, from }) => [from, slot])).toEqual([[0, 1], [1, 0]]);
+    expect(follows).toBe(true);
+  });
+
+  it("tells a replaced board from an ordinary update without events", () => {
+    const before = board({ monarch: 1, turn_number: 5, next_timestamp: 40 });
+    expect(readMoments(before, [], { ...before, next_timestamp: 41 }).follows).toBe(true);
+    expect(readMoments(before, [], { ...before, monarch: 0 }).follows).toBe(false);
+    expect(readMoments(before, [], { ...before, city_blessing: [2] }).follows).toBe(false);
+    expect(readMoments(before, [], { ...before, day_night: "Night" }).follows).toBe(false);
+    expect(readMoments(before, [], { ...before, next_timestamp: 39 }).follows).toBe(false);
+    expect(readMoments(before, [], { ...before, turn_number: 4 }).follows).toBe(false);
+  });
+});
+
+describe("one cue", () => {
+  it("opens in place without an old holder, folds, and is gone", () => {
+    play([monarch(1)], { monarch: 1 });
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    vi.advanceTimersByTime(CUE_PHASE_MS.label);
+    expect(shown()).toEqual([[1, "monarch", "fold"]]);
+    vi.advanceTimersByTime(CUE_PHASE_MS.fold);
+    expect(cues()).toEqual([]);
+  });
+
+  it.each([["monarch", monarch], ["initiative", initiative]] as const)("the %s travels from its old holder first", (moment, event) => {
+    commit(board({ [moment]: 0 }), [event(0)]);
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    play([event(2)], { [moment]: 2 });
+    expect(shown()).toEqual([[2, moment, "travel"]]);
+    expect(cues()[0].from?.seat).toBe(0);
+    vi.advanceTimersByTime(CUE_PHASE_MS.travel);
+    expect(shown()).toEqual([[2, moment, "label"]]);
+  });
+
+  it("only glows when the same player gets it again", () => {
+    commit(board({ monarch: 1 }), [monarch(1)]);
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    play([monarch(1)]);
+    expect(shown()).toEqual([[1, "monarch", "glow"]]);
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    expect(cues()).toEqual([]);
+  });
+
+  it("day and night flip the table's badge, then name it", () => {
+    play([dayNight("Day")], { day_night: "Day" });
+    expect(cues()[0]).toMatchObject({ slot: "table", moment: "day", phase: "flip", turnsOver: false });
+    vi.advanceTimersByTime(CUE_PHASE_MS.flip + LABEL_AND_FOLD);
+    play([dayNight("Night")], { day_night: "Night" });
+    expect(cues()[0]).toMatchObject({ slot: "table", moment: "night", phase: "flip", turnsOver: true });
+  });
+
+  it("goes on in place when the art cannot fly or the words have no room", () => {
+    commit(board({ monarch: 0 }), [monarch(0)]);
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    play([monarch(1)], { monarch: 1 });
+    const { id } = cues()[0];
+    skipCueTravel(id);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    skipCueLabel(id);
+    expect(shown()).toEqual([[1, "monarch", "glow"]]);
+    skipCueTravel(id);
+    expect(shown()).toEqual([[1, "monarch", "glow"]]);
+  });
+});
+
+describe("several cues", () => {
+  it("plays A to B to A as two moves, one after the other", () => {
+    commit(board({ monarch: 0 }), [monarch(0)]);
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    play([monarch(1), monarch(0)]);
+    expect(shown()).toEqual([[1, "monarch", "travel"]]);
+    vi.advanceTimersByTime(CUE_PHASE_MS.travel + CUE_PHASE_MS.label);
+    expect(shown()).toEqual([[1, "monarch", "fold"], [0, "monarch", "travel"]]);
+  });
+
+  it("shows different plates at once and one plate in turn", () => {
+    play([monarch(1), initiative(1), blessing(1), blessing(2), dayNight("Night")],
+      { monarch: 1, initiative: 1, city_blessing: [1, 2], day_night: "Night" });
+    expect(shown()).toEqual([[1, "monarch", "label"], [2, "cityBlessing", "label"], ["table", "night", "flip"]]);
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    expect(shown()).toContainEqual([1, "initiative", "label"]);
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    expect(shown()).toEqual([[1, "cityBlessing", "label"]]);
+  });
+
+  it("keeps at most three waiting in a plate and drops the oldest", () => {
+    play([monarch(1), initiative(1), monarch(1), blessing(1), initiative(1)], { monarch: 1, initiative: 1, city_blessing: [1] });
+    const waiting = cues().filter((cue) => !cue.running);
+    expect(waiting).toHaveLength(MAX_WAITING_CUES);
+    expect(waiting.map((cue) => [cue.moment, cue.phase])).toEqual([["monarch", "glow"], ["cityBlessing", "label"], ["initiative", "glow"]]);
+  });
+
+  it("drops a cue that waited too long", () => {
+    play([monarch(1), initiative(1)], { monarch: 1, initiative: 1 });
+    const [first, second] = cues();
+    useMomentCues.setState({ cues: [first, { ...second, queuedAt: second.queuedAt - LATE_CUE_MS }] });
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    expect(cues()).toEqual([]);
+  });
+});
+
+describe("no cue", () => {
+  it("never plays the same event twice", () => {
+    const event = monarch(1);
+    play([event], { monarch: 1 });
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    play([event]);
+    expect(cues()).toEqual([]);
+  });
+
+  it.each([
+    ["a hidden or merged update", { presentEvents: false }],
+    ["events another board has overtaken", { announcedEvents: [] }],
+    ["a stale update", { seq: 0 }],
+  ])("for %s", (_name, options) => {
+    play([monarch(1), dayNight("Night")], { monarch: 1, day_night: "Night" }, options);
+    expect(cues()).toEqual([]);
+    expect(useMomentCues.getState().nightFade).toBeNull();
+  });
+
+  it("for events that arrive after the board they led to, and what shows goes on", () => {
+    commit(board({ monarch: 0 }), []);
+    // Seat 2's change is already in the board that another reply brought.
+    commit(board({ monarch: 2 }), []);
+    play([monarch(2)], {}, { seq });
+    play([monarch(1), monarch(2)], {}, { seq });
+    expect(cues()).toEqual([]);
+
+    play([initiative(1)], { initiative: 1 });
+    play([monarch(0)], {}, { seq });
+    expect(shown()).toEqual([[1, "initiative", "label"]]);
+  });
+
+  it("at speed 0", () => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    play([monarch(1), dayNight("Night")], { monarch: 1, day_night: "Night" });
+    expect(cues()).toEqual([]);
+    expect(useMomentCues.getState().nightFade).toBeNull();
+  });
+
+  it("for a board that was loaded, not played", () => {
+    useGameStore.setState({ gameState: null });
+    commit(board({ monarch: 1, day_night: "Night" }), [monarch(1), dayNight("Night")]);
+    expect(cues()).toEqual([]);
+    expect(useMomentCues.getState().nightFade).toBeNull();
+  });
+});
+
+describe("stopping", () => {
+  const begin = () => {
+    play([monarch(1), initiative(1), dayNight("Night")], { monarch: 1, initiative: 1, day_night: "Night" });
+    expect(cues()).toHaveLength(3);
+    expect(useMomentCues.getState().nightFade).not.toBeNull();
+  };
+  const expectNothingLeft = () => {
+    expect(useMomentCues.getState()).toEqual({ cues: [], nightFade: null });
+    expect(vi.getTimerCount()).toBe(0);
+  };
+
+  it.each<[string, () => void]>([
+    ["a skip", () => useAnimationStore.setState((s) => ({ presentationCancellationGeneration: s.presentationCancellationGeneration + 1 }))],
+    ["an abandoned presentation", () => useAnimationStore.setState((s) => ({ abandonedSnapshotSeq: s.abandonedSnapshotSeq + 1 }))],
+    ["speed 0", () => usePreferencesStore.setState({ animationSpeedMultiplier: 0 })],
+    ["an undo", () => useGameStore.setState((s) => ({ rewindCount: s.rewindCount + 1 }))],
+    ["an undo that is on its way", () => useGameStore.setState({ pendingUndoId: 7 })],
+    ["another game", () => useGameStore.setState((s) => ({ gameSessionGeneration: s.gameSessionGeneration + 1 }))],
+    ["a takeback a spectator only sees as another board", () => play([], { monarch: undefined })],
+    ["leaving the game screen", () => {
+      stop();
+      stop = () => {};
+    }],
+    ["a hidden tab", () => {
+      vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+    }],
+  ])("%s leaves nothing behind", (_name, act) => {
+    begin();
+    act();
+    expectNothingLeft();
+  });
+
+  it("an ordinary update without events stops nothing", () => {
+    begin();
+    play([]);
+    expect(cues()).toHaveLength(3);
+  });
+
+  it("a late call for a cue that is gone does not touch the newer one", () => {
+    play([monarch(1)], { monarch: 1 });
+    const { id } = cues()[0];
+    useGameStore.setState((s) => ({ rewindCount: s.rewindCount + 1 }));
+    play([initiative(1)], { initiative: 1 });
+    skipCueLabel(id);
+    skipCueTravel(id);
+    expect(shown()).toEqual([[1, "initiative", "label"]]);
+  });
+});
+
+describe("speed and reduced motion", () => {
+  it.each([1, 2])("the night background's fade ends at speed %s", (pace) => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: pace });
+    play([dayNight("Night")], { day_night: "Night" });
+    vi.advanceTimersByTime(NIGHT_FADE_MS * pace - 1);
+    expect(useMomentCues.getState().nightFade).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(useMomentCues.getState().nightFade).toBeNull();
+  });
+
+  it.each([0.5, 1, 2])("follows speed %s", (pace) => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: pace });
+    play([monarch(1)], { monarch: 1 });
+    vi.advanceTimersByTime(CUE_PHASE_MS.label * pace - 1);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([[1, "monarch", "fold"]]);
+  });
+
+  it("a speed changed midway applies to what is left", () => {
+    play([monarch(1)], { monarch: 1 });
+    vi.advanceTimersByTime(CUE_PHASE_MS.label / 2);
+    usePreferencesStore.setState({ animationSpeedMultiplier: 2 });
+    vi.advanceTimersByTime(CUE_PHASE_MS.label - 1);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([[1, "monarch", "fold"]]);
+  });
+
+  it("nothing travels or flips under reduced motion", () => {
+    commit(board({ monarch: 0 }), [monarch(0)]);
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    reduced = true;
+    play([monarch(1), dayNight("Night")], { monarch: 1, day_night: "Night" });
+    expect(shown()).toEqual([[1, "monarch", "label"], ["table", "night", "label"]]);
+  });
+
+  it("reduced motion switched on midway ends the flight and the flip", () => {
+    commit(board({ monarch: 0 }), [monarch(0)]);
+    vi.advanceTimersByTime(LABEL_AND_FOLD);
+    play([monarch(1), dayNight("Night")], { monarch: 1, day_night: "Night" });
+    expect(shown()).toEqual([[1, "monarch", "travel"], ["table", "night", "flip"]]);
+    reduced = true;
+    motionListeners.forEach((listener) => listener());
+    expect(shown()).toEqual([[1, "monarch", "label"], ["table", "night", "label"]]);
+  });
+});
+
+describe("a player goes out", () => {
+  const out = (events: GameEvent[], seats: PlayerId[], overrides: Partial<GameState>) => {
+    const after = board({ ...overrides }, seats);
+    momentUpdateStarts(events, after);
+    return () => commit(after, events);
+  };
+
+  it("the monarch goes out and the crown moves on from their plate", () => {
+    commit(board({ monarch: 1 }), [monarch(1)]);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    const finish = out([lost(1), monarch(2)], [1], { monarch: 2 });
+    expect(cues(), "the label goes when the update starts to play").toEqual([]);
+    finish();
+    expect(shown()).toEqual([[2, "monarch", "travel"]]);
+    drawPlates([0, 2, 3]);
+    expect(travelStart(cues()[0]), "measured before the plate closed").toMatchObject({ x: 140, y: 30 });
+    vi.advanceTimersByTime(301);
+    expect(travelStart(cues()[0]), "too late: the plate is gone").toBeNull();
+  });
+
+  it("the state alone is enough to know who goes out", () => {
+    commit(board({ monarch: 1 }), [monarch(1)]);
+    out([], [1], { monarch: 1 });
+    expect(cues()).toEqual([]);
+  });
+
+  it("the commit still drops a label no update start was reported for", () => {
+    commit(board({ city_blessing: [1] }), [blessing(1)]);
+    commit(board({ city_blessing: [1] }, [1]), [lost(1)]);
+    expect(cues()).toEqual([]);
+  });
+
+  it("two players go out at once: both labels go, and the crown skips the one who cannot keep it", () => {
+    commit(board({ monarch: 1, city_blessing: [2] }), [monarch(1), blessing(2)]);
+    expect(shown()).toHaveLength(2);
+    const finish = out([lost(1), lost(2), monarch(2), monarch(3)], [1, 2], { monarch: 3, city_blessing: [2] });
+    expect(cues()).toEqual([]);
+    finish();
+    expect(shown()).toEqual([[3, "monarch", "travel"]]);
+    expect(cues()[0].from?.seat).toBe(1);
+  });
+
+  it.each<[string, GameEvent[], Partial<GameState>]>([
+    ["its events", [lost(1), monarch(0), { type: "GameOver", data: { winner: 0 } }], { monarch: 0 }],
+    ["its state", [lost(1), monarch(0)], { monarch: 0, waiting_for: { type: "GameOver", data: { winner: 0 } } }],
+  ])("an update that ends the game by %s shows nothing", (_name, events, overrides) => {
+    commit(board({ monarch: 1, day_night: "Day" }), [monarch(1), dayNight("Day")]);
+    const finish = out(events, [1], { day_night: "Day", ...overrides });
+    expect(cues()).toEqual([]);
+    finish();
+    expect(cues()).toEqual([]);
+  });
+});

@@ -82,6 +82,7 @@ import { audioManager } from "../audio/AudioManager.ts";
 import { useAudioContext } from "../audio/useAudioContext.ts";
 import { AnimationOverlay } from "../components/animation/AnimationOverlay.tsx";
 import { TriggerTagLayer } from "../components/animation/TriggerTagLayer.tsx";
+import { MomentCueLayer } from "../components/animation/MomentCueLayer.tsx";
 import { TargetsIllegalAnnouncer } from "../components/stack/TargetsIllegalAnnouncer.tsx";
 import { TargetsIllegalNoticeLayer } from "../components/stack/TargetsIllegalNoticeLayer.tsx";
 import { clearTargetsIllegalCues } from "../animation/targetsIllegalCues.ts";
@@ -2772,6 +2773,8 @@ function GamePageContent({
           <AnimationOverlay containerRef={containerRef} />
           {/* Committed triggered-ability tags on their battlefield sources */}
           <TriggerTagLayer />
+          {/* Monarch, initiative, city's blessing and day/night changes */}
+          <MomentCueLayer />
           <TargetsIllegalNoticeLayer />
           <TargetsIllegalAnnouncer />
           {/* Multi-card top-of-library reveal (CR 701.20b), e.g. Lead the Stampede */}

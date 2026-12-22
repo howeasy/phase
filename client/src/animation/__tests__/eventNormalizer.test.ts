@@ -95,6 +95,11 @@ describe("normalizeEvents", () => {
       { type: "PermanentTapped", data: { object_id: 1 } },
       { type: "PermanentUntapped", data: { object_id: 1 } },
       { type: "Milled", data: { player_id: 0, object_id: 1, to: "Graveyard" } },
+      // Their cues (`momentCues.ts`) play beside the game, so the game never waits for them.
+      { type: "MonarchChanged", data: { player_id: 0 } },
+      { type: "InitiativeTaken", data: { player_id: 0 } },
+      { type: "CityBlessingGained", data: { player_id: 0 } },
+      { type: "DayNightChanged", data: { new_state: "Night" } },
     ];
 
     expect(normalizeEvents(events)).toEqual([]);
@@ -324,6 +329,17 @@ describe("normalizeEvents", () => {
       [expect.objectContaining({ type: "LifeChanged", data: expect.objectContaining({ new_total: { total: 19 } }) })],
       [expect.objectContaining({ type: "LifeChanged", data: expect.objectContaining({ new_total: { total: 18 } }) })],
     ]);
+  });
+
+  it.each([
+    { type: "MonarchChanged", data: { player_id: 0 } },
+    { type: "InitiativeTaken", data: { player_id: 0 } },
+    { type: "CityBlessingGained", data: { player_id: 0 } },
+    { type: "DayNightChanged", data: { new_state: "Night" } },
+  ])("keeps what follows $type out of the beat before it", (between) => {
+    const life = (total: number) => ({ type: "LifeChanged", data: { player_id: 0, amount: -1, new_total: { total } } });
+
+    expect(normalizeEvents([life(19), between, life(18)] as unknown as GameEvent[])).toHaveLength(2);
   });
 
   describe("Melded", () => {

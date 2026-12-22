@@ -14,6 +14,7 @@ import { announcedSince, arrivedNow, type EventArrival, type UpdateArrival } fro
 import { endTargetsIllegalHolds, targetsIllegalClearCount } from "../animation/targetsIllegalCues";
 import { director } from "../animation/director";
 import { skipsDrawMotion } from "../animation/cardFlightTiming";
+import { momentUpdateStarts } from "../animation/momentCues";
 import { commitPresentationTail, discardPresentationTail } from "../animation/presentationTail";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { getPlayerId } from "../hooks/usePlayerId";
@@ -915,7 +916,11 @@ async function runAction(
     // The same presentation runs when the store commits a delivered receipt
     // (a publication this dispatch did not make), once per batch.
     // A stale correlated reply carries an older board's events, so it shows none.
-    if (!result.stale) presentBatchOnce(receipt ?? events, events);
+    if (!result.stale) {
+      presentBatchOnce(receipt ?? events, events);
+      // A board already in the store has had its cues handled by the commit.
+      if (!committed) momentUpdateStarts(events, newState);
+    }
 
     // 6. Normalize events into animation steps
     const pacingMultipliers = usePreferencesStore.getState().pacingMultipliers;
@@ -1801,6 +1806,7 @@ async function processRemoteUpdateInner(
 
   // A catch-up or stale batch queues no per-event notices; history is retained.
   if (!skipAnimation) presentBatchOnce(events, events);
+  if (!stale) momentUpdateStarts(events, state);
 
   // 3. Normalize events into animation steps
   const pacingMultipliers = usePreferencesStore.getState().pacingMultipliers;

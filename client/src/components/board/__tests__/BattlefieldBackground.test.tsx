@@ -1,8 +1,9 @@
 import { StrictMode } from "react";
-import type { ManaColor } from "../../../adapter/types.ts";
+import type { DayNight, ManaColor } from "../../../adapter/types.ts";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useMomentCues } from "../../../animation/momentCues";
 import { useGameStore } from "../../../stores/gameStore";
 import { usePreferencesStore } from "../../../stores/preferencesStore";
 import type { BoardBackground } from "../../../stores/preferencesStore";
@@ -136,5 +137,61 @@ describe("BattlefieldBackground", () => {
     expect(container.querySelector("img")?.getAttribute("src")).toContain(
       "/battlefield/arenas/ocean-temple-topdown.webp",
     );
+  });
+
+  describe("at night", () => {
+    const animate = vi.fn((_frames: Keyframe[], _timing: KeyframeAnimationOptions) => ({ cancel: vi.fn(), playbackRate: 1 }));
+    const original = HTMLElement.prototype.animate;
+    const set = (day_night: DayNight | undefined, nightFade: { ms: number } | null) => act(() => {
+      useMomentCues.setState({ nightFade });
+      useGameStore.setState({ gameState: buildGameState({ day_night }) });
+    });
+    beforeEach(() => {
+      animate.mockClear();
+      HTMLElement.prototype.animate = animate as unknown as typeof original;
+      useMomentCues.setState({ nightFade: null });
+    });
+    afterEach(() => {
+      HTMLElement.prototype.animate = original;
+      useMomentCues.setState({ nightFade: null });
+    });
+
+    it.each(["none", "plain_slate", "fire_molten"] as const)("darkens the %s background from the state alone, without a fade", (boardBackground) => {
+      usePreferencesStore.setState({ boardBackground });
+      set("Night", null);
+      const { queryByTestId } = render(<BattlefieldBackground />);
+      expect(Number(queryByTestId("night-tint")!.style.opacity)).toBeGreaterThan(0);
+      expect(animate).not.toHaveBeenCalled();
+      set("Day", null);
+      expect(queryByTestId("night-tint")).toBeNull();
+      expect(animate).not.toHaveBeenCalled();
+    });
+
+    it("fades a live nightfall and daybreak, and only once each", () => {
+      usePreferencesStore.setState({ boardBackground: "plain_slate" });
+      set("Day", null);
+      const { queryByTestId, unmount } = render(<BattlefieldBackground />);
+      const nightfall = { ms: 1200 };
+      set("Night", nightfall);
+      expect(animate).toHaveBeenCalledTimes(1);
+      const [frames, timing] = animate.mock.calls[0];
+      expect(frames[0].opacity).toBe(0);
+      expect(Number(queryByTestId("night-tint")!.style.opacity)).toBe(frames[1].opacity);
+      expect(timing.duration).toBe(1200);
+      set("Night", nightfall);
+      expect(animate).toHaveBeenCalledTimes(1);
+
+      // Another background mounts a new layer, which is simply dark.
+      unmount();
+      const again = render(<BattlefieldBackground />);
+      expect(animate).toHaveBeenCalledTimes(1);
+
+      set("Day", { ms: 1200 });
+      expect(animate).toHaveBeenCalledTimes(2);
+      expect(animate.mock.calls[1][0][1].opacity).toBe(0);
+      expect(again.queryByTestId("night-tint")).not.toBeNull();
+      set("Day", null);
+      expect(again.queryByTestId("night-tint"), "nothing stays once the fade has ended").toBeNull();
+    });
   });
 });

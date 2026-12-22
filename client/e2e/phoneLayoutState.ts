@@ -2,7 +2,7 @@
 // Game states for the phone-layout spec, built from the serialized adapter contracts and loaded through the
 // shipped "Load Game State" UI into the real WASM engine. Names, costs, types, stats and Oracle text are the
 // printed ones; the typed ability arrays are left empty because these states exist to be laid out, not played.
-// The one exception is Courser of Kruphix, taken whole from the engine's committed card export.
+// The exceptions are Courser of Kruphix and Court of Cunning, taken whole from the engine's committed card export.
 import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { type GameState, type PersistedGameState, persistedGameStateView } from "../src/adapter/types";
@@ -25,12 +25,21 @@ export const BOLT_SAVE = readFileSync(new URL("./fixtures/phoneTargetSave.json",
 export const PLANAR_SAVE = readFileSync(new URL("./fixtures/phonePlanarSave.json", import.meta.url), "utf8");
 const pendingCast = targetSave.state.waiting_for.data.pending_cast;
 
-const courser = (JSON.parse(readFileSync(new URL("../../crates/engine/tests/fixtures/integration_cards/c.jsonl", import.meta.url), "utf8")
-  .split("\n").find((line) => line.startsWith('{"key":"courser of kruphix",'))!) as {
+const exportedCards = (letter: string) => readFileSync(new URL(`../../crates/engine/tests/fixtures/integration_cards/${letter}.jsonl`, import.meta.url), "utf8").split("\n");
+const exported = exportedCards("c");
+const courser = (JSON.parse(exported.find((line) => line.startsWith('{"key":"courser of kruphix",'))!) as {
   card: {
     name: string; mana_cost: object; card_type: { core_types: string[] }; power: { type: string; value: number }; toughness: { type: string; value: number };
     oracle_text: string; static_abilities: object[];
   };
+}).card;
+
+/** An Island that taps for mana. */
+const island = (JSON.parse(exportedCards("i").find((line) => line.startsWith('{"key":"island",'))!) as { card: { abilities: object[] } }).card;
+
+/** "When this enchantment enters, you become the monarch." */
+const court = (JSON.parse(exported.find((line) => line.startsWith('{"key":"court of cunning",'))!) as {
+  card: { name: string; mana_cost: object; card_type: { core_types: string[] }; oracle_text: string; triggers: object[] };
 }).card;
 
 const noAbilities = { abilities: [], triggers: [], static_abilities: [], replacements: [], keywords: [] };
@@ -62,6 +71,7 @@ export const database = {
   "cryptic command": spell("Cryptic Command", "Instant", 1, ["Blue", "Blue", "Blue"], "Choose two —\n• Counter target spell.\n• Return target permanent to its owner's hand.\n• Tap all creatures your opponents control.\n• Draw a card."),
   "sol ring": spell("Sol Ring", "Artifact", 1, [], "{T}: Add {C}{C}."),
   "courser of kruphix": courser,
+  "court of cunning": court,
 };
 type Key = keyof typeof database;
 const BOARD_CREATURES: Key[] = ["serra angel", "grizzly bears", "llanowar elves", "savannah lions", "mother of runes", "birds of paradise"];
@@ -216,14 +226,29 @@ export function withBadges(state: Record<string, unknown>, seats: number[], load
   };
 }
 
+/** Seat 0 can cast Court of Cunning and take the crown from seat 1. It is already night. */
+export function courtState(seats: number): Record<string, unknown> {
+  const { state } = buildState(seats);
+  const objects = state.objects as Record<number, ReturnType<typeof objectFor>>;
+  const triggers = { trigger_definitions: court.triggers, base_trigger_definitions: court.triggers };
+  objects[960] = objectFor("court of cunning", 960, 0, "Hand", triggers);
+  const islands = [961, 962, 963];
+  for (const id of islands) objects[id] = objectFor("island", id, 0, "Battlefield", { abilities: island.abilities, base_abilities: island.abilities });
+  const players = (state.players as Array<{ id: number; hand: number[] }>)
+    .map((player) => (player.id === 0 ? { ...player, hand: [...player.hand, 960] } : player));
+  return { ...state, objects, players, battlefield: [...(state.battlefield as number[]), ...islands], monarch: 1, day_night: "Night" };
+}
+
+type Preferences = { animationSpeedMultiplier?: number; [key: string]: unknown };
+
 /** Load a scene through the shipped Load Game State UI and wait for the board. */
-export async function openScene(page: Page, scene: PhoneScene, seats: number, layout: "auto" | "split" = "auto", preferences: object = {}): Promise<void> {
+export async function openScene(page: Page, scene: PhoneScene, seats: number, layout: "auto" | "split" = "auto", preferences: Preferences = {}): Promise<void> {
   await openSave(page, JSON.stringify(sceneState(scene, seats)), layout, preferences);
 }
 
-/** Load a saved game through the same UI. */
-export async function openSave(page: Page, save: string, layout: "auto" | "split" = "auto", preferences: object = {}): Promise<void> {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+/** Load a saved game through the same UI. Nothing moves, unless `preferences` sets an animation speed. */
+export async function openSave(page: Page, save: string, layout: "auto" | "split" = "auto", preferences: Preferences = {}): Promise<void> {
+  await page.emulateMedia({ reducedMotion: (preferences.animationSpeedMultiplier ?? 0) > 0 ? "no-preference" : "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));

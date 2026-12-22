@@ -17,6 +17,7 @@ import { getWaitingForPlayerChoiceIds, isTeammateSeat } from "../../viewmodel/ga
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
+import { MomentCueLabel } from "../hud/MomentCueLabel.tsx";
 import {
   CityBlessingBadge,
   ConditionBadge,
@@ -335,6 +336,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
           ×
         </button>
       )}
+      <MomentCueLabel slot={playerId} />
 
       {createPortal(
         <KickConfirmDialog

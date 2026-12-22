@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectReach44 } from "./hitTargetReach";
-import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges } from "./phoneLayoutState";
+import { BOLT_SAVE, courtState, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges } from "./phoneLayoutState";
 
 // Phone layout at the four phone gate sizes, touch, real WASM engine and real layout. Two things are checked:
 // - what a phone player must reach is on screen and is at least 44x44 to a finger (a control's hit area may reach past
@@ -294,6 +294,43 @@ for (const { width, height } of PHONES) {
         }, centre)).toBe(true);
       });
     }
+
+    test("becoming the monarch shows a label that covers no life total and no button, then only the badge", async ({ page }) => {
+      // The slowest animation speed leaves the most time to look at the label.
+      await openSave(page, JSON.stringify(courtState(4)), "auto", { animationSpeedMultiplier: 2 });
+      // It was night when the game was loaded: the board is dark, and nothing announces it.
+      await expect(page.getByTestId("night-tint")).toHaveCSS("opacity", "0.5");
+      await expect(page.locator("[data-moment-cue]")).toHaveCount(0);
+
+      await page.getByRole("button", { name: /^View full hand/ }).filter({ visible: true }).first().tap();
+      await page.locator('[data-drawer-card="960"]').tap();
+      await page.getByRole("button", { name: /^(?:Auto|Pay)$/ }).first().tap({ timeout: 1500 }).catch(() => undefined);
+      const label = page.locator('[data-moment-cue="monarch"][data-form]');
+      const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).first();
+      // Court of Cunning resolves, then its trigger.
+      await expect(async () => {
+        if (await label.count() === 0) await resolve.tap({ timeout: 500 });
+        await expect(label).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 30_000 });
+
+      const seen = await label.evaluate((node) => {
+        const box = node.firstElementChild!.getBoundingClientRect();
+        const covered = Array.from(document.querySelectorAll("[data-life-total], [data-testid=action-column] button"))
+          .filter((other) => {
+            const { left, right, top, bottom, width } = other.getBoundingClientRect();
+            return width > 0 && left < box.right - 1 && right > box.left + 1 && top < box.bottom - 1 && bottom > box.top + 1;
+          }).map((other) => other.outerHTML.slice(0, 120));
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return {
+          covered, text: node.textContent, takesTaps: node.contains(hit),
+          onScreen: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+        };
+      });
+      expect(seen).toEqual({ covered: [], text: expect.stringContaining("Monarch"), takesTaps: false, onScreen: true });
+      await expect(label).toHaveCount(0);
+      await expect(page.locator('[data-player-hud="0"]').getByRole("img", { name: "Monarch" }).filter({ visible: true })).toHaveCount(1);
+      await expect(page.locator('[data-player-hud="1"]').getByRole("img", { name: "Monarch" })).toHaveCount(0);
+    });
 
     // The four places that show a player on a phone: the own plate, one opponent's plate, the tabs, the split headers.
     for (const { place, seats, layout, seen } of [

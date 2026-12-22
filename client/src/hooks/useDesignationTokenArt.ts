@@ -90,6 +90,9 @@ async function resolveDesignationArt(kind: DesignationArtKind): Promise<string |
   }
 }
 
+/** The last URL found per designation, so art shown for a moment does not start without its picture each time. */
+const knownArt = new Map<DesignationArtKind, string>();
+
 /**
  * Resolve a designation token's `art_crop` image URL, or `null` while
  * loading / when art is unavailable (offline, sidecar missing). Callers
@@ -97,14 +100,15 @@ async function resolveDesignationArt(kind: DesignationArtKind): Promise<string |
  * accessible name never depends on it.
  */
 export function useDesignationTokenArt(kind: DesignationArtKind): string | null {
-  const [src, setSrc] = useState<string | null>(null);
+  const [src, setSrc] = useState<string | null>(() => knownArt.get(kind) ?? null);
 
   useEffect(() => {
     let cancelled = false;
-    setSrc(null);
+    setSrc(knownArt.get(kind) ?? null);
     void resolveDesignationArt(kind)
       .catch(() => null)
       .then((resolved) => {
+        if (resolved) knownArt.set(kind, resolved);
         if (!cancelled) setSrc(resolved);
       });
     return () => {

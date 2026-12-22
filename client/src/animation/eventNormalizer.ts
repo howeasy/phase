@@ -90,10 +90,18 @@ const NON_VISUAL_EVENTS = new Set([
   // TurnStarted stays a step: its banner is flashed by dispatch, its beat is kept.
   "PhaseChanged",
   "PhaseChangedFor",
+  // Shown by the moment cues (`momentCues.ts`), which the game never waits for.
+  "MonarchChanged",
+  "InitiativeTaken",
+  "CityBlessingGained",
+  "DayNightChanged",
 ]);
 
 /** Skipped events that nevertheless keep what follows out of the beats before them. */
-const BEAT_ENDING_SILENT_EVENTS = new Set(["PhaseChanged", "PhaseChangedFor", "ManaAbilityProduced", "TappedForMana"]);
+const BEAT_ENDING_SILENT_EVENTS = new Set([
+  "PhaseChanged", "PhaseChangedFor", "ManaAbilityProduced", "TappedForMana",
+  "MonarchChanged", "InitiativeTaken", "CityBlessingGained", "DayNightChanged",
+]);
 
 /** Whether an event produces no visual output. CR 605.3b: a mana ability's
  *  activation is presented like the mana it adds (`ManaAdded` is non-visual),
