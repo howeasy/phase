@@ -584,3 +584,225 @@ fn the_three_riders_name_the_parent_targets_controller() {
         }
     }
 }
+
+/// Every other card printing the compound, with its printed text, keywords, types
+/// and subtypes, and how often its parse holds each of [`REFERENCES`]. The numbers
+/// are those of the parse before the compound was excluded from the anaphor.
+type Unrelated = (
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [&'static str],
+    [usize; 6],
+);
+
+const REFERENCES: [&str; 6] = [
+    "\"TriggeringPlayer\"",
+    "\"ParentTargetController\"",
+    "DeclaredPlayer",
+    "\"declares_chosen_group\"",
+    "\"Unimplemented\"",
+    "\"ParentTarget\"",
+];
+
+const UNRELATED: &[Unrelated] = &[
+    (
+        "Angrath, Minotaur Pirate",
+        "[+2]: Angrath deals 1 damage to target opponent or planeswalker and each creature that player or that planeswalker's controller controls.\n[\u{2212}3]: Return target Pirate card from your graveyard to the battlefield.\n[\u{2212}11]: Destroy all creatures target opponent controls. Angrath deals damage to that player equal to their total power.",
+        &[],
+        &["Planeswalker"],
+        &["Angrath"],
+        [0, 1, 0, 1, 1, 0],
+    ),
+    (
+        "Bonfire of the Damned",
+        "Bonfire of the Damned deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.\nMiracle {X}{R} (You may cast this card for its miracle cost when you draw it if it's the first card you drew this turn.)",
+        &["Miracle"],
+        &["Sorcery"],
+        &[],
+        [0, 1, 0, 1, 0, 0],
+    ),
+    (
+        "Chandra Nalaar",
+        "[+1]: Chandra Nalaar deals 1 damage to target player or planeswalker.\n[\u{2212}X]: Chandra Nalaar deals X damage to target creature.\n[\u{2212}8]: Chandra Nalaar deals 10 damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+        &[],
+        &["Planeswalker"],
+        &["Chandra"],
+        [0, 1, 0, 2, 0, 0],
+    ),
+    (
+        "Chandra's Fury",
+        "Chandra's Fury deals 4 damage to target player or planeswalker and 1 damage to each creature that player or that planeswalker's controller controls.",
+        &[],
+        &["Instant"],
+        &[],
+        [0, 1, 0, 1, 0, 0],
+    ),
+    (
+        "Chandra, Pyrogenius",
+        "[+2]: Chandra deals 2 damage to each opponent.\n[\u{2212}3]: Chandra deals 4 damage to target creature.\n[\u{2212}10]: Chandra deals 6 damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+        &[],
+        &["Planeswalker"],
+        &["Chandra"],
+        [0, 1, 0, 1, 0, 0],
+    ),
+    (
+        "Chandra, Pyromaster",
+        "[+1]: Chandra deals 1 damage to target player or planeswalker and 1 damage to up to one target creature that player or that planeswalker's controller controls. That creature can't block this turn.\n[0]: Exile the top card of your library. You may play it this turn.\n[\u{2212}7]: Exile the top ten cards of your library. Choose an instant or sorcery card exiled this way and copy it three times. You may cast the copies without paying their mana costs.",
+        &[],
+        &["Planeswalker"],
+        &["Chandra"],
+        [0, 0, 0, 1, 1, 1],
+    ),
+    (
+        "Flame Wave",
+        "Flame Wave deals 4 damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+        &[],
+        &["Sorcery"],
+        &[],
+        [0, 1, 0, 1, 0, 0],
+    ),
+    (
+        "Flames of the Blood Hand",
+        "Flames of the Blood Hand deals 4 damage to target player or planeswalker. The damage can't be prevented. If that player or that planeswalker's controller would gain life this turn, that player gains no life instead.",
+        &[],
+        &["Instant"],
+        &[],
+        [0, 0, 0, 1, 1, 0],
+    ),
+    (
+        "Flaming Gambit",
+        "Flaming Gambit deals X damage to target player or planeswalker. That player or that planeswalker's controller may choose a creature they control and have Flaming Gambit deal that damage to it instead.\nFlashback {X}{R}{R} (You may cast this card from your graveyard for its flashback cost. Then exile it.)",
+        &["Flashback"],
+        &["Instant"],
+        &[],
+        [0, 1, 0, 2, 1, 0],
+    ),
+    (
+        "Heart of Bogardan",
+        "Cumulative upkeep {2} (At the beginning of your upkeep, put an age counter on this permanent, then sacrifice it unless you pay its upkeep cost for each age counter on it.)\nWhen a player doesn't pay this enchantment's cumulative upkeep, this enchantment deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls, where X is twice the number of age counters on this enchantment minus 2.",
+        &["Cumulative upkeep"],
+        &["Enchantment"],
+        &[],
+        [0, 0, 0, 0, 1, 0],
+    ),
+    (
+        "Ravager of the Fells",
+        "Trample\nWhenever this creature transforms into Ravager of the Fells, it deals 2 damage to target opponent or planeswalker and 2 damage to up to one target creature that player or that planeswalker's controller controls.\nAt the beginning of each upkeep, if a player cast two or more spells last turn, transform this creature.",
+        &["Trample", "Transform"],
+        &["Creature"],
+        &["Werewolf"],
+        [0, 0, 0, 1, 0, 0],
+    ),
+    (
+        "Lavalanche",
+        "Lavalanche deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+        &[],
+        &["Sorcery"],
+        &[],
+        [0, 1, 0, 1, 0, 0],
+    ),
+    (
+        "Pulse of the Forge",
+        "Pulse of the Forge deals 4 damage to target player or planeswalker. Then if that player or that planeswalker's controller has more life than you, return Pulse of the Forge to its owner's hand.",
+        &[],
+        &["Instant"],
+        &[],
+        [0, 0, 0, 1, 0, 0],
+    ),
+    (
+        "Quenchable Fire",
+        "Quenchable Fire deals 3 damage to target player or planeswalker. It deals an additional 3 damage to that player or planeswalker at the beginning of your next upkeep step unless that player or that planeswalker's controller pays {U} before that step.",
+        &[],
+        &["Sorcery"],
+        &[],
+        [0, 0, 0, 1, 1, 0],
+    ),
+    (
+        "Searing Blaze",
+        "Searing Blaze deals 1 damage to target player or planeswalker and 1 damage to target creature that player or that planeswalker's controller controls.\nLandfall \u{2014} If you had a land enter the battlefield under your control this turn, Searing Blaze deals 3 damage to that player or planeswalker and 3 damage to that creature instead.",
+        &["Landfall"],
+        &["Instant"],
+        &[],
+        [1, 0, 0, 1, 0, 1],
+    ),
+    (
+        "Soul of Shandalar",
+        "First strike\n{3}{R}{R}: This creature deals 3 damage to target player or planeswalker and 3 damage to up to one target creature that player or that planeswalker's controller controls.\n{3}{R}{R}, Exile this card from your graveyard: It deals 3 damage to target player or planeswalker and 3 damage to up to one target creature that player or that planeswalker's controller controls.",
+        &["First strike"],
+        &["Creature"],
+        &["Avatar"],
+        [0, 0, 0, 2, 0, 0],
+    ),
+    (
+        "Which of You Burns Brightest?",
+        "When you set this scheme in motion, you may pay {X}. If you do, this scheme deals X damage to target opponent or planeswalker and each creature that player or that planeswalker's controller controls.",
+        &[],
+        &["Scheme"],
+        &[],
+        [0, 1, 0, 1, 0, 0],
+    ),
+];
+
+#[test]
+fn the_other_users_of_the_compound_keep_their_player_references() {
+    let owned = |items: &[&str]| items.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let mut wrong = Vec::new();
+    for &(name, text, keywords, types, subtypes, expected) in UNRELATED {
+        let parsed = parse_oracle_text(
+            text,
+            name,
+            &owned(keywords),
+            &owned(types),
+            &owned(subtypes),
+        );
+        let json = [
+            serde_json::to_string(&parsed.abilities),
+            serde_json::to_string(&parsed.triggers),
+            serde_json::to_string(&parsed.statics),
+            serde_json::to_string(&parsed.replacements),
+        ]
+        .map(|part| part.expect("a parse serializes"))
+        .concat();
+        let found = REFERENCES.map(|reference| json.matches(reference).count());
+        if found != expected {
+            wrong.push((name, expected, found));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A bare "that player" still names the announced player, and a returned
+/// permanent's "that player" its owner.
+#[test]
+fn a_bare_that_player_keeps_its_reading() {
+    for (text, name, declared) in [
+        (
+            "Carnage deals 3 damage to target opponent. That player discards two cards.",
+            "Carnage",
+            true,
+        ),
+        (
+            "Return target permanent to its owner's hand. Then that player discards a card.",
+            "Recoil",
+            false,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, name, &[], &["Sorcery".to_string()], &[]);
+        let first = parsed.abilities.first().expect("a spell ability");
+        let discard = chain(first)
+            .into_iter()
+            .find_map(|node| match &*node.effect {
+                Effect::Discard { target, .. } => Some(target),
+                _ => None,
+            })
+            .expect("a discard node");
+        if declared {
+            let group = first.declares_chosen_group.expect("a declared group");
+            assert_eq!(*discard, TargetFilter::DeclaredPlayer { group }, "{name}");
+        } else {
+            assert_eq!(*discard, TargetFilter::ParentTargetOwner, "{name}");
+        }
+    }
+}
