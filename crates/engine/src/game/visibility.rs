@@ -7814,6 +7814,7 @@ mod tests {
             attach_to: TokenHostRequest::NotRequested,
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            blocking_choice: Default::default(),
             creation_origin: stamped,
         };
         let token_event = || ProposedEvent::CreateToken {
