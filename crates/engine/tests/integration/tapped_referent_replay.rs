@@ -23,6 +23,7 @@ use engine::database::{CardDatabase, ComboTable};
 use engine::game::replay::{ReplayError, ReplayPlayer};
 use engine::game::scenario::GameRunner;
 use engine::types::actions::GameAction;
+use engine::types::events::GameEvent;
 use engine::types::game_state::{PersistedGameState, PersistedRestoreFinalization, StackEntryKind};
 use engine::types::identifiers::ObjectId;
 use engine::types::replay::ReplayLog;
@@ -91,10 +92,30 @@ fn an_older_save_with_a_blinked_land_loads_and_leaves_it() {
                 Ok(())
             })
             .expect("the save restores");
-    assert!(matches!(
-        state.stack.last().map(|entry| &entry.kind),
-        Some(StackEntryKind::TriggeredAbility { .. })
-    ));
+    let Some(StackEntryKind::TriggeredAbility {
+        ability,
+        trigger_event,
+        ..
+    }) = state.stack.last().map(|entry| &entry.kind)
+    else {
+        panic!("the Cauldron trigger waits: {:?}", state.stack);
+    };
+    assert!(
+        matches!(
+            trigger_event,
+            Some(GameEvent::TappedForMana { source_id, .. }) if *source_id == BLINKED
+        ),
+        "the restored trigger keeps its tap event: {trigger_event:?}"
+    );
+    let pins: Vec<_> = ability
+        .target_incarnations
+        .iter()
+        .filter(|pin| pin.object_id == BLINKED)
+        .collect();
+    assert!(
+        pins.len() == 1 && pins[0].incarnation != state.objects[&BLINKED].incarnation,
+        "the restored trigger keeps the pin on the Mountain that left: {pins:?}"
+    );
     assert_eq!(state.objects[&BLINKED].name, "Mountain");
     assert_eq!(state.objects[&BLINKED].zone, Zone::Battlefield);
     let mut runner = GameRunner::from_state(state);
