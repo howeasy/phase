@@ -1,0 +1,23 @@
+Frozen resolution-state v27 fixture for #468. Mana Drain has resolved during
+P0's precombat main phase, countering P1's Inspiration. An empty stack and P0's
+priority remain; exactly one delayed trigger is pending with four colorless
+mana already snapshotted and the predecessor's precombat-only timing.
+
+Writer commit: 615558ddd537ebaab52a8aba134f141c13729f95
+Test-only writer source SHA-256: 6bd806423d0b49b9cf002b7fa80694f6e51e21d00809989f7199a47d97ffee0d
+Writer JSON SHA-256: 2bac3cf46f361b31635046e38bfd0db6b140478211f56d11f82475375967b57f
+Fixture SHA-256: d2bd81392fd31d8796eeaffcc4b8a167ce71f37d8f0c47882fbabb52f5d0a665
+
+In a detached worktree of the unchanged predecessor, a temporary example named
+mana_drain_468_save_writer cast both printed instants through GameScenario in
+P0's precombat main. Both players started with three Islands in their libraries;
+P0 had two blue mana and P1 four. P0 passed, P1 cast Inspiration targeting P1
+and passed back, then P0 cast Mana Drain targeting Inspiration. The writer
+asserted both cards were in the graveyard, priority on an empty stack, and one
+pending trigger. It called state.capture_rng_word_pos() and wrote the bytes from
+serde_json::to_vec_pretty(&PersistedGameState::capture(runner.state().clone())).
+
+  cargo run --locked -p phase-engine --features test-support,bracket-corpus --example mana_drain_468_save_writer -- OUTPUT
+
+The output's state.resolution_state_version was 27. The writer worktree was
+removed, and the original JSON was compressed verbatim with gzip -9 -n.
