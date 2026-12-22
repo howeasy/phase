@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { LOG_CATEGORIES, type GameLogEntry, type LogCategory, type ObjectId } from "../../adapter/types.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
@@ -105,18 +106,24 @@ export function GameLogPanel() {
     () => filterLogByView(logHistory, view, categoryFilter.size > 0 ? categoryFilter : null, showHiddenInformation),
     [logHistory, view, categoryFilter, showHiddenInformation],
   );
+  const boardNames = useMultiplayerStore((s) => s.playerNames);
   const filteredEntries = useMemo(
     () =>
       filterLogEntries(presentationFiltered, {
         query: searchQuery,
         categories: null,
         turn: turnFilter,
+        boardNames,
       }),
-    [presentationFiltered, searchQuery, turnFilter],
+    [presentationFiltered, searchQuery, turnFilter, boardNames],
   );
   const rows = useMemo(
     () => timelineRows(filteredEntries, categoryFilter.has("Turn")),
     [categoryFilter, filteredEntries],
+  );
+  const headedTurns = useMemo(
+    () => new Set(rows.flatMap((row) => row.type === "divider" && row.divider.turnSegments ? [row.divider.turn] : [])),
+    [rows],
   );
   const availableTurns = useMemo(() => uniqueTurns(logHistory), [logHistory]);
   const filterSignature = useMemo(
@@ -380,7 +387,7 @@ export function GameLogPanel() {
                       onInspectObjectSticky={inspectLogCardSticky}
                     />
                   ) : (
-                    <LogDividerRow key={`divider-${row.divider.seq}`} divider={row.divider} />
+                    <LogDividerRow key={`divider-${row.divider.seq}`} divider={row.divider} headed={headedTurns.has(row.divider.turn)} />
                   ))}
                 </div>
               )}

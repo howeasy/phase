@@ -3,12 +3,17 @@ import { useTranslation } from "react-i18next";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { localContestSeats } from "../contest/staring.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
-import { turnPlayer, type LogDivider } from "../../viewmodel/logFormatting.ts";
+import { shownPlayerName, turnPlayer, type LogDivider } from "../../viewmodel/logFormatting.ts";
 
 /** A turn's heading (whose turn, which turn), or a phase as small text. */
-export function LogDividerRow({ divider }: { divider: LogDivider }) {
+export function LogDividerRow({ divider, headed = false }: {
+  divider: LogDivider;
+  /** A heading above already says this turn, so a phase line need not. */
+  headed?: boolean;
+}) {
   const { t } = useTranslation("game");
   const seatOrder = useGameStore((s) => s.gameState?.seat_order);
   // The seat this client occupies, not the side the board shows: a spectator
@@ -20,11 +25,12 @@ export function LogDividerRow({ divider }: { divider: LogDivider }) {
   // People sharing one screen are each named: no turn there is "yours".
   const shared = localContestSeats(seatOrder ?? [], gameMode, seat, aiSeatIds).length > 1;
   const viewer = spectating || shared ? null : seat;
+  const boardNames = useMultiplayerStore((s) => s.playerNames);
 
   if (!divider.turnSegments) {
     return (
       <div role="listitem" data-boundary={divider.boundary} className="px-1.5 pt-1.5 pb-0.5 text-[11px] font-medium text-gray-500">
-        {divider.turn > 0 && `${t("log.turnNumber", { turn: divider.turn })} · `}
+        {divider.turn > 0 && !headed && `${t("log.turnNumber", { turn: divider.turn })} · `}
         {t(`phaseName.${divider.phase}`)}
       </div>
     );
@@ -37,7 +43,7 @@ export function LogDividerRow({ divider }: { divider: LogDivider }) {
       <h4 className="flex items-center gap-2 text-xs font-bold">
         {player && (
           <span className="min-w-0 truncate" style={{ color }}>
-            {player.player_id === viewer ? t("log.yourTurn") : player.name}
+            {player.player_id === viewer ? t("log.yourTurn") : shownPlayerName(boardNames, player)}
           </span>
         )}
         <span className="shrink-0 text-gray-400">{t("log.turnNumber", { turn: divider.turn })}</span>

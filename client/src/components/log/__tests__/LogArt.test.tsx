@@ -7,6 +7,7 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import { LogDividerRow } from "../LogDividerRow.tsx";
 import { LogEntry } from "../LogEntry.tsx";
+import { filterLogEntries } from "../../../viewmodel/logSearch.ts";
 
 const images = vi.hoisted(() => vi.fn());
 const known = vi.hoisted(() => new Map<string, { name: string; faceIndex: number; colors: string[] }>());
@@ -126,5 +127,33 @@ describe("log turn heading", () => {
       />,
     );
     expect(within(screen.getByRole("listitem")).getByRole("heading", { name: heading })).toBeInTheDocument();
+  });
+});
+
+describe("log player names", () => {
+  beforeEach(() => useMultiplayerStore.setState({ playerNames: new Map([[0, "You"], [1, "Nahiri"]]) }));
+  afterEach(() => {
+    cleanup();
+    useMultiplayerStore.setState({ playerNames: new Map() });
+  });
+
+  const named = (player_id: number): LogSegment => ({ type: "PlayerName", value: { name: `Player ${player_id + 1}`, player_id } });
+
+  it("says the board's name, but never \"You\" inside a sentence", () => {
+    render(<LogEntry entry={entry([named(1), { type: "Text", value: " attacks " }, named(0)])} />);
+    expect(screen.getByRole("listitem")).toHaveTextContent("Nahiri attacks Player 1");
+  });
+
+  it("finds a row by the name it shows", () => {
+    const boardNames = useMultiplayerStore.getState().playerNames;
+    expect(filterLogEntries([entry([named(1)])], { query: "nahiri", categories: null, turn: null, boardNames })).toHaveLength(1);
+  });
+
+  it("drops the turn number from a phase line only under that turn's heading", () => {
+    const divider = { seq: 1, turn: 7, phase: "DeclareAttackers" as const, boundary: "Phase" as const, turnSegments: null };
+    const { rerender } = render(<LogDividerRow divider={divider} />);
+    expect(screen.getByRole("listitem")).toHaveTextContent("Turn 7 · Declare Attackers");
+    rerender(<LogDividerRow divider={divider} headed />);
+    expect(screen.getByRole("listitem").textContent).toBe("Declare Attackers");
   });
 });

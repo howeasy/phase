@@ -10,9 +10,10 @@ import type {
 } from "../../adapter/types.ts";
 import { useClickPointerType } from "../../hooks/useClickPointerType.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { assertNever } from "../../utils/assertNever.ts";
-import { importanceClass, logPresentation } from "../../viewmodel/logFormatting.ts";
+import { importanceClass, logPresentation, shownPlayerName } from "../../viewmodel/logFormatting.ts";
 import { RichLabel } from "../mana/RichLabel.tsx";
 import { LogArt } from "./LogArt.tsx";
 
@@ -71,6 +72,7 @@ function renderSegment(
   segment: LogSegment,
   index: number,
   seatOrder: PlayerId[] | undefined,
+  boardNames: ReadonlyMap<number, string>,
   onInspectObjectSticky?: InspectLogCard,
 ) {
   switch (segment.type) {
@@ -92,7 +94,7 @@ function renderSegment(
           className="font-bold"
           style={{ color: getSeatColor(segment.value.player_id, seatOrder) }}
         >
-          {segment.value.name}
+          {shownPlayerName(boardNames, segment.value)}
         </span>
       );
     case "Number":
@@ -135,6 +137,7 @@ export const LogEntry = memo(function LogEntry({
 }: LogEntryProps) {
   const presentation = logPresentation(entry);
   const seatOrder = useGameStore((s) => s.gameState?.seat_order);
+  const boardNames = useMultiplayerStore((s) => s.playerNames);
   // Only a card the row itself names, and none for a row hidden from players.
   const card = presentation.visibility === "HiddenInformation"
     ? undefined
@@ -161,7 +164,7 @@ export const LogEntry = memo(function LogEntry({
           <span className="sr-only">{`${categoryLabel}: `}</span>
         ) : null}
         {entry.segments.map((segment, index) =>
-          renderSegment(segment, index, seatOrder, onInspectObjectSticky),
+          renderSegment(segment, index, seatOrder, boardNames, onInspectObjectSticky),
         )}
       </span>
     </div>

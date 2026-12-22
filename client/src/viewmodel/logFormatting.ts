@@ -124,6 +124,19 @@ export function timelineRows(
   return rows;
 }
 
+/**
+ * The name the board shows for a player the log names, else the engine's. The
+ * board calls the viewer's own seat "You" in solo games, which does not read
+ * inside the engine's third-person sentences, so that seat keeps the engine's.
+ */
+export function shownPlayerName(
+  boardNames: ReadonlyMap<number, string>,
+  player: { player_id: number; name: string },
+): string {
+  const name = boardNames.get(player.player_id);
+  return name && name !== "You" ? name : player.name;
+}
+
 /** The player an engine-authored turn entry names, for the turn's heading. */
 export function turnPlayer(segments: GameLogEntry["segments"]) {
   const player = segments.find((segment) => segment.type === "PlayerName");
