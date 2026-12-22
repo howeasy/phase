@@ -4712,6 +4712,37 @@ fn a_delayed_trigger_from_a_death_names_the_permanent_that_died() {
     );
 }
 
+/// CR 113.7a + CR 400.7e: the trigger can find and return the card, but the
+/// permanent that died is still its source.
+#[test]
+fn a_death_trigger_that_returns_its_creature_names_the_permanent_that_died() {
+    const FAKE_DEATH: &str = "Until end of turn, target creature gets +2/+0 and gains \"When this creature dies, return it to the battlefield tapped under its owner's control and you create a Treasure token.\"";
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let fake = scenario
+        .add_spell_to_hand_from_oracle(P0, "Fake Your Own Death", true, FAKE_DEATH)
+        .id();
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+    give_mana(&mut scenario, 1, &[ManaType::Black; 2]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, bear);
+    runner.cast(fake).target_object(bear).resolve();
+
+    runner.cast(murder).target_object(bear).commit();
+    let mut events = Vec::new();
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    assert_ne!(occurrence(&runner, bear), maker, "reach guard: it returned");
+    assert_eq!(token_count(&runner, "Treasure"), 1);
+    let created = token_creation_origins(&events);
+    let [(_, Some(_), named)] = created[..] else {
+        panic!("{created:?}");
+    };
+    assert_eq!(named, Some(maker));
+}
+
 fn assert_death_trigger_maker(name: &str, oracle: &str, delayed: bool) {
     let db = shared_card_db().expect("integration card fixture");
     let mut scenario = GameScenario::new();

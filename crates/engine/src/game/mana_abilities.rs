@@ -524,8 +524,11 @@ pub fn resolve_triggered_mana_ability_inline(
         // a resolution carrier refuses to park inside it.
         run_inline_mana_subresolution(state, |state| {
             let carried;
-            let ability = if let Some(maker) =
-                source.filter(|_| visit_links_any(ability, &has_reflexive_creation_gate))
+            // A maker already decided, even as unknown, is not replaced.
+            let undecided = *ability.context.stack_creation_source.get()
+                == crate::types::ability::StackCreationSource::AbilitySource;
+            let ability = if let Some(maker) = source
+                .filter(|_| undecided && visit_links_any(ability, &has_reflexive_creation_gate))
             {
                 let mut owned = ability.clone();
                 capture_inline_reflexive_maker(&mut owned, maker);
@@ -8140,6 +8143,53 @@ mod tests {
                     && *stack_entry.get() == Some(entry)
                     && *source_incarnation.get() == Some(maker)
         )));
+    }
+
+    #[test]
+    fn inline_triggered_mana_keeps_a_maker_already_decided_as_unknown() {
+        for decided in [false, true] {
+            let mut state = GameState::new_two_player(42);
+            let player = PlayerId(0);
+            state.set_waiting_for(WaitingFor::Priority { player });
+            let source = create_object(
+                &mut state,
+                CardId(9901),
+                player,
+                "Mana source".to_string(),
+                Zone::Battlefield,
+            );
+            let maker = ObjectIncarnationRef::from_object(&state.objects[&source]);
+            let mut reflexive = crate::parser::oracle_effect::parse_effect_chain(
+                "Create a 1/1 white Soldier creature token.",
+                AbilityKind::Spell,
+            );
+            reflexive.condition = Some(AbilityCondition::WhenYouDo);
+            let mana = make_mana_ability(ManaProduction::Fixed {
+                colors: vec![ManaColor::Green],
+                contribution: ManaContribution::Base,
+            })
+            .sub_ability(reflexive);
+            let mut ability =
+                crate::game::ability_utils::build_resolved_from_def(&mana, source, player);
+            if decided {
+                ability.capture_delayed_maker(None);
+            }
+
+            let mut events = Vec::new();
+            resolve_triggered_mana_ability_inline(&mut state, &ability, None, &mut events, None);
+            let _ = crate::game::triggers::drain_deferred_trigger_queue(&mut state, &mut events);
+            assert_eq!(crate::game::stack::resolve_top(&mut state, &mut events), 1);
+            let named: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    GameEvent::TokenCreated {
+                        source_incarnation, ..
+                    } => Some(*source_incarnation.get()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(named, [(!decided).then_some(maker)]);
+        }
     }
 
     #[test]

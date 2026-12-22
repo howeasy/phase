@@ -7372,7 +7372,7 @@ fn apply_create_token_replacement(
         if let Some(substitute) = substitute {
             // CR 201.5a: the funnel carries a granted substitute's granter stamp.
             let mut ability = build_resolved_from_def(&substitute, rid.source, source_controller);
-            ability.creation_origin = replacement_host_creation_origin(state, rid.source);
+            ability.creation_origin = applied_host_creation_origin(state, rid);
             if let Some((mut substitute_spec, _, _, _)) =
                 crate::game::effects::token::resolve_token_spec(state, &ability)
             {
@@ -7449,7 +7449,7 @@ fn apply_create_token_replacement(
             extra.controller = source_controller;
             // CR 614.1a + CR 614.6: the appended batch is the replacement host's
             // own creation event — host occurrence, no stack entry.
-            extra.creation_origin = replacement_host_creation_origin(state, rid.source);
+            extra.creation_origin = applied_host_creation_origin(state, rid);
             // CR 614.1c: the added batch has its own entry state — it does not
             // inherit an `enter_tapped` override applied to the event's own
             // batch. CR 614.6: the appended spec carries the creating
@@ -7515,7 +7515,7 @@ fn apply_create_token_replacement(
                 extra.controller = source_controller;
                 // CR 614.1a + CR 614.6: the ensured batch is the replacement
                 // host's own creation event — host occurrence, no stack entry.
-                extra.creation_origin = replacement_host_creation_origin(state, rid.source);
+                extra.creation_origin = applied_host_creation_origin(state, rid);
                 // CR 614.1c + CR 614.6: as for an added batch above — its own
                 // entry state, carrying the creating instruction's `tapped`.
                 extra.tapped |= spec.tapped;
@@ -7571,6 +7571,20 @@ pub(crate) fn replacement_host_creation_origin(
     } else {
         crate::types::display_only::DisplayOnly::new(origin)
     }
+}
+
+/// The host as maker of its replacement's own batch. A replacement that a
+/// resolving spell or ability stored on another object leaves it unknown.
+fn applied_host_creation_origin(
+    state: &GameState,
+    rid: ReplacementId,
+) -> DisplayOnly<TokenCreationOrigin> {
+    if stored_replacement_definition(state, rid)
+        .is_some_and(ReplacementDefinition::is_resolution_installed)
+    {
+        return Default::default();
+    }
+    replacement_host_creation_origin(state, rid.source)
 }
 
 /// Only a live occurrence carrying this characteristic definition can name
@@ -19862,7 +19876,7 @@ fn token_replacement_probe_work(
                 .map(|branch| {
                     let work = EventModifiers::first_non_modifier_ability(Some(branch))?;
                     let mut resolved = build_resolved_from_def(work, rid.source, controller);
-                    resolved.creation_origin = replacement_host_creation_origin(state, rid.source);
+                    resolved.creation_origin = applied_host_creation_origin(state, rid);
                     let (spec, _, _, _) =
                         crate::game::effects::token::resolve_token_spec(state, &resolved)?;
                     Some(ChosenReplacementWork::TokenSubstitute(
@@ -19886,9 +19900,8 @@ fn token_replacement_probe_work(
                     donors
                         .into_iter()
                         .map(|id| {
-                            let sub =
-                                chosen_copy_substitute(state, rid.source, controller, &tail, id)
-                                    .unwrap_or(TokenSubstitute::Nothing);
+                            let sub = chosen_copy_substitute(state, rid, controller, &tail, id)
+                                .unwrap_or(TokenSubstitute::Nothing);
                             ChosenReplacementWork::TokenSubstitute(sub)
                         })
                         .collect(),
@@ -24855,7 +24868,7 @@ fn fixed_copy_substitute(
     controller: PlayerId,
 ) -> TokenSubstitute {
     let mut ability = build_resolved_from_def(work, rid.source, controller);
-    ability.creation_origin = replacement_host_creation_origin(state, rid.source);
+    ability.creation_origin = applied_host_creation_origin(state, rid);
     let entry = crate::game::effects::token_copy::CopyEntryState::resolve(state, &ability);
     let specs = entry.map(|(_, entry)| {
         crate::game::effects::token_copy::resolve_copy_token_specs(state, &ability, entry)
@@ -25007,18 +25020,18 @@ fn accept_token_substitute(
 
 fn chosen_copy_substitute(
     state: &GameState,
-    source: ObjectId,
+    rid: ReplacementId,
     controller: PlayerId,
     tail: &AbilityDefinition,
     donor: ObjectId,
 ) -> Option<TokenSubstitute> {
     let mut resolved = build_resolved_from_def_with_targets(
         tail,
-        source,
+        rid.source,
         controller,
         vec![TargetRef::Object(donor)],
     );
-    resolved.creation_origin = replacement_host_creation_origin(state, source);
+    resolved.creation_origin = applied_host_creation_origin(state, rid);
     let (_, entry) = crate::game::effects::token_copy::CopyEntryState::resolve(state, &resolved)?;
     let spec = crate::game::effects::token_copy::resolve_copy_token_specs(state, &resolved, entry)
         .ok()
@@ -25082,8 +25095,7 @@ fn continue_token_substitute(
                 }
             };
             let mut resolved = build_resolved_from_def(work, rec.replacement.source, decider);
-            resolved.creation_origin =
-                replacement_host_creation_origin(state, rec.replacement.source);
+            resolved.creation_origin = applied_host_creation_origin(state, rec.replacement);
             match crate::game::effects::token::resolve_token_spec(state, &resolved) {
                 Some((spec, _, _, _)) => TokenSubstitute::Token(Box::new(spec)),
                 None => {
@@ -25101,7 +25113,7 @@ fn continue_token_substitute(
                     return ReplacementResult::NeedsChoice(decider);
                 }
             };
-            match chosen_copy_substitute(state, rec.replacement.source, decider, &tail, id) {
+            match chosen_copy_substitute(state, rec.replacement, decider, &tail, id) {
                 Some(sub) => sub,
                 None => {
                     state.pending_replacement = Some(pending);
@@ -26473,6 +26485,30 @@ mod tests {
             ],
             None,
         );
+    }
+
+    #[test]
+    fn a_replacement_stored_by_a_resolution_does_not_name_its_holder() {
+        let host = ObjectId(10);
+        let rid = ReplacementId {
+            source: host,
+            index: 0,
+        };
+        let own = ReplacementDefinition::new(ReplacementEvent::CreateToken);
+        let installed = ReplacementDefinition {
+            origin: crate::types::ability::DefinitionOrigin::Resolution,
+            ..own.clone()
+        };
+        for (definition, named) in [(own, true), (installed, false)] {
+            let state = test_state_with_object(host, Zone::Battlefield, vec![definition]);
+            let holder = ObjectIncarnationRef::from_object(&state.objects[&host]);
+            assert_eq!(
+                applied_host_creation_origin(&state, rid)
+                    .get()
+                    .source_incarnation,
+                named.then_some(holder)
+            );
+        }
     }
 
     #[test]

@@ -5766,6 +5766,11 @@ impl ResolvedAbility {
         let source_incarnation = if activation_source == Some(self.source_id) {
             self.announced_source_incarnation
                 .map(|incarnation| ObjectIncarnationRef::of(self.source_id, incarnation))
+        } else if let Some(source) = &self.trigger_source {
+            // CR 113.7a + CR 603.10a: the source is the object that triggered,
+            // not the card it became, even when "return it" finds that card.
+            let source = source.identity.reference;
+            (source.object_id == self.source_id).then_some(source)
         } else {
             self.effect_source_ref(state)
         };

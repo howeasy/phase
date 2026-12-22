@@ -1,5 +1,6 @@
 use crate::game::ability_utils::build_resolved_from_def;
 use crate::game::effects::resolve_ability_chain;
+use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::AbilityKind;
 use crate::types::actions::MulliganChoice;
 use crate::types::card_type::CoreType;
@@ -11,7 +12,7 @@ use crate::types::game_state::{
     MulliganDeclaration, MulliganDeclarationKind, OpeningHandBottomReason, PendingBeginGameAbility,
     PendingMulliganAction, WaitingFor,
 };
-use crate::types::identifiers::ObjectId;
+use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
 use crate::types::zones::Zone;
@@ -947,16 +948,20 @@ pub fn resume_begin_game_abilities(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
 ) -> WaitingFor {
-    while let Some(pending) = state.pending_begin_game_abilities.pop() {
+    while let Some(mut pending) = state.pending_begin_game_abilities.pop() {
         // CR 103.6a + CR 103.6b: The queued card must still be in that player's
         // opening hand to enter the battlefield or be revealed (e.g. Devourer of
         // Destiny may have been exiled by Gemstone Caverns' follow-up choice).
         let source = state.objects.get(&pending.ability.source_id);
-        if !source.is_some_and(|card| {
+        let Some(card) = source.filter(|card| {
             state.object_in_players_zone(card, Zone::Hand, pending.ability.controller)
-        }) {
+        }) else {
             continue;
-        }
+        };
+        // No stack entry records this ability's source, so record it here.
+        pending
+            .ability
+            .capture_detached_creation_origin(Some(ObjectIncarnationRef::from_object(card)));
 
         // CR 103.6: Beginning-game abilities resolve after mulligans and
         // before the first turn receives priority. Seed a priority sentinel so
