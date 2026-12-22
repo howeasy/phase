@@ -2468,8 +2468,10 @@ fn unrecorded_stack_creation_source() -> DisplayOnly<StackCreationSource> {
     DisplayOnly::new(StackCreationSource::CapturedMaker)
 }
 
-fn omit_stack_creation_source(_: &DisplayOnly<StackCreationSource>) -> bool {
+/// `CapturedMaker` is what a missing key reads as, so it is not written.
+fn omit_stack_creation_source(source: &DisplayOnly<StackCreationSource>) -> bool {
     crate::types::token_spec::creation_origins_are_hidden()
+        || *source.get() == StackCreationSource::CapturedMaker
 }
 
 /// Casting-time facts that flow with a spell from casting through resolution.

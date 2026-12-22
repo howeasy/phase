@@ -3031,9 +3031,7 @@ fn replacement_preference_id_preserves_the_base_bytes_for_an_origin_free_rider()
         "reach: the plain key has a field the base never wrote"
     );
     let mut bytes = serde_json::to_string(&base_key).expect("base key serializes");
-    for source in ["AbilitySource", "CapturedMaker"] {
-        bytes = bytes.replace(&format!("\"stack_creation_source\":\"{source}\","), "");
-    }
+    bytes = bytes.replace("\"stack_creation_source\":\"AbilitySource\",", "");
     assert!(!bytes.contains("stack_creation_source") && !bytes.contains("creation_origin"));
     let expected = ReplacementAutoChoiceId(format!("r{:x}", Sha256::digest(bytes)));
 
@@ -3907,10 +3905,9 @@ fn restored_reflexive_with_no_recorded_maker_does_not_name_the_exiled_creature()
             .is_some(),
         "the trusted save recorded Head as the maker"
     );
-    // A save from before the maker was recorded has neither key.
+    // A save from before the maker was recorded has no record at all.
     let mut older = saved.clone();
-    let (origins, policies) = strip_maker_record(&mut older);
-    assert!(origins > 0 && policies > 0, "the save had both keys");
+    assert!(strip_maker_record(&mut older).0 > 0);
     for (snapshot, expected) in [(saved, Some(maker)), (missing_maker, None), (older, None)] {
         let mut restored = checked_restore(snapshot);
         let mut events = Vec::new();
@@ -4562,7 +4559,7 @@ fn a_waiting_trigger_names_its_maker_only_if_the_save_recorded_how() {
     let mut older = saved.clone();
     let (origins, policies) = strip_maker_record(&mut older);
     assert_eq!(origins, 0, "the trigger has not resolved yet");
-    assert!(policies > 0, "a save always says how the maker is found");
+    assert!(policies > 0, "the save says its source is the maker");
     for (snapshot, expected) in [(saved, Some(maker)), (older, None)] {
         let mut restored = checked_restore(snapshot);
         let mut events = Vec::new();
