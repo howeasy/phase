@@ -397,6 +397,7 @@ mod token_card_tracked_set_consumers;
 mod token_created_creation_provenance;
 mod token_creation_origin_capture;
 mod token_head_keeps_printed_name;
+mod token_maker_recordings;
 mod token_storm_scaling_gate;
 mod token_zone_change_index;
 mod tom_bombadil_lore_counter_gate;
