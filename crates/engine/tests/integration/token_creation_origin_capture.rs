@@ -1944,6 +1944,13 @@ fn a_token_paused_on_its_blocking_choice_still_names_its_own_maker() {
             WaitingFor::Priority { .. } => GameAction::PassPriority,
             WaitingFor::EntryBlockingAttackerChoice { object_id, .. } => {
                 assert_eq!(soldier.replace(object_id), None, "one token asks, once");
+                assert!(
+                    !events.iter().any(|event| matches!(
+                        event,
+                        GameEvent::TokenCreated { object_id: created, .. } if *created == object_id
+                    )),
+                    "the Soldier is announced only after the answer"
+                );
                 GameAction::ChooseTarget {
                     target: Some(TargetRef::Object(walker)),
                 }
