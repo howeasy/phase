@@ -27,6 +27,7 @@ use crate::types::ability::{
 use crate::types::card::PrintedLoyalty;
 use crate::types::card_type::{CardType, CoreType, Supertype};
 use crate::types::counter::CounterType;
+use crate::types::display_only::DisplayOnly;
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     DelayedTrigger, GameState, LiminalEntry, LiminalTokenAbilityInjection, OfferedBatchCustody,
@@ -50,7 +51,7 @@ use crate::types::resolved_commands::{
     ResolvedTokenCreationReplayInvariantError,
 };
 use crate::types::statics::CastFrequency;
-use crate::types::token_spec::is_aura_subtype;
+use crate::types::token_spec::{is_aura_subtype, TokenCreationOrigin};
 use crate::types::triggers::TriggerMode;
 use crate::types::zones::{EtbTapState, Zone};
 
@@ -2089,6 +2090,7 @@ fn apply_create_token_batch(
                 zone,
                 spec.characteristics.display_name.clone(),
                 spec.source_id,
+                *spec.creation_origin.get(),
                 events,
             );
             continue;
@@ -2238,6 +2240,7 @@ fn apply_create_token_batch(
             obj_id,
             spec.characteristics.display_name.clone(),
             spec.source_id,
+            *spec.creation_origin.get(),
             events,
         );
 
@@ -2291,11 +2294,12 @@ pub(crate) fn publish_redirected_token_creation(
     zone: Zone,
     name: String,
     source_id: ObjectId,
+    creation_origin: TokenCreationOrigin,
     events: &mut Vec<GameEvent>,
 ) {
     crate::game::restrictions::record_token_created_into(state, object_id, zone);
     // The single emitter reads the zone the token was created in off the object.
-    push_committed_token_entry_events(state, object_id, name, source_id, events);
+    push_committed_token_entry_events(state, object_id, name, source_id, creation_origin, events);
 }
 
 /// Materializes one already-resolved CR 111.1 token creation verbatim.
@@ -3360,6 +3364,7 @@ pub(crate) fn commit_liminal_token_entry_with_replacement_state(
                 .record_token_creation(command)
                 .expect("resolved copy-token creation must have a live journal cause");
         }
+        let creation_origin = *liminal_token_creation_origin(&entry).get();
         place_liminal_token_in_zone(state, entry_ref, entry.object.into_projected(), zone);
         publish_redirected_token_creation(
             state,
@@ -3367,6 +3372,7 @@ pub(crate) fn commit_liminal_token_entry_with_replacement_state(
             zone,
             entry.name.clone(),
             entry.source_id,
+            creation_origin,
             events,
         );
         state.last_created_token_ids = entry.created_ids.clone();
@@ -3637,14 +3643,10 @@ pub(crate) fn commit_liminal_token_entry_with_replacement_state(
     true
 }
 
-fn liminal_token_entry_finalization_action(
-    entry_ref: ObjectId,
-    entry: &LiminalEntry,
-    entry_events: TokenEntryEventEmission,
-) -> PendingCounterPostAction {
+fn liminal_token_creation_origin(entry: &LiminalEntry) -> DisplayOnly<TokenCreationOrigin> {
     // CR 111.1 + CR 608.2c: the origin is derived from the embedded copy/spec
     // resume payloads; the liminal entry carries no duplicate origin field.
-    let creation_origin = entry
+    entry
         .copy_resume
         .as_deref()
         .map(|copy| copy.creation_origin)
@@ -3654,7 +3656,14 @@ fn liminal_token_entry_finalization_action(
                 .as_deref()
                 .map(|spec| spec.creation_origin)
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn liminal_token_entry_finalization_action(
+    entry_ref: ObjectId,
+    entry: &LiminalEntry,
+    entry_events: TokenEntryEventEmission,
+) -> PendingCounterPostAction {
     PendingCounterPostAction::FinalizeCommittedLiminalTokenEntry {
         object_id: entry_ref,
         name: entry.name.clone(),
@@ -3672,7 +3681,7 @@ fn liminal_token_entry_finalization_action(
             LiminalTokenAbilityInjection::ResolvedToken
         },
         entry_events,
-        creation_origin,
+        creation_origin: liminal_token_creation_origin(entry),
     }
 }
 
@@ -3783,7 +3792,14 @@ pub(crate) fn finalize_committed_liminal_token_entry_from_action(
     match entry_events {
         TokenEntryEventEmission::Emit => {
             place_token_blocking(state, object_id, blocking_attacker, events);
-            push_committed_token_entry_events(state, object_id, name, source_id, events);
+            push_committed_token_entry_events(
+                state,
+                object_id,
+                name,
+                source_id,
+                *creation_origin.get(),
+                events,
+            );
         }
         TokenEntryEventEmission::Suppress => {
             // Overwriting a live parked entry would silently lose its CR 400.7 row AND both of its
@@ -3935,16 +3951,20 @@ pub(crate) fn push_committed_token_entry_events(
     object_id: ObjectId,
     name: String,
     source_id: ObjectId,
+    creation_origin: TokenCreationOrigin,
     events: &mut Vec<GameEvent>,
 ) -> Option<crate::types::game_state::ZoneChangeRecord> {
     let record = crate::game::zones::record_and_emit_entry_from_no_zone(state, object_id, events);
     if record.is_some() {
+        let source_incarnation = creation_origin
+            .source_incarnation
+            .filter(|pin| crate::game::visibility::token_source_occurrence_is_public(state, *pin));
         events.push(GameEvent::TokenCreated {
             object_id,
             name,
             source_id,
-            stack_entry: None,
-            source_incarnation: None,
+            stack_entry: DisplayOnly::new(creation_origin.stack_entry),
+            source_incarnation: DisplayOnly::new(source_incarnation),
         });
     }
     record
@@ -4133,6 +4153,7 @@ pub(crate) fn flush_pending_token_battlefield_entry(
         pending.object_id,
         pending.name,
         pending.source_id,
+        *pending.creation_origin.get(),
         events,
     );
     true
@@ -7750,11 +7771,8 @@ mod tests {
             .expect("the Soldier's creation event")
     }
 
-    /// The public event fields exist but nothing fills them yet: a recorded
-    /// origin must stay out of the event until viewer projection exists.
-    /// Replace this test when delivery lands.
     #[test]
-    fn phase_2_only_stamped_origin_is_suppressed_from_public_fields() {
+    fn stamped_public_origin_is_published_with_token_created() {
         let mut state = GameState::new_two_player(42);
         let source_id = create_object(
             &mut state,
@@ -7775,8 +7793,40 @@ mod tests {
         resolve(&mut state, &ability, &mut events).unwrap();
 
         let json = serde_json::to_value(soldier_created_event(&events)).expect("event serializes");
-        assert!(json["data"].get("stack_entry").is_none(), "{json}");
-        assert!(json["data"].get("source_incarnation").is_none(), "{json}");
+        assert_eq!(json["data"]["stack_entry"], serde_json::json!(77));
+        assert_eq!(
+            json["data"]["source_incarnation"],
+            serde_json::json!(origin.source_incarnation)
+        );
+
+        let created = soldier_created_event(&events);
+        crate::game::engine_replacement::park_pending_entry(&mut state, created.clone());
+        for clear_stack_entry in [true, false] {
+            let mut candidate = created.clone();
+            let GameEvent::TokenCreated {
+                stack_entry,
+                source_incarnation,
+                ..
+            } = &mut candidate
+            else {
+                unreachable!();
+            };
+            if clear_stack_entry {
+                *stack_entry = DisplayOnly::default();
+            } else {
+                *source_incarnation = DisplayOnly::default();
+            }
+            assert!(crate::game::engine_replacement::entry_event_is_parked(
+                &state, &candidate
+            ));
+            let GameEvent::TokenCreated { source_id, .. } = &mut candidate else {
+                unreachable!();
+            };
+            *source_id = ObjectId(999);
+            assert!(!crate::game::engine_replacement::entry_event_is_parked(
+                &state, &candidate
+            ));
+        }
     }
 
     /// CR 111.1 + CR 603.6a: Token creation must emit `ZoneChanged { from: None,

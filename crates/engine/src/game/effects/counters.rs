@@ -1123,7 +1123,7 @@ fn apply_pending_counter_post_action(
             sacrifice_at,
             source_id,
             controller,
-            creation_origin: _,
+            creation_origin,
         } => {
             // CR 111.1 + CR 111.10 + CR 603.6a: once ETB counters finish,
             // complete token entry exactly as the uninterrupted token path
@@ -1157,7 +1157,12 @@ fn apply_pending_counter_post_action(
             // that keeps `restrictions::record_token_created` above from writing a row. See that
             // function's doc for the wrong-trigger-fire measurement this prevents.
             super::token::push_committed_token_entry_events(
-                state, object_id, name, source_id, events,
+                state,
+                object_id,
+                name,
+                source_id,
+                *creation_origin.get(),
+                events,
             );
             if matches!(sacrifice_at, Some(Duration::UntilEndOfCombat)) {
                 let sacrifice_token = DelayedTrigger {
@@ -1227,7 +1232,7 @@ fn apply_pending_counter_post_action(
             blocking_attacker,
             source_id,
             controller,
-            creation_origin: _,
+            creation_origin,
         } => {
             // CR 508.4 + CR 111.1 + CR 603.6a: complete copy-token entry after
             // replacement-processed counters finish, preserving attacking
@@ -1258,7 +1263,12 @@ fn apply_pending_counter_post_action(
             // `record_token_created` ledger write immediately above it.
             super::token::place_token_blocking(state, object_id, blocking_attacker, events);
             super::token::push_committed_token_entry_events(
-                state, object_id, name, source_id, events,
+                state,
+                object_id,
+                name,
+                source_id,
+                *creation_origin.get(),
+                events,
             );
             // The anaphora slot has TWO destinations on this route — ledger 3 and the in-flight
             // copy batch's `created_ids`, which `token_copy.rs`'s drain assigns WHOLESALE back onto

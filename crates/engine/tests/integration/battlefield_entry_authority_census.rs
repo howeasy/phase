@@ -1431,13 +1431,12 @@ fn token_form_shorthand_construction() -> String {
     )
 }
 
-/// The emitter's own mixed shape: shorthand for the identifying fields and explicit `None` for the
-/// origin fields, with a COMMENT inside the literal (comments there must not knock a field off the
-/// completeness check).
+/// The emitter's own mixed shape: shorthand for the identifying fields and explicit wrappers for
+/// the origin fields. A comment inside the literal must not hide a field from the census.
 fn token_form_mixed_construction() -> String {
     let needle = token_anchor();
     format!(
-        "events.push({needle}\n    object_id,\n    name,\n    // the creating source is irrelevant here\n    source_id,\n    stack_entry: None,\n    source_incarnation: None,\n}});"
+        "events.push({needle}\n    object_id,\n    name,\n    // the creating source is irrelevant here\n    source_id,\n    stack_entry: DisplayOnly::new(creation_origin.stack_entry),\n    source_incarnation: DisplayOnly::new(source_incarnation),\n}});"
     )
 }
 

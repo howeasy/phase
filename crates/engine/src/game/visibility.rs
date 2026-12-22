@@ -12,9 +12,9 @@ use crate::types::events::{GameEvent, LibrarySearchCardFaceView, LibrarySearchCa
 use crate::types::game_state::{
     CastOfferKind, DamageRow, DigSecondKeepPrompt, DistributionScope, GameState,
     LibraryKnowledgeStamp, PayCostKind, ReplacementChoiceKind, StackEntryKind, WaitingFor,
-    ZoneChangeRecord,
+    ZoneChangeRecord, ZoneDeparture,
 };
-use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
+use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef, LEGACY_INCARNATION};
 use crate::types::player::PlayerId;
 use crate::types::zones::{ExileCostSourceZone, Zone};
 
@@ -358,6 +358,271 @@ pub(crate) fn interaction_object_identity_is_visible(state: &GameState, id: Obje
         .objects
         .get(&id)
         .is_some_and(|object| object.name != HIDDEN_CARD_NAME)
+}
+
+/// CR 400.2 + CR 400.7: Disclose only an exact face-up occurrence in a public
+/// zone, or its face-up departure from one this turn, regardless of viewer permissions.
+pub(crate) fn token_source_occurrence_is_public(
+    state: &GameState,
+    pin: ObjectIncarnationRef,
+) -> bool {
+    if pin.incarnation == LEGACY_INCARNATION {
+        return false;
+    }
+
+    let id = pin.object_id;
+    if let Some(object) = state
+        .objects
+        .get(&id)
+        .filter(|object| ObjectIncarnationRef::from_object(object) == pin)
+    {
+        if !object.zone.is_public() || object.face_down {
+            return false;
+        }
+        return match object.zone {
+            // CR 702.26b + CR 730.2: Only independent, phased-in permanents qualify.
+            Zone::Battlefield => !object.is_phased_out() && state.battlefield.contains(&id),
+            Zone::Graveyard => state.graveyard_of(object.owner).contains(&id),
+            // CR 800.4a: The exile store keeps objects that have left the game.
+            Zone::Exile => players::is_alive(state, object.owner) && state.exile.contains(&id),
+            Zone::Command => state.command_zone.contains(&id),
+            Zone::Stack => state
+                .stack
+                .iter()
+                .find(|entry| entry.id == id)
+                .or_else(|| {
+                    state
+                        .resolving_stack_entry
+                        .as_ref()
+                        .filter(|entry| entry.id == id && state.resolving_stack_object == Some(pin))
+                })
+                .is_some_and(|entry| matches!(entry.kind, StackEntryKind::Spell { .. })),
+            Zone::Hand | Zone::Library => false,
+        };
+    }
+
+    state.zone_changes_this_turn.iter().any(|record| {
+        // Ignore births and same-zone bookkeeping, even if they carry this pin.
+        let Some(from) = record.from_zone else {
+            return false;
+        };
+        record.object_id == id
+            && record.recorded_turn_number == state.turn_number
+            && from.is_public()
+            && (from != record.to_zone || record.departure.left_game())
+            && record.departed_face_down.is_some()
+            && !record.departed_face_down()
+            && record.departure != ZoneDeparture::LeftGamePhasedOut
+            && record.trigger_source_context().is_some_and(|context| {
+                context.identity.reference == pin
+                    && context.identity.expected_zone == from
+                    && (from != Zone::Battlefield || !context.phase_status.is_phased_out())
+            })
+    })
+}
+
+#[cfg(test)]
+mod token_origin_visibility_tests {
+    use super::*;
+    use crate::game::game_object::{PhaseOutCause, PhaseStatus};
+    use crate::game::merge::{merge_object_onto, MergeSide};
+    use crate::game::phasing::phase_out_object;
+    use crate::game::zones::{create_object, move_to_zone, record_and_emit_entry_from_no_zone};
+
+    fn source_in_zone(state: &mut GameState, zone: Zone) -> ObjectIncarnationRef {
+        let id = create_object(state, CardId(0), PlayerId(0), "Origin".into(), zone);
+        ObjectIncarnationRef::from_object(&state.objects[&id])
+    }
+
+    fn battlefield_departure(state: &mut GameState, born: bool) -> ObjectIncarnationRef {
+        let pin = source_in_zone(state, Zone::Battlefield);
+        if born {
+            state.objects.get_mut(&pin.object_id).unwrap().is_token = true;
+            record_and_emit_entry_from_no_zone(state, pin.object_id, &mut Vec::new()).unwrap();
+        }
+        move_to_zone(state, pin.object_id, Zone::Graveyard, &mut Vec::new());
+        assert!(!pin.is_current(state));
+        pin
+    }
+
+    #[test]
+    fn phased_out_source_is_not_public_without_leaving_its_zone() {
+        let mut state = GameState::new_two_player(42);
+        let pin = source_in_zone(&mut state, Zone::Battlefield);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        phase_out_object(
+            &mut state,
+            pin.object_id,
+            PhaseOutCause::Directly,
+            &mut Vec::new(),
+        );
+        assert!(pin.is_current(&state));
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn absorbed_component_does_not_inherit_public_membership_from_its_survivor() {
+        let mut state = GameState::new_two_player(42);
+        let survivor = source_in_zone(&mut state, Zone::Battlefield);
+        let component = source_in_zone(&mut state, Zone::Stack);
+        assert!(merge_object_onto(
+            &mut state,
+            component.object_id,
+            survivor.object_id,
+            MergeSide::Bottom,
+            &mut Vec::new(),
+        ));
+        let absorbed = ObjectIncarnationRef::from_object(&state.objects[&component.object_id]);
+        assert!(state.is_absorbed_merge_component(absorbed.object_id));
+        assert!(token_source_occurrence_is_public(&state, survivor));
+        assert!(!token_source_occurrence_is_public(&state, absorbed));
+    }
+
+    #[test]
+    fn exile_storage_does_not_make_a_departed_owners_card_public() {
+        let mut state = GameState::new_two_player(42);
+        let pin = source_in_zone(&mut state, Zone::Exile);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        state.players[0].is_eliminated = true;
+        assert!(state.exile.contains(&pin.object_id));
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn face_down_exile_does_not_require_a_stored_back_face_to_be_private() {
+        let mut state = GameState::new_two_player(42);
+        let pin = source_in_zone(&mut state, Zone::Exile);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        let card = state.objects.get_mut(&pin.object_id).unwrap();
+        assert!(card.back_face.is_none());
+        card.face_down = true;
+        assert!(!token_source_occurrence_is_public(&state, pin));
+
+        move_to_zone(&mut state, pin.object_id, Zone::Graveyard, &mut Vec::new());
+        assert!(state
+            .zone_changes_this_turn
+            .back()
+            .unwrap()
+            .departed_face_down());
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn public_departure_requires_an_origin_zone() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, false);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        let mut row = state.zone_changes_this_turn.pop_back().unwrap();
+        row.from_zone = None;
+        state.zone_changes_this_turn.push_back(row);
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn public_departure_requires_an_explicit_face_stamp() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, false);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        let mut row = state.zone_changes_this_turn.pop_back().unwrap();
+        row.departed_face_down = None;
+        assert!(!row.departed_face_down(), "legacy fallback is not proof");
+        state.zone_changes_this_turn.push_back(row);
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn token_birth_neither_authorizes_nor_hides_its_later_departure() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, true);
+        let first = state.incarnation_departure_record(pin).unwrap();
+        assert_eq!(
+            first.from_zone, None,
+            "the first exact-pin row is the birth"
+        );
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        let departed = state.zone_changes_this_turn.pop_back().unwrap();
+        assert_eq!(departed.from_zone, Some(Zone::Battlefield));
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn even_a_retained_public_departure_is_not_evidence_on_a_later_turn() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, false);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        state.turn_number += 1;
+        assert!(state.incarnation_departure_record(pin).is_some());
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn leaving_game_from_a_public_zone_qualifies_unless_phased_out() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, false);
+        let mut row = state.zone_changes_this_turn.pop_back().unwrap();
+        row.departure = ZoneDeparture::LeftGame;
+        state.zone_changes_this_turn.push_back(row.clone());
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        state.zone_changes_this_turn.pop_back();
+        row.departure = ZoneDeparture::LeftGamePhasedOut;
+        state.zone_changes_this_turn.push_back(row.clone());
+        assert!(!token_source_occurrence_is_public(&state, pin));
+
+        state.zone_changes_this_turn.pop_back();
+        row.departure = ZoneDeparture::LeftGame;
+        row.trigger_source_context.as_mut().unwrap().phase_status = PhaseStatus::PhasedOut {
+            cause: PhaseOutCause::Directly,
+        };
+        state.zone_changes_this_turn.push_back(row);
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn an_exact_library_pin_is_not_published_by_the_emitter() {
+        use crate::game::effects::token::push_committed_token_entry_events;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        let library = source_in_zone(&mut state, Zone::Library);
+        let public = source_in_zone(&mut state, Zone::Graveyard);
+        for (pin, expected) in [(public, Some(public)), (library, None)] {
+            let token = source_in_zone(&mut state, Zone::Battlefield);
+            state.objects.get_mut(&token.object_id).unwrap().is_token = true;
+            let origin = TokenCreationOrigin {
+                stack_entry: Some(ObjectId(99)),
+                source_incarnation: Some(pin),
+            };
+            assert!(pin.is_current(&state));
+            let mut events = Vec::new();
+            push_committed_token_entry_events(
+                &mut state,
+                token.object_id,
+                "Token".into(),
+                pin.object_id,
+                origin,
+                &mut events,
+            )
+            .unwrap();
+            let Some(GameEvent::TokenCreated {
+                stack_entry,
+                source_incarnation,
+                ..
+            }) = events.last()
+            else {
+                panic!("expected token creation");
+            };
+            assert_eq!(*stack_entry.get(), origin.stack_entry);
+            assert_eq!(*source_incarnation.get(), expected);
+        }
+    }
 }
 
 /// Projects ephemeral rejection metadata through the same viewer filter as the

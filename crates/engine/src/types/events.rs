@@ -2061,12 +2061,13 @@ pub enum GameEvent {
         /// CR 608.1 + CR 608.2c: the exact resolving stack entry whose
         /// instruction created this token, when known (`None` for off-stack
         /// creation). Presentation-only; omitted from JSON when absent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        stack_entry: Option<ObjectId>,
-        /// CR 400.7 + CR 608.2h: the exact creator occurrence when known.
-        /// Presentation-only; omitted from JSON when absent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        source_incarnation: Option<ObjectIncarnationRef>,
+        #[serde(default, skip_serializing_if = "DisplayOnly::is_none")]
+        stack_entry: DisplayOnly<Option<ObjectId>>,
+        /// The exact creator occurrence, present only if it was face up in a
+        /// public zone when the token was made, or left one face up this turn.
+        /// Presentation-only and the same for every viewer; omitted when absent.
+        #[serde(default, skip_serializing_if = "DisplayOnly::is_none")]
+        source_incarnation: DisplayOnly<Option<ObjectIncarnationRef>>,
     },
     /// Digital-only: A card was conjured from outside the game into a zone.
     ObjectConjured {
@@ -3647,34 +3648,73 @@ mod tests {
             "data": { "object_id": 7, "name": "Zombie", "source_id": 3 },
         }))
         .expect("a keyless TokenCreated decodes");
+        let GameEvent::TokenCreated {
+            stack_entry,
+            source_incarnation,
+            ..
+        } = &decoded
+        else {
+            panic!("expected TokenCreated");
+        };
+        assert_eq!(*stack_entry.get(), None);
+        assert_eq!(*source_incarnation.get(), None);
         assert_eq!(
             decoded,
             GameEvent::TokenCreated {
                 object_id: ObjectId(7),
                 name: "Zombie".into(),
                 source_id: ObjectId(3),
-                stack_entry: None,
-                source_incarnation: None,
+                stack_entry: DisplayOnly::default(),
+                source_incarnation: DisplayOnly::default(),
             }
         );
     }
 
-    /// Absent origin fields add no key to the wire, so the event serializes to
-    /// the same bytes as before they existed.
     #[test]
-    fn token_created_omits_absent_origin_fields() {
-        let json = serde_json::to_string(&GameEvent::TokenCreated {
+    fn token_created_preserves_wire_shape_with_and_without_origin() {
+        let mut event = GameEvent::TokenCreated {
             object_id: ObjectId(7),
             name: "Zombie".into(),
             source_id: ObjectId(3),
-            stack_entry: None,
-            source_incarnation: None,
-        })
-        .expect("a TokenCreated serializes");
+            stack_entry: DisplayOnly::default(),
+            source_incarnation: DisplayOnly::default(),
+        };
         assert_eq!(
-            json,
+            serde_json::to_string(&event).unwrap(),
             r#"{"type":"TokenCreated","data":{"object_id":7,"name":"Zombie","source_id":3}}"#
         );
+
+        let GameEvent::TokenCreated {
+            stack_entry,
+            source_incarnation,
+            ..
+        } = &mut event
+        else {
+            unreachable!();
+        };
+        let expected_pin = ObjectIncarnationRef::of(ObjectId(3), 2);
+        *stack_entry = DisplayOnly::new(Some(ObjectId(12)));
+        *source_incarnation = DisplayOnly::new(Some(expected_pin));
+
+        let json = serde_json::to_string(&event).unwrap();
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"type":"TokenCreated","data":{"object_id":7,"name":"Zombie","source_id":3,"#,
+                r#""stack_entry":12,"source_incarnation":{"object_id":3,"incarnation":2}}}"#
+            )
+        );
+        let decoded: GameEvent = serde_json::from_str(&json).unwrap();
+        let GameEvent::TokenCreated {
+            stack_entry,
+            source_incarnation,
+            ..
+        } = decoded
+        else {
+            panic!("expected TokenCreated");
+        };
+        assert_eq!(stack_entry.into_inner(), Some(ObjectId(12)));
+        assert_eq!(source_incarnation.into_inner(), Some(expected_pin));
     }
 }
 

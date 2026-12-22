@@ -1598,6 +1598,7 @@ fn apply_redirected_copy_batch(
             zone,
             name.clone(),
             copy.source_id,
+            *copy.creation_origin.get(),
             events,
         );
         created_ids.push(token_id);
@@ -2593,8 +2594,15 @@ fn finish_non_liminal_copy_token_entry(
     // `record_battlefield_entry` call is deleted — keeping it would double-count
     // `battlefield_entries_this_turn`.
     super::token::place_token_blocking(state, token_id, finalization.blocking_attacker, events);
-    super::token::push_committed_token_entry_events(state, token_id, name, source_id, events)
-        .expect("token just created");
+    super::token::push_committed_token_entry_events(
+        state,
+        token_id,
+        name,
+        source_id,
+        *finalization.creation_origin.get(),
+        events,
+    )
+    .expect("token just created");
     sink.publish(state, token_id);
     true
 }
@@ -2946,7 +2954,14 @@ pub(crate) fn apply_remaining_token_modifications_after_counter_pause(
     // back onto ledger 3 — because a separate buffer push republished the withheld id and clobbered
     // the guarded list on top of it.
     super::token::place_token_blocking(state, token_id, blocking_attacker, events);
-    super::token::push_committed_token_entry_events(state, token_id, name, source_id, events);
+    super::token::push_committed_token_entry_events(
+        state,
+        token_id,
+        name,
+        source_id,
+        *finalization.creation_origin.get(),
+        events,
+    );
     super::token::record_last_created_copy_batch_token(state, token_id);
     true
 }

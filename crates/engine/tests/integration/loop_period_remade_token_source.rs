@@ -84,19 +84,29 @@ impl Answers {
     }
 }
 
-fn act(state: &mut GameState, action: GameAction) {
+fn apply_action(state: &mut GameState, action: GameAction) -> ActionResult {
     let actor = state
         .waiting_for
         .acting_player()
         .unwrap_or_else(|| panic!("nobody acts at {:?}", state.waiting_for));
     let shown = format!("{action:?}");
-    if let Err(error) = apply(state, actor, action) {
-        panic!("{shown} rejected: {error:?}");
-    }
+    apply(state, actor, action).unwrap_or_else(|error| panic!("{shown} rejected: {error:?}"))
+}
+
+fn act(state: &mut GameState, action: GameAction) {
+    apply_action(state, action);
 }
 
 /// Answers prompts until a player has priority, an offer is made or the game ends.
 fn answer_prompts(state: &mut GameState, answers: &Answers) {
+    answer_prompts_with(state, answers, &mut act);
+}
+
+fn answer_prompts_with(
+    state: &mut GameState,
+    answers: &Answers,
+    dispatch: &mut impl FnMut(&mut GameState, GameAction),
+) {
     for _ in 0..BEAT_CAP {
         let action = match &state.waiting_for {
             WaitingFor::Priority { .. }
@@ -129,19 +139,27 @@ fn answer_prompts(state: &mut GameState, answers: &Answers) {
             },
             other => panic!("the drive has no answer to {other:?}"),
         };
-        act(state, action);
+        dispatch(state, action);
     }
     panic!("the prompts did not end");
 }
 
 /// [`answer_prompts`], with every player passing priority until the stack is empty.
 pub(crate) fn settle(state: &mut GameState, answers: &Answers) {
+    settle_with(state, answers, &mut act);
+}
+
+fn settle_with(
+    state: &mut GameState,
+    answers: &Answers,
+    dispatch: &mut impl FnMut(&mut GameState, GameAction),
+) {
     for _ in 0..BEAT_CAP {
-        answer_prompts(state, answers);
+        answer_prompts_with(state, answers, dispatch);
         if !matches!(state.waiting_for, WaitingFor::Priority { .. }) || state.stack.is_empty() {
             return;
         }
-        act(state, GameAction::PassPriority);
+        dispatch(state, GameAction::PassPriority);
     }
     panic!("the stack did not empty");
 }
@@ -1030,7 +1048,30 @@ fn a_take_of_the_smaug_loop_keeps_its_first_and_last_repetition() {
             "reach: one cycle to the offer"
         );
 
+        assert!(matches!(
+            p0_shortcut(&live).2,
+            Some(InteractionShortcutOutcome {
+                kind: InteractionShortcutOutcomeKind::Advantage,
+                ..
+            })
+        ));
+        let mut performed = live.clone();
+        act(&mut performed, GameAction::DeclineShortcut);
+        let mut performed = in_mode(&performed, LoopDetectionMode::Off);
+        let mut creation_origins = Vec::new();
+        for _ in 0..count {
+            let treasure = tokens(&performed, "Treasure")[0];
+            tap_for_mana(&mut performed, treasure);
+            let mut emitted = Vec::new();
+            settle_with(&mut performed, &answers, &mut |state, action| {
+                emitted.extend(apply_action(state, action).events);
+            });
+            creation_origins.push(smaug_creation_origin(&emitted, smaug));
+        }
+
         let result = take_recorded(&mut live, count);
+        assert_eq!(reading(&live, smaug), reading(&performed, smaug));
+        assert_eq!(live.waiting_for, performed.waiting_for);
 
         assert_eq!(
             markers(&result.events),
@@ -1041,6 +1082,11 @@ fn a_take_of_the_smaug_loop_keeps_its_first_and_last_repetition() {
         );
         let mut expected = Vec::new();
         for (repetition, events) in kept.iter().zip(repetitions(&result.events)) {
+            assert_eq!(
+                smaug_creation_origin(events, smaug),
+                creation_origins[*repetition as usize - 1],
+                "the retained repetition publishes the performed member's origin"
+            );
             let sacrificed: Vec<ObjectId> = events
                 .iter()
                 .filter_map(|event| match event {
@@ -1135,6 +1181,24 @@ fn a_take_of_the_smaug_loop_keeps_its_first_and_last_repetition() {
         );
         assert_eq!(live.waiting_for, WaitingFor::Priority { player: P0 });
     }
+}
+
+fn smaug_creation_origin(events: &[GameEvent], smaug: ObjectId) -> (ObjectId, u64, u64) {
+    let mut creations = events.iter().filter(|event| {
+        matches!(event, GameEvent::TokenCreated { source_id, name, .. } if *source_id == smaug && name == "Treasure")
+    });
+    let event = serde_json::to_value(creations.next().expect("Smaug creates a Treasure")).unwrap();
+    assert!(creations.next().is_none());
+    let data = &event["data"];
+    let source = &data["source_incarnation"];
+    assert_eq!(source["object_id"], serde_json::json!(smaug));
+    (
+        smaug,
+        data["stack_entry"].as_u64().expect("Smaug's trigger entry"),
+        source["incarnation"]
+            .as_u64()
+            .expect("Smaug's exact occurrence"),
+    )
 }
 
 /// A land tapped through its mana ability earlier in the step is a consumed play, and the

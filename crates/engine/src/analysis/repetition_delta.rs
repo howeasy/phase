@@ -7186,16 +7186,27 @@ impl AdvanceOperands for GameEvent {
                 object_id,
                 source_id,
                 controller: _,
-            }
-            | Self::TokenCreated {
-                object_id,
-                name: _,
-                source_id,
-                stack_entry: _,
-                source_incarnation: _,
             } => {
                 object_id.operands(f);
                 source_id.operands(f);
+            }
+            Self::TokenCreated {
+                object_id,
+                name: _,
+                source_id,
+                stack_entry,
+                source_incarnation,
+            } => {
+                object_id.operands(f);
+                source_id.operands(f);
+                let mut origin = crate::types::token_spec::TokenCreationOrigin {
+                    stack_entry: *stack_entry.get(),
+                    source_incarnation: *source_incarnation.get(),
+                };
+                f(Operand::CreationOrigin(&mut origin));
+                *stack_entry = crate::types::display_only::DisplayOnly::new(origin.stack_entry);
+                *source_incarnation =
+                    crate::types::display_only::DisplayOnly::new(origin.source_incarnation);
             }
             Self::CardsDrawn {
                 player_id: _,
@@ -18298,6 +18309,98 @@ mod tests {
             "an unbound slot is unchanged"
         );
         assert_eq!(unrelated.get().stack_entry, Some(ObjectId(999)));
+
+        let mut creations = Vec::new();
+        for origin in [
+            TokenCreationOrigin {
+                stack_entry: Some(template_entry),
+                source_incarnation: Some(from.source.identity.reference),
+            },
+            TokenCreationOrigin::default(),
+        ] {
+            let token = crate::game::zones::create_object(
+                &mut state,
+                CardId(0),
+                PlayerId(0),
+                "Token".into(),
+                Zone::Battlefield,
+            );
+            state.objects.get_mut(&token).unwrap().is_token = true;
+            crate::game::effects::token::push_committed_token_entry_events(
+                &mut state,
+                token,
+                "Token".into(),
+                first,
+                origin,
+                &mut creations,
+            )
+            .unwrap();
+        }
+        let mut prompt = WaitingFor::TriggerTargetSelection {
+            player: PlayerId(0),
+            trigger_controller: Some(PlayerId(0)),
+            trigger_event: None,
+            trigger_events: creations
+                .into_iter()
+                .filter(|event| matches!(event, GameEvent::TokenCreated { .. }))
+                .collect(),
+            target_slots: vec![],
+            mode_labels: vec![],
+            target_constraints: vec![],
+            selection: Default::default(),
+            source_id: Some(first),
+            description: None,
+        };
+        let slots = bound_slots(|f| prompt.operands(&mut |operand| f(operand)), &from);
+        assert_eq!(slots, [true, false], "both creation events occupy one slot");
+        write_bound(
+            |f| prompt.operands(&mut |operand| f(operand)),
+            &slots,
+            &to,
+            &[(template_entry, member_entry)],
+            None,
+        )
+        .unwrap();
+        let WaitingFor::TriggerTargetSelection { trigger_events, .. } = &prompt else {
+            unreachable!();
+        };
+        let first = serde_json::to_value(&trigger_events[0]).unwrap();
+        assert_eq!(
+            first["data"]["stack_entry"],
+            serde_json::json!(member_entry)
+        );
+        assert_eq!(
+            first["data"]["source_incarnation"],
+            serde_json::json!(to.source.identity.reference)
+        );
+        let empty = serde_json::to_value(&trigger_events[1]).unwrap();
+        assert!(empty["data"].get("source_incarnation").is_none());
+        assert!(empty["data"].get("stack_entry").is_none());
+
+        let before = state.clone();
+        state.set_waiting_for(prompt);
+        let original = slice_between(&before, &state).expect("recorded prompt transition");
+        let mut advanced = original.clone();
+        finish_creation_origin_sources(
+            &original,
+            &mut advanced,
+            [&before.objects, &state.objects],
+            None,
+            |_, _| OriginSourceMove::Unmapped,
+        );
+        let mut origins = Vec::new();
+        walk_slice_origins(&mut advanced, None, |origin, _| origins.push(*origin));
+        assert_eq!(
+            origins,
+            [
+                TokenCreationOrigin {
+                    stack_entry: Some(member_entry),
+                    source_incarnation: None,
+                },
+                TokenCreationOrigin::default(),
+            ],
+            "an unproved creator is dropped without refusing the prompt rebase"
+        );
     }
 
     fn origin_token_command(
