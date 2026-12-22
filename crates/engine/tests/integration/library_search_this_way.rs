@@ -2644,7 +2644,8 @@ fn arachnus_spinner_empty_find_leaves_its_target_alone() {
         assert!(!runner.state().objects[&spinner].tapped);
         events.extend(elect_search_zones(&mut runner, P0, "Library"));
         assert_offered(&runner, P0, &[web]);
-        events.extend(take(&mut runner, if find { &[web] } else { &[] }));
+        let picked = if find { vec![web] } else { vec![] };
+        events.extend(take(&mut runner, &picked));
         assert_complete(runner.state());
         assert_eq!(library_actions(&events, P0), (1, 1));
         if find {
