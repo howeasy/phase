@@ -1,0 +1,91 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { WaitingFor } from "../../../adapter/types.ts";
+import { useGameStore } from "../../../stores/gameStore.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { useUiStore } from "../../../stores/uiStore.ts";
+import { buildGameState, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
+import { GameLogPanel } from "../GameLogPanel.tsx";
+
+function setViewportWidth(width: number) {
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+}
+
+function ask(waitingFor: WaitingFor) {
+  act(() => useGameStore.setState({ gameState: buildGameState({ waiting_for: waitingFor }), waitingFor }));
+}
+
+function openSheet() {
+  render(<GameLogPanel />);
+  act(() => useUiStore.setState({ logPanelOpen: true }));
+}
+
+const isOpen = () => useUiStore.getState().logPanelOpen;
+const shade = () => document.querySelector<HTMLElement>("[data-log-sheet-shade]")!;
+
+describe("the game log sheet on a phone", () => {
+  const width = window.innerWidth;
+
+  beforeEach(() => {
+    setViewportWidth(390);
+    useGameStore.getState().reset();
+    useGameStore.setState({ logHistory: [] });
+    ask(buildPriorityWaitingFor());
+    usePreferencesStore.setState({ logPanelLastChoice: "open" });
+    useUiStore.setState({ logPanelOpen: false, pendingAbilityChoice: null });
+  });
+
+  afterEach(() => {
+    cleanup();
+    setViewportWidth(width);
+    useGameStore.getState().reset();
+    useUiStore.setState({ logPanelOpen: false, pendingAbilityChoice: null });
+  });
+
+  it("lies over the board and closes on a tap outside it", () => {
+    openSheet();
+
+    expect(screen.getByRole("region", { name: "Game log panel" }).closest("[data-log-sheet]")).not.toBeNull();
+    fireEvent.click(shade());
+
+    expect(isOpen()).toBe(false);
+  });
+
+  it("takes one Escape for the search and the next for itself", () => {
+    openSheet();
+    fireEvent.click(screen.getByRole("button", { name: "Search game log" }));
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(isOpen()).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "Escape", repeat: true });
+    expect(isOpen()).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(isOpen()).toBe(false);
+  });
+
+  it("gives way to a prompt for this player and stays shut until it is answered", () => {
+    openSheet();
+
+    ask({ type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [], valid_attack_targets: [] } } as unknown as WaitingFor);
+    expect(isOpen()).toBe(false);
+    expect(usePreferencesStore.getState().logPanelLastChoice).toBe("open");
+
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+    expect(isOpen()).toBe(false);
+
+    ask(buildPriorityWaitingFor());
+    expect(isOpen()).toBe(false);
+  });
+
+  it("stays open while another player is asked", () => {
+    openSheet();
+
+    ask({ type: "DeclareAttackers", data: { player: 1, valid_attacker_ids: [], valid_attack_targets: [] } } as unknown as WaitingFor);
+
+    expect(isOpen()).toBe(true);
+  });
+});

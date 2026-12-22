@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { type GameLogEntry, type LogCategory, type ObjectId } from "../../adapter/types.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
+import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -25,6 +27,7 @@ import {
 } from "../../viewmodel/logSearch.ts";
 import { LogEntry } from "./LogEntry.tsx";
 import { LogDividerRow } from "./LogDividerRow.tsx";
+import { LogSheet } from "./LogSheet.tsx";
 import { CATEGORY_LABEL_KEYS, LOG_HEADER_BUTTON, LogFilterDot, LogMenu } from "./LogMenu.tsx";
 import { copyText } from "../../services/copyText";
 import { PEEK_LOG_TITLE_SLOT } from "../modal/peekTabGeometry.ts";
@@ -65,6 +68,13 @@ export function GameLogPanel() {
   const gameSessionGeneration = useGameStore((s) => s.gameSessionGeneration);
   const hasGame = useGameStore((s) => s.gameState !== null);
   const isMobile = useIsMobile();
+  const isPhone = useIsPhoneScreen();
+  // On a phone the sheet covers where prompts and targets are, so it gives way
+  // whenever this player has one to answer. Ordinary priority is not one.
+  const canAct = useCanActForWaitingState();
+  const prompted = useGameStore((s) => s.waitingFor != null && s.waitingFor.type !== "Priority" && s.waitingFor.type !== "GameOver");
+  const choosingAbility = useUiStore((s) => s.pendingAbilityChoice != null);
+  const sheetBlocked = isPhone && ((canAct && prompted) || choosingAbility);
 
   const [view, setView] = useState<LogView>("timeline");
   const [searchQuery, setSearchQuery] = useState("");
@@ -84,6 +94,7 @@ export function GameLogPanel() {
   const lastGameSessionRef = useRef(gameSessionGeneration);
   const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nearBottomRef = useRef(true);
+  const savedScrollRef = useRef(0);
 
   const presentationFiltered = useMemo(
     () => filterLogByView(logHistory, view, categoryFilter.size > 0 ? categoryFilter : null, showHiddenInformation),
@@ -167,6 +178,19 @@ export function GameLogPanel() {
     if (isGameOver) setLogPanelOpen(true);
   }, [isGameOver, setLogPanelOpen]);
 
+  // Before the prompt takes focus, and without touching the remembered choice.
+  useLayoutEffect(() => {
+    if (sheetBlocked && isOpen) setLogPanelOpen(false);
+  }, [isOpen, sheetBlocked, setLogPanelOpen]);
+
+  // The sheet comes back where the reader left it.
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (!isPhone || !isOpen || !element) return;
+    if (nearBottomRef.current) scrollToEnd(element);
+    else element.scrollTop = savedScrollRef.current;
+  }, [isOpen, isPhone]);
+
   useEffect(() => {
     const nextLogSeq = rows[rows.length - 1] && timelineRowSeq(rows[rows.length - 1]);
     const previousLogSeq = lastVisibleLogSeqRef.current;
@@ -223,6 +247,7 @@ export function GameLogPanel() {
   const handleScroll = useCallback(() => {
     const element = scrollRef.current;
     if (!element) return;
+    savedScrollRef.current = element.scrollTop;
     nearBottomRef.current = isNearBottom(element);
     if (nearBottomRef.current && listEndVisible(bodyRef.current, panelRef.current)) setUnreadCount(0);
   }, []);
@@ -253,6 +278,11 @@ export function GameLogPanel() {
   const closeSearch = () => {
     setSearchOpen(false);
     setSearchQuery("");
+  };
+
+  const escapeSearch = () => {
+    closeSearch();
+    searchButtonRef.current?.focus();
   };
 
   const focusSearchField = useCallback((input: HTMLInputElement | null) => {
@@ -319,12 +349,12 @@ export function GameLogPanel() {
   const narrowed = searchQuery !== "" || turnFilter != null || categoryFilter.size > 0;
   const filterSummary = t("log.filterSummary", { count: filteredEntries.length });
 
-  if (!isOpen) return null;
+  if (!isPhone && !isOpen) return null;
 
-  return (
+  const panel = (present: boolean) => (
         <aside
           ref={panelRef}
-          data-game-log-panel=""
+          data-game-log-panel={present ? "" : undefined}
           onScroll={handleScroll}
           role="region"
           aria-label={t("log.panelLabel")}
@@ -340,8 +370,7 @@ export function GameLogPanel() {
             if (!searchOpen) return;
             event.preventDefault();
             event.stopPropagation();
-            closeSearch();
-            searchButtonRef.current?.focus();
+            escapeSearch();
           }}
           // Above the board at all times: a carried card passes behind the log, and nothing that
           // overhangs the board can take its pointer.
@@ -351,7 +380,7 @@ export function GameLogPanel() {
           // plus the top safe inset can push the fallback into the log. Reserve
           // its lane through scrolling. Keep header padding unchanged because it
           // measures the space available without the tab.
-          className="[body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[--restore-end:calc(max(64px,3rem_+_2px)_+_48px_+_env(safe-area-inset-left,0px))] [body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[&>div:not([data-log-header])]:pl-[var(--restore-end)]! relative flex h-[min(50dvh,28rem)] min-[640px]:max-lg:portrait:h-[min(30dvh,28rem)] w-full shrink-0 flex-col border-t border-gray-700 bg-gray-900/95 pb-[env(safe-area-inset-bottom)] shadow-2xl max-lg:overflow-y-auto max-lg:[container:game-log/size] max-lg:[--spacing:4px] max-lg:[--text-sm:min(0.875rem,18px)] lg:h-full lg:w-80 lg:border-l lg:border-t-0"
+          className={`[body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[--restore-end:calc(max(64px,3rem_+_2px)_+_48px_+_env(safe-area-inset-left,0px))] [body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[&>div:not([data-log-header])]:pl-[var(--restore-end)]! relative flex ${isPhone ? "h-full" : "h-[min(50dvh,28rem)] min-[640px]:max-lg:portrait:h-[min(30dvh,28rem)] lg:h-full lg:w-80 lg:border-l lg:border-t-0"} w-full shrink-0 flex-col border-t border-gray-700 bg-gray-900/95 pb-[env(safe-area-inset-bottom)] shadow-2xl max-lg:overflow-y-auto max-lg:[container:game-log/size] max-lg:[--spacing:4px] max-lg:[--text-sm:min(0.875rem,18px)]`}
         >
           <div data-log-header="" className="flex shrink-0 items-center gap-1 border-b border-gray-700 px-3 py-2 max-lg:[@media(max-height:380px)]:py-1 max-lg:pr-[max(12px,env(safe-area-inset-right,0px))] max-lg:[body:has([data-un-launcher])_&]:pl-[calc(64px_+_env(safe-area-inset-left,0px))]">
             <h3 className={`ml-[max(0px,var(--restore-end,0px)_-_12px)] max-lg:[body:has([data-un-launcher])_&]:ml-[max(0px,var(--restore-end,0px)_-_64px_-_env(safe-area-inset-left,0px))] min-w-0 flex-1 truncate text-sm font-semibold text-gray-100 max-lg:text-[min(0.875rem,18px)] ${PEEK_LOG_TITLE_SLOT}`}>{t("log.title")}</h3>
@@ -464,5 +493,16 @@ export function GameLogPanel() {
           </div>
           <p className="sr-only top-0" aria-live="polite">{copyStatus === "success" ? t("log.copySuccess") : copyStatus === "failure" ? t("log.copyFailure") : filterSummary}</p>
         </aside>
+  );
+
+  if (!isPhone) return panel(true);
+  return (
+    <LogSheet
+      open={isOpen}
+      onClose={() => setLogPanelOpenByUser(false)}
+      onEscape={() => (searchOpen ? escapeSearch() : setLogPanelOpenByUser(false))}
+    >
+      {panel}
+    </LogSheet>
   );
 }
