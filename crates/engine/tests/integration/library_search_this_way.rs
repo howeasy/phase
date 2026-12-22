@@ -1979,6 +1979,20 @@ fn a_public_match_must_be_answered_only_when_its_zone_was_elected() {
     assert!(moves_of(&events, in_library).is_empty());
     assert!(moves_of(&events, in_graveyard).is_empty());
     assert_eq!(library_actions(&events, P0), (1, 1));
+
+    // Both zones searched, but the graveyard holds no creature card to find.
+    let mut scn = printed_board(2);
+    let forest = printed(&mut scn, P0, "Forest", Zone::Graveyard);
+    let elves = printed(&mut scn, P0, "Llanowar Elves", Zone::Library);
+    let (mut runner, spell) = finale(scn);
+    let mut events = cast_finale(&mut runner, spell, 1);
+    events.extend(elect_search_zones(&mut runner, P0, "Graveyard + Library"));
+    assert_offered(&runner, P0, &[elves]);
+    events.extend(take(&mut runner, &[]));
+    assert_complete(runner.state());
+    assert!(moves_of(&events, elves).is_empty());
+    assert!(moves_of(&events, forest).is_empty());
+    assert_eq!(library_actions(&events, P0), (1, 1));
 }
 
 /// CR 701.23f: under Aven Mindcensor a search of the library sees its top four cards. The library is still
@@ -3327,6 +3341,18 @@ fn an_old_recording_is_rejected_at_an_empty_find_that_shuffled_the_wrong_library
         "../fixtures/empty_find_v12_own_card.json"
     )));
     assert_eq!(player.len(), 94);
+    // P0's library as the engine that wrote the recording had it right after the empty pick, action 68.
+    const SHUFFLED: [u64; 51] = [
+        3, 38, 32, 36, 16, 6, 8, 24, 35, 34, 44, 19, 54, 17, 13, 40, 15, 53, 51, 60, 45, 57, 30,
+        52, 25, 50, 47, 37, 39, 12, 14, 27, 28, 18, 31, 20, 43, 23, 2, 56, 55, 9, 41, 26, 5, 42,
+        10, 22, 58, 48, 1,
+    ];
+    let after_pick = player.seek(69).expect("the empty pick replays");
+    assert!(after_pick.players[0]
+        .library
+        .iter()
+        .copied()
+        .eq(SHUFFLED.map(ObjectId)));
     player.seek(94).expect("the same library is shuffled");
 }
 

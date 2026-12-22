@@ -134,3 +134,37 @@ fn main() {
     run(1, &db, &combos, "empty_find_v12_opponents_card.json");
     run(0, &db, &combos, "empty_find_v12_own_card.json");
 }
+
+P0's library around own_card's empty pick, printed by the generating commit with
+the source below added as crates/engine/examples/print_empty_find_order.rs:
+
+  cargo run --locked -p phase-engine --example print_empty_find_order -- <empty_find_v12_own_card.json>
+
+Output:
+
+ORDER after 68 actions: 51 cards [30, 20, 42, 27, 41, 1, 58, 18, 44, 16, 57, 55, 25, 48, 32, 24, 6, 38, 53, 47, 34, 22, 39, 36, 3, 10, 31, 13, 60, 52, 37, 15, 2, 17, 14, 23, 50, 28, 9, 5, 8, 54, 26, 40, 43, 56, 51, 19, 35, 12, 45]
+ORDER after 69 actions: 51 cards [3, 38, 32, 36, 16, 6, 8, 24, 35, 34, 44, 19, 54, 17, 13, 40, 15, 53, 51, 60, 45, 57, 30, 52, 25, 50, 47, 37, 39, 12, 14, 27, 28, 18, 31, 20, 43, 23, 2, 56, 55, 9, 41, 26, 5, 42, 10, 22, 58, 48, 1]
+
+Printer source:
+
+//! Scratch printer, run once on the engine that wrote the recording: P0's library
+//! before and after the empty pick.
+
+use std::sync::Arc;
+
+use engine::database::card_db::CardDatabase;
+use engine::database::ComboTable;
+use engine::game::replay::ReplayPlayer;
+
+fn main() {
+    let db = Arc::new(CardDatabase::from_integration_fixture_cached().expect("integration fixture"));
+    let combos = ComboTable::default();
+    let path = std::env::args().nth(1).expect("recording path");
+    let json = std::fs::read_to_string(path).unwrap();
+    let mut player = ReplayPlayer::load(serde_json::from_str(&json).unwrap(), Some(&db), &combos).unwrap();
+    for actions in [68, 69] {
+        let state = player.seek(actions).unwrap();
+        let ids: Vec<u64> = state.players[0].library.iter().map(|id| id.0).collect();
+        println!("ORDER after {actions} actions: {} cards {ids:?}", ids.len());
+    }
+}
