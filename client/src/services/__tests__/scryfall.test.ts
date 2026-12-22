@@ -4755,6 +4755,7 @@ describe("logArtCard", () => {
       }),
       "lightning bolt": validCardEntry(),
       scrap: named("Scrap", "Instant"),
+      start: named("Start // Finish", "Instant // Instant", { face_names: ["start", "finish"], oracle_id: "start-finish" }),
       fire: named("Fire // Ice", "Instant // Instant", { face_names: ["fire", "ice"], oracle_id: "fire-ice" }),
       "start // fire": named("Start // Fire", "Instant // Sorcery", { face_names: ["start", "fire"], oracle_id: "start-fire" }),
       "token:scrap": named("Scrap", "Token Artifact"),
@@ -4771,6 +4772,8 @@ describe("logArtCard", () => {
     expect(logArtCard("Scrap")).toBeNull();
     // Half of two different cards.
     expect(logArtCard("Fire")).toBeNull();
+    // The first half of two different cards.
+    expect(logArtCard("Start")).toBeNull();
     // Not the card that merely has a face of that name.
     expect(logArtCard("Lightning Bolt")).toMatchObject({ name: "Lightning Bolt", faceIndex: 0 });
     expect(logArtCard("Treasure")).toBeNull();

@@ -54,8 +54,10 @@ const CATEGORY_LABEL_KEYS = {
 // once more after the first scroll.
 function scrollToEnd(element: HTMLDivElement) {
   element.scrollTop = element.scrollHeight;
+  const reached = element.scrollTop;
   requestAnimationFrame(() => {
-    element.scrollTop = element.scrollHeight;
+    // Not if the reader has scrolled back up in the meantime.
+    if (element.scrollTop >= reached) element.scrollTop = element.scrollHeight;
   });
 }
 

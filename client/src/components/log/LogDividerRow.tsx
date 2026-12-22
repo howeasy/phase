@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
+import { localContestSeats } from "../contest/staring.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { turnPlayer, type LogDivider } from "../../viewmodel/logFormatting.ts";
@@ -14,7 +15,11 @@ export function LogDividerRow({ divider }: { divider: LogDivider }) {
   // has no turn, and controlling someone's turn does not make it yours.
   const seat = usePlayerId();
   const spectating = useSpectatorMode();
-  const viewer = spectating ? null : seat;
+  const gameMode = useGameStore((s) => s.gameMode);
+  const aiSeatIds = useGameStore((s) => s.aiSeatIds);
+  // People sharing one screen are each named: no turn there is "yours".
+  const shared = localContestSeats(seatOrder ?? [], gameMode, seat, aiSeatIds).length > 1;
+  const viewer = spectating || shared ? null : seat;
 
   if (!divider.turnSegments) {
     return (

@@ -104,6 +104,12 @@ describe("log turn heading", () => {
     useMultiplayerStore.setState({ isSpectator: false });
   });
 
+  it("names every player when people share the screen", () => {
+    useGameStore.setState({ gameMode: "local", aiSeatIds: [] });
+    render(<LogDividerRow divider={{ seq: 1, turn: 4, phase: "Untap", boundary: "Turn", turnSegments: [{ type: "PlayerName", value: { name: "Ann", player_id: 0 } }] }} />);
+    expect(screen.getByRole("heading", { name: "Ann Turn 4" })).toBeInTheDocument();
+  });
+
   it.each([
     [0, "Ann", "Your turn Turn 4"],
     [1, "Sorin", "Sorin Turn 4"],
