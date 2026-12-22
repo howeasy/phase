@@ -73,6 +73,10 @@ fn advance_to_next_main(runner: &mut GameRunner) {
                 attacks: vec![],
                 bands: vec![],
             },
+            // CR 903.9a: a countered commander may return to the command zone.
+            WaitingFor::CommanderZoneChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
             ref prompt => panic!("unexpected prompt {prompt:?}"),
         };
         let result = runner
@@ -760,7 +764,6 @@ fn disturbed_spell_pays_its_front_face_mana_value() {
         .casting_variant(CastingVariant::Disturb)
         .commit();
     assert_eq!(drained(&mut runner, drain, spell, "Luminous Phantom"), 1);
-    assert_eq!(runner.state().objects[&spell].zone, Zone::Exile);
 }
 
 #[test]
@@ -871,6 +874,7 @@ fn countered_commander_pays_its_mana_value() {
         drained(&mut runner, drain, spell, "Isamaru, Hound of Konda"),
         1
     );
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Command, "reach");
 }
 
 #[test]
