@@ -48,6 +48,36 @@ function isNearBottom(element: HTMLDivElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 32;
 }
 
+/** A reader's place as a row and where it sat. Pixels alone don't survive a
+ *  remount: rows off screen only have estimated heights until laid out. */
+interface Place {
+  index: number;
+  offset: number;
+}
+
+function readPlace(element: HTMLElement): Place | null {
+  const rows = element.querySelector('[role="list"]')?.children;
+  if (!rows?.length) return null;
+  const top = element.getBoundingClientRect().top;
+  // The first row still showing.
+  let low = 0;
+  let high = rows.length - 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (rows[middle].getBoundingClientRect().bottom > top) high = middle;
+    else low = middle + 1;
+  }
+  return { index: low, offset: rows[low].getBoundingClientRect().top - top };
+}
+
+function returnToPlace(element: HTMLElement, place: Place) {
+  const row = element.querySelector('[role="list"]')?.children[place.index];
+  if (row) element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - place.offset;
+}
+
+/** About half a second: long enough for the sheet to slide in and its rows to be measured. */
+const SETTLE_FRAMES = 30;
+
 // On short screens the header rows can push even a bottom-scrolled list out of
 // view. Keep the list's follow tolerance separate from the outer viewport's rounding.
 function listEndVisible(body: HTMLDivElement | null, panel: HTMLElement | null): boolean {
@@ -94,7 +124,9 @@ export function GameLogPanel() {
   const lastGameSessionRef = useRef(gameSessionGeneration);
   const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nearBottomRef = useRef(true);
-  const savedScrollRef = useRef(0);
+  const placeRef = useRef<Place | null>(null);
+  // While the sheet settles, its own scrolling is not the reader's.
+  const restoringRef = useRef(false);
 
   const presentationFiltered = useMemo(
     () => filterLogByView(logHistory, view, categoryFilter.size > 0 ? categoryFilter : null, showHiddenInformation),
@@ -184,12 +216,37 @@ export function GameLogPanel() {
     if (sheetBlocked && isOpen) setLogPanelOpen(false);
   }, [isOpen, sheetBlocked, setLogPanelOpen]);
 
-  // The sheet comes back where the reader left it.
+  // The sheet comes back where the reader left it, or at the newest row.
   useLayoutEffect(() => {
     const element = scrollRef.current;
     if (!isPhone || !isOpen || !element) return;
-    if (nearBottomRef.current) scrollToEnd(element);
-    else element.scrollTop = savedScrollRef.current;
+    const place = nearBottomRef.current ? null : placeRef.current;
+    let frame = 0;
+    let left = SETTLE_FRAMES;
+    const stop = () => {
+      restoringRef.current = false;
+      cancelAnimationFrame(frame);
+    };
+    const hold = () => {
+      if (place) returnToPlace(element, place);
+      else {
+        element.scrollTop = element.scrollHeight;
+        // Rows that arrived while it was closed are in view now.
+        setUnreadCount(0);
+      }
+      if (--left > 0) frame = requestAnimationFrame(hold);
+      else restoringRef.current = false;
+    };
+    restoringRef.current = true;
+    hold();
+    // The reader takes over at once.
+    element.addEventListener("pointerdown", stop);
+    element.addEventListener("wheel", stop);
+    return () => {
+      stop();
+      element.removeEventListener("pointerdown", stop);
+      element.removeEventListener("wheel", stop);
+    };
   }, [isOpen, isPhone]);
 
   useEffect(() => {
@@ -247,11 +304,11 @@ export function GameLogPanel() {
 
   const handleScroll = useCallback(() => {
     const element = scrollRef.current;
-    if (!element) return;
-    savedScrollRef.current = element.scrollTop;
+    if (!element || restoringRef.current) return;
+    if (isPhone) placeRef.current = readPlace(element);
     nearBottomRef.current = isNearBottom(element);
     if (nearBottomRef.current && listEndVisible(bodyRef.current, panelRef.current)) setUnreadCount(0);
-  }, []);
+  }, [isPhone]);
 
   const toggleCategory = (category: LogCategory) => {
     setCategoryFilter((previous) => {
@@ -381,7 +438,7 @@ export function GameLogPanel() {
           // plus the top safe inset can push the fallback into the log. Reserve
           // its lane through scrolling. Keep header padding unchanged because it
           // measures the space available without the tab.
-          className={`[body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[--restore-end:calc(max(64px,3rem_+_2px)_+_48px_+_env(safe-area-inset-left,0px))] [body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[&>div:not([data-log-header])]:pl-[var(--restore-end)]! relative flex ${isPhone ? "h-full" : "h-[min(50dvh,28rem)] min-[640px]:max-lg:portrait:h-[min(30dvh,28rem)] lg:h-full lg:w-80 lg:border-l lg:border-t-0"} w-full shrink-0 flex-col border-t border-gray-700 bg-gray-900/95 pb-[env(safe-area-inset-bottom)] shadow-2xl max-lg:overflow-y-auto max-lg:[container:game-log/size] max-lg:[--spacing:4px] max-lg:[--text-sm:min(0.875rem,18px)]`}
+          className={`[body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[--restore-end:calc(max(64px,3rem_+_2px)_+_48px_+_env(safe-area-inset-left,0px))] [body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[&>div:not([data-log-header])]:pl-[var(--restore-end)]! relative flex ${isPhone ? "h-full" : "h-[min(50dvh,28rem)] min-[640px]:max-lg:portrait:h-[min(30dvh,28rem)] lg:h-full lg:w-80 lg:border-l lg:border-t-0"} w-full shrink-0 flex-col border-t border-gray-700 ${isPhone ? "bg-gray-900" : "bg-gray-900/95"} pb-[env(safe-area-inset-bottom)] shadow-2xl max-lg:overflow-y-auto max-lg:[container:game-log/size] max-lg:[--spacing:4px] max-lg:[--text-sm:min(0.875rem,18px)]`}
         >
           {isPhone && (
             <div data-log-sheet-grip="" aria-hidden="true" className="flex shrink-0 touch-none justify-center pt-2">

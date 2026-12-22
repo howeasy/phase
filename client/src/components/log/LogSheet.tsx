@@ -32,17 +32,31 @@ function measure(rail: Element | null): Bounds {
   return { height: Math.min(height * 0.5, MAX_HEIGHT, top), right: 0, bottom: height - top, free };
 }
 
+/** The buttons' row changes width with its words. While the sheet is open its
+ *  edges only move inward, so what is being read does not rewrap back and forth. */
+function steady(before: Bounds, next: Bounds): Bounds {
+  return {
+    height: Math.min(before.height, next.height),
+    right: Math.max(before.right, next.right),
+    bottom: Math.max(before.bottom, next.bottom),
+    free: next.free,
+  };
+}
+
 function useSheetBounds(): Bounds {
   const [bounds, setBounds] = useState(() => measure(document.querySelector("[data-corner-controls]")));
   useLayoutEffect(() => {
     const rail = document.querySelector("[data-corner-controls]");
-    const update = () => setBounds(measure(rail));
-    update();
-    window.addEventListener("resize", update);
-    const observer = rail && typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    // A turned or resized window starts over.
+    const reset = () => setBounds(measure(rail));
+    reset();
+    window.addEventListener("resize", reset);
+    const observer = rail && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => setBounds((before) => steady(before, measure(rail))))
+      : null;
     if (rail) observer?.observe(rail);
     return () => {
-      window.removeEventListener("resize", update);
+      window.removeEventListener("resize", reset);
       observer?.disconnect();
     };
   }, []);

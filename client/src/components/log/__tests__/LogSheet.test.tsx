@@ -52,6 +52,25 @@ describe("the game log sheet on a phone", () => {
     expect(isOpen()).toBe(false);
   });
 
+  it("offers no jump to rows that arrived while it was closed", () => {
+    openSheet();
+    act(() => useUiStore.setState({ logPanelOpen: false }));
+    act(() => useGameStore.setState({
+      logHistory: [{
+        seq: 1,
+        turn: 1,
+        phase: "PreCombatMain",
+        category: "Stack",
+        segments: [{ type: "Text", value: "A later event" }],
+        presentation: { importance: "Essential", tone: "Informational", boundary: "None", visibility: "Public" },
+      }],
+    }));
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+
+    expect(screen.getByText("A later event")).not.toBeNull();
+    expect(document.querySelector("[data-log-jump]")).toBeNull();
+  });
+
   it("takes one Escape for the search and the next for itself", () => {
     openSheet();
     fireEvent.click(screen.getByRole("button", { name: "Search game log" }));
