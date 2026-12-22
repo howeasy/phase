@@ -17759,11 +17759,11 @@ mod tests {
         };
         let advanced = advance(journal_slice(stamped));
         let unstamped = advance(journal_slice(blank));
-        let (entry, command) = advanced
+        let command = advanced
             .entries
             .iter()
             .find_map(|entry| match &entry.command {
-                Some(ResolvedRulesCommand::FrameTransition(command)) => Some((entry, command)),
+                Some(ResolvedRulesCommand::FrameTransition(command)) => Some(command),
                 _ => None,
             })
             .expect("the frame push survives");
