@@ -1933,6 +1933,25 @@ fn finale_of_devastation_resolves_whole_for_either_zone() {
         );
     }
 
+    // X = 10, graveyard only: the bonus does not depend on the shuffle that is skipped.
+    let (mut runner, spell, bears, _, _, elves) = board();
+    let mut events = cast_finale(&mut runner, spell, 10);
+    events.extend(elect_search_zones(&mut runner, P0, "Graveyard"));
+    assert_offered(&runner, P0, &[elves]);
+    events.extend(take(&mut runner, &[elves]));
+    assert_complete(runner.state());
+    assert_eq!(
+        moves_of(&events, elves),
+        [(Some(Zone::Graveyard), Zone::Battlefield)]
+    );
+    assert_eq!(library_actions(&events, P0), (0, 0));
+    for (creature, size) in [(elves, 11), (bears, 12)] {
+        assert_eq!(
+            power_toughness_haste(&runner, creature),
+            (Some(size), Some(size), true)
+        );
+    }
+
     // X = 10, library, nothing found although the Hydra was there.
     let (mut runner, spell, bears, hydra, _, _) = board();
     let mut events = cast_finale(&mut runner, spell, 10);
