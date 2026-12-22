@@ -163,7 +163,8 @@ export const LogEntry = memo(function LogEntry({
         card ? importanceClass(presentation.importance) : "text-gray-400"
       }`}
     >
-      {showArt && card?.type === "CardName" && <LogArt name={card.value.name} />}
+      {/* Keyed by name: replayed history reuses rows, and art never outlives its name. */}
+      {showArt && card?.type === "CardName" && <LogArt key={card.value.name} name={card.value.name} />}
       <span className="min-w-0 flex-1 self-center">
         {showCategoryLabel && categoryLabel ? (
           <span className="mr-1.5 inline-flex rounded bg-black/25 px-1.5 py-px text-[9px] font-bold uppercase tracking-wider text-gray-400 ring-1 ring-inset ring-white/10">

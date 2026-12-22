@@ -881,4 +881,35 @@ describe("GameLogPanel", () => {
     await user.type(screen.getByRole("searchbox"), "Draw");
     expect(rowTexts()).toHaveLength(2);
   });
+
+  it("keeps a held Escape in the log after it has closed the search", async () => {
+    const user = userEvent.setup();
+    const reachedGame = vi.fn();
+    window.addEventListener("keydown", reachedGame);
+    render(<GameLogPanel />);
+
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
+    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Search game log" }), { key: "Escape", repeat: true });
+    expect(reachedGame).not.toHaveBeenCalled();
+
+    // A fresh press is the game's again.
+    fireEvent.keyDown(screen.getByRole("button", { name: "Search game log" }), { key: "Escape" });
+    expect(reachedGame).toHaveBeenCalledTimes(1);
+    window.removeEventListener("keydown", reachedGame);
+  });
+
+  it("keeps the search through sideboarding and drops it when the next game starts", async () => {
+    const user = userEvent.setup();
+    render(<GameLogPanel />);
+    const match = (game_number: number, match_phase: "InGame" | "BetweenGames") =>
+      act(() => useGameStore.setState({ gameState: { ...useGameStore.getState().gameState!, game_number, match_phase } }));
+
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
+    await user.type(screen.getByRole("searchbox"), "Initial");
+    match(2, "BetweenGames");
+    expect(screen.getByRole("searchbox")).toHaveValue("Initial");
+    match(2, "InGame");
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+  });
 });

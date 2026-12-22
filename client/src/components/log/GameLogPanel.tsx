@@ -243,8 +243,8 @@ export function GameLogPanel() {
     setShowHiddenInformation(false);
   };
 
-  // The line and the empty list's button leave with the filters they clear;
-  // the keyboard stays in the log, not on the page where Space passes priority.
+  // The line and the empty list's button leave with the filters they clear,
+  // so focus moves to the list instead of dropping to the page.
   const clearAndStay = () => {
     clearFilters();
     scrollRef.current?.focus({ preventScroll: true });
@@ -263,7 +263,11 @@ export function GameLogPanel() {
 
   // A new game, a rematch or the next game of a match starts unfiltered. An
   // engine recovery reinstalls the same game and keeps the reader's choices.
-  const gameKey = useGameStore((s) => (s.gameState ? `${s.gameId}:${s.gameState.game_number ?? 1}` : null));
+  // Between games the engine already counts the next one while the board and log
+  // still hold the last, so the key waits until that game is under way.
+  const gameKey = useGameStore((s) => (s.gameState && s.gameState.match_phase !== "BetweenGames"
+    ? `${s.gameId}:${s.gameState.game_number ?? 1}`
+    : null));
   const lastGameKeyRef = useRef(gameKey);
   useEffect(() => {
     if (gameKey === null) return;
@@ -326,7 +330,14 @@ export function GameLogPanel() {
           aria-label={t("log.panelLabel")}
           // One Escape per step: the menu takes its own first, then search, then the game.
           onKeyDown={(event) => {
-            if (event.key !== "Escape" || !searchOpen) return;
+            if (event.key !== "Escape") return;
+            // A held Escape that closed the menu or the search goes no further.
+            if (event.repeat) {
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
+            if (!searchOpen) return;
             event.preventDefault();
             event.stopPropagation();
             closeSearch();

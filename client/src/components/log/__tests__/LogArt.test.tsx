@@ -61,6 +61,16 @@ describe("log row art", () => {
     expect(images).not.toHaveBeenCalledWith("Island", expect.anything());
   });
 
+  it("drops the art when the same row is replayed with another or no name", async () => {
+    const { container, rerender } = render(<LogEntry entry={entry([card("Island")])} />);
+    await waitFor(() => expect(art(container)?.querySelector("img")).not.toBeNull());
+    rerender(<LogEntry entry={entry([card("")])} />);
+    expect(art(container)?.querySelector("img")).toBeNull();
+    rerender(<LogEntry entry={entry([card("Spirit")])} />);
+    await act(async () => {});
+    expect(art(container)?.querySelector("img")).toBeNull();
+  });
+
   it("asks for a back face by that face", async () => {
     const { container } = render(<LogEntry entry={entry([card("Insectile Aberration")])} />);
     await waitFor(() => expect(art(container)?.querySelector("img")).toHaveAttribute("src", "Delver // Insectile-1.jpg"));

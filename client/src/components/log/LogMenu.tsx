@@ -141,8 +141,8 @@ export function LogMenu({
           </div>
           <button type="button" onClick={onClear} className={`${ROW} self-start text-cyan-300 hover:bg-gray-800`}>{t("log.clearFilters")}</button>
           <div className="flex items-center gap-1 border-t border-white/10 pt-2">
-            <button type="button" onClick={() => { onCopy(); close(); }} aria-label={t("log.copyFiltered", { count: entryCount })} className={`${ROW} bg-gray-800 text-white hover:bg-gray-700`}>{t("log.copy")}</button>
-            <button type="button" onClick={() => { onExport(); close(); }} aria-label={t("log.exportFiltered", { count: entryCount })} className={`${ROW} bg-gray-800 text-white hover:bg-gray-700`}>{t("log.export")}</button>
+            <button type="button" onClick={() => { onCopy(); close(); }} aria-label={t("log.copyFiltered", { count: entryCount })} className={`${ROW} min-w-[44px] bg-gray-800 text-white hover:bg-gray-700`}>{t("log.copy")}</button>
+            <button type="button" onClick={() => { onExport(); close(); }} aria-label={t("log.exportFiltered", { count: entryCount })} className={`${ROW} min-w-[44px] bg-gray-800 text-white hover:bg-gray-700`}>{t("log.export")}</button>
             <span className="ml-auto text-[10px] tabular-nums text-gray-500">{t("log.filterSummary", { count: entryCount })}</span>
           </div>
         </div>
