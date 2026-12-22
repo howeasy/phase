@@ -151,7 +151,7 @@ export const LogEntry = memo(function LogEntry({
       data-importance={presentation.importance}
       data-tone={presentation.tone}
       // Rows far off screen are not laid out or painted.
-      className={`flex gap-3 px-1.5 py-1.5 text-sm leading-5 break-words [contain-intrinsic-size:auto_3rem] [content-visibility:auto] ${
+      className={`flex gap-3 px-1.5 py-1.5 text-sm leading-5 break-words [contain-intrinsic-size:auto_3rem] [content-visibility:auto] [@container_game-log_(height<160px)]:[contain-intrinsic-size:auto_2rem] ${
         card ? importanceClass(presentation.importance) : "text-gray-400"
       }`}
     >

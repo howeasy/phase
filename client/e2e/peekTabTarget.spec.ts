@@ -1920,7 +1920,7 @@ test.describe("log filter space", () => {
       })).toBe(true);
     }
     if (inset) {
-      await play.first().evaluate((entry) => { entry.parentElement!.scrollTop = 0; });
+      await play.first().evaluate((entry) => { entry.closest("[role=region]")!.scrollTop = 0; });
       await expect(play.first()).toBeInViewport({ ratio: 0.9 });
       // The full hand is needed for another play on the shortest boards.
       if (height < 254) await page.setViewportSize({ width: 568, height: 254 });
