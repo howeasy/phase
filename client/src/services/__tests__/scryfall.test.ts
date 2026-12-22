@@ -4750,6 +4750,10 @@ describe("logArtCard", () => {
       "delver of secrets": delver,
       "llanowar elves": named("Llanowar Elves", "Creature — Elf Druid"),
       "token:llanowar elves": named("Llanowar Elves", "Token Creature — Elf Druid"),
+      "emeritus of conflict": named("Emeritus of Conflict // Lightning Bolt", "Creature // Instant", {
+        face_names: ["emeritus of conflict", "lightning bolt"], oracle_id: "emeritus",
+      }),
+      "lightning bolt": validCardEntry(),
       scrap: named("Scrap", "Instant"),
       "token:scrap": named("Scrap", "Token Artifact"),
       treasure: named("Treasure", "Card", { layout: "front_card" }),
@@ -4763,6 +4767,8 @@ describe("logArtCard", () => {
     // A token that copies the card is that card; a different one is not.
     expect(logArtCard("Llanowar Elves")).not.toBeNull();
     expect(logArtCard("Scrap")).toBeNull();
+    // Not the card that merely has a face of that name.
+    expect(logArtCard("Lightning Bolt")).toMatchObject({ name: "Lightning Bolt", faceIndex: 0 });
     expect(logArtCard("Treasure")).toBeNull();
     expect(logArtCard("No Such Card")).toBeNull();
   });
