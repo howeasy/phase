@@ -10,6 +10,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import {
   filterLogByView,
+  logPresentation,
   timelineRowSeq,
   timelineRows,
   type LogView,
@@ -96,6 +97,11 @@ export function GameLogPanel() {
         boardNames,
       }),
     [presentationFiltered, searchQuery, turnFilter, boardNames],
+  );
+  // The last thing that happened in this view, whatever a search leaves showing.
+  const newestSeq = useMemo(
+    () => presentationFiltered.findLast((e) => logPresentation(e).boundary === "None")?.seq,
+    [presentationFiltered],
   );
   const rows = useMemo(
     () => timelineRows(filteredEntries, categoryFilter.has("Turn")),
@@ -409,6 +415,7 @@ export function GameLogPanel() {
                       <LogEntry
                         key={row.entry.seq}
                         entry={row.entry}
+                        newest={row.entry.seq === newestSeq}
                         categoryLabel={t(CATEGORY_LABEL_KEYS[row.entry.category])}
                         showCategoryLabel={view !== "timeline"}
                         onInspectObjectSticky={inspectLogCardSticky}

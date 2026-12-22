@@ -811,4 +811,18 @@ describe("GameLogPanel", () => {
     expect(screen.queryByText("Filtered")).not.toBeInTheDocument();
     expect(entriesRegion()).toHaveFocus();
   });
+
+  it("lights the newest row, and not an older one that a search leaves last", async () => {
+    useGameStore.setState({ logHistory: [entry(0, "Older play"), entry(1, "Newest play")] });
+    const user = userEvent.setup();
+    render(<GameLogPanel />);
+
+    const row = (text: string) => screen.getByText(text).closest("[role=listitem]")!;
+    expect(row("Newest play")).toHaveAttribute("data-newest");
+    expect(row("Older play")).not.toHaveAttribute("data-newest");
+
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
+    await user.type(screen.getByRole("searchbox"), "Older");
+    expect(row("Older play")).not.toHaveAttribute("data-newest");
+  });
 });

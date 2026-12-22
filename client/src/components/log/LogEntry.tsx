@@ -53,6 +53,8 @@ interface LogEntryProps {
   showCategoryLabel?: boolean;
   /** Off where rows sit in a short box that must show as many as it can. */
   showArt?: boolean;
+  /** The log's latest row, lit so the eye finds what just happened. */
+  newest?: boolean;
   onInspectObjectSticky?: InspectLogCard;
 }
 
@@ -133,6 +135,7 @@ export const LogEntry = memo(function LogEntry({
   categoryLabel,
   showCategoryLabel = false,
   showArt = true,
+  newest = false,
   onInspectObjectSticky,
 }: LogEntryProps) {
   const presentation = logPresentation(entry);
@@ -150,8 +153,9 @@ export const LogEntry = memo(function LogEntry({
       data-category={entry.category}
       data-importance={presentation.importance}
       data-tone={presentation.tone}
+      data-newest={newest || undefined}
       // Rows far off screen are not laid out or painted.
-      className={`flex gap-3 px-1.5 py-1.5 text-sm leading-5 break-words [contain-intrinsic-size:auto_3rem] [content-visibility:auto] [@container_game-log_(height<160px)]:[contain-intrinsic-size:auto_2rem] ${
+      className={`flex gap-3 px-1.5 py-1.5 text-sm leading-5 break-words [contain-intrinsic-size:auto_3rem] [content-visibility:auto] [@container_game-log_(height<160px)]:[contain-intrinsic-size:auto_2rem] ${newest ? "rounded-md bg-white/[0.07] " : ""}${
         card ? importanceClass(presentation.importance) : "text-gray-400"
       }`}
     >
