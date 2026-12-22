@@ -1267,12 +1267,6 @@ fn produce_mana_from_bound_ability(
             source_id,
             produced: produced_for_tap_event,
             tap_state: ManaTapState::from_tap(tapped),
-            // CR 400.7 + CR 601.2h: the announcement capture, taken before any
-            // cost moved the source. No live fallback: this line runs after the
-            // costs, where the live object can already be a new one.
-            incarnation: resolved_for_quantity.announced_source_incarnation.filter(
-                |&incarnation| incarnation != crate::types::identifiers::LEGACY_INCARNATION,
-            ),
         });
     }
 
@@ -7497,7 +7491,6 @@ mod tests {
             source_id: turf,
             produced: vec![ManaType::Red, ManaType::Green],
             tap_state: ManaTapState::FromTap,
-            incarnation: None,
         });
         let state = runner.state_mut();
         let action = super::super::lifecycle::enter_action_frame();
@@ -13688,7 +13681,6 @@ mod tests {
             source_id: ObjectId(1),
             produced: vec![ManaType::Green],
             tap_state: crate::types::events::ManaTapState::FromTap,
-            incarnation: None,
         }
     }
 
@@ -13846,7 +13838,6 @@ mod tests {
             source_id: ObjectId(1),
             produced: vec![ManaType::Red],
             tap_state: crate::types::events::ManaTapState::FromTap,
-            incarnation: None,
         };
         let mut events = Vec::new();
 
@@ -13915,7 +13906,6 @@ mod tests {
                 source_id: land,
                 produced: vec![ManaType::Red],
                 tap_state: crate::types::events::ManaTapState::FromTap,
-                incarnation: None,
             }],
         );
 
@@ -13984,7 +13974,6 @@ mod tests {
                 source_id: land,
                 produced: vec![ManaType::Green, ManaType::Blue],
                 tap_state: crate::types::events::ManaTapState::FromTap,
-                incarnation: None,
             }],
         );
 
@@ -14087,7 +14076,6 @@ mod tests {
                 source_id: land,
                 produced: vec![ManaType::Green, ManaType::Blue],
                 tap_state: crate::types::events::ManaTapState::FromTap,
-                incarnation: None,
             }],
         );
         let pending_effect = match &state.waiting_for {
@@ -14191,7 +14179,6 @@ mod tests {
                 source_id: land,
                 produced: vec![ManaType::Green],
                 tap_state: crate::types::events::ManaTapState::FromTap,
-                incarnation: None,
             }],
         );
         assert_eq!(state.stack.len(), 1);

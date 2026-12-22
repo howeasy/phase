@@ -1595,12 +1595,6 @@ pub enum GameEvent {
         /// guard and the inline resolver's Pass-2 flip key off this.
         #[serde(default, skip_serializing_if = "ManaTapState::is_not_from_tap")]
         tap_state: ManaTapState,
-        /// CR 400.7 + CR 608.2k: the source's incarnation before any cost was
-        /// paid, so "that artifact" and "that land" name the permanent that was
-        /// tapped and nothing it became. `None` on older saved events and on an
-        /// activation saved before the announcement capture existed.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        incarnation: Option<u64>,
     },
     /// CR 605.1b + CR 608.2p: An activated mana ability reports one aggregate
     /// event per recipient, including abilities without a tap cost. A completed

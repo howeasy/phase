@@ -43,6 +43,7 @@ fn ai_opponent_auto_tap_is_taken_by_nabber() {
     let mut rng = SmallRng::seed_from_u64(42);
 
     let mut events = Vec::new();
+    let mut actions = Vec::new();
     for _ in 0..6 {
         let run = run_ai_actions_bounded(
             runner.state_mut(),
@@ -53,7 +54,7 @@ fn ai_opponent_auto_tap_is_taken_by_nabber() {
             1,
         );
         for result in run {
-            println!("AI action: {:?}", result.action);
+            actions.push(result.action);
             events.extend(result.events);
         }
         if runner.state().objects[&ring].tapped {
@@ -64,6 +65,13 @@ fn ai_opponent_auto_tap_is_taken_by_nabber() {
     assert!(
         runner.state().objects[&ring].tapped,
         "SETUP: the AI must tap Sol Ring"
+    );
+    assert!(
+        matches!(
+            actions.last(),
+            Some(engine::types::actions::GameAction::CastSpell { .. })
+        ),
+        "SETUP: casting the spell must be what tapped Sol Ring, actions={actions:?}"
     );
     assert!(
         events.iter().any(|event| matches!(

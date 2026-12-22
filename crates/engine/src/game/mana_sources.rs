@@ -1425,11 +1425,6 @@ pub(crate) fn activate_mana_source_option_with_output(
             source_id: option.object_id,
             produced,
             tap_state: ManaTapState::FromTap,
-            // CR 400.7: an intrinsic "{T}" ability moves nothing.
-            incarnation: state
-                .objects
-                .get(&option.object_id)
-                .map(|source| source.incarnation),
         });
         events.push(GameEvent::ManaAbilityProduced {
             player_id: player,

@@ -6968,7 +6968,6 @@ fn tap_selections_are_released_only_with_their_own_tap() {
         source_id,
         produced: vec![ManaType::Green],
         tap_state: ManaTapState::FromTap,
-        incarnation: None,
     };
     let mut events = vec![tap(ObjectId(99_999))];
     super::triggers::resolve_tap_mana_triggers_inline(&mut state, &mut events, 0);

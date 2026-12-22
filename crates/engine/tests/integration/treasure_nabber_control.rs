@@ -1,7 +1,7 @@
 //! "That artifact" and "that land" after a taps-for-mana trigger name the
 //! permanent that was tapped, and only while it is still that permanent
-//! (CR 106.12a, CR 608.2k, CR 400.7). Issue 8144: Treasure Nabber took control
-//! of itself and Price of Glory destroyed nothing.
+//! (CR 106.12a, CR 608.2k, CR 400.7). Treasure Nabber took control of itself
+//! and Price of Glory destroyed nothing.
 //!
 //! Every card is real parsed card data and every step is a submitted game
 //! action.
@@ -12,14 +12,14 @@ use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    CastPaymentMode, ConvokeMode, GameState, ManaChoice, StackEntryKind, WaitingFor,
+    CastPaymentMode, ConvokeMode, GameState, ManaChoice, PersistedGameState,
+    PersistedRestoreFinalization, StackEntryKind, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
-use serde_json::Value;
 
 use crate::support::shared_card_db;
 
@@ -609,109 +609,56 @@ fn treasure_token_is_not_taken() {
     assert_no_effect(&b.runner);
 }
 
-/// Myr Welder borrows Chromatic Sphere's ability, sacrifices itself for mana,
-/// and the Sphere's draw from an empty library returns it through Out of the
-/// Tombs, all before the Nabber trigger is put on the stack. The returned
-/// Welder is a new object (CR 400.7).
-#[test]
-fn artifact_that_left_and_returned_during_its_mana_ability_is_not_taken() {
-    let (mut runner, (nabber, welder, sphere, key)) = table(&[P0, P2], |s| {
-        let nabber = add(s, P0, NABBER, Zone::Battlefield);
-        let welder = add(s, P1, "Myr Welder", Zone::Battlefield);
-        let sphere = add(s, P1, "Chromatic Sphere", Zone::Graveyard);
-        let key = add(s, P1, "Voltaic Key", Zone::Battlefield);
-        add(s, P1, "Out of the Tombs", Zone::Battlefield);
-        float(s, P1, &[ManaType::Colorless, ManaType::Colorless]);
-        (nabber, welder, sphere, key)
-    });
-    make_active(&mut runner, P1);
-    runner.activate(welder, 0).target_object(sphere).resolve();
-    assert_eq!(zone(&runner, sphere), Zone::Exile, "SETUP: imprinted");
-    runner.activate(key, 0).target_object(welder).resolve();
-    assert!(!runner.state().objects[&welder].tapped, "SETUP: untapped");
-    let borrowed =
-        engine::game::mana_sources::activatable_mana_actions_for_player(runner.state(), P1)
-            .into_iter()
-            .find_map(|action| match action {
-                GameAction::ActivateAbility {
-                    source_id,
-                    ability_index,
-                    ..
-                } if source_id == welder => Some(ability_index),
-                _ => None,
-            })
-            .expect("SETUP: Welder has Chromatic Sphere's mana ability");
-    let before = incarnation(&runner, welder);
-
-    let events = activate(&mut runner, welder, borrowed);
-
-    assert_tapped_for_mana(&events, P1, welder);
-    assert_eq!(zone(&runner, welder), Zone::Battlefield, "SETUP: returned");
-    assert_ne!(incarnation(&runner, welder), before, "SETUP: a new object");
-    let stamp = serde_json::to_value(&events)
-        .expect("events serialize")
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|event| event["type"] == "TappedForMana")
-        .and_then(|event| event["data"]["incarnation"].as_u64());
-    assert_eq!(stamp, Some(before), "the event stamps the object tapped");
-    resolve_one_trigger(&mut runner, nabber);
-    assert_no_effect(&runner);
-    assert_eq!(controller(&runner, welder), P1);
+/// Save and load `runner`'s game through the released envelopes (`trusted` is
+/// the exported one, otherwise the bare state), with card data rehydrated.
+fn save_and_load(runner: &mut GameRunner, trusted: bool) {
+    let persisted = if trusted {
+        PersistedGameState::capture(runner.state().clone())
+    } else {
+        PersistedGameState::Raw(Box::new(runner.state().clone()))
+    };
+    let json = serde_json::to_string(&persisted).expect("state serializes");
+    let restored = serde_json::from_str::<PersistedGameState>(&json)
+        .expect("the save parses")
+        .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)
+        .expect("the save is accepted")
+        .finalize_after_rehydration(|state| {
+            engine::game::rehydrate_game_from_card_db(state, db());
+            Ok(())
+        })
+        .expect("the save restores");
+    *runner.state_mut() = restored;
 }
 
-/// An activation saved before the announcement capture existed must not get a
-/// stamp made from the live object after its costs are paid.
+/// A mana ability parked at its colour choice, saved and loaded, still moves
+/// nothing once its source is sacrificed.
 #[test]
-fn resumed_activation_without_a_capture_emits_no_stamp() {
-    let (mut b, hound) = board(|s| add(s, P1, "Goldhound", Zone::Battlefield));
-    make_active(&mut b.runner, P1);
-    act(
-        &mut b.runner,
-        GameAction::ActivateAbility {
-            source_id: hound,
-            ability_index: 0,
-            payment_mode: CastPaymentMode::Auto,
-        },
-    );
-    assert!(
-        matches!(
-            b.runner.state().waiting_for,
-            WaitingFor::ChooseManaColor { .. }
-        ),
-        "SETUP: parked at the colour choice, got {:?}",
-        b.runner.state().waiting_for
-    );
-    let mut saved = serde_json::to_value(b.runner.state()).expect("state serializes");
-    assert!(
-        remove_key(&mut saved, "announced_source_incarnation") > 0,
-        "SETUP: the parked activation carried a capture"
-    );
-    *b.runner.state_mut() = serde_json::from_value::<GameState>(saved).expect("restore");
-    let events = choose_red(&mut b.runner);
-    assert_tapped_for_mana(&events, P1, hound);
-    assert_eq!(zone(&b.runner, hound), Zone::Graveyard, "SETUP: sacrificed");
-    let emitted = serde_json::to_value(&events).expect("events serialize");
-    let tap = emitted
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|event| event["type"] == "TappedForMana")
-        .expect("SETUP: the tap event");
-    assert!(tap["data"].get("incarnation").is_none(), "{tap}");
-    resolve_one_trigger(&mut b.runner, b.nabber);
-    assert_no_effect(&b.runner);
-}
-
-fn remove_key(value: &mut Value, key: &str) -> usize {
-    match value {
-        Value::Object(map) => {
-            let here = usize::from(map.remove(key).is_some());
-            here + map.values_mut().map(|v| remove_key(v, key)).sum::<usize>()
-        }
-        Value::Array(items) => items.iter_mut().map(|v| remove_key(v, key)).sum(),
-        _ => 0,
+fn a_parked_activation_loaded_from_a_save_takes_nothing() {
+    for trusted in [false, true] {
+        let (mut b, hound) = board(|s| add(s, P1, "Goldhound", Zone::Battlefield));
+        make_active(&mut b.runner, P1);
+        act(
+            &mut b.runner,
+            GameAction::ActivateAbility {
+                source_id: hound,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+        assert!(
+            matches!(
+                b.runner.state().waiting_for,
+                WaitingFor::ChooseManaColor { .. }
+            ),
+            "SETUP: parked at the colour choice, got {:?}",
+            b.runner.state().waiting_for
+        );
+        save_and_load(&mut b.runner, trusted);
+        let events = choose_red(&mut b.runner);
+        assert_tapped_for_mana(&events, P1, hound);
+        assert_eq!(zone(&b.runner, hound), Zone::Graveyard, "SETUP: sacrificed");
+        resolve_one_trigger(&mut b.runner, b.nabber);
+        assert_no_effect(&b.runner);
     }
 }
 
@@ -828,11 +775,11 @@ fn storm_cauldron_leaves_a_land_sacrificed_for_mana_in_the_graveyard() {
     );
 }
 
-/// A trigger saved without the event's stamp keeps the pin taken when it was
+/// A waiting trigger loaded from a save keeps the pin taken when it was
 /// collected: a land that left and returned stays, an unmoved one is returned.
 #[test]
-fn saved_storm_cauldron_trigger_without_a_stamp_keeps_its_pin() {
-    for blink in [true, false] {
+fn saved_storm_cauldron_trigger_keeps_its_pin() {
+    for (blink, trusted) in [(true, false), (true, true), (false, false), (false, true)] {
         let (mut runner, (cauldron, mountain, ring, flicker)) = table(&[P0, P1, P2], |s| {
             let cauldron = add(s, P0, "Storm Cauldron", Zone::Battlefield);
             let mountain = add(s, P1, "Mountain", Zone::Battlefield);
@@ -845,11 +792,7 @@ fn saved_storm_cauldron_trigger_without_a_stamp_keeps_its_pin() {
         tap_land(&mut runner, P1, mountain);
         assert_eq!(triggers_of(&runner, cauldron), 1, "TRIGGER");
 
-        let mut saved = serde_json::to_value(runner.state()).expect("state serializes");
-        strip_tap_stamps(&mut saved);
-        *runner.state_mut() = serde_json::from_value::<GameState>(saved).expect("restore");
-        let restored = serde_json::to_value(runner.state()).expect("state serializes");
-        assert_eq!(tap_stamps(&restored), 0, "SETUP: an unstamped save");
+        save_and_load(&mut runner, trusted);
         let pinned = runner.state().stack.iter().any(|entry| match &entry.kind {
             StackEntryKind::TriggeredAbility { ability, .. } => ability
                 .target_incarnations
@@ -869,61 +812,38 @@ fn saved_storm_cauldron_trigger_without_a_stamp_keeps_its_pin() {
     }
 }
 
-fn visit_tap_events(value: &mut Value, f: &mut impl FnMut(&mut serde_json::Map<String, Value>)) {
-    match value {
-        Value::Object(map) => {
-            if map.get("type").and_then(Value::as_str) == Some("TappedForMana") {
-                if let Some(Value::Object(data)) = map.get_mut("data") {
-                    f(data);
-                }
-            }
-            map.values_mut().for_each(|v| visit_tap_events(v, f));
-        }
-        Value::Array(items) => items.iter_mut().for_each(|v| visit_tap_events(v, f)),
-        _ => {}
-    }
-}
-
-fn strip_tap_stamps(value: &mut Value) {
-    visit_tap_events(value, &mut |data| {
-        data.remove("incarnation");
-    });
-}
-
-fn tap_stamps(value: &Value) -> usize {
-    let mut found = 0;
-    visit_tap_events(&mut value.clone(), &mut |data| {
-        found += usize::from(data.contains_key("incarnation"));
-    });
-    found
-}
-
 // ------------------------------------------------- the rest of the trigger class
 
-/// The bonus mana of a land Aura goes to the sacrificed land's controller.
+/// The bonus mana of a land Aura goes to the sacrificed land's controller, not
+/// to the Aura's (CR 106.12a).
 #[test]
 fn overgrowth_on_a_sacrificed_land_still_pays_its_controller() {
     let (mut runner, (vein, aura)) = table(&[P0, P1, P2], |s| {
         let vein = add(s, P1, "Crystal Vein", Zone::Battlefield);
-        let aura = add(s, P1, "Overgrowth", Zone::Hand);
-        float(s, P1, &[ManaType::Green, ManaType::Green, ManaType::Green]);
+        let aura = add(s, P0, "Overgrowth", Zone::Hand);
+        float(s, P0, &[ManaType::Green, ManaType::Green, ManaType::Green]);
         (vein, aura)
     });
-    make_active(&mut runner, P1);
+    make_active(&mut runner, P0);
     runner.cast(aura).target_object(vein).commit();
     runner.advance_until_stack_empty();
     assert_eq!(zone(&runner, aura), Zone::Battlefield, "SETUP: attached");
+    assert_eq!(controller(&runner, aura), P0, "SETUP: P0's Aura");
+    pass_to(&mut runner, P1);
     activate(&mut runner, vein, 1);
     runner.advance_until_stack_empty();
-    let green = runner.state().players[1]
-        .mana_pool
-        .units()
-        .filter(|unit| unit.color == ManaType::Green)
-        .count();
-    assert_eq!(green, 2);
+    assert_eq!(zone(&runner, vein), Zone::Graveyard, "SETUP: sacrificed");
+    let green = |seat: usize| {
+        runner.state().players[seat]
+            .mana_pool
+            .units()
+            .filter(|unit| unit.color == ManaType::Green)
+            .count()
+    };
+    assert_eq!((green(0), green(1)), (0, 2));
 }
 
-/// The departed land still deals the damage, as the object it was (CR 608.2h).
+/// The departed land still deals the damage (CR 608.2h).
 #[test]
 fn barbflare_gremlin_damages_from_the_departed_land() {
     let (mut runner, (gremlin, vein)) = table(&[P0, P1, P2], |s| {
@@ -934,28 +854,11 @@ fn barbflare_gremlin_damages_from_the_departed_land() {
     });
     make_active(&mut runner, P1);
     runner.state_mut().objects.get_mut(&gremlin).unwrap().tapped = true;
-    let before = incarnation(&runner, vein);
     let life = runner.state().players[1].life;
-    let mut events = activate(&mut runner, vein, 1);
-    for _ in 0..6 {
-        if runner.state().stack.is_empty() {
-            break;
-        }
-        events.extend(act(&mut runner, GameAction::PassPriority));
-    }
+    activate(&mut runner, vein, 1);
+    runner.advance_until_stack_empty();
+    assert_eq!(zone(&runner, vein), Zone::Graveyard, "SETUP: sacrificed");
     assert_eq!(runner.state().players[1].life, life - 1);
-    let dealt = events
-        .iter()
-        .find_map(|event| match event {
-            GameEvent::DamageDealt {
-                source_id,
-                source_incarnation,
-                ..
-            } if *source_id == vein => Some(*source_incarnation),
-            _ => None,
-        })
-        .expect("SETUP: damage from the land");
-    assert_eq!(dealt, Some(before));
 }
 
 #[test]

@@ -6777,6 +6777,12 @@ impl AdvanceOperands for GameEvent {
                 source_id,
                 tap_state: _,
             }
+            | Self::TappedForMana {
+                player_id: _,
+                source_id,
+                produced: _,
+                tap_state: _,
+            }
             | Self::ManaAbilityProduced {
                 player_id: _,
                 source_id,
@@ -6845,18 +6851,6 @@ impl AdvanceOperands for GameEvent {
                 amount,
             } => {
                 reading(f, ReadingSubject::Reports, ReadingRef::U32(amount));
-            }
-            Self::TappedForMana {
-                player_id: _,
-                source_id,
-                produced: _,
-                tap_state: _,
-                incarnation,
-            } => {
-                if let Some(incarnation) = incarnation {
-                    f(Operand::Incarnation(*source_id, incarnation));
-                }
-                source_id.operands(f);
             }
             Self::PermanentTapped {
                 object_id,
@@ -14193,19 +14187,6 @@ mod tests {
         let with = rendered(&mut context);
         assert_eq!(with[..without.len()], without[..]);
         assert_eq!(with[without.len()..], ["Object(5)", "Object(5)"]);
-    }
-
-    /// A tap-for-mana event's stamp advances with its object, as a tap's does.
-    #[test]
-    fn a_tapped_for_mana_stamp_is_an_advancing_operand() {
-        let mut event = GameEvent::TappedForMana {
-            player_id: PlayerId(0),
-            source_id: ObjectId(5),
-            produced: Vec::new(),
-            tap_state: crate::types::events::ManaTapState::FromTap,
-            incarnation: Some(3),
-        };
-        assert_eq!(rendered(&mut event), ["Incarnation(5, 3)", "Object(5)"]);
     }
 
     /// Frames before and after a repetition that minted three objects and four journal entries.

@@ -14875,7 +14875,6 @@ mod tests {
             source_id: source,
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: ManaTapState::FromTap,
-            incarnation: None,
         };
         let trigger = make_trigger(TriggerMode::TapsForMana);
         assert!(match_taps_for_mana(
@@ -14910,7 +14909,6 @@ mod tests {
             source_id: enchanted_land,
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: ManaTapState::FromTap,
-            incarnation: None,
         };
 
         let mut trigger = make_trigger(TriggerMode::TapsForMana);
@@ -14953,7 +14951,6 @@ mod tests {
             source_id: tapped_land,
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: ManaTapState::FromTap,
-            incarnation: None,
         };
 
         let mut trigger = make_trigger(TriggerMode::TapsForMana);
@@ -14998,14 +14995,12 @@ mod tests {
             source_id: source,
             produced: vec![crate::types::mana::ManaType::Colorless],
             tap_state: ManaTapState::FromTap,
-            incarnation: None,
         };
         let green_event = GameEvent::TappedForMana {
             player_id: PlayerId(0),
             source_id: source,
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: ManaTapState::FromTap,
-            incarnation: None,
         };
 
         let mut trigger = make_trigger(TriggerMode::TapsForMana);

@@ -15,7 +15,7 @@ use thiserror::Error;
 
 use crate::database::{CardDatabase, ComboTable};
 use crate::game::game_object::ObjectIncarnationRefExt;
-use crate::types::ability::{Effect, EffectKind, ResolvedAbility};
+use crate::types::ability::{Effect, EffectKind, ResolvedAbility, TargetFilter};
 use crate::types::actions::GameAction;
 use crate::types::events::{EventObjectSnapshot, GameEvent};
 use crate::types::game_state::{
@@ -30,6 +30,7 @@ use crate::types::replay::{
     COMBAT_DAMAGE_WINDOW_FORMAT_VERSION, EXACT_TEAM_DEAL_VERSION,
     EXPLORE_COMPLETION_FORMAT_VERSION, OWNED_PRIORITY_PASS_FORMAT_VERSION, REPLAY_FORMAT_VERSION,
     STICKER_SELECTION_FORMAT_VERSION, SUPPLEMENTARY_DECK_RESTART_FORMAT_VERSION,
+    TAPPED_REFERENT_FORMAT_VERSION,
 };
 use crate::types::resolution::ResolutionFrame;
 use crate::types::triggers::{TriggerEventKey, TriggerMode};
@@ -471,6 +472,12 @@ impl ReplayPlayer {
                 &applied.events,
                 recorded,
             )?;
+            reject_pre_tapped_referent_recording(
+                self.log.format_version,
+                &state,
+                &applied.events,
+                recorded.seq,
+            )?;
             let after_action_count = start_idx + offset as u32 + 1;
             for boundary in self
                 .log
@@ -505,6 +512,12 @@ impl ReplayPlayer {
                     &state,
                     &fast_forward.events,
                     recorded,
+                )?;
+                reject_pre_tapped_referent_recording(
+                    self.log.format_version,
+                    &state,
+                    &fast_forward.events,
+                    recorded.seq,
                 )?;
             }
         }
@@ -578,6 +591,55 @@ fn reject_pre_expiry_begin_game_concession(
                 "recording predates replay format version {AUTO_PASS_EXPIRY_FORMAT_VERSION}: \
                  the player a beginning-of-game prompt waited on conceded, which left the \
                  pregame unfinished when it was recorded (CR 103.6, CR 103.8)"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// CR 106.12a + CR 400.7: a recording made before
+/// `TAPPED_REFERENT_FORMAT_VERSION` let a tap-for-mana trigger act on a source
+/// that had already left the battlefield. The step is rejected when it tapped
+/// such a source while a trigger that names the tapped permanent is watching.
+fn reject_pre_tapped_referent_recording(
+    format_version: Option<u32>,
+    state: &GameState,
+    events: &[GameEvent],
+    index: u32,
+) -> Result<(), ReplayError> {
+    if format_version.is_none_or(|version| version >= TAPPED_REFERENT_FORMAT_VERSION) {
+        return Ok(());
+    }
+    let departed = events.iter().any(|event| {
+        matches!(
+            event,
+            GameEvent::TappedForMana { source_id, .. }
+                if !state
+                    .objects
+                    .get(source_id)
+                    .is_some_and(|object| object.zone == Zone::Battlefield)
+        )
+    });
+    let watched = || {
+        state
+            .battlefield_phased_in_ids()
+            .into_iter()
+            .filter_map(|id| state.objects.get(&id))
+            .flat_map(|object| object.trigger_definitions.as_slice())
+            .any(|entry| {
+                entry.definition.mode == TriggerMode::TapsForMana
+                    && entry.definition.execute.as_ref().is_some_and(|body| {
+                        body.effect.target_filter() == Some(&TargetFilter::TriggeringSource)
+                    })
+            })
+    };
+    if departed && watched() {
+        return Err(ReplayError::Desync {
+            index,
+            message: format!(
+                "recording predates replay format version {TAPPED_REFERENT_FORMAT_VERSION}: a \
+                 permanent left the battlefield as it was tapped for mana, and an ability that \
+                 acts on the tapped permanent no longer follows it (CR 400.7)"
             ),
         });
     }
@@ -5592,5 +5654,65 @@ mod tests {
         for recording in &recordings {
             recording.assert_replays(EXPLORE_COMPLETION_FORMAT_VERSION);
         }
+    }
+
+    /// P1 taps Crystal Vein for {C}{C}, sacrificing it, beside P0's `observer`.
+    fn sacrificed_vein_recording(observer: Option<&str>) -> ExploreRecording {
+        use crate::game::scenario::{P0, P1};
+        use crate::game::scenario_db::GameScenarioDbExt;
+
+        let db = shared_card_db();
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let vein = scenario.add_real_card(P1, "Crystal Vein", Zone::Battlefield, db);
+        if let Some(name) = observer {
+            scenario.add_real_card(P0, name, Zone::Battlefield, db);
+        }
+        let mut initial = scenario.build().state().clone();
+        initial.active_player = P1;
+        initial.priority_player = P1;
+        initial.waiting_for = WaitingFor::Priority { player: P1 };
+
+        let mut recording = ExploreRecording::new(initial);
+        recording.record(
+            P1,
+            GameAction::ActivateAbility {
+                source_id: vein,
+                ability_index: 1,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+        assert_eq!(
+            recording.live.objects[&vein].zone,
+            Zone::Graveyard,
+            "SETUP: sacrificed"
+        );
+        recording
+    }
+
+    /// CR 400.7: the older engine let Storm Cauldron return the sacrificed
+    /// land, so a recording that reaches that trigger is refused by name.
+    #[test]
+    fn an_older_recording_with_a_watched_sacrificed_land_is_refused() {
+        let recording = sacrificed_vein_recording(Some("Storm Cauldron"));
+        let error = recording
+            .player(TAPPED_REFERENT_FORMAT_VERSION - 1)
+            .seek(recording.len())
+            .expect_err("the older recording is refused");
+        assert!(
+            matches!(
+                error,
+                ReplayError::Desync { index: 0, ref message }
+                    if message.contains("replay format version 13")
+            ),
+            "{error:?}"
+        );
+        recording.assert_replays(REPLAY_FORMAT_VERSION);
+    }
+
+    /// Without a watching ability the same tap replays in an older recording.
+    #[test]
+    fn an_older_recording_with_an_unwatched_sacrificed_land_still_replays() {
+        sacrificed_vein_recording(None).assert_replays(TAPPED_REFERENT_FORMAT_VERSION - 1);
     }
 }

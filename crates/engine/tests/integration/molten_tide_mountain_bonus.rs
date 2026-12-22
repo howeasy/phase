@@ -151,7 +151,6 @@ fn molten_tide_bonus_only_for_controller_taps_own_mountain_then_expires() {
             source_id: mtn0,
             produced: vec![ManaType::Red],
             tap_state: ManaTapState::FromTap,
-            incarnation: None,
         }],
     );
     assert_eq!(
@@ -180,7 +179,6 @@ fn molten_tide_bonus_only_for_controller_taps_own_mountain_then_expires() {
             source_id: mtn0,
             produced: vec![ManaType::Red],
             tap_state: ManaTapState::FromTap,
-            incarnation: None,
         }],
     );
     assert_eq!(
@@ -209,7 +207,6 @@ fn molten_tide_bonus_only_for_controller_taps_own_mountain_then_expires() {
             source_id: mtn_opp,
             produced: vec![ManaType::Red],
             tap_state: ManaTapState::FromTap,
-            incarnation: None,
         }],
     );
     assert_eq!(

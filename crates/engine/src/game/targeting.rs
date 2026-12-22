@@ -1363,13 +1363,6 @@ pub(crate) fn event_context_incarnation(
                 incarnation: Some(incarnation),
                 ..
             } if *object_id == id => Some(ObjectIncarnationRef::of(id, *incarnation)),
-            // CR 400.7 + CR 106.12a: the permanent tapped for mana, as it was
-            // before the ability's costs were paid.
-            GameEvent::TappedForMana {
-                source_id,
-                incarnation: Some(incarnation),
-                ..
-            } if *source_id == id => Some(ObjectIncarnationRef::of(id, *incarnation)),
             // CR 400.7 + CR 608.2h: a turn-face-up trigger stamps the permanent's
             // battlefield incarnation so departed/blinked LKI resolves its turned-up
             // characteristics (Pyrotechnic Performer).
@@ -1563,9 +1556,11 @@ fn collection_pin(ability: &ResolvedAbility, id: ObjectId) -> Option<ObjectIncar
 ///
 /// - A phased-out permanent can't be affected (CR 702.26b).
 /// - A permanent tapped for mana (CR 106.12a) is found only as a phased-in
-///   permanent on the battlefield that is still the object the event stamped,
-///   else the collection pin; a forwarded result (CR 400.7j) needs its own
-///   current pin. An unstamped, unpinned event requires the battlefield only.
+///   permanent on the battlefield that is still the object pinned when the
+///   trigger was collected; a forwarded result (CR 400.7j) needs its own
+///   current pin. An unpinned ability requires the battlefield only. A
+///   permanent that leaves and returns during its own mana ability, before the
+///   trigger is collected, is not told apart.
 /// - The same resolution's own moved object, forwarded as its result, is found (CR 400.7j).
 ///   Then an effect-completion event's recorded subject decides by its own incarnation
 ///   (CR 400.7 + CR 701.50b). Then the ability's own source is found while the
@@ -1590,21 +1585,13 @@ pub(crate) fn event_referent_is_findable(
     {
         return event.crew_or_saddle_recipient(state) == Some(id);
     }
-    // CR 106.12a: `Some` when `id` is the permanent this event tapped for mana,
-    // holding the event's stamp if it has one.
-    let tapped = match event {
-        GameEvent::TappedForMana {
-            source_id,
-            incarnation,
-            ..
-        } if *source_id == id => Some(*incarnation),
-        _ => None,
-    };
+    // CR 106.12a: whether `id` is the permanent this event tapped for mana.
+    let tapped = matches!(event, GameEvent::TappedForMana { source_id, .. } if *source_id == id);
     // An id with no object is no new incarnation either; the caller's own
     // existence check decides it, as before. A permanent sacrificed for its own
     // mana that has ceased to exist (a token) is not a permanent (CR 111.7).
     let Some(obj) = state.objects.get(&id) else {
-        return tapped.is_none();
+        return !tapped;
     };
     if obj.zone == Zone::Battlefield && !obj.is_phased_in() {
         return false;
@@ -1618,7 +1605,7 @@ pub(crate) fn event_referent_is_findable(
                 ctx.targets.contains(&TargetRef::Object(id))
                     && ctx.object_pin_is_current(id, state)
                     // CR 400.7: a missing pin proves nothing for a tapped source.
-                    && (tapped.is_none()
+                    && (!tapped
                         || ctx.object_incarnations.iter().any(|pin| pin.object_id == id))
             })
         {
@@ -1633,7 +1620,7 @@ pub(crate) fn event_referent_is_findable(
         if let Some(pin) = effect_subject_pin(event, id) {
             return pin.is_current(state);
         }
-        if tapped.is_none() {
+        if !tapped {
             if id == ability.source_id && ability.self_ref_binding(state) == Some(id) {
                 return true;
             }
@@ -1642,14 +1629,10 @@ pub(crate) fn event_referent_is_findable(
             }
         }
     }
-    // CR 400.7 + CR 608.2k + CR 110.1: the event's stamp decides, else the pin
-    // taken when the trigger was collected; either way only a permanent can be
-    // affected.
-    if let Some(stamp) = tapped {
-        let pin = stamp
-            .map(|incarnation| ObjectIncarnationRef::of(id, incarnation))
-            .or_else(|| ability.and_then(|ability| collection_pin(ability, id)));
-        return match pin {
+    // CR 400.7 + CR 608.2k + CR 110.1: the pin taken when the trigger was
+    // collected decides, and only a permanent can be affected.
+    if tapped {
+        return match ability.and_then(|ability| collection_pin(ability, id)) {
             Some(pin) => phased_in_permanent_for_pin(state, pin).is_some(),
             None => is_phased_in_battlefield_permanent(state, id),
         };
@@ -5998,7 +5981,7 @@ mod tests {
             Zone::Battlefield,
         );
         let mut ability = ResolvedAbility::new(
-            Effect::GainControl {
+            crate::types::ability::Effect::GainControl {
                 target: TargetFilter::TriggeringSource,
             },
             vec![],
@@ -6013,7 +5996,6 @@ mod tests {
             source_id: land,
             produced: Vec::new(),
             tap_state: crate::types::events::ManaTapState::FromTap,
-            incarnation: None,
         };
         let filter = TargetFilter::TriggeringSource;
         let found = |state: &GameState| {
