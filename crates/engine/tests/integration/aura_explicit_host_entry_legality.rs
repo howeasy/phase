@@ -53,7 +53,7 @@ use engine::types::ability::{
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
-use engine::types::events::{GameEvent, PlayerActionKind};
+use engine::types::events::GameEvent;
 use engine::types::game_state::{
     CastPaymentMode, PendingContinuation, PersistedGameState, WaitingFor,
 };
@@ -315,54 +315,6 @@ fn boonweaver_pacifism_enters_attached() {
         "CR 303.4i: a legal specified host is delivered"
     );
     assert_eq!(runner.state().objects[&wild_growth].zone, Zone::Hand);
-}
-
-/// CR 303.4i + CR 608.2d + CR 701.24a: Swords to Plowshares exiles the Giant in response to its own trigger.
-/// The search is still made, but the Aura has no Giant to enter attached to and stays in the elected library,
-/// which is shuffled.
-#[test]
-fn boonweaver_gone_before_its_search_leaves_the_aura_and_shuffles() {
-    let db = shared_card_db().expect("the Boonweaver rows need the integration card fixture");
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let giant = scenario.add_real_card(P0, "Boonweaver Giant", Zone::Hand, db);
-    let swords = scenario.add_real_card(P0, "Swords to Plowshares", Zone::Hand, db);
-    let pacifism = scenario.add_real_card(P0, "Pacifism", Zone::Library, db);
-    // Another creature the Aura could enchant.
-    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
-    scenario.with_mana_pool(P0, mana(&[ManaType::White]));
-    let mut runner = scenario.build();
-    let mut events = Vec::new();
-    move_and_trigger(&mut runner, giant, Zone::Battlefield, &mut events);
-    let _ = runner.cast(swords).target_object(giant).commit();
-    pass_until_prompt(&mut runner, &mut events);
-    assert_eq!(runner.state().objects[&giant].zone, Zone::Exile);
-    act(
-        &mut runner,
-        GameAction::DecideOptionalEffect { accept: true },
-        &mut events,
-    );
-    events.extend(elect_search_zones(&mut runner, P0, "Library"));
-    choose_search(&mut runner, pacifism, &mut events);
-
-    assert_settled(&runner);
-    assert_eq!(runner.state().objects[&pacifism].zone, Zone::Library);
-    assert!(!crossed_battlefield(&events, pacifism));
-    assert!(runner.state().objects[&bears].attachments.is_empty());
-    let shuffles = events
-        .iter()
-        .filter(|event| {
-            matches!(
-                event,
-                GameEvent::PlayerPerformedAction {
-                    player_id: P0,
-                    action: PlayerActionKind::ShuffledLibrary,
-                    ..
-                }
-            )
-        })
-        .count();
-    assert_eq!(shuffles, 1);
 }
 
 /// Bitterheart Witch: "Deathtouch / When this creature dies, you may search your

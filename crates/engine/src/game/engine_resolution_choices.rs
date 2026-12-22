@@ -3248,6 +3248,11 @@ fn finalize_standard_search_selection(
                 &frame.pending.chain,
             );
         state.resolving_continuation_attach_host = frame.pending.search_attach_host;
+        if chosen.is_empty() {
+            if let Some(referent) = searched_referent(state, &frame.pending.chain) {
+                retain_searched_referent(&mut frame.pending.chain, &referent);
+            }
+        }
         bind_standard_search_selection(&mut frame.pending.chain, player, chosen);
         // CR 701.23a + CR 701.23b + CR 614.6 + CR 608.2c: Only delivered
         // survivors bind the search referent; success clears an older reason.
@@ -3263,10 +3268,17 @@ fn finalize_standard_search_selection(
             state,
             &continuation.pending.chain,
         );
+        let referent = chosen
+            .is_empty()
+            .then(|| searched_referent(state, &continuation.pending.chain))
+            .flatten();
         let continuation = state
             .outer_ability_continuation_of_active_post_replacement_draw_mut()
             .expect("checked paired continuation must remain resident while the draw is active");
         continuation.pending.search_attach_host = search_attach_host;
+        if let Some(referent) = referent {
+            retain_searched_referent(&mut continuation.pending.chain, &referent);
+        }
         bind_standard_search_selection(&mut continuation.pending.chain, player, chosen);
         // CR 701.23a + CR 701.23b + CR 614.6 + CR 608.2c: Only delivered
         // survivors bind the search referent; success clears an older reason.
@@ -13913,6 +13925,36 @@ fn resume_with_error_propagation(
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EngineError> {
     super::engine::resume_pending_continuation_if_priority(state, events)
+}
+
+/// CR 608.2c + CR 608.2h: the object a search is about (Surgical Extraction's
+/// target), as it was when the search found nothing.
+fn searched_referent(state: &GameState, chain: &ResolvedAbility) -> Option<CostPaidObjectSnapshot> {
+    let object = chain.targets.iter().find_map(|target| match target {
+        TargetRef::Object(id) => state.entering_or_live_object(*id),
+        TargetRef::Player(_) => None,
+    })?;
+    let mut lki = object.snapshot_public_characteristics();
+    if let Some(controller) = super::ability_utils::parent_target_controller(chain, state) {
+        lki.controller = controller;
+    }
+    Some(CostPaidObjectSnapshot::capture(object, lki))
+}
+
+/// CR 608.2c + CR 608.2h: a search that finds nothing leaves no found card to
+/// name, but "its owner" and "that player" in a later instruction still mean
+/// the searched-for object. Only the nodes that read that object's owner or
+/// controller keep it, so nothing else mistakes it for a found card.
+fn retain_searched_referent(chain: &mut ResolvedAbility, referent: &CostPaidObjectSnapshot) {
+    let mut cursor = Some(chain);
+    while let Some(node) = cursor {
+        if node.effect_context_object.is_none()
+            && effects::effect_refs_parent_target_metadata(&node.effect)
+        {
+            node.effect_context_object = Some(referent.clone());
+        }
+        cursor = node.sub_ability.as_deref_mut();
+    }
 }
 
 fn bind_standard_search_selection(

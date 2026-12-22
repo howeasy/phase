@@ -437,10 +437,12 @@ pub(crate) struct PreparedEffectiveSearch {
 
 /// CR 401.4 + CR 608.2c: Report ordered selection only when every reachable
 /// continuation path places the complete selected set on top and no later
-/// instruction destroys that order.
+/// instruction destroys that order. `searched_zones` are the zones the search
+/// really looks through: a library left out of them is not shuffled away.
 pub(crate) fn search_ordering_hint(
     state: &GameState,
     ability: &ResolvedAbility,
+    searched_zones: &[Zone],
     selection_limit: usize,
 ) -> SearchOrderingHint {
     let Some(continuation) = ability.sub_ability.as_deref() else {
@@ -452,7 +454,8 @@ pub(crate) fn search_ordering_hint(
         SearchDisposition {
             selected_targets_bound: true,
             ordering: SearchOrderingHint::Unordered,
-            searched_library_owner: search_reaches_library(state, ability)
+            searched_library_owner: searched_zones
+                .contains(&Zone::Library)
                 .then(|| known_search_library_owner(ability))
                 .flatten(),
             selection_limit,
@@ -474,25 +477,6 @@ struct SearchDisposition {
     ordering: SearchOrderingHint,
     searched_library_owner: Option<PlayerId>,
     selection_limit: usize,
-}
-
-/// CR 101.2 + CR 701.23a: whether this search looks through a library at all —
-/// not when the searcher left it out of an elective zone list, nor when a
-/// "can't search libraries" effect removes it.
-fn search_reaches_library(state: &GameState, ability: &ResolvedAbility) -> bool {
-    let Effect::SearchLibrary {
-        target_player,
-        source_zones,
-        ..
-    } = &ability.effect
-    else {
-        return false;
-    };
-    search_participants(state, ability, target_player.as_ref(), source_zones).is_some_and(
-        |(_, _, library_prohibited)| {
-            searchable_zones(source_zones, library_prohibited).contains(&Zone::Library)
-        },
-    )
 }
 
 fn known_search_library_owner(ability: &ResolvedAbility) -> Option<PlayerId> {
@@ -813,22 +797,50 @@ pub(super) fn search_zone_election_prompt(
     })
 }
 
-/// CR 113.7a: the exact source the election is bound to. The source may already
-/// be gone — Gate to the Afterlife is sacrificed to pay for its own search — so
-/// the ability's latched context is preferred to the object.
+/// CR 400.7 + CR 113.7a: the incarnation of its source this ability was made by.
+/// The triggered source's own latch, else the announced epoch: a cost that moves
+/// the source (Gate to the Afterlife sacrifices itself) makes the as-placed one
+/// a different object. `None` for a spell, whose source is the spell itself.
+fn election_source_incarnation(ability: &ResolvedAbility) -> Option<u64> {
+    ability
+        .trigger_source
+        .as_ref()
+        .map(|context| context.identity.reference.incarnation)
+        .or(ability.announced_source_incarnation)
+        .or(ability.source_incarnation)
+}
+
+/// CR 113.7a + CR 400.7 + CR 608.2h: the exact source the election is bound to:
+/// the object that made the ability while it is still that object, else what the
+/// zone change that took it away recorded of it. An object that has since taken
+/// its place under the same id is a different object and is never named, least
+/// of all one in a hidden zone (CR 400.2).
 ///
 /// CR 109.5: the binding names the ability's controller, not the controller of
-/// the object the source has since become. A source that has left no object and
-/// no latched context at all (a sacrificed token) leaves the prompt unbound; its
+/// the source. A source with no surviving record leaves the prompt unbound; its
 /// owner is then the chooser alone, who is that same controller.
 fn search_zone_election_source(
     state: &GameState,
     ability: &ResolvedAbility,
 ) -> Option<NamedChoiceSource> {
     let mut context = ability.trigger_source.clone().or_else(|| {
-        state
-            .entering_or_live_object(ability.source_id)
-            .map(|source| crate::game::triggers::trigger_source_context_for_latch(state, source))
+        let latch = |source| crate::game::triggers::trigger_source_context_for_latch(state, source);
+        let current = state.entering_or_live_object(ability.source_id);
+        let Some(incarnation) = election_source_incarnation(ability) else {
+            return current.filter(|source| source.zone.is_public()).map(latch);
+        };
+        current
+            .filter(|source| source.incarnation == incarnation)
+            .map(latch)
+            .or_else(|| {
+                state
+                    .incarnation_departure_record(ObjectIncarnationRef {
+                        object_id: ability.source_id,
+                        incarnation,
+                    })?
+                    .trigger_source_context()
+                    .cloned()
+            })
     })?;
     context.lki.controller = ability.controller;
     Some(NamedChoiceSource::from_trigger_source(
@@ -869,6 +881,9 @@ pub(crate) fn settle_search_zone_election(
         source.has_matching_context()
             && source.binding == NamedChoiceSourceBinding::ResolutionContext
             && source.prompt.identity.reference.object_id == parked.source_id
+            && election_source_incarnation(parked).is_none_or(|incarnation| {
+                source.prompt.identity.reference.incarnation == incarnation
+            })
             && source.prompt.controller == parked.controller
     });
     let asked_searcher = search_participants(state, parked, target_player.as_ref(), source_zones)
@@ -1052,7 +1067,7 @@ pub(crate) fn prepare_effective_search(
         split,
         active_search,
         hidden_event,
-        ordering_hint: search_ordering_hint(state, ability, count),
+        ordering_hint: search_ordering_hint(state, ability, &effective_zones, count),
         decision: ActiveSearchDecisionControl {
             searcher,
             searched_zone_owner,
@@ -1338,7 +1353,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 1).sub_ability(top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 1),
+            search_ordering_hint(&state, &search, &[Zone::Library], 1),
             SearchOrderingHint::OrderedToLibraryTop
         );
     }
@@ -1360,7 +1375,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::OrderedToLibraryTop
         );
     }
@@ -1382,7 +1397,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::Unordered
         );
     }
@@ -1417,7 +1432,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(conditional_top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::Unordered
         );
     }
@@ -1442,7 +1457,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(conditional_top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::OrderedToLibraryTop
         );
     }
@@ -1475,7 +1490,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::OrderedToLibraryTop
         );
     }
@@ -1514,7 +1529,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(guarded);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::Unordered
         );
     }
@@ -1541,7 +1556,7 @@ mod tests {
             make_search_ability(TargetFilter::Any, 2).sub_ability(conditional_optional_top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::Unordered
         );
     }
@@ -1575,7 +1590,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(optional);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::Unordered
         );
     }
@@ -1609,7 +1624,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::Unordered
         );
     }
@@ -1640,7 +1655,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::Unordered
         );
     }
@@ -1671,7 +1686,7 @@ mod tests {
         let search = make_search_ability(TargetFilter::Any, 2).sub_ability(top);
 
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::OrderedToLibraryTop
         );
     }
@@ -1681,7 +1696,7 @@ mod tests {
         let state = GameState::new_two_player(42);
         let search = make_search_ability(TargetFilter::Any, 2);
         assert_eq!(
-            search_ordering_hint(&state, &search, 2),
+            search_ordering_hint(&state, &search, &[Zone::Library], 2),
             SearchOrderingHint::Unordered
         );
         let top = ResolvedAbility::new(
@@ -1696,12 +1711,17 @@ mod tests {
             PlayerId(0),
         );
         assert_eq!(
-            search_ordering_hint(&state, &search.clone().sub_ability(top.clone()), 2),
+            search_ordering_hint(
+                &state,
+                &search.clone().sub_ability(top.clone()),
+                &[Zone::Library],
+                2
+            ),
             SearchOrderingHint::OrderedToLibraryTop
         );
         let nested = top.sub_ability(make_search_ability(TargetFilter::Any, 1));
         assert_eq!(
-            search_ordering_hint(&state, &search.sub_ability(nested), 2),
+            search_ordering_hint(&state, &search.sub_ability(nested), &[Zone::Library], 2),
             SearchOrderingHint::Unordered
         );
     }
@@ -1737,7 +1757,10 @@ mod tests {
             );
             let search = make_search_ability(TargetFilter::Any, 2)
                 .sub_ability(top.clone().sub_ability(shuffle));
-            assert_eq!(search_ordering_hint(&state, &search, 2), expected);
+            assert_eq!(
+                search_ordering_hint(&state, &search, &[Zone::Library], 2),
+                expected
+            );
         }
     }
 
@@ -2798,6 +2821,16 @@ mod tests {
 
         let mut events = Vec::new();
         resolve_ability_chain(&mut state, &resolved, &mut events, 0).unwrap();
+        // CR 608.2d: "and/or" asks which zones to search first.
+        let election = apply(
+            &mut state,
+            PlayerId(0),
+            GameAction::ChooseOption {
+                choice: "Graveyard + Hand + Library".to_string(),
+            },
+        )
+        .unwrap();
+        events.extend(election.events);
         assert!(matches!(
             state.waiting_for,
             WaitingFor::SearchChoice {

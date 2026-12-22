@@ -21,6 +21,9 @@ use engine::analysis::loop_check::ShortcutResponse;
 use engine::database::card_db::CardDatabase;
 use engine::database::integration_fixture;
 use engine::game::object_reads::Reader;
+use engine::game::printed_cards::{
+    rehydrate_game_from_card_db_with_finalization, CardDbRehydrationFinalization,
+};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::triggers::trigger_source_context_for_latch;
 use engine::types::ability::{
@@ -805,4 +808,21 @@ pub fn restore(json: &Value) -> Result<GameState, PersistedRestoreError> {
         .expect("the saved game decodes")
         .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)?
         .finalize_after_rehydration(|_| Ok(()))
+}
+
+/// Load a saved game as a host does: the production restore authority, with
+/// every card's printed data rebuilt from the card database.
+pub fn restore_with_card_data(json: &Value) -> Result<GameState, PersistedRestoreError> {
+    let db = shared_card_db().expect("integration card fixture");
+    serde_json::from_value::<PersistedGameState>(json.clone())
+        .expect("the saved game decodes")
+        .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)?
+        .finalize_after_rehydration(|state| {
+            rehydrate_game_from_card_db_with_finalization(
+                state,
+                db,
+                CardDbRehydrationFinalization::Defer,
+            );
+            Ok(())
+        })
 }

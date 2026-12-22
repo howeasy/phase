@@ -22684,7 +22684,7 @@ pub(crate) fn publish_battlefield_object_for_pending_continuation(
 
 /// CR 608.2c + CR 608.2h: Whether a later instruction reads only controller or
 /// owner metadata from the parent object.
-fn effect_refs_parent_target_metadata(effect: &Effect) -> bool {
+pub(crate) fn effect_refs_parent_target_metadata(effect: &Effect) -> bool {
     effect_parent_ref_slots(effect)
         .iter()
         .any(|filter| filter_refs_parent_target_metadata(filter))
@@ -47078,11 +47078,11 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(search_library::search_ordering_hint(&state, &outer, 1), crate::types::ability::SearchOrderingHint::Unordered, "the nested accepted search resets the outer result even though its decline retains independent work");
+        assert_eq!(search_library::search_ordering_hint(&state, &outer, &[Zone::Library], 1), crate::types::ability::SearchOrderingHint::Unordered, "the nested accepted search resets the outer result even though its decline retains independent work");
         let mut selected_branch = outer.clone();
         selected_branch.sub_ability = Some(Box::new(reduced.into_owned()));
         assert_eq!(
-            search_library::search_ordering_hint(&state, &selected_branch, 1),
+            search_library::search_ordering_hint(&state, &selected_branch, &[Zone::Library], 1),
             crate::types::ability::SearchOrderingHint::OrderedToLibraryTop,
             "the actual reduced branch retains its independent top placement"
         );
@@ -47091,7 +47091,7 @@ mod tests {
         optional.sub_ability = Some(Box::new(later));
         outer.sub_ability = Some(Box::new(optional));
         assert_eq!(
-            search_library::search_ordering_hint(&state, &outer, 1),
+            search_library::search_ordering_hint(&state, &outer, &[Zone::Library], 1),
             crate::types::ability::SearchOrderingHint::Unordered
         );
     }

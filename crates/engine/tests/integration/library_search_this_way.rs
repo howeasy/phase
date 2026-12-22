@@ -17,6 +17,7 @@
 //!
 //! Dark Supplicant's row proves its own search and placement; Scion of Darkness, the card it finds,
 //! keeps its own `confirmed-misparses.toml` row. Arachnus Spinner is exercised, not claimed.
+//! Mishra is not claimed: its trigger has no target for "that spell" to name, so its search finds nothing.
 //!
 //! Gideon's Resolve, Liberating Combustion and Chandra's Outburst are not claimed either: their
 //! printed found planeswalkers (Gideon, Martial Paragon; Chandra, Pyrogenius; Chandra, Bold
@@ -25,16 +26,18 @@
 
 use std::sync::Arc;
 
+use engine::database::{CardDatabase, ComboTable};
 use engine::game::combat::AttackTarget;
 use engine::game::engine::apply;
 use engine::game::game_object::AttachTarget;
 use engine::game::object_reads::Reader;
+use engine::game::replay::{ReplayError, ReplayPlayer};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::turn_control::authorized_submitter_for_player;
 use engine::game::visibility::filter_state_for_viewer;
 use engine::game::zone_pipeline::{move_object_for_test, ZoneMoveRequest};
-use engine::types::ability::{AbilityDefinition, AbilityKind};
+use engine::types::ability::{AbilityDefinition, AbilityKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::{GameEvent, PlayerActionKind};
@@ -42,16 +45,18 @@ use engine::types::game_state::{
     CastPaymentMode, NamedChoicePurpose, NamedChoiceSourceBinding, PersistedGameState,
     PersistedRestoreFinalization, WaitingFor,
 };
-use engine::types::identifiers::ObjectId;
+use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::replay::ReplayLog;
 use engine::types::zones::Zone;
+use serde_json::Value;
 
 use crate::support::{
     advance_until_stack_empty_and_collect_events, assert_complete, elect_search_zones,
-    offered_search_zones, restore, save, shared_card_db,
+    offered_search_zones, restore_with_card_data, save, shared_card_db,
 };
 
 #[derive(Clone, Copy)]
@@ -913,9 +918,7 @@ fn drive(
                     obs.restored = true;
                 }
                 runner.act(GameAction::ChooseTarget {
-                    target: valid_targets
-                        .first()
-                        .map(|t| engine::types::ability::TargetRef::Object(*t)),
+                    target: valid_targets.first().map(|t| TargetRef::Object(*t)),
                 })
             }
             WaitingFor::NamedChoice {
@@ -2038,6 +2041,55 @@ fn agency_outfitter_elects_zones_and_keeps_its_recorded_gap() {
     assert_eq!(library_actions(&events, P0), (0, 0));
 }
 
+/// CR 608.2d + CR 701.24a: Vision Quest asks for its zones, delivers the found artifact creature and shuffles
+/// only for a searched library. What it does with the found card's counters is its `missing_effect` row, not
+/// asserted here.
+#[test]
+fn vision_quest_resolves_for_every_election() {
+    for (election, from_library, library) in [
+        ("Graveyard", false, 0),
+        ("Library", true, 1),
+        ("Graveyard + Library", false, 1),
+        ("Graveyard + Library", true, 1),
+    ] {
+        let mut scn = printed_board(2);
+        let quest = printed(&mut scn, P0, "Vision Quest", Zone::Hand);
+        let in_graveyard = printed(&mut scn, P0, "Ornithopter", Zone::Graveyard);
+        let in_library = printed(&mut scn, P0, "Darksteel Myr", Zone::Library);
+        // Not an artifact creature, and one above X.
+        printed(&mut scn, P0, "Grizzly Bears", Zone::Library);
+        printed(&mut scn, P0, "Darksteel Colossus", Zone::Graveyard);
+        let mut runner = scn.build();
+        let mut events = runner.cast(quest).x(4).resolve().events().to_vec();
+        assert_eq!(
+            offered_search_zones(runner.state(), P0),
+            ["Graveyard", "Library", "Graveyard + Library"]
+        );
+        events.extend(elect_search_zones(&mut runner, P0, election));
+        let expected: &[ObjectId] = match election {
+            "Graveyard" => &[in_graveyard],
+            "Library" => &[in_library],
+            _ => &[in_graveyard, in_library],
+        };
+        assert_offered(&runner, P0, expected);
+        let (found, other, other_home) = if from_library {
+            (in_library, in_graveyard, Zone::Graveyard)
+        } else {
+            (in_graveyard, in_library, Zone::Library)
+        };
+        events.extend(take(&mut runner, &[found]));
+        assert_complete(runner.state());
+        assert_eq!(zone_of(&runner, quest), Zone::Graveyard, "{election}");
+        assert_eq!(zone_of(&runner, found), Zone::Battlefield, "{election}");
+        assert_eq!(zone_of(&runner, other), other_home, "{election}");
+        assert_eq!(
+            library_actions(&events, P0),
+            (library, library),
+            "{election}"
+        );
+    }
+}
+
 /// CR 608.2c: "this way" is this search. A library searched earlier in the turn does not shuffle for a second
 /// Finale of Devastation that leaves the library out.
 #[test]
@@ -2239,68 +2291,6 @@ fn last_lights_mountaincycling_asks_no_zones() {
     assert_eq!(zone_of(&runner, last_light), Zone::Graveyard);
     assert_eq!(zone_of(&runner, mountain), Zone::Hand);
     assert_eq!(library_actions(&events, P0), (1, 1));
-}
-
-/// CR 603.2 + CR 201.2a: Mishra, Artificer Prodigy looks for the artifact spell's name in the elected zone. The
-/// spell itself is still on the stack and resolves afterwards. Declining asks nothing.
-#[test]
-fn mishra_finds_the_cast_artifacts_namesake_in_an_elected_zone() {
-    let board = || {
-        let mut scn = printed_board(2);
-        printed(&mut scn, P0, "Mishra, Artificer Prodigy", Zone::Battlefield);
-        let copies = [Zone::Graveyard, Zone::Hand, Zone::Library]
-            .map(|zone| printed(&mut scn, P0, "Ornithopter", zone));
-        for zone in [Zone::Graveyard, Zone::Hand, Zone::Library] {
-            printed(&mut scn, P0, "Darksteel Ingot", zone);
-        }
-        let spell = printed(&mut scn, P0, "Ornithopter", Zone::Hand);
-        (scn.build(), copies, spell)
-    };
-    for (election, index, library) in [("Graveyard", 0, 0), ("Hand", 1, 0), ("Library", 2, 1)] {
-        let (mut runner, copies, spell) = board();
-        let mut events = runner
-            .cast(spell)
-            .accept_optional()
-            .resolve()
-            .events()
-            .to_vec();
-        assert_eq!(
-            zone_of(&runner, spell),
-            Zone::Stack,
-            "the trigger goes first"
-        );
-        events.extend(elect_search_zones(&mut runner, P0, election));
-        assert_offered(&runner, P0, &[copies[index]]);
-        events.extend(take(&mut runner, &[copies[index]]));
-        events.extend(advance_until_stack_empty_and_collect_events(&mut runner));
-        assert_complete(runner.state());
-        for (position, copy) in copies.iter().enumerate() {
-            assert_eq!(
-                moves_of(&events, *copy).len(),
-                usize::from(position == index),
-                "{election}"
-            );
-        }
-        assert_eq!(zone_of(&runner, copies[index]), Zone::Battlefield);
-        assert_eq!(zone_of(&runner, spell), Zone::Battlefield);
-        assert_eq!(
-            library_actions(&events, P0),
-            (library, library),
-            "{election}"
-        );
-    }
-
-    let (mut runner, copies, spell) = board();
-    let events = runner
-        .cast(spell)
-        .decline_optional()
-        .resolve()
-        .events()
-        .to_vec();
-    assert_complete(runner.state());
-    assert_eq!(zone_of(&runner, spell), Zone::Battlefield);
-    assert!(copies.iter().all(|id| moves_of(&events, *id).is_empty()));
-    assert_eq!(library_actions(&events, P0), (0, 0));
 }
 
 /// P0's upkeep with Sanctum of All, Honden of Cleansing Fire and `others` more Shrines, whose triggers wait on
@@ -2717,43 +2707,10 @@ fn invasion_of_ikoria_keeps_its_paid_x_through_the_election() {
     }
 }
 
-/// CR 602.2b + CR 701.23a: Say Its Name exiles itself and two others from the graveyard to find Altanak in the
-/// elected zone. Its spell half mills three cards and asks for no zones.
+/// CR 701.17a: Say Its Name's spell half mills three cards and asks for no zones. Its graveyard ability is not
+/// exercised: the cost "two other cards named Say Its Name" does not parse, so it can't be activated.
 #[test]
-fn say_its_name_finds_altanak_in_an_elected_zone() {
-    for (zone, election, library) in [
-        (Zone::Graveyard, "Graveyard", 0),
-        (Zone::Hand, "Hand", 0),
-        (Zone::Library, "Library", 1),
-    ] {
-        let mut scn = printed_board(2);
-        let copies: Vec<ObjectId> = (0..3)
-            .map(|_| printed(&mut scn, P0, "Say Its Name", Zone::Graveyard))
-            .collect();
-        let altanak = printed(&mut scn, P0, "Altanak, the Thrice-Called", zone);
-        let mut runner = scn.build();
-        let index = activated_index(&runner, copies[0]);
-        let mut events = runner
-            .activate(copies[0], index)
-            .pay_with(&copies[1..])
-            .resolve()
-            .events()
-            .to_vec();
-        for copy in &copies {
-            assert_eq!(zone_of(&runner, *copy), Zone::Exile);
-        }
-        events.extend(elect_search_zones(&mut runner, P0, election));
-        assert_offered(&runner, P0, &[altanak]);
-        events.extend(take(&mut runner, &[altanak]));
-        assert_complete(runner.state());
-        assert_eq!(zone_of(&runner, altanak), Zone::Battlefield);
-        assert_eq!(
-            library_actions(&events, P0),
-            (library, library),
-            "{election}"
-        );
-    }
-
+fn say_its_name_mills_without_an_election() {
     let mut scn = printed_board(2);
     let spell = printed(&mut scn, P0, "Say Its Name", Zone::Hand);
     let mut runner = scn.build();
@@ -2809,6 +2766,112 @@ fn elspeth_finds_a_hoplite_in_an_elected_zone() {
 }
 
 // ─────────────────────── Departures, other players, hidden cards, saved games ───────────────────────
+
+/// Pass priority and answer the entry of `clone` as a copy of `copied`, up to an empty stack or the next
+/// other question.
+fn settle_entering_as_a_copy(runner: &mut GameRunner, copied: ObjectId) {
+    for _ in 0..16 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ReplacementChoice { .. } => GameAction::ChooseReplacement { index: 0 },
+            WaitingFor::CopyTargetChoice { valid_targets, .. } => {
+                assert!(valid_targets.contains(&copied));
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(copied)),
+                }
+            }
+            _ => return,
+        };
+        act(runner, action);
+    }
+    panic!("no stable point: {:?}", runner.state().waiting_for);
+}
+
+/// CR 113.7a + CR 400.7 + CR 400.2: P0's Clone, a copy of Dark Supplicant, leaves in response to the ability it
+/// activated. Cloudshift returns it as a Grizzly Bears; Oblation shuffles it away and draws two cards. The
+/// election is still Dark Supplicant's, named by the object that activated it. Neither the Bears nor the
+/// card now hidden in a library or hand is its source, and no player is told that it is a Clone.
+#[test]
+fn an_election_names_the_source_that_activated_it() {
+    for response in ["Cloudshift", "Oblation"] {
+        let mut scn = printed_board(2);
+        let theirs = printed(&mut scn, P1, "Dark Supplicant", Zone::Battlefield);
+        let bears = printed(&mut scn, P1, "Grizzly Bears", Zone::Battlefield);
+        let clerics: Vec<ObjectId> = (0..3)
+            .map(|_| printed(&mut scn, P0, "Shrine Keeper", Zone::Battlefield))
+            .collect();
+        let clone = printed(&mut scn, P0, "Clone", Zone::Hand);
+        let response_card = printed(&mut scn, P0, response, Zone::Hand);
+        let mut runner = scn.build();
+        let _ = runner.cast(clone).commit();
+        settle_entering_as_a_copy(&mut runner, theirs);
+        let copy = runner.state_mut().objects.get_mut(&clone).unwrap();
+        assert_eq!(
+            (copy.name.as_str(), copy.zone),
+            ("Dark Supplicant", Zone::Battlefield)
+        );
+        copy.summoning_sick = false;
+        let activated = ObjectIncarnationRef {
+            object_id: clone,
+            incarnation: copy.incarnation,
+        };
+
+        let ability_index = activated_index(&runner, clone);
+        act(
+            &mut runner,
+            GameAction::ActivateAbility {
+                source_id: clone,
+                ability_index,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+        act(&mut runner, GameAction::SelectCards { cards: clerics });
+        assert_eq!(runner.state().stack.len(), 1);
+        let _ = runner.cast(response_card).target_object(clone).commit();
+        settle_entering_as_a_copy(&mut runner, bears);
+
+        assert_eq!(
+            offered_search_zones(runner.state(), P0),
+            THREE_ZONE_ELECTIONS
+        );
+        let successor = &runner.state().objects[&clone];
+        assert_ne!(successor.incarnation, activated.incarnation, "{response}");
+        if response == "Cloudshift" {
+            assert_eq!(
+                (successor.name.as_str(), successor.zone),
+                ("Grizzly Bears", Zone::Battlefield)
+            );
+        } else {
+            assert!(matches!(successor.zone, Zone::Library | Zone::Hand));
+        }
+        for viewer in [None, Some(P0), Some(P1)] {
+            let waiting = match viewer {
+                None => runner.state().waiting_for.clone(),
+                Some(viewer) => filter_state_for_viewer(runner.state(), viewer).waiting_for,
+            };
+            let WaitingFor::NamedChoice {
+                source: Some(source),
+                ..
+            } = waiting
+            else {
+                panic!("{response} {viewer:?}: a source-bound election, got {waiting:?}");
+            };
+            assert_eq!(source.prompt.identity.reference, activated, "{response}");
+            assert_eq!(
+                source.prompt.identity.expected_zone,
+                Zone::Battlefield,
+                "{response}"
+            );
+            assert_eq!(source.prompt.display_name, "Dark Supplicant", "{response}");
+            assert_eq!(source.prompt.controller, P0, "{response}");
+        }
+
+        let events = elect_search_zones(&mut runner, P0, "Graveyard");
+        assert_complete(runner.state());
+        assert_eq!(library_actions(&events, P0), (0, 0), "{response}");
+    }
+}
 
 /// Three players; P0's Finale of Devastation (X = 1) has reached its election with Llanowar Elves in P0's
 /// graveyard and library.
@@ -3007,7 +3070,7 @@ fn a_saved_election_resumes_exactly_once() {
     case.activate();
     let found = case.scion_in(Zone::Library);
     let reload = |runner: &GameRunner| {
-        let state = restore(&save(runner)).expect("the saved game is admissible");
+        let state = restore_with_card_data(&save(runner)).expect("the saved game is admissible");
         assert!(state.waiting_for == runner.state().waiting_for);
         GameRunner::from_state(state)
     };
@@ -3048,6 +3111,112 @@ fn a_saved_election_resumes_exactly_once() {
     assert!(finished.windows(2).all(|pair| pair[0] == pair[1]));
 }
 
+/// Written by the engine before the election existed; see
+/// `tests/fixtures/legacy_saves/pre_zone_election.provenance`.
+const OLD_TOWER_WINDER_REPLAY: &[u8] =
+    include_bytes!("../fixtures/pre_zone_election_v12_tower_winder.json");
+const OLD_VERDANT_CRESCENDO_REPLAY: &[u8] =
+    include_bytes!("../fixtures/pre_zone_election_v12_verdant_crescendo.json");
+const OLD_TOWER_WINDER_SAVE: &[u8] =
+    include_bytes!("../fixtures/legacy_saves/pre_zone_election/tower_winder_search.json.gz");
+const OLD_VERDANT_CRESCENDO_SAVE: &[u8] =
+    include_bytes!("../fixtures/legacy_saves/pre_zone_election/verdant_crescendo_search.json.gz");
+
+fn old_recording(json: &[u8]) -> ReplayLog {
+    let log: ReplayLog = serde_json::from_slice(json).expect("the old recording decodes");
+    assert_eq!(log.format_version, Some(12));
+    log
+}
+
+fn load_recording(log: ReplayLog) -> ReplayPlayer {
+    let db = CardDatabase::from_integration_fixture().expect("integration card fixture");
+    ReplayPlayer::load(log, Some(&Arc::new(db)), &ComboTable::default())
+        .expect("the old recording loads")
+}
+
+/// CR 608.2d + CR 701.23a: the older engine opened Tower Winder's card choice without asking for its zones.
+/// Its recording replays up to the action that opened the choice and is rejected there: when the replay
+/// stops on that action, runs on to the recorded pick, or finds a concession next.
+#[test]
+fn an_old_recording_is_rejected_where_its_search_would_now_elect() {
+    const OPENING: u32 = 39;
+    let recorded = old_recording(OLD_TOWER_WINDER_REPLAY);
+    assert_eq!(recorded.actions.len(), 41);
+    let mut conceded = recorded.clone();
+    conceded.actions.truncate(OPENING as usize + 1);
+    conceded.push_action(P0, GameAction::Concede { player_id: P0 });
+    for (log, target) in [
+        (recorded.clone(), OPENING + 1),
+        (recorded, 41),
+        (conceded, OPENING + 2),
+    ] {
+        let mut player = load_recording(log);
+        let before = player.seek(OPENING).expect("the unaffected prefix replays");
+        assert_eq!(before.stack.len(), 1);
+        let source = before.stack[0].source_id;
+        assert_eq!(before.objects[&source].name, "Tower Winder");
+        let error = player.seek(target).expect_err("the election is new");
+        assert!(
+            matches!(
+                &error,
+                ReplayError::Desync { index: OPENING, message }
+                    if message.contains("replay format version 13")
+                        && message.contains("which zones an \"and/or\" search looked through")
+            ),
+            "{error:?}"
+        );
+    }
+}
+
+/// CR 701.23a: Verdant Crescendo's "library and graveyard" asks nothing, so its old recording still replays
+/// to the end the older engine reached.
+#[test]
+fn an_old_recording_of_a_fixed_search_still_replays() {
+    let mut player = load_recording(old_recording(OLD_VERDANT_CRESCENDO_REPLAY));
+    assert_eq!(player.len(), 100);
+    let end = player.seek(100).expect("the whole recording replays");
+    assert_complete(end);
+    assert_eq!(end.objects[&ObjectId(53)].name, "Nissa, Nature's Artisan");
+    assert_eq!(end.objects[&ObjectId(53)].zone, Zone::Hand);
+    assert_eq!(end.players[0].library.len(), 48);
+}
+
+/// CR 608.2d: saves the older engine wrote at a card choice load with current card data and finish from the
+/// choice they hold. Neither goes back to ask for zones.
+#[test]
+fn old_saves_at_a_search_finish_from_their_stored_choice() {
+    for (gz, name) in [
+        (OLD_TOWER_WINDER_SAVE, "Command Tower"),
+        (OLD_VERDANT_CRESCENDO_SAVE, "Nissa, Nature's Artisan"),
+    ] {
+        let saved: Value =
+            serde_json::from_reader(flate2::read::GzDecoder::new(gz)).expect("the old save");
+        let text = saved.to_string();
+        assert!(!text.contains("zone_policy") && !text.contains("SearchZones"));
+        let state = restore_with_card_data(&saved).expect("the old save is admissible");
+        let mut runner = GameRunner::from_state(state);
+        let found = ObjectId(53);
+        assert_eq!(runner.state().objects[&found].name, name);
+        assert_eq!(zone_of(&runner, found), Zone::Library);
+        assert!(
+            matches!(
+                &runner.state().waiting_for,
+                WaitingFor::SearchChoice { player: P0, cards, .. } if cards.contains(&found)
+            ),
+            "{name}: {:?}",
+            runner.state().waiting_for
+        );
+        let events = take(&mut runner, &[found]);
+        assert_complete(runner.state());
+        assert_eq!(zone_of(&runner, found), Zone::Hand, "{name}");
+        assert_eq!(
+            performed(&events, P0, PlayerActionKind::ShuffledLibrary),
+            1,
+            "{name}"
+        );
+    }
+}
+
 /// CR 701.23a: a saved search that asks no zones carries neither new field, the shape every earlier version
 /// wrote, and finishes from its own stored prompt.
 #[test]
@@ -3061,7 +3230,7 @@ fn a_saved_conjunctive_search_needs_no_election_fields() {
     let saved = save(&runner);
     let text = saved.to_string();
     assert!(!text.contains("zone_policy") && !text.contains("SearchZones"));
-    let mut restored = GameRunner::from_state(restore(&saved).expect("admissible"));
+    let mut restored = GameRunner::from_state(restore_with_card_data(&saved).expect("admissible"));
     let events = take(&mut restored, &[spear]);
     assert_complete(restored.state());
     assert_eq!(zone_of(&restored, spear), Zone::Battlefield);

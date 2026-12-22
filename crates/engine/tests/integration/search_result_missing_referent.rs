@@ -1,6 +1,7 @@
 use engine::game::game_object::AttachTarget;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::zone_pipeline::{move_object_for_test, ZoneMoveRequest};
 use engine::game::zones::create_object;
 use engine::types::ability::{EffectKind, SearchSelectionConstraint, TargetRef};
@@ -15,6 +16,8 @@ use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
+
+use crate::support::shared_card_db;
 
 const INVENTOR: &str = "Vigilance\nWhen this creature enters, you may search your library for an artifact card, reveal it, then shuffle. Put that card into your hand if you control an Assassin. Otherwise, put that card on top of your library.";
 const VERDANT: &str = "Search your library for a basic land card and put it onto the battlefield tapped. Search your library and graveyard for a card named Nissa, Nature's Artisan, reveal it, put it into your hand, then shuffle.";
@@ -1960,17 +1963,16 @@ fn verdant_crescendo_must_find_only_when_a_public_match_exists() {
             .with_mana_cost(ManaCost::zero())
             .id();
         let land = scenario.add_basic_land(P0, ManaColor::Green);
-        let in_library = scenario
-            .add_creature(P0, "Nissa, Nature's Artisan", 1, 1)
-            .id();
-        let in_graveyard = graveyard_copy.then(|| {
-            scenario
-                .add_creature_to_graveyard(P0, "Nissa, Nature's Artisan", 1, 1)
-                .id()
-        });
+        let db = shared_card_db().expect("integration card fixture");
+        let in_library = scenario.add_real_card(P0, "Nissa, Nature's Artisan", Zone::Library, db);
+        let in_graveyard = graveyard_copy
+            .then(|| scenario.add_real_card(P0, "Nissa, Nature's Artisan", Zone::Graveyard, db));
         let mut runner = scenario.build();
         put_in_library(&mut runner, land);
-        put_in_library(&mut runner, in_library);
+        assert_eq!(
+            runner.state().objects[&in_library].card_types.core_types,
+            [CoreType::Planeswalker]
+        );
 
         let mut events = runner.cast(spell).resolve().events().to_vec();
         events.extend(
