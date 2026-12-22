@@ -8099,6 +8099,8 @@ mod tests {
         assert_eq!(state.players[1].life, opponent_life - 2);
     }
 
+    /// The card is made up: no printed mana ability makes a token this way. The
+    /// nearest is Shaun & Rebecca, Agents ("{T}: Add {C}. When you do, mill two cards.").
     #[test]
     fn inline_mana_reflexive_names_the_mana_ability_source() {
         let mut state = GameState::new_two_player(42);
@@ -8145,6 +8147,8 @@ mod tests {
         )));
     }
 
+    /// The card is made up: no printed mana ability makes a token this way. The
+    /// nearest is Shaun & Rebecca, Agents ("{T}: Add {C}. When you do, mill two cards.").
     #[test]
     fn inline_triggered_mana_keeps_a_maker_already_decided_as_unknown() {
         for decided in [false, true] {

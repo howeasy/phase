@@ -7500,7 +7500,8 @@ fn apply_create_token_replacement(
         // count (Doubling Season etc. composes via `quantity_modification`
         // above), and each added batch is sized at `new_count` so a multiplier
         // ordered earlier (CR 616.1) reaches the added subtypes; one ordered
-        // later applies to every batch of the event.
+        // later applies to every batch of the event. The own batch also keeps its
+        // maker: Dockside Extortionist makes the Treasure, Manufactor the rest.
         if let Some(specs) = ensure_specs {
             let source_controller = state
                 .objects

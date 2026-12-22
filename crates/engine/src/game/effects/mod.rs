@@ -51097,6 +51097,8 @@ mod tests {
         assert_eq!(ability.targets, [TargetRef::Object(target)]);
     }
 
+    /// Both cards are made up, to park the move by hand. Head of the Hunt ("exile it
+    /// instead. When you do, create a 2/2 green Wolf creature token.") is the nearest.
     #[test]
     fn forwarded_move_reflexive_keeps_the_instruction_maker() {
         use crate::types::token_spec::TokenCreationOrigin;

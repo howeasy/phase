@@ -1527,7 +1527,7 @@ fn delina_attack_trigger_fizzles_when_its_target_is_removed() {
     scenario.add_enchantment_from_oracle(P0, "Parallel Lives", PARALLEL_LIVES);
     scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
     let removal = scenario
-        .add_spell_to_hand_from_oracle(P0, "Fatal Push", true, "Destroy target creature.")
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
         .id();
     let mut runner = scenario.build();
     runner.advance_to_combat();
@@ -3898,7 +3898,11 @@ fn restored_reflexive_with_no_recorded_maker_does_not_name_the_exiled_creature()
             .is_some(),
         "the trusted save recorded Head as the maker"
     );
-    for (snapshot, expected) in [(saved, Some(maker)), (missing_maker, None)] {
+    // A save from before the maker was recorded has neither key.
+    let mut older = saved.clone();
+    let (origins, policies) = strip_maker_record(&mut older);
+    assert!(origins > 0 && policies > 0, "the save had both keys");
+    for (snapshot, expected) in [(saved, Some(maker)), (missing_maker, None), (older, None)] {
         let mut restored = checked_restore(snapshot);
         let mut events = Vec::new();
         pass_until_choice_or_rest(&mut restored, &mut events);
@@ -4507,21 +4511,111 @@ fn saved_ready_kalitas_drain_keeps_its_maker_but_an_older_save_does_not_invent_o
     );
 }
 
-fn restore_without_creation_origins(runner: &GameRunner) -> GameRunner {
-    fn strip(value: &mut Value) -> usize {
-        match value {
-            Value::Object(fields) => {
-                let removed = usize::from(fields.remove("creation_origin").is_some());
-                removed + fields.values_mut().map(strip).sum::<usize>()
-            }
-            Value::Array(values) => values.iter_mut().map(strip).sum(),
-            _ => 0,
-        }
+/// Turns a save into one from before token makers were recorded. Returns how many
+/// recorded origins and how many source policies it held.
+fn strip_maker_record(value: &mut Value) -> (usize, usize) {
+    let (mut origins, mut policies) = (0, 0);
+    if let Value::Object(fields) = value {
+        origins += usize::from(fields.remove("creation_origin").is_some());
+        policies += usize::from(fields.remove("stack_creation_source").is_some());
     }
+    let children: Vec<&mut Value> = match value {
+        Value::Object(fields) => fields.values_mut().collect(),
+        Value::Array(values) => values.iter_mut().collect(),
+        _ => vec![],
+    };
+    for child in children {
+        let inner = strip_maker_record(child);
+        origins += inner.0;
+        policies += inner.1;
+    }
+    (origins, policies)
+}
 
+/// A trigger waiting in a save keeps its maker. In an older save nothing says
+/// whether its source made the token, so none is named.
+#[test]
+fn a_waiting_trigger_names_its_maker_only_if_the_save_recorded_how() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let instigator = scenario.add_real_card(P0, "Goblin Instigator", Zone::Hand, db);
+    give_mana(&mut scenario, 1, &[ManaType::Red]);
+    let mut runner = scenario.build();
+    runner.cast(instigator).commit();
+    for _ in 0..2 {
+        runner.act(GameAction::PassPriority).expect("it enters");
+    }
+    let maker = occurrence(&runner, instigator);
+    let entry = runner.state().stack.back().expect("its trigger").id;
+
+    let saved = trusted_snapshot(&runner);
+    let mut older = saved.clone();
+    let (origins, policies) = strip_maker_record(&mut older);
+    assert_eq!(origins, 0, "the trigger has not resolved yet");
+    assert!(policies > 0, "a save always says how the maker is found");
+    for (snapshot, expected) in [(saved, Some(maker)), (older, None)] {
+        let mut restored = checked_restore(snapshot);
+        let mut events = Vec::new();
+        pass_until_choice_or_rest(&mut restored, &mut events);
+        assert_eq!(
+            token_creation_origins(&events),
+            [(instigator, Some(entry), expected)]
+        );
+    }
+}
+
+/// CR 614.1a: Academy Manufactor adds the kinds that are missing. The token that
+/// was already being made keeps its maker; the added ones name Manufactor.
+#[test]
+fn academy_manufactor_names_itself_only_for_the_tokens_it_adds() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let manufactor = scenario.add_real_card(P0, "Academy Manufactor", Zone::Battlefield, db);
+    let dockside = scenario.add_real_card(P0, "Dockside Extortionist", Zone::Hand, db);
+    scenario.add_real_card(P1, "Sol Ring", Zone::Battlefield, db);
+    give_mana(&mut scenario, 1, &[ManaType::Red]);
+    let mut runner = scenario.build();
+    runner.cast(dockside).commit();
+    let mut events = Vec::new();
+    pass_until_choice_or_rest(&mut runner, &mut events);
+
+    let mut created: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::TokenCreated {
+                name,
+                stack_entry,
+                source_incarnation,
+                ..
+            } => Some((
+                name.as_str(),
+                stack_entry.get().is_some(),
+                *source_incarnation.get(),
+            )),
+            _ => None,
+        })
+        .collect();
+    created.sort_by_key(|(name, ..)| *name);
+    let (added, first) = (
+        occurrence(&runner, manufactor),
+        occurrence(&runner, dockside),
+    );
+    assert_eq!(
+        created,
+        [
+            ("Clue", false, Some(added)),
+            ("Food", false, Some(added)),
+            ("Treasure", true, Some(first)),
+        ]
+    );
+}
+
+fn restore_without_creation_origins(runner: &GameRunner) -> GameRunner {
     let mut saved = trusted_snapshot(runner);
     assert!(
-        strip(&mut saved) > 0,
+        strip_maker_record(&mut saved).0 > 0,
         "checkpoint contained creation origins"
     );
     checked_restore(saved)
@@ -4703,6 +4797,8 @@ fn a_death_trigger_names_the_permanent_that_died() {
     );
 }
 
+/// The card is made up: no printed death trigger makes its token later. The
+/// nearest is Loyal Cathar, which returns at the beginning of the next end step.
 #[test]
 fn a_delayed_trigger_from_a_death_names_the_permanent_that_died() {
     assert_death_trigger_maker(
@@ -4981,7 +5077,8 @@ fn tokens_reshaped_by_mystic_reflection_keep_the_spell_that_made_them() {
 
 /// CR 605.3b + CR 400.7: a mana ability records no maker for a delayed trigger
 /// it creates. The token then names none, never the card its cost put into the
-/// graveyard.
+/// graveyard. The card is made up; the nearest printed one is Barbed Sextant
+/// ("Draw a card at the beginning of the next turn's upkeep.").
 #[test]
 fn a_delayed_token_from_a_sacrificed_mana_source_does_not_name_its_graveyard_card() {
     let mut scenario = GameScenario::new();

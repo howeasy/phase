@@ -2456,15 +2456,20 @@ pub struct GrantedActivationPaymentSnapshot {
 /// Where a triggered stack entry gets its display-only token maker.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StackCreationSource {
-    /// Also used for saved triggers without a recorded source policy.
     #[default]
     AbilitySource,
+    /// The maker is what `creation_origin` recorded, and unknown if it recorded none.
     CapturedMaker,
 }
 
-fn omit_stack_creation_source(source: &DisplayOnly<StackCreationSource>) -> bool {
+/// A save from before this was recorded can't tell an ordinary trigger from one
+/// whose source is an object it only affected, so its maker stays unknown.
+fn unrecorded_stack_creation_source() -> DisplayOnly<StackCreationSource> {
+    DisplayOnly::new(StackCreationSource::CapturedMaker)
+}
+
+fn omit_stack_creation_source(_: &DisplayOnly<StackCreationSource>) -> bool {
     crate::types::token_spec::creation_origins_are_hidden()
-        || *source.get() == StackCreationSource::AbilitySource
 }
 
 /// Casting-time facts that flow with a spell from casting through resolution.
@@ -2474,7 +2479,10 @@ pub struct SpellContext {
     /// A materialized reflexive uses the maker already captured by the
     /// creating instruction. Even an absent maker must not be inferred from
     /// the reflexive's rules source, which can be an affected object.
-    #[serde(default, skip_serializing_if = "omit_stack_creation_source")]
+    #[serde(
+        default = "unrecorded_stack_creation_source",
+        skip_serializing_if = "omit_stack_creation_source"
+    )]
     pub stack_creation_source: DisplayOnly<StackCreationSource>,
     /// CR 602.2a + CR 609.4b: The activated instance's payment context, captured before costs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
