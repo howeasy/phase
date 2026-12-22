@@ -7762,8 +7762,6 @@ mod tests {
                     e,
                     GameEvent::TokenCreated {
                         name,
-                        stack_entry: _,
-                        source_incarnation: _,
                         ..
                     } if name == "Soldier"
                 )
