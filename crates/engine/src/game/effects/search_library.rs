@@ -396,25 +396,68 @@ fn search_filter_has_stated_quality(filter: &TargetFilter) -> bool {
     }
 }
 
-// CR 701.23b + CR 400.2: a search of a hidden zone for cards with a stated
-// quality can fail to find some or all of them, without converting the search
-// filter into a selection-time constraint. The permission covers the hidden
-// zone's cards only, so once a matching card lies in a searched public zone the
-// player must find one — any offered one, not necessarily that card.
+/// CR 701.23b + CR 400.2: a search of a hidden zone for cards with a stated
+/// quality can fail to find some or all of them, without converting the search
+/// filter into a selection-time constraint. The permission covers the hidden
+/// zone's cards only, so once a matching card lies in a searched public zone the
+/// player must find one: any offered one, not necessarily that card.
+///
+/// A search of the library alone has that permission here, and so does an
+/// elective one that only puts the find onto the battlefield
+/// ([`only_puts_find_onto_battlefield`]).
+///
+/// The CR permits it for every other hidden-zone search too, but this engine
+/// still makes those find a card: some have later instructions that act on an
+/// unrelated card when nothing is found (Auditore Ambush, whose fixed zone list
+/// is not elected, reveals the top card of the caster's library).
 fn allows_hidden_zone_partial_find(
     state: &GameState,
+    ability: &ResolvedAbility,
+    zone_policy: SearchZonePolicy,
     filter: &TargetFilter,
     searched_zones: &[Zone],
     candidates: &[ObjectIncarnationRef],
 ) -> bool {
     search_filter_has_stated_quality(filter)
-        && searched_zones.iter().any(|zone| !zone.is_public())
-        && !candidates.iter().any(|candidate| {
-            state
-                .objects
-                .get(&candidate.object_id)
-                .is_some_and(|object| object.zone.is_public())
-        })
+        && match zone_policy {
+            SearchZonePolicy::AllListed => searched_zones == [Zone::Library],
+            SearchZonePolicy::ChooseSubset | SearchZonePolicy::Elected => {
+                only_puts_find_onto_battlefield(ability)
+                    && searched_zones.iter().any(|zone| !zone.is_public())
+                    && !candidates.iter().any(|candidate| {
+                        state
+                            .objects
+                            .get(&candidate.object_id)
+                            .is_some_and(|object| object.zone.is_public())
+                    })
+            }
+        }
+}
+
+/// CR 608.2c: whether the found card's move onto the battlefield is the only
+/// instruction after this search that needs the found card: what follows is a
+/// shuffle, or an effect that names its own objects (Finale of Devastation's
+/// "creatures you control get +X/+X").
+fn only_puts_find_onto_battlefield(ability: &ResolvedAbility) -> bool {
+    let Some(put) = ability.sub_ability.as_deref() else {
+        return false;
+    };
+    matches!(
+        put.effect,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::Any,
+            ..
+        }
+    ) && std::iter::successors(put.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+    .all(|node| {
+        matches!(
+            node.effect,
+            Effect::Shuffle { .. } | Effect::GenericEffect { target: None, .. }
+        )
+    })
 }
 
 #[derive(Clone)]
@@ -851,7 +894,7 @@ fn search_zone_election_source(
 
 /// CR 608.2d + CR 701.23a: apply the searcher's announced zones to the parked
 /// search. Only that search's zone list changes: it becomes the elected
-/// combination and names fixed zones from then on, so resuming it searches
+/// combination, marked as elected, so resuming it searches
 /// exactly those zones and does not ask again.
 ///
 /// Everything is validated before the state is touched. The caller has already
@@ -903,7 +946,7 @@ pub(crate) fn settle_search_zone_election(
         .map(|frame| &mut frame.pending.chain.effect)
     {
         *source_zones = elected;
-        *zone_policy = SearchZonePolicy::AllListed;
+        *zone_policy = SearchZonePolicy::Elected;
     }
     Ok(())
 }
@@ -930,7 +973,7 @@ pub(crate) fn prepare_effective_search(
     state: &GameState,
     ability: &ResolvedAbility,
 ) -> Result<Option<PreparedEffectiveSearch>, EffectError> {
-    let (filter, count, reveal, target_player, up_to, constraint, split, source_zones) =
+    let (filter, count, reveal, target_player, up_to, constraint, split, source_zones, zone_policy) =
         match &ability.effect {
             Effect::SearchLibrary {
                 filter,
@@ -942,7 +985,8 @@ pub(crate) fn prepare_effective_search(
                 source_zones,
                 // CR 608.2d: `effects::resolve_chain_body` settles an election
                 // before the search is prepared; what is left is the zone list.
-                zone_policy: _,
+                // The policy still says whether that list was elected.
+                zone_policy,
             } => {
                 let (inner, up_to) = count.peel_up_to();
                 (
@@ -954,6 +998,7 @@ pub(crate) fn prepare_effective_search(
                     selection_constraint.clone(),
                     split.clone(),
                     source_zones.clone(),
+                    *zone_policy,
                 )
             }
             _ => {
@@ -1052,8 +1097,14 @@ pub(crate) fn prepare_effective_search(
         cards: viewed_cards,
         audience: learned_audience,
     });
-    let allows_partial_find =
-        allows_hidden_zone_partial_find(state, &filter, &effective_zones, &candidates);
+    let allows_partial_find = allows_hidden_zone_partial_find(
+        state,
+        ability,
+        zone_policy,
+        &filter,
+        &effective_zones,
+        &candidates,
+    );
     Ok(Some(PreparedEffectiveSearch {
         searcher,
         effective_library_owner,

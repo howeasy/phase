@@ -1950,12 +1950,12 @@ fn dovins_dismissal_found_search_keeps_the_returned_creature_on_the_library() {
     assert_eq!(runner.state().players[1].library.iter().next(), Some(&bear));
 }
 
-/// CR 701.23b + CR 400.2: Verdant Crescendo names both zones and asks for neither. With Nissa, Nature's Artisan
-/// only in the library the second search may find nothing and still shuffles; with one in the graveyard a card
-/// must be found, and the copy in the library may be the one.
+/// CR 701.23a: Verdant Crescendo names both zones and asks for neither. Its second search finds an offered
+/// Nissa, Nature's Artisan, from either zone, and shuffles. The engine does not offer finding nothing here yet,
+/// although CR 701.23b allows it when only the library holds one.
 #[test]
-fn verdant_crescendo_must_find_only_when_a_public_match_exists() {
-    for (graveyard_copy, pick_library) in [(false, false), (true, false), (true, true)] {
+fn verdant_crescendo_finds_nissa_in_either_zone() {
+    for (graveyard_copy, pick_library) in [(false, true), (true, false), (true, true)] {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let spell = scenario
@@ -1995,35 +1995,27 @@ fn verdant_crescendo_must_find_only_when_a_public_match_exists() {
         assert_eq!(cards.len(), 1 + usize::from(graveyard_copy));
         assert!(cards.contains(&in_library));
 
-        let empty = runner.act(GameAction::SelectCards { cards: vec![] });
-        assert_eq!(empty.is_err(), graveyard_copy);
-        let found = match (in_graveyard, pick_library) {
-            (None, _) => {
-                events.extend(empty.expect("nothing public matches").events);
-                None
-            }
-            (Some(_), true) => Some(in_library),
-            (Some(graveyard), false) => Some(graveyard),
+        assert!(runner
+            .act(GameAction::SelectCards { cards: vec![] })
+            .is_err());
+        let found = if pick_library {
+            in_library
+        } else {
+            in_graveyard.unwrap()
         };
-        if let Some(card) = found {
-            events.extend(
-                runner
-                    .act(GameAction::SelectCards { cards: vec![card] })
-                    .expect("any offered copy may be found")
-                    .events,
-            );
-        }
+        events.extend(
+            runner
+                .act(GameAction::SelectCards { cards: vec![found] })
+                .expect("any offered copy may be found")
+                .events,
+        );
         assert_complete(&runner);
         for (card, home) in [
             (Some(in_library), Zone::Library),
             (in_graveyard, Zone::Graveyard),
         ] {
             let Some(card) = card else { continue };
-            let expected = if found == Some(card) {
-                Zone::Hand
-            } else {
-                home
-            };
+            let expected = if found == card { Zone::Hand } else { home };
             assert_eq!(runner.state().objects[&card].zone, expected);
         }
         assert_eq!(shufflers(&events), vec![P0]);

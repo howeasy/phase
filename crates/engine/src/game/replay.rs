@@ -402,6 +402,7 @@ impl ReplayPlayer {
             .enumerate()
         {
             admit_recorded_pass(self.log.format_version, &state, recorded)?;
+            reject_pre_kept_referent_recording(self.log.format_version, &state, recorded)?;
             let game_before = game_on_board(&state);
             let first_strike_done_before = state
                 .combat
@@ -1088,6 +1089,38 @@ fn reject_pre_zone_election_recording(
             message: format!(
                 "recording predates replay format version {SEARCH_ZONE_ELECTION_FORMAT_VERSION}: \
                  it does not record which zones an \"and/or\" search looked through"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// CR 608.2c + CR 608.2h: before `SEARCH_ZONE_ELECTION_FORMAT_VERSION` a search
+/// that found nothing lost the object it was about, so "then that player
+/// shuffles" (Surgical Extraction) shuffled the caster's library. Replaying that
+/// pick now shuffles the right library, which no later recorded action need
+/// contradict, so the recording is rejected at the pick. An empty find that names
+/// the same player either way replays as it was written.
+fn reject_pre_kept_referent_recording(
+    format_version: Option<u32>,
+    state: &GameState,
+    recorded: &RecordedAction,
+) -> Result<(), ReplayError> {
+    let predates =
+        format_version.is_none_or(|version| version < SEARCH_ZONE_ELECTION_FORMAT_VERSION);
+    let finds_nothing = matches!(
+        &recorded.action,
+        GameAction::SelectCards { cards } if cards.is_empty()
+    );
+    if predates
+        && finds_nothing
+        && super::engine_resolution_choices::empty_find_names_another_player(state)
+    {
+        return Err(ReplayError::Desync {
+            index: recorded.seq,
+            message: format!(
+                "recording predates replay format version {SEARCH_ZONE_ELECTION_FORMAT_VERSION}: \
+                 a search that found nothing passed its next instruction to a different player"
             ),
         });
     }

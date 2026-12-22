@@ -3476,11 +3476,10 @@ fn auditore_ambush_illegal_creature_target_still_shuffles_the_searched_player() 
     );
 }
 
-/// CR 701.23a + CR 701.23b: Auditore Ambush's "their library and/or graveyard" asks no zones: P1 is shown both
-/// at once. An Ezio in P1's library may go unfound, and P1, not P0, searches and shuffles either way. Without an
-/// Ezio nothing is offered.
+/// CR 701.23a: Auditore Ambush's "their library and/or graveyard" asks no zones: P1 is shown both at once. The
+/// engine makes P1 find an offered Ezio, although CR 701.23b would let one in the library go unfound. P1, not P0, searches and shuffles. Without an Ezio nothing is offered.
 #[test]
-fn auditore_ambush_searches_both_zones_and_may_find_nothing() {
+fn auditore_ambush_searches_both_zones_and_must_find_an_ezio() {
     for (in_library, in_graveyard) in [(true, false), (true, true), (false, false)] {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
@@ -3521,20 +3520,20 @@ fn auditore_ambush_searches_both_zones_and_may_find_nothing() {
             assert_eq!((player, count), (P1, 1));
             assert_eq!(cards.len(), 1 + usize::from(in_graveyard));
             assert!(cards.contains(&hidden));
-            let empty = runner.act(GameAction::SelectCards { cards: vec![] });
-            assert_eq!(empty.is_err(), in_graveyard);
-            events.extend(match empty {
-                Ok(result) => result.events,
-                Err(_) => {
-                    runner
-                        .act(GameAction::SelectCards {
-                            cards: vec![public.unwrap()],
-                        })
-                        .unwrap()
-                        .events
-                }
-            });
-            assert_eq!(runner.state().objects[&hidden].zone, Zone::Library);
+            assert!(runner
+                .act(GameAction::SelectCards { cards: vec![] })
+                .is_err());
+            let found = public.unwrap_or(hidden);
+            events.extend(
+                runner
+                    .act(GameAction::SelectCards { cards: vec![found] })
+                    .unwrap()
+                    .events,
+            );
+            assert_eq!(runner.state().objects[&found].zone, Zone::Hand);
+            if public.is_some() {
+                assert_eq!(runner.state().objects[&hidden].zone, Zone::Library);
+            }
         }
         assert!(matches!(
             runner.state().waiting_for,
@@ -3552,7 +3551,7 @@ fn auditore_ambush_searches_both_zones_and_may_find_nothing() {
             })
             .collect();
         assert!(!moved.contains(&filler));
-        if public.is_none() {
+        if hidden.is_none() {
             assert_eq!(moved, [spell], "only the spell moves");
         }
         let performed = |player: PlayerId, wanted: PlayerActionKind| {

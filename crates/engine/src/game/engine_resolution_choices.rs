@@ -13957,6 +13957,57 @@ fn retain_searched_referent(chain: &mut ResolvedAbility, referent: &CostPaidObje
     }
 }
 
+/// CR 608.2c + CR 608.2h: whether finding nothing for the open search has a
+/// later instruction name another player than it did before the search kept its
+/// referent ([`retain_searched_referent`]), when "that player" fell back to the
+/// ability's controller. For replaying recordings made before that.
+pub(crate) fn empty_find_names_another_player(state: &GameState) -> bool {
+    let WaitingFor::SearchChoice { player, .. } = state.waiting_for else {
+        return false;
+    };
+    let Some(pending) = state.active_ability_continuation().or_else(|| {
+        state
+            .outer_ability_continuation_of_active_post_replacement_draw()
+            .map(|frame| &frame.pending)
+    }) else {
+        return false;
+    };
+    let Some(referent) = searched_referent(state, &pending.chain) else {
+        return false;
+    };
+    let mut without = pending.chain.as_ref().clone();
+    let mut with = without.clone();
+    retain_searched_referent(&mut with, &referent);
+    for chain in [&mut without, &mut with] {
+        bind_standard_search_selection(chain, player, &[]);
+    }
+    // The continuation resolves under its own trigger's event.
+    let mut resolving = state.clone();
+    if let Some(context) = &pending.trigger_context {
+        super::triggers::push_resolving_trigger_context(&mut resolving, context);
+    }
+    let inherited = without.targets.clone();
+    let named = |node: &ResolvedAbility, filter: &crate::types::ability::TargetFilter| {
+        let mut node = node.clone();
+        if node.targets.is_empty() {
+            node.set_unpinned_targets(inherited.clone());
+        }
+        effects::resolve_player_for_context_ref(&resolving, &node, filter)
+    };
+    let (mut old, mut new) = (Some(&without), Some(&with));
+    while let (Some(before), Some(after)) = (old, new) {
+        if effects::parent_target_players_read(&after.effect)
+            .iter()
+            .any(|filter| named(before, filter) != named(after, filter))
+        {
+            return true;
+        }
+        old = before.sub_ability.as_deref();
+        new = after.sub_ability.as_deref();
+    }
+    false
+}
+
 fn bind_standard_search_selection(
     chain: &mut ResolvedAbility,
     player: crate::types::player::PlayerId,

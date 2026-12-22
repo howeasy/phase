@@ -1,0 +1,136 @@
+Two recordings written by an engine whose empty search forgets the object it was
+about (replay format 12). Never regenerate them with a newer engine.
+
+P0 casts Surgical Extraction ("Search its owner's graveyard, hand, and library for
+any number of cards ... Then that player shuffles.") and finds nothing.
+
+- opponents_card: the target is P1's. That engine shuffled P0's library; the right
+  library is P1's, so the recording is rejected at the empty pick.
+- own_card: the target is P0's own, so both engines shuffle P0's library and the
+  recording replays to the end.
+
+Generating commit: 8e638a73f78d1a0e1d61c8bcce58f0eb4fe2a1be
+Toolchain: rustc 1.102.0-nightly (65ce8611f 2026-11-18)
+SHA-256:
+  8c53604c09eb987938cb55ac836349f4cff18ac190132a12a347ac72e467e99a  empty_find_v12_opponents_card.json (7088 bytes)
+  752f0514ea8c0648b233ef1f19188cf1a4e6fcb417c70c0cb3aa7dca2b725168  empty_find_v12_own_card.json (8837 bytes)
+
+Command, in a clean worktree at that commit with the source below added as
+crates/engine/examples/gen_empty_find_fixtures.rs:
+
+  FIXTURE_DIR=<out> cargo run --locked -p phase-engine --example gen_empty_find_fixtures
+
+Output:
+
+GEN   60 cards offered at turn 3
+GEN   PlayerId(0) shuffled at seq 37
+GEN empty_find_v12_opponents_card.json: format Some(12) total_actions=63 target Some(ObjectId(75)) (Grizzly Bears) empty pick at seq 37
+GEN   59 cards offered at turn 5
+GEN   PlayerId(0) shuffled at seq 68
+GEN empty_find_v12_own_card.json: format Some(12) total_actions=94 target Some(ObjectId(46)) (Surgical Extraction) empty pick at seq 68
+
+Generator source:
+
+//! Scratch generator, run once on an engine whose empty find forgets what it
+//! searched for. Two games, public actions only, written by that engine.
+
+use std::sync::Arc;
+
+use engine::database::card_db::CardDatabase;
+use engine::database::ComboTable;
+use engine::game::deck_loading::{DeckList, PlayerDeckList};
+use engine::game::engine::apply;
+use engine::game::replay::{reconstruct_initial_state, ReplayPlayer};
+use engine::types::ability::TargetRef;
+use engine::types::actions::{GameAction, MulliganChoice};
+use engine::types::events::{GameEvent, PlayerActionKind};
+use engine::types::format::FormatConfig;
+use engine::types::game_state::{CastPaymentMode, ShardChoice, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::replay::{ReplayHeader, ReplayLog};
+
+const P0: PlayerId = PlayerId(0);
+const SPELL: &str = "Surgical Extraction";
+
+fn deck(name: &str) -> PlayerDeckList {
+    PlayerDeckList { main_deck: vec![name.to_string(); 60], ..Default::default() }
+}
+
+/// P0 casts Surgical Extraction (2 life) at the first card in `owner`'s graveyard and finds nothing.
+fn run(owner: usize, db: &Arc<CardDatabase>, combos: &ComboTable, out: &str) {
+    let header = ReplayHeader {
+        accepted_registrations: None,
+        format_config: FormatConfig::standard(),
+        match_config: Default::default(),
+        player_count: 2,
+        first_player: Some(0),
+        seed: 7,
+        deck_data: Some(DeckList { player: deck(SPELL), opponent: deck("Grizzly Bears"), ..Default::default() }),
+    };
+    let mut live = reconstruct_initial_state(&header, Some(db), combos).expect("initial state");
+    let mut log = ReplayLog::new(header);
+    let (mut target, mut pick) = (None::<ObjectId>, None::<(usize, u32)>);
+    for _ in 0..1000 {
+        if pick.is_some_and(|(_, turn)| live.turn_number > turn + 1) {
+            break;
+        }
+        let (actor, action) = match live.waiting_for.clone() {
+            WaitingFor::MulliganDecision { pending, .. } => {
+                (pending[0].player, GameAction::MulliganDecision { choice: MulliganChoice::Keep })
+            }
+            WaitingFor::Priority { player } => {
+                let card = live.players[owner].graveyard.iter().copied().next();
+                let main = player == P0 && live.active_player == P0 && live.stack.is_empty() && live.phase == Phase::PreCombatMain;
+                match card {
+                    Some(card) if main && target.is_none() => {
+                        target = Some(card);
+                        let spell = live.players[0].hand[0];
+                        let card_id = live.objects[&spell].card_id;
+                        (P0, GameAction::CastSpell { object_id: spell, card_id, targets: vec![], payment_mode: CastPaymentMode::Auto })
+                    }
+                    _ => (player, GameAction::PassPriority),
+                }
+            }
+            WaitingFor::TargetSelection { player, .. } => {
+                (player, GameAction::ChooseTarget { target: Some(TargetRef::Object(target.unwrap())) })
+            }
+            WaitingFor::PhyrexianPayment { player, shards, .. } => {
+                (player, GameAction::SubmitPhyrexianChoices { choices: vec![ShardChoice::PayLife; shards.len()] })
+            }
+            WaitingFor::SearchChoice { player, cards, .. } => {
+                println!("GEN   {} cards offered at turn {}", cards.len(), live.turn_number);
+                pick = Some((log.actions.len(), live.turn_number));
+                (player, GameAction::SelectCards { cards: vec![] })
+            }
+            WaitingFor::DeclareAttackers { player, .. } => (player, GameAction::DeclareAttackers { attacks: vec![], bands: vec![] }),
+            WaitingFor::DiscardToHandSize { player, count, cards } => (player, GameAction::SelectCards { cards: cards[..count].to_vec() }),
+            other => panic!("unexpected prompt {other:?}"),
+        };
+        let seq = log.actions.len();
+        let result = apply(&mut live, actor, action.clone()).unwrap_or_else(|e| panic!("{action:?}: {e:?}"));
+        for event in &result.events {
+            if let GameEvent::PlayerPerformedAction { player_id, action: PlayerActionKind::ShuffledLibrary, .. } = event {
+                println!("GEN   {player_id:?} shuffled at seq {seq}");
+            }
+        }
+        log.push_action(actor, action);
+    }
+    println!(
+        "GEN {out}: format {:?} total_actions={} target {:?} ({}) empty pick at seq {:?}",
+        log.format_version, log.actions.len(), target, live.objects[&target.unwrap()].name, pick.unwrap().0
+    );
+    let json = serde_json::to_string(&log).unwrap();
+    let mut player = ReplayPlayer::load(serde_json::from_str(&json).unwrap(), Some(db), combos).unwrap();
+    let len = player.len();
+    assert_eq!(player.seek(len).unwrap(), &live, "self-check");
+    std::fs::write(std::path::Path::new(&std::env::var("FIXTURE_DIR").unwrap()).join(out), json).unwrap();
+}
+
+fn main() {
+    let db = Arc::new(CardDatabase::from_integration_fixture_cached().expect("integration fixture"));
+    let combos = ComboTable::default();
+    run(1, &db, &combos, "empty_find_v12_opponents_card.json");
+    run(0, &db, &combos, "empty_find_v12_own_card.json");
+}

@@ -22717,6 +22717,41 @@ fn filter_refs_parent_target_metadata(filter: &TargetFilter) -> bool {
     }
 }
 
+/// CR 608.2c + CR 608.2h: the owner and controller references `effect` makes to
+/// its parent object, as the player filters that resolve them.
+pub(crate) fn parent_target_players_read(effect: &Effect) -> Vec<TargetFilter> {
+    fn collect(filter: &TargetFilter, players: &mut Vec<TargetFilter>) {
+        match filter {
+            TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner => {
+                players.push(filter.clone());
+            }
+            TargetFilter::Typed(typed) => match typed.controller {
+                Some(ControllerRef::ParentTargetController) => {
+                    players.push(TargetFilter::ParentTargetController);
+                }
+                Some(ControllerRef::ParentTargetOwner) => {
+                    players.push(TargetFilter::ParentTargetOwner);
+                }
+                _ => {}
+            },
+            TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+                for filter in filters {
+                    collect(filter, players);
+                }
+            }
+            TargetFilter::Not { filter } | TargetFilter::TrackedSetFiltered { filter, .. } => {
+                collect(filter, players);
+            }
+            _ => {}
+        }
+    }
+    let mut players = Vec::new();
+    for filter in effect_parent_ref_slots(effect) {
+        collect(filter, &mut players);
+    }
+    players
+}
+
 /// CR 115.6: True when the resolving ability head permits zero targets and the
 /// controller chose none (no `TargetRef::Object` in `ability.targets`).
 fn optional_head_declined_all_object_targets(ability: &ResolvedAbility) -> bool {

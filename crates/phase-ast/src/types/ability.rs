@@ -1243,6 +1243,9 @@ pub enum SearchZonePolicy {
     AllListed,
     /// The searcher chooses which of the listed zones to search.
     ChooseSubset,
+    /// The searcher has chosen: the zone list is what they announced. Only a
+    /// resolving search carries this; printed card data never does.
+    Elected,
 }
 
 impl SearchZonePolicy {
@@ -1251,7 +1254,7 @@ impl SearchZonePolicy {
     pub fn is_all_listed(&self) -> bool {
         match self {
             SearchZonePolicy::AllListed => true,
-            SearchZonePolicy::ChooseSubset => false,
+            SearchZonePolicy::ChooseSubset | SearchZonePolicy::Elected => false,
         }
     }
 }

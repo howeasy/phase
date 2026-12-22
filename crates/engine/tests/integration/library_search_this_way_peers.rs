@@ -448,6 +448,76 @@ fn hunger_tide_chapter_iv_without_sacrifices_finds_an_x_cost_creature() {
     assert_eq!(count_action(&events, PlayerActionKind::ShuffledLibrary), 1);
 }
 
+/// CR 701.23b + CR 701.24a: chapter IV may leave a matching creature card in the library unfound. Nothing
+/// moves and the library is still shuffled.
+#[test]
+fn hunger_tide_chapter_iv_may_find_nothing_in_the_library() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let saga_id = scenario.add_real_card(P0, SAGA_NAME, Zone::Battlefield, db);
+    let walker = scenario.add_real_card(P0, "Hangarback Walker", Zone::Library, db);
+    const COVER: [&str; 10] = ["Cover Card"; 10];
+    scenario.with_library_top(P0, &COVER);
+    scenario.with_library_top(P1, &COVER);
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&saga_id)
+        .unwrap()
+        .counters_mut(Reader::Outside)
+        .insert(CounterType::Lore, 3);
+    trigger_chapter_iv_via_saga_lore_counter(&mut runner, saga_id);
+
+    let mut events = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { min_count: 0, .. } => events.extend(
+                runner
+                    .act(GameAction::SelectCards { cards: vec![] })
+                    .expect("sacrificing no creature is allowed")
+                    .events,
+            ),
+            WaitingFor::NamedChoice { .. } => break,
+            _ => {
+                drain_order_triggers(&mut runner);
+                pass_priority_while_legal(&mut runner, &mut events);
+            }
+        }
+    }
+    events.clear();
+    events.extend(elect_search_zones(&mut runner, P0, "Library"));
+    let WaitingFor::SearchChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        panic!("expected the search, got {:?}", runner.state().waiting_for);
+    };
+    assert_eq!(cards, [walker]);
+    let battlefield = runner.state().battlefield.clone();
+    events.extend(
+        runner
+            .act(GameAction::SelectCards { cards: vec![] })
+            .expect("a library match may go unfound")
+            .events,
+    );
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    assert_eq!(runner.state().objects[&walker].zone, Zone::Library);
+    // CR 714.4: only the finished Saga itself may leave.
+    assert!(events.iter().all(|event| !matches!(
+        event,
+        GameEvent::ZoneChanged { object_id, .. } if *object_id != saga_id
+    )));
+    assert!(runner
+        .state()
+        .battlefield
+        .iter()
+        .all(|id| battlefield.contains(id)));
+    assert_eq!(count_action(&events, PlayerActionKind::SearchedLibrary), 1);
+    assert_eq!(count_action(&events, PlayerActionKind::ShuffledLibrary), 1);
+}
+
 #[test]
 fn hunger_tide_chapter_iv_muzzled_graveyard_find_does_not_shuffle() {
     let (runner, outcome, finder) = hunger_tide_case(Zone::Graveyard, true);

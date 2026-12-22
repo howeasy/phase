@@ -55,7 +55,10 @@ use crate::game::deck_loading::{AcceptedLimitedRegistration, DeckList};
 /// Version 13 records the zones a player elects for an "and/or" search
 /// (CR 608.2d + CR 701.23a). Versions 2–12 searched every listed zone without
 /// asking, so `ReplayPlayer` rejects an older recording at the action that opens
-/// the election (see `SEARCH_ZONE_ELECTION_FORMAT_VERSION`).
+/// the election (see `SEARCH_ZONE_ELECTION_FORMAT_VERSION`). It also keeps the
+/// object a search was about when nothing is found (CR 608.2h), so an older
+/// recording is rejected at an empty find whose next instruction then named a
+/// different player.
 pub const REPLAY_FORMAT_VERSION: u32 = 13;
 
 /// First format version that records the named owner of a priority pass.
