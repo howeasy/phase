@@ -23651,6 +23651,7 @@ mod tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![TargetRef::Object(entered)],
             source,
@@ -28388,6 +28389,7 @@ mod tests {
             selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![crate::types::zones::Zone::Library],
+            zone_policy: Default::default(),
         };
         let json = serde_json::to_string(&search).unwrap();
         let restored: Effect = serde_json::from_str(&json).unwrap();

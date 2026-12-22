@@ -110454,6 +110454,7 @@ mod carried_player_reference_tests {
     fn search(target_player: TargetFilter) -> Effect {
         Effect::SearchLibrary {
             source_zones: vec![Zone::Library],
+            zone_policy: Default::default(),
             filter: TargetFilter::Any,
             count: QuantityExpr::Fixed { value: 1 },
             reveal: false,
@@ -119993,7 +119994,126 @@ fn search_this_way_guard_rung_leaves_printed_neighbours_alone() {
             !json.contains("\"ScopedPlayerMatches\""),
             "{name}: the printed neighbour must not gain a PerformedActionThisWay guard"
         );
+        // CR 608.2d: without the controller's guard there is no zone election.
+        assert!(
+            // allow-noncombinator: test assertion scans serialized AST JSON, not parsing dispatch
+            json.contains("\"SearchLibrary\"") && !json.contains("\"ChooseSubset\""),
+            "{name}: the printed neighbour searches every listed zone"
+        );
     }
+}
+
+/// CR 608.2d + CR 701.23a: which printed zone lists are elected. Verbatim sentences; everything else about each
+/// search, its recorded gaps included, stays as it was: Agency Outfitter still finds one of its two cards, and
+/// the two conjunctive multi-card searches still find each card.
+#[test]
+fn printed_zone_lists_keep_their_election_policy() {
+    use crate::types::ability::SearchZonePolicy::{self, AllListed, ChooseSubset};
+
+    fn searches(def: &AbilityDefinition) -> Vec<&Effect> {
+        let mut found = Vec::new();
+        let mut node = Some(def);
+        while let Some(link) = node {
+            if matches!(&*link.effect, Effect::SearchLibrary { .. }) {
+                found.push(&*link.effect);
+            }
+            node = link.sub_ability.as_deref();
+        }
+        found
+    }
+
+    let single = |value| QuantityExpr::Fixed { value };
+    let elective: [(&str, &str, &[Zone], QuantityExpr); 5] = [
+        (
+            "Finale of Devastation",
+            "Search your library and/or graveyard for a creature card with mana value X or less and put it onto the battlefield. If you search your library this way, shuffle.",
+            &[Zone::Graveyard, Zone::Library],
+            single(1),
+        ),
+        (
+            "Runed Crown",
+            "You may search your library, hand, and/or graveyard for a Rune card and put it onto the battlefield attached to this Equipment. If you search your library this way, shuffle.",
+            &[Zone::Graveyard, Zone::Hand, Zone::Library],
+            single(1),
+        ),
+        (
+            "Agency Outfitter",
+            "You may search your graveyard, hand and/or library for a card named Magnifying Glass and/or a card named Thinking Cap and put them onto the battlefield. If you search your library this way, shuffle.",
+            &[Zone::Graveyard, Zone::Hand, Zone::Library],
+            single(1),
+        ),
+        (
+            "Vision Quest",
+            "Search your library and/or graveyard for an artifact creature card with mana value X or less and put it onto the battlefield with X additional +1/+1 counters on it. If X is 4 or greater, it gains haste until end of turn. If you search your library this way, shuffle.",
+            &[Zone::Graveyard, Zone::Library],
+            single(1),
+        ),
+        (
+            "The Five Doctors",
+            "Search your library and/or graveyard for up to five Doctor cards, reveal them, and put them into your hand. If you search your library this way, shuffle.",
+            &[Zone::Graveyard, Zone::Library],
+            QuantityExpr::up_to(single(5)),
+        ),
+    ];
+    for (name, text, zones, printed_count) in &elective {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let found = searches(&def);
+        let [Effect::SearchLibrary {
+            source_zones,
+            zone_policy,
+            count,
+            target_player,
+            ..
+        }] = found.as_slice()
+        else {
+            panic!("{name}: one search, got {found:?}");
+        };
+        assert_eq!(source_zones, zones, "{name}");
+        assert_eq!(*zone_policy, ChooseSubset, "{name}");
+        assert_eq!(count, printed_count, "{name}");
+        assert!(
+            matches!(target_player, None | Some(TargetFilter::Controller)),
+            "{name}: {target_player:?}"
+        );
+    }
+
+    for (name, text, zones, cards) in [
+        (
+            "Verdant Crescendo",
+            "Search your library and graveyard for a card named Nissa, Nature's Artisan, reveal it, put it into your hand, then shuffle.",
+            &[Zone::Graveyard, Zone::Library][..],
+            1,
+        ),
+        // Both printed zones are recorded as `wrong_zone`: these routes search the library alone.
+        (
+            "Journey for the Elixir",
+            "Search your library and graveyard for a basic land card and a card named Jiang Yanggu, reveal them, put them into your hand, then shuffle.",
+            &[Zone::Library][..],
+            2,
+        ),
+        (
+            "Nissa's Encouragement",
+            "Search your library and graveyard for a card named Forest, a card named Brambleweft Behemoth, and a card named Nissa, Genesis Mage. Reveal those cards, put them into your hand, then shuffle.",
+            &[Zone::Library][..],
+            3,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let found = searches(&def);
+        let [Effect::SearchLibrary {
+            source_zones,
+            zone_policy,
+            count,
+            ..
+        }] = found.as_slice()
+        else {
+            panic!("{name}: one search, got {found:?}");
+        };
+        assert_eq!(source_zones, zones, "{name}");
+        assert_eq!(*zone_policy, AllListed, "{name}");
+        assert_eq!(*count, single(cards), "{name}");
+    }
+    assert_eq!(SearchZonePolicy::default(), AllListed);
 }
 
 /// CR 603.2b + CR 608.2c + CR 611.2a + CR 702.1d: the shared-predicate
@@ -124446,6 +124566,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
             reveal: true,
             target_player: None,
             source_zones: vec![],
+            zone_policy: Default::default(),
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
         },
@@ -124470,6 +124591,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
             reveal: false,
             target_player: None,
             source_zones: vec![Zone::Library],
+            zone_policy: Default::default(),
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
         },
@@ -124496,6 +124618,7 @@ fn destinationless_search_library_pending_tracked_set_provenance_positive_and_ne
             reveal: false,
             target_player: None,
             source_zones: vec![Zone::Graveyard, Zone::Library],
+            zone_policy: Default::default(),
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
         },

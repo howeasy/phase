@@ -1,0 +1,288 @@
+Two recordings and two saves written by an engine that has no search-zone
+election: replay format 12, `Effect::SearchLibrary` without `zone_policy`, and no
+`NamedChoicePurpose::SearchZones`.
+
+Never regenerate them with a newer engine: their value is that they are what the
+older writer wrote.
+
+- Tower Winder ("search your library and/or graveyard") opened its card choice at
+  once. The current engine asks for the zones first, so the recording is rejected
+  at the action that opened the choice. The save, already at that choice, finishes.
+- Verdant Crescendo ("Search your library and graveyard") has nothing to ask. Its
+  recording replays to the end, and its save finishes.
+
+Generating commit: 8e638a73f78d1a0e1d61c8bcce58f0eb4fe2a1be
+Toolchain: rustc 1.102.0-nightly (65ce8611f 2026-11-18)
+SHA-256:
+  e43af45c14cb3a97dacc433687be0dc574cfc41b116cf157110dd0346dc74fac  pre_zone_election_v12_tower_winder.json (4761 bytes)
+  080e5657878e47da1f65f42ab5e84f3b874c43186ea28a798a9d4e4760bd3f98  pre_zone_election_v12_verdant_crescendo.json (8158 bytes)
+  eb1df714c2048f42756e533049ddda73a2edb8e0b3e751cfab073c806dacefb7  legacy_saves/pre_zone_election/tower_winder_search.json.gz (116270 bytes)
+  ef3ee8232839417bcc70ddf28b425ec24d94efc19567b15ce43bc513dcd51ceb  legacy_saves/pre_zone_election/verdant_crescendo_search.json.gz (109674 bytes)
+
+Each game starts from `reconstruct_initial_state` with that commit's integration
+card database and is played with public actions only. The recording is written with
+`ReplayLog::push_action`, the save with `PersistedGameState::capture`. Nothing was
+edited afterwards; the saves are gzipped.
+
+Command, in a clean worktree at that commit with the source below added as
+crates/engine/examples/gen_zone_election_fixtures.rs:
+
+  FIXTURE_DIR=<out> cargo run --locked -p phase-engine --example gen_zone_election_fixtures
+
+Output:
+
+GEN tower_winder seed=0 format=Some(12) total_actions=41 opening=39 found=ObjectId(53)
+GEN   prompt SearchChoice { player: PlayerId(0), library_owner: Some(PlayerId(0)), cards: [ObjectId(53), ObjectId(43), ObjectId(30), ObjectId(33)], count: 1, reveal: true, up_to: false, allows_partial_find: false, constraint: None, ordering_hint: Unordered, split: None }
+GEN   at search: turn 3 library 52
+GEN   final: turn 3 hand ["59:Forest", "41:Forest", "39:Forest", "42:Forest", "48:Forest", "53:Command Tower"] library top ["20:Forest", "4:Forest", "36:Forest", "12:Forest", "32:Forest", "1:Forest"] of 51
+GEN   replay 4761 bytes, save 736374 -> 116270 bytes gz
+GEN verdant_crescendo seed=0 format=Some(12) total_actions=100 opening=98 found=ObjectId(53)
+GEN   prompt SearchChoice { player: PlayerId(0), library_owner: Some(PlayerId(0)), cards: [ObjectId(53), ObjectId(43), ObjectId(30), ObjectId(33)], count: 1, reveal: true, up_to: false, allows_partial_find: false, constraint: None, ordering_hint: Unordered, split: None }
+GEN   at search: turn 7 library 49
+GEN   final: turn 7 hand ["59:Forest", "41:Forest", "39:Forest", "42:Forest", "48:Forest", "53:Nissa, Nature's Artisan"] library top ["10:Forest", "43:Nissa, Nature's Artisan", "14:Forest", "40:Forest", "1:Forest", "15:Forest"] of 48
+GEN   replay 8158 bytes, save 549981 -> 109674 bytes gz
+
+Generator source:
+
+//! Scratch generator, run once on an engine that has no search-zone election.
+//! It plays two games with public actions only, records them with that engine's
+//! own `ReplayLog` writer, and saves each at the search with that engine's own
+//! `PersistedGameState` writer.
+
+use std::io::Write;
+use std::sync::Arc;
+
+use engine::ai_support::legal_actions_full;
+use engine::database::card_db::CardDatabase;
+use engine::database::ComboTable;
+use engine::game::deck_loading::{DeckList, PlayerDeckList};
+use engine::game::engine::apply;
+use engine::game::replay::{reconstruct_initial_state, ReplayPlayer};
+use engine::types::actions::{GameAction, MulliganChoice};
+use engine::types::format::FormatConfig;
+use engine::types::game_state::{CastPaymentMode, GameState, PersistedGameState, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::replay::{ReplayHeader, ReplayLog};
+
+const P0: PlayerId = PlayerId(0);
+
+struct Plan {
+    file: &'static str,
+    spell: &'static str,
+    lands: usize,
+    /// The card named by the search this fixture is about.
+    wanted: &'static str,
+}
+
+const PLANS: [Plan; 2] = [
+    Plan {
+        file: "tower_winder",
+        spell: "Tower Winder",
+        lands: 2,
+        wanted: "Command Tower",
+    },
+    Plan {
+        file: "verdant_crescendo",
+        spell: "Verdant Crescendo",
+        lands: 4,
+        wanted: "Nissa, Nature's Artisan",
+    },
+];
+
+fn header(plan: &Plan, seed: u64) -> ReplayHeader {
+    let mut p0 = Vec::new();
+    for name in [plan.spell, plan.wanted] {
+        p0.extend(std::iter::repeat_n(name.to_string(), 4));
+    }
+    p0.extend(std::iter::repeat_n("Forest".to_string(), 52));
+    ReplayHeader {
+        accepted_registrations: None,
+        format_config: FormatConfig::standard(),
+        match_config: Default::default(),
+        player_count: 2,
+        first_player: Some(0),
+        seed,
+        deck_data: Some(DeckList {
+            player: PlayerDeckList {
+                main_deck: p0,
+                ..Default::default()
+            },
+            opponent: PlayerDeckList {
+                main_deck: vec!["Forest".to_string(); 60],
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    }
+}
+
+struct Run {
+    log: ReplayLog,
+    live: GameState,
+    /// The state stopped at the search, and the action that opened it.
+    search: GameState,
+    opening: u32,
+    found: ObjectId,
+}
+
+fn run(plan: &Plan, seed: u64, db: &Arc<CardDatabase>, combos: &ComboTable) -> Option<Run> {
+    let header = header(plan, seed);
+    let mut live = reconstruct_initial_state(&header, Some(db), combos).expect("initial state");
+    let mut log = ReplayLog::new(header);
+    let mut cast = false;
+    let mut search: Option<(GameState, u32, ObjectId)> = None;
+    for _ in 0..2000 {
+        if live.turn_number > 12 {
+            return None;
+        }
+        let (actor, action) = match live.waiting_for.clone() {
+            WaitingFor::MulliganDecision { pending, .. } => (
+                pending[0].player,
+                GameAction::MulliganDecision {
+                    choice: MulliganChoice::Keep,
+                },
+            ),
+            WaitingFor::Priority { player } => {
+                if cast && player == P0 && live.stack.is_empty() {
+                    let (search, opening, found) = search?;
+                    return Some(Run {
+                        log,
+                        live,
+                        search,
+                        opening,
+                        found,
+                    });
+                }
+                let main = player == live.active_player
+                    && live.stack.is_empty()
+                    && matches!(live.phase, Phase::PreCombatMain);
+                let land = main
+                    .then(|| {
+                        legal_actions_full(&live).0.into_iter().find(|action| {
+                            matches!(action, GameAction::PlayLand { object_id, .. }
+                                if live.objects[object_id].name == "Forest")
+                        })
+                    })
+                    .flatten();
+                let untapped = live
+                    .battlefield
+                    .iter()
+                    .filter(|id| live.objects[id].controller == P0 && !live.objects[id].tapped)
+                    .count();
+                let spell = live.players[0]
+                    .hand
+                    .iter()
+                    .copied()
+                    .find(|id| live.objects[id].name == plan.spell);
+                match (land, spell) {
+                    (Some(land), _) => (player, land),
+                    (None, Some(spell))
+                        if main && player == P0 && !cast && untapped >= plan.lands =>
+                    {
+                        cast = true;
+                        let card_id = live.objects[&spell].card_id;
+                        (
+                            P0,
+                            GameAction::CastSpell {
+                                object_id: spell,
+                                card_id,
+                                targets: vec![],
+                                payment_mode: CastPaymentMode::Auto,
+                            },
+                        )
+                    }
+                    _ => (player, GameAction::PassPriority),
+                }
+            }
+            WaitingFor::SearchChoice { player, cards, .. } => {
+                let pick = cards
+                    .iter()
+                    .copied()
+                    .find(|id| live.objects[id].name == plan.wanted);
+                if let Some(pick) = pick {
+                    search = Some((live.clone(), log.actions.len() as u32 - 1, pick));
+                }
+                let pick = pick.or_else(|| cards.first().copied())?;
+                (player, GameAction::SelectCards { cards: vec![pick] })
+            }
+            WaitingFor::DeclareAttackers { player, .. } => (
+                player,
+                GameAction::DeclareAttackers {
+                    attacks: vec![],
+                    bands: vec![],
+                },
+            ),
+            WaitingFor::DiscardToHandSize {
+                player,
+                count,
+                cards,
+            } => (
+                player,
+                GameAction::SelectCards {
+                    cards: cards[..count].to_vec(),
+                },
+            ),
+            other => panic!("{} seed {seed}: unexpected prompt {other:?}", plan.file),
+        };
+        apply(&mut live, actor, action.clone())
+            .unwrap_or_else(|error| panic!("{action:?} rejected: {error:?}"));
+        log.push_action(actor, action);
+    }
+    None
+}
+
+fn names(state: &GameState, ids: impl IntoIterator<Item = ObjectId>) -> Vec<String> {
+    ids.into_iter()
+        .map(|id| format!("{}:{}", id.0, state.objects[&id].name))
+        .collect()
+}
+
+fn main() {
+    let out = std::path::PathBuf::from(std::env::var("FIXTURE_DIR").expect("FIXTURE_DIR"));
+    let db =
+        Arc::new(CardDatabase::from_integration_fixture_cached().expect("integration fixture"));
+    let combos = ComboTable::default();
+    for plan in &PLANS {
+        let (seed, run) = (0..500u64)
+            .find_map(|seed| run(plan, seed, &db, &combos).map(|run| (seed, run)))
+            .expect("a seed that reaches the search");
+        println!(
+            "GEN {} seed={seed} format={:?} total_actions={} opening={} found={:?}",
+            plan.file,
+            run.log.format_version,
+            run.log.actions.len(),
+            run.opening,
+            run.found
+        );
+        println!("GEN   prompt {:?}", run.search.waiting_for);
+        println!(
+            "GEN   at search: turn {} library {}",
+            run.search.turn_number,
+            run.search.players[0].library.len()
+        );
+        println!(
+            "GEN   final: turn {} hand {:?} library top {:?} of {}",
+            run.live.turn_number,
+            names(&run.live, run.live.players[0].hand.iter().copied()),
+            names(&run.live, run.live.players[0].library.iter().copied().take(6)),
+            run.live.players[0].library.len()
+        );
+        let json = serde_json::to_string(&run.log).unwrap();
+        let mut player =
+            ReplayPlayer::load(serde_json::from_str(&json).unwrap(), Some(&db), &combos).unwrap();
+        let len = player.len();
+        assert_eq!(player.seek(len).unwrap(), &run.live, "self-check");
+        std::fs::write(out.join(format!("{}_replay.json", plan.file)), &json).unwrap();
+
+        let save =
+            serde_json::to_string(&PersistedGameState::capture(run.search.clone())).unwrap();
+        assert!(!save.contains("zone_policy") && !save.contains("SearchZones"));
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gz.write_all(save.as_bytes()).unwrap();
+        let bytes = gz.finish().unwrap();
+        println!("GEN   replay {} bytes, save {} -> {} bytes gz", json.len(), save.len(), bytes.len());
+        std::fs::write(out.join(format!("{}_search.json.gz", plan.file)), bytes).unwrap();
+    }
+}

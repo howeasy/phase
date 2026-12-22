@@ -5949,6 +5949,7 @@ fn lander_ability() -> AbilityDefinition {
             selection_constraint: SearchSelectionConstraint::default(),
             split: None,
             source_zones: vec![crate::types::zones::Zone::Library],
+            zone_policy: Default::default(),
         },
     )
     .sub_ability(

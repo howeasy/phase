@@ -156,3 +156,64 @@ fn doomsday_exiles_search_remainder_and_orders_five_chosen_cards() {
         "chosen graveyard cards must be ordered into the library"
     );
 }
+
+/// CR 701.23d: five cards of any kind are a quantity, not a stated quality, so Doomsday must find
+/// five when there are five and every card when there are fewer. No zone is elected.
+#[test]
+fn doomsday_must_find_five_cards_or_all_there_are() {
+    for (library, graveyard, required) in [
+        (
+            &["Library A", "Library B", "Library C", "Library D"][..],
+            3,
+            5,
+        ),
+        (&["Library A"][..], 2, 3),
+    ] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.with_library_top(P0, library);
+        scenario.with_graveyard(
+            P0,
+            &["Graveyard A", "Graveyard B", "Graveyard C"][..graveyard],
+        );
+        let spell = scenario
+            .add_spell_to_hand_from_oracle(P0, "Doomsday", false, DOOMSDAY_ORACLE)
+            .id();
+        let mut runner = scenario.build();
+        let _ = runner.cast(spell).resolve();
+        let WaitingFor::SearchChoice { cards, count, .. } = runner.state().waiting_for.clone()
+        else {
+            panic!(
+                "expected SearchChoice, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(cards.len(), library.len() + graveyard);
+        assert_eq!(count, required);
+        for too_few in [0, required - 1] {
+            assert!(
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: cards[..too_few].to_vec(),
+                    })
+                    .is_err(),
+                "{too_few} of {required} must be refused"
+            );
+        }
+        runner
+            .act(GameAction::SelectCards {
+                cards: cards[..required].to_vec(),
+            })
+            .expect("the required number is accepted");
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+        let player = &runner.state().players[P0.0 as usize];
+        assert_eq!(player.library.len(), required);
+        assert_eq!(player.life, 10);
+        for id in &cards[required..] {
+            assert_eq!(runner.state().objects[id].zone, Zone::Exile);
+        }
+    }
+}

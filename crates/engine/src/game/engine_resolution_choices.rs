@@ -16,9 +16,9 @@ use crate::types::events::GameEvent;
 use crate::types::game_state::{
     ActionResult, BatchCompletion, CastOfferKind, ChangeZoneCountPolicy, ChosenDamageSource,
     ContinuationXAnnouncement, CopyChosenSelection, CostResume, GameState,
-    LibraryPlacementContinuation, ManaAmountComposition, OutsideGameChoiceSource, PayCostKind,
-    PayableResource, PendingContinuation, PendingPlayerScopeSacrificeCompletion, WaitingFor,
-    ZoneOpponentChooserPurpose,
+    LibraryPlacementContinuation, ManaAmountComposition, NamedChoicePurpose,
+    OutsideGameChoiceSource, PayCostKind, PayableResource, PendingContinuation,
+    PendingPlayerScopeSacrificeCompletion, WaitingFor, ZoneOpponentChooserPurpose,
 };
 use crate::types::identifiers::{ObjectId, TrackedSetId};
 use crate::types::resolved_commands::{
@@ -3299,6 +3299,11 @@ fn finalize_standard_search_selection(
                 &frame.pending.chain,
             );
         state.resolving_continuation_attach_host = frame.pending.search_attach_host;
+        if chosen.is_empty() {
+            if let Some(referent) = searched_referent(state, &frame.pending.chain) {
+                retain_searched_referent(&mut frame.pending.chain, &referent);
+            }
+        }
         bind_standard_search_selection(&mut frame.pending.chain, player, chosen);
         // CR 701.23a + CR 701.23b + CR 614.6 + CR 608.2c: Only delivered
         // survivors bind the search referent; success clears an older reason.
@@ -3314,10 +3319,17 @@ fn finalize_standard_search_selection(
             state,
             &continuation.pending.chain,
         );
+        let referent = chosen
+            .is_empty()
+            .then(|| searched_referent(state, &continuation.pending.chain))
+            .flatten();
         let continuation = state
             .outer_ability_continuation_of_active_post_replacement_draw_mut()
             .expect("checked paired continuation must remain resident while the draw is active");
         continuation.pending.search_attach_host = search_attach_host;
+        if let Some(referent) = referent {
+            retain_searched_referent(&mut continuation.pending.chain, &referent);
+        }
         bind_standard_search_selection(&mut continuation.pending.chain, player, chosen);
         // CR 701.23a + CR 701.23b + CR 614.6 + CR 608.2c: Only delivered
         // survivors bind the search referent; success clears an older reason.
@@ -10471,6 +10483,35 @@ pub(super) fn handle_resolution_choice(
             resume_with_error_propagation(state, events)?;
             ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
         }
+        // CR 608.2d + CR 701.23a: the zones of an "and/or" search. Matched on the
+        // purpose ahead of every generic named-choice arm, so an incoherent
+        // election is rejected here and never recorded as a named choice.
+        (
+            WaitingFor::NamedChoice {
+                purpose: Some(NamedChoicePurpose::SearchZones),
+                player,
+                options,
+                source,
+                ..
+            },
+            GameAction::ChooseOption { choice },
+        ) => {
+            if !options.contains(&choice) {
+                return Err(EngineError::InvalidAction(format!(
+                    "'{choice}' is not one of the offered search zones"
+                )));
+            }
+            effects::search_library::settle_search_zone_election(
+                state,
+                player,
+                source.as_ref(),
+                &choice,
+            )
+            .map_err(|error| EngineError::InvalidAction(error.to_string()))?;
+            set_priority(state, player);
+            resume_with_error_propagation(state, events)?;
+            ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
+        }
         (
             WaitingFor::NamedChoice {
                 choice_type: ChoiceType::Player { .. },
@@ -13994,6 +14035,87 @@ fn resume_with_error_propagation(
     super::engine::resume_pending_continuation_if_priority(state, events)
 }
 
+/// CR 608.2c + CR 608.2h: the object a search is about (Surgical Extraction's
+/// target), as it was when the search found nothing.
+fn searched_referent(state: &GameState, chain: &ResolvedAbility) -> Option<CostPaidObjectSnapshot> {
+    let object = chain.targets.iter().find_map(|target| match target {
+        TargetRef::Object(id) => state.entering_or_live_object(*id),
+        TargetRef::Player(_) => None,
+    })?;
+    let mut lki = object.snapshot_public_characteristics();
+    if let Some(controller) = super::ability_utils::parent_target_controller(chain, state) {
+        lki.controller = controller;
+    }
+    Some(CostPaidObjectSnapshot::capture(object, lki))
+}
+
+/// CR 608.2c + CR 608.2h: a search that finds nothing leaves no found card to
+/// name, but "its owner" and "that player" in a later instruction still mean
+/// the searched-for object. Only the nodes that read that object's owner or
+/// controller keep it, so nothing else mistakes it for a found card.
+fn retain_searched_referent(chain: &mut ResolvedAbility, referent: &CostPaidObjectSnapshot) {
+    let mut cursor = Some(chain);
+    while let Some(node) = cursor {
+        if node.effect_context_object.is_none()
+            && effects::effect_refs_parent_target_metadata(&node.effect)
+        {
+            node.effect_context_object = Some(referent.clone());
+        }
+        cursor = node.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 608.2c + CR 608.2h: whether finding nothing for the open search has a
+/// later instruction name another player than it did before the search kept its
+/// referent ([`retain_searched_referent`]), when "that player" fell back to the
+/// ability's controller. For replaying recordings made before that.
+pub(crate) fn empty_find_names_another_player(state: &GameState) -> bool {
+    let WaitingFor::SearchChoice { player, .. } = state.waiting_for else {
+        return false;
+    };
+    let Some(pending) = state.active_ability_continuation().or_else(|| {
+        state
+            .outer_ability_continuation_of_active_post_replacement_draw()
+            .map(|frame| &frame.pending)
+    }) else {
+        return false;
+    };
+    let Some(referent) = searched_referent(state, &pending.chain) else {
+        return false;
+    };
+    let mut without = pending.chain.as_ref().clone();
+    let mut with = without.clone();
+    retain_searched_referent(&mut with, &referent);
+    for chain in [&mut without, &mut with] {
+        bind_standard_search_selection(chain, player, &[]);
+    }
+    // The continuation resolves under its own trigger's event.
+    let mut resolving = state.clone();
+    if let Some(context) = &pending.trigger_context {
+        super::triggers::push_resolving_trigger_context(&mut resolving, context);
+    }
+    let inherited = without.targets.clone();
+    let named = |node: &ResolvedAbility, filter: &crate::types::ability::TargetFilter| {
+        let mut node = node.clone();
+        if node.targets.is_empty() {
+            node.set_unpinned_targets(inherited.clone());
+        }
+        effects::resolve_player_for_context_ref(&resolving, &node, filter)
+    };
+    let (mut old, mut new) = (Some(&without), Some(&with));
+    while let (Some(before), Some(after)) = (old, new) {
+        if effects::parent_target_players_read(&after.effect)
+            .iter()
+            .any(|filter| named(before, filter) != named(after, filter))
+        {
+            return true;
+        }
+        old = before.sub_ability.as_deref();
+        new = after.sub_ability.as_deref();
+    }
+    false
+}
+
 fn bind_standard_search_selection(
     chain: &mut ResolvedAbility,
     player: crate::types::player::PlayerId,
@@ -16398,6 +16520,7 @@ mod tests {
                     selection_constraint: SearchSelectionConstraint::None,
                     split: None,
                     source_zones: vec![Zone::Library],
+                    zone_policy: Default::default(),
                 },
                 Vec::new(),
                 source,
@@ -16618,6 +16741,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Library],
+                zone_policy: Default::default(),
             },
             Vec::new(),
             ObjectId(90_099),
@@ -17055,6 +17179,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Library],
+                zone_policy: Default::default(),
             },
             Vec::new(),
             ObjectId(90_122),

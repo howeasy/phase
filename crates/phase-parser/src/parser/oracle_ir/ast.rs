@@ -11,7 +11,7 @@ use crate::types::ability::{
     DoorLockOp, Duration, Effect, EffectScope, FaceDownProfile, ForceBlockAttackerRef,
     GuardReading, LibraryInstructionActor, LibraryPosition, ManaProduction, ManaSpendRestriction,
     ManaTargetRole, ModalSelectionConstraint, OutsideGameSourcePool, PlayerFilter, PtStat, PtValue,
-    QuantityExpr, SearchDestinationSplit, SearchSelectionConstraint,
+    QuantityExpr, SearchDestinationSplit, SearchSelectionConstraint, SearchZonePolicy,
     SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, SubAbilityLink,
     TargetFilter, ThisWayCause, TokenAttackDestination, UnloweredGuard,
 };
@@ -261,8 +261,11 @@ pub(crate) enum SearchZoneList {
     Unlisted,
     /// Two or more searchable zones, deduplicated in canonical order
     /// (Graveyard, Hand, Library) — "search your graveyard, hand, and/or
-    /// library for …".
-    Zones(Vec<Zone>),
+    /// library for …" — with the policy the list's connective prints.
+    Zones {
+        zones: Vec<Zone>,
+        policy: SearchZonePolicy,
+    },
     /// A zone list the engine can't represent: a list leg outside the zone
     /// vocabulary ("library, graveyard, and/or outside the game"), or a zone
     /// that can't be searched. Searching only the readable zones would drop the
@@ -1865,6 +1868,8 @@ pub(crate) enum SearchCreationImperativeAst {
         /// CR 701.23a: Zones searched. `[Library]` for ordinary tutors;
         /// `[Graveyard, Hand, Library]` for God-Pharaoh's-Gift-class cards.
         source_zones: Vec<Zone>,
+        /// CR 608.2d: Whether the searcher chooses among `source_zones`.
+        zone_policy: SearchZonePolicy,
     },
     SearchOutsideGame {
         filter: TargetFilter,

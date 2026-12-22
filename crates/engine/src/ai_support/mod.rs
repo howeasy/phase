@@ -33,8 +33,8 @@ use crate::types::ability::{
 use crate::types::actions::{GameAction, MulliganChoice};
 use crate::types::card_type::CoreType;
 use crate::types::game_state::{
-    AutoMayChoice, CastOfferKind, GameState, MulliganDecisionPhase, NamedChoiceSourceBinding,
-    PayCostKind, PendingMulliganAction, PriorityPassingMode, WaitingFor,
+    AutoMayChoice, CastOfferKind, GameState, MulliganDecisionPhase, NamedChoicePurpose,
+    NamedChoiceSourceBinding, PayCostKind, PendingMulliganAction, PriorityPassingMode, WaitingFor,
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::mana::ManaCost;
@@ -339,6 +339,7 @@ pub(crate) fn structurally_valid_named_choice_answer(
             choice_type,
             options,
             source,
+            purpose,
             ..
         },
         GameAction::ChooseOption { choice },
@@ -346,6 +347,12 @@ pub(crate) fn structurally_valid_named_choice_answer(
     else {
         return false;
     };
+
+    // CR 608.2d + CR 701.23a: a search-zone answer is also checked against the
+    // parked search it settles; only the simulation observes that.
+    if matches!(purpose, Some(NamedChoicePurpose::SearchZones)) {
+        return false;
+    }
 
     // CR 601.2f + CR 601.2h + CR 602.2b: an answer given mid-cast or
     // mid-activation resumes cost determination and payment, which can fail

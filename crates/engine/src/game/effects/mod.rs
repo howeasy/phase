@@ -43,10 +43,10 @@ use crate::types::ability::{
     PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtValue,
     QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ResolvedAbility,
     RevealUntilDisposition, SacrificeCost, SacrificeRequirement, SearchSelectionConstraint,
-    SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext, StaticDefinition,
-    SubAbilityLink, TapStateChange, TargetChoiceTiming, TargetDamageSourceBinding, TargetFilter,
-    TargetReadOrigin, TargetRef, ThisWayCause, TrackedAnaphorSource, TypedFilter,
-    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
+    SearchZonePolicy, SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext,
+    StaticDefinition, SubAbilityLink, TapStateChange, TargetChoiceTiming,
+    TargetDamageSourceBinding, TargetFilter, TargetReadOrigin, TargetRef, ThisWayCause,
+    TrackedAnaphorSource, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
@@ -16887,6 +16887,7 @@ fn shuffle_then_place_completion(ability: &ResolvedAbility) -> Option<LibraryPos
     let Effect::SearchLibrary {
         filter,
         source_zones,
+        zone_policy: SearchZonePolicy::AllListed,
         count: QuantityExpr::Fixed { value: 1 },
         reveal: false,
         target_player: None,
@@ -22690,7 +22691,7 @@ pub(crate) fn publish_battlefield_object_for_pending_continuation(
 
 /// CR 608.2c + CR 608.2h: Whether a later instruction reads only controller or
 /// owner metadata from the parent object.
-fn effect_refs_parent_target_metadata(effect: &Effect) -> bool {
+pub(crate) fn effect_refs_parent_target_metadata(effect: &Effect) -> bool {
     effect_parent_ref_slots(effect)
         .iter()
         .any(|filter| filter_refs_parent_target_metadata(filter))
@@ -22721,6 +22722,41 @@ fn filter_refs_parent_target_metadata(filter: &TargetFilter) -> bool {
         }
         _ => false,
     }
+}
+
+/// CR 608.2c + CR 608.2h: the owner and controller references `effect` makes to
+/// its parent object, as the player filters that resolve them.
+pub(crate) fn parent_target_players_read(effect: &Effect) -> Vec<TargetFilter> {
+    fn collect(filter: &TargetFilter, players: &mut Vec<TargetFilter>) {
+        match filter {
+            TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner => {
+                players.push(filter.clone());
+            }
+            TargetFilter::Typed(typed) => match typed.controller {
+                Some(ControllerRef::ParentTargetController) => {
+                    players.push(TargetFilter::ParentTargetController);
+                }
+                Some(ControllerRef::ParentTargetOwner) => {
+                    players.push(TargetFilter::ParentTargetOwner);
+                }
+                _ => {}
+            },
+            TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+                for filter in filters {
+                    collect(filter, players);
+                }
+            }
+            TargetFilter::Not { filter } | TargetFilter::TrackedSetFiltered { filter, .. } => {
+                collect(filter, players);
+            }
+            _ => {}
+        }
+    }
+    let mut players = Vec::new();
+    for filter in effect_parent_ref_slots(effect) {
+        collect(filter, &mut players);
+    }
+    players
 }
 
 /// CR 115.6: True when the resolving ability head permits zero targets and the
@@ -32584,6 +32620,7 @@ fn synchronous_search_delivery_player(
             &ability.effect,
             Effect::SearchLibrary {
                 source_zones,
+                zone_policy: SearchZonePolicy::AllListed,
                 filter: TargetFilter::Typed(_),
                 count: QuantityExpr::Fixed { value: 1 },
                 reveal: false,
@@ -34908,6 +34945,16 @@ fn resolve_chain_body(
                 }
             }
         }
+    }
+
+    // CR 608.2d + CR 701.23a: an "and/or" search's zones are chosen while the
+    // effect is being applied, before any of them is looked at. The search is
+    // parked whole, tail included, and the answer writes the elected zones into
+    // it (`search_library::settle_search_zone_election`).
+    if let Some(prompt) = search_library::search_zone_election_prompt(state, ability) {
+        state.park_ability_continuation(PendingContinuation::new(Box::new(ability.clone()), state));
+        state.set_waiting_for(prompt);
+        return Ok(ResolutionProgress::Waiting);
     }
 
     // CR 608.2c: Snapshot event count so we can detect objects moved by this effect.
@@ -46603,6 +46650,7 @@ mod tests {
     fn declined_search_test_search() -> ResolvedAbility {
         let mut search = declined_search_test_ability(Effect::SearchLibrary {
             source_zones: vec![Zone::Library],
+            zone_policy: Default::default(),
             filter: TargetFilter::Any,
             count: QuantityExpr::Fixed { value: 1 },
             reveal: false,
@@ -47072,11 +47120,11 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(search_library::search_ordering_hint(&state, &outer, 1), crate::types::ability::SearchOrderingHint::Unordered, "the nested accepted search resets the outer result even though its decline retains independent work");
+        assert_eq!(search_library::search_ordering_hint(&state, &outer, &[Zone::Library], 1), crate::types::ability::SearchOrderingHint::Unordered, "the nested accepted search resets the outer result even though its decline retains independent work");
         let mut selected_branch = outer.clone();
         selected_branch.sub_ability = Some(Box::new(reduced.into_owned()));
         assert_eq!(
-            search_library::search_ordering_hint(&state, &selected_branch, 1),
+            search_library::search_ordering_hint(&state, &selected_branch, &[Zone::Library], 1),
             crate::types::ability::SearchOrderingHint::OrderedToLibraryTop,
             "the actual reduced branch retains its independent top placement"
         );
@@ -47085,7 +47133,7 @@ mod tests {
         optional.sub_ability = Some(Box::new(later));
         outer.sub_ability = Some(Box::new(optional));
         assert_eq!(
-            search_library::search_ordering_hint(&state, &outer, 1),
+            search_library::search_ordering_hint(&state, &outer, &[Zone::Library], 1),
             crate::types::ability::SearchOrderingHint::Unordered
         );
     }
@@ -51560,6 +51608,7 @@ mod tests {
         for property in properties {
             let effect = Effect::SearchLibrary {
                 source_zones: vec![Zone::Library],
+                zone_policy: Default::default(),
                 filter: TargetFilter::Typed(TypedFilter::creature().properties(vec![property])),
                 count: QuantityExpr::Fixed { value: 1 },
                 reveal: false,
@@ -52802,6 +52851,7 @@ mod tests {
                     selection_constraint: SearchSelectionConstraint::None,
                     split: None,
                     source_zones: vec![Zone::Library],
+                    zone_policy: Default::default(),
                 },
                 vec![],
                 source,
@@ -63968,6 +64018,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9000),
@@ -64190,6 +64241,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9000),
@@ -64508,6 +64560,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9000),
@@ -64721,6 +64774,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![TargetRef::Object(destroyed_land)],
             ObjectId(9000),
@@ -72548,6 +72602,7 @@ mod tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -85507,6 +85562,7 @@ mod resolution_progress_contract_tests {
                 selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             source,

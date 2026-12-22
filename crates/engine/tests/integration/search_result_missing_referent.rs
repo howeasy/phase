@@ -1,6 +1,7 @@
 use engine::game::game_object::AttachTarget;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::zone_pipeline::{move_object_for_test, ZoneMoveRequest};
 use engine::game::zones::create_object;
 use engine::types::ability::{EffectKind, SearchSelectionConstraint, TargetRef};
@@ -8,13 +9,15 @@ use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
 use engine::types::counter::CounterType;
 use engine::types::events::{GameEvent, PlayerActionKind};
-use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, NamedChoicePurpose, WaitingFor};
 use engine::types::identifiers::{CardId, ObjectId, TrackedSetId};
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
+
+use crate::support::shared_card_db;
 
 const INVENTOR: &str = "Vigilance\nWhen this creature enters, you may search your library for an artifact card, reveal it, then shuffle. Put that card into your hand if you control an Assassin. Otherwise, put that card on top of your library.";
 const VERDANT: &str = "Search your library for a basic land card and put it onto the battlefield tapped. Search your library and graveyard for a card named Nissa, Nature's Artisan, reveal it, put it into your hand, then shuffle.";
@@ -1305,6 +1308,7 @@ fn dovins_dismissal_empty_search_leaves_the_returned_creature_on_the_library() {
         .cast(spell)
         .target_object(bear)
         .accept_optional()
+        .choose_option("Graveyard + Library")
         .resolve();
     assert!(
         outcome.events().iter().any(|e| matches!(
@@ -1389,6 +1393,17 @@ enum Pick {
 fn answer_searches(runner: &mut GameRunner, events: &mut Vec<GameEvent>, pick: Pick) {
     for _ in 0..12 {
         let action = match runner.state().waiting_for.clone() {
+            // CR 608.2d: search every zone the "and/or" offers.
+            WaitingFor::NamedChoice {
+                purpose: Some(NamedChoicePurpose::SearchZones),
+                options,
+                ..
+            } => {
+                assert_eq!(options, ["Graveyard", "Library", "Graveyard + Library"]);
+                GameAction::ChooseOption {
+                    choice: "Graveyard + Library".to_string(),
+                }
+            }
             WaitingFor::SearchChoice { cards, count, .. } => GameAction::SelectCards {
                 cards: match pick {
                     Pick::Found => cards.into_iter().take(count).collect(),
@@ -1933,4 +1948,76 @@ fn dovins_dismissal_found_search_keeps_the_returned_creature_on_the_library() {
     assert_complete(&runner);
     assert_eq!(runner.state().objects[&dovin].zone, Zone::Hand);
     assert_eq!(runner.state().players[1].library.iter().next(), Some(&bear));
+}
+
+/// CR 701.23a: Verdant Crescendo names both zones and asks for neither. Its second search finds an offered
+/// Nissa, Nature's Artisan, from either zone, and shuffles. The engine does not offer finding nothing here yet,
+/// although CR 701.23b allows it when only the library holds one.
+#[test]
+fn verdant_crescendo_finds_nissa_in_either_zone() {
+    for (graveyard_copy, pick_library) in [(false, true), (true, false), (true, true)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let spell = scenario
+            .add_spell_to_hand_from_oracle(P0, "Verdant Crescendo", false, VERDANT)
+            .with_mana_cost(ManaCost::zero())
+            .id();
+        let land = scenario.add_basic_land(P0, ManaColor::Green);
+        let db = shared_card_db().expect("integration card fixture");
+        let in_library = scenario.add_real_card(P0, "Nissa, Nature's Artisan", Zone::Library, db);
+        let in_graveyard = graveyard_copy
+            .then(|| scenario.add_real_card(P0, "Nissa, Nature's Artisan", Zone::Graveyard, db));
+        let mut runner = scenario.build();
+        put_in_library(&mut runner, land);
+        assert_eq!(
+            runner.state().objects[&in_library].card_types.core_types,
+            [CoreType::Planeswalker]
+        );
+
+        let mut events = runner.cast(spell).resolve().events().to_vec();
+        events.extend(
+            runner
+                .act(GameAction::SelectCards { cards: vec![land] })
+                .expect("the land is found")
+                .events,
+        );
+        assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+        assert!(runner.state().objects[&land].tapped);
+        let WaitingFor::SearchChoice {
+            player: P0,
+            cards,
+            count: 1,
+            ..
+        } = runner.state().waiting_for.clone()
+        else {
+            panic!("the second search opens: {:?}", runner.state().waiting_for);
+        };
+        assert_eq!(cards.len(), 1 + usize::from(graveyard_copy));
+        assert!(cards.contains(&in_library));
+
+        assert!(runner
+            .act(GameAction::SelectCards { cards: vec![] })
+            .is_err());
+        let found = if pick_library {
+            in_library
+        } else {
+            in_graveyard.unwrap()
+        };
+        events.extend(
+            runner
+                .act(GameAction::SelectCards { cards: vec![found] })
+                .expect("any offered copy may be found")
+                .events,
+        );
+        assert_complete(&runner);
+        for (card, home) in [
+            (Some(in_library), Zone::Library),
+            (in_graveyard, Zone::Graveyard),
+        ] {
+            let Some(card) = card else { continue };
+            let expected = if found == card { Zone::Hand } else { home };
+            assert_eq!(runner.state().objects[&card].zone, expected);
+        }
+        assert_eq!(shufflers(&events), vec![P0]);
+    }
 }

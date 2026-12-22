@@ -21,6 +21,9 @@ use engine::analysis::loop_check::ShortcutResponse;
 use engine::database::card_db::CardDatabase;
 use engine::database::integration_fixture;
 use engine::game::object_reads::Reader;
+use engine::game::printed_cards::{
+    rehydrate_game_from_card_db_with_finalization, CardDbRehydrationFinalization,
+};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::triggers::trigger_source_context_for_latch;
 use engine::types::ability::{
@@ -32,8 +35,9 @@ use engine::types::card::CardFace;
 use engine::types::counter::{CounterMatch, CounterType};
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    CastPaymentMode, GameState, NamedChoiceSource, NamedChoiceSourceBinding, PendingTriggerSummary,
-    PersistedGameState, PersistedRestoreError, PersistedRestoreFinalization, WaitingFor,
+    CastPaymentMode, GameState, NamedChoicePurpose, NamedChoiceSource, NamedChoiceSourceBinding,
+    PendingTriggerSummary, PersistedGameState, PersistedRestoreError, PersistedRestoreFinalization,
+    WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard};
@@ -742,6 +746,40 @@ pub fn pass_until_prompt(runner: &mut GameRunner) {
     );
 }
 
+/// CR 608.2d + CR 701.23a: the zone combinations an open "and/or" search offers
+/// `searcher`, in published order.
+pub fn offered_search_zones(state: &GameState, searcher: PlayerId) -> Vec<String> {
+    match &state.waiting_for {
+        WaitingFor::NamedChoice {
+            player,
+            purpose: Some(NamedChoicePurpose::SearchZones),
+            options,
+            ..
+        } if *player == searcher => options.clone(),
+        other => panic!("{searcher:?} must be asked which zones to search, got {other:?}"),
+    }
+}
+
+/// Answer `searcher`'s open zone election with `zones` and return the answer's
+/// events. The election and `zones` must both really be on offer.
+pub fn elect_search_zones(
+    runner: &mut GameRunner,
+    searcher: PlayerId,
+    zones: &str,
+) -> Vec<GameEvent> {
+    let offered = offered_search_zones(runner.state(), searcher);
+    assert!(
+        offered.iter().any(|option| option == zones),
+        "{zones:?} must be offered, got {offered:?}"
+    );
+    runner
+        .act(GameAction::ChooseOption {
+            choice: zones.to_string(),
+        })
+        .expect("an offered zone election is accepted")
+        .events
+}
+
 /// The `ReplacementApplied` events `zabaz` emitted.
 pub fn zabaz_applications(events: &[GameEvent], zabaz: ObjectId) -> usize {
     events
@@ -770,4 +808,21 @@ pub fn restore(json: &Value) -> Result<GameState, PersistedRestoreError> {
         .expect("the saved game decodes")
         .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)?
         .finalize_after_rehydration(|_| Ok(()))
+}
+
+/// Load a saved game as a host does: the production restore authority, with
+/// every card's printed data rebuilt from the card database.
+pub fn restore_with_card_data(json: &Value) -> Result<GameState, PersistedRestoreError> {
+    let db = shared_card_db().expect("integration card fixture");
+    serde_json::from_value::<PersistedGameState>(json.clone())
+        .expect("the saved game decodes")
+        .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)?
+        .finalize_after_rehydration(|state| {
+            rehydrate_game_from_card_db_with_finalization(
+                state,
+                db,
+                CardDbRehydrationFinalization::Defer,
+            );
+            Ok(())
+        })
 }

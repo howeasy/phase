@@ -23,7 +23,7 @@ use engine::types::card_type::CoreType;
 use engine::types::game_state::{
     CastOfferKind, CompanionDeclaration, CostResume, DistributionScope, DistributionUnit,
     GameState, ManaChoice, ManaChoiceContext, ManaChoicePrompt, MulliganDecisionPhase,
-    PendingMulliganAction, ReplacementChoiceKind, StackEntryKind, WaitingFor,
+    NamedChoicePurpose, PendingMulliganAction, ReplacementChoiceKind, StackEntryKind, WaitingFor,
 };
 use engine::types::identifiers::{ObjectId, ObjectIdentityBinding, ObjectIncarnationRef};
 use engine::types::mana::{ManaCost, ManaType};
@@ -443,6 +443,29 @@ fn choose_action_with_session_inner(
                 .or_else(|| fallback_action(state, config, contract))
                 .and_then(bind_specialist),
         );
+    }
+
+    // CR 608.2d + CR 701.23a: search every zone the prompt offers. Only the
+    // published options are read, never a hidden zone's cards.
+    if let WaitingFor::NamedChoice {
+        purpose: Some(NamedChoicePurpose::SearchZones),
+        player,
+        options,
+        ..
+    } = &state.waiting_for
+    {
+        if *player == ai_player {
+            // The engine publishes the full set last.
+            if let Some(action) = options
+                .last()
+                .map(|choice| GameAction::ChooseOption {
+                    choice: choice.clone(),
+                })
+                .and_then(bind_specialist)
+            {
+                return direct(Some(action));
+            }
+        }
     }
 
     // Gated on the variant so the hot `Priority` path never materializes the
@@ -6271,6 +6294,199 @@ mod tests {
         assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
         assert_eq!(runner.state().objects[&goblin].zone, Zone::Battlefield);
         assert_eq!(runner.state().objects[&elf].zone, Zone::Battlefield);
+    }
+
+    /// CR 608.2d + CR 701.23a: the AI searches every zone it is offered, without
+    /// looking into any of them, and can then find a card that only the library
+    /// holds. The first option, the graveyard alone, would miss it.
+    #[test]
+    fn ai_elects_every_offered_search_zone() {
+        let db = CardDatabase::from_integration_fixture_cached().unwrap();
+        let config = create_config(AiDifficulty::Hard, Platform::Native);
+        let board = |orb: bool| {
+            let mut scenario = GameScenario::new();
+            scenario.at_phase(Phase::PreCombatMain);
+            scenario.with_library_top(P0, &["Cover One", "Cover Two"]);
+            scenario.with_library_top(P1, &["Cover One", "Cover Two"]);
+            if orb {
+                scenario.add_real_card(P1, "Mindlock Orb", Zone::Battlefield, &db);
+            }
+            let supplicant = scenario.add_real_card(P0, "Dark Supplicant", Zone::Battlefield, &db);
+            let clerics: Vec<ObjectId> = (0..3)
+                .map(|_| scenario.add_real_card(P0, "Shrine Keeper", Zone::Battlefield, &db))
+                .collect();
+            let scion = scenario.add_real_card(P0, "Scion of Darkness", Zone::Library, &db);
+            let mut runner = scenario.build();
+            runner.activate(supplicant, 0).pay_with(&clerics).resolve();
+            (runner, scion)
+        };
+        let elected = |runner: &GameRunner| {
+            let WaitingFor::NamedChoice {
+                player: P0,
+                purpose: Some(NamedChoicePurpose::SearchZones),
+                options,
+                ..
+            } = &runner.state().waiting_for
+            else {
+                panic!("expected the election: {:?}", runner.state().waiting_for);
+            };
+            assert_eq!(options[0], "Graveyard");
+            let mut rng = SmallRng::seed_from_u64(464);
+            let action = choose_action(runner.state(), P0, &config, &mut rng)
+                .expect("the searcher must answer");
+            assert_eq!(
+                action,
+                GameAction::ChooseOption {
+                    choice: options.last().unwrap().clone()
+                }
+            );
+            action
+        };
+
+        let (mut runner, scion) = board(false);
+        let action = elected(&runner);
+        assert_eq!(
+            action,
+            GameAction::ChooseOption {
+                choice: "Graveyard + Hand + Library".to_string()
+            }
+        );
+        runner.act(action).unwrap();
+        assert!(matches!(
+            &runner.state().waiting_for,
+            WaitingFor::SearchChoice { player: P0, cards, .. } if cards == &[scion]
+        ));
+        let mut rng = SmallRng::seed_from_u64(464);
+        let pick = choose_action(runner.state(), P0, &config, &mut rng).expect("a pick is owed");
+        runner.act(pick).unwrap();
+        assert_eq!(runner.state().objects[&scion].zone, Zone::Battlefield);
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+
+        // CR 101.2: with the library prohibited the full offer is what remains.
+        let (runner, _) = board(true);
+        assert_eq!(
+            elected(&runner),
+            GameAction::ChooseOption {
+                choice: "Graveyard + Hand".to_string()
+            }
+        );
+    }
+
+    /// CR 723.3 + CR 723.5: P0's Mindslaver controls P1's turn, in which P1's
+    /// Dark Supplicant searches. P1 may not answer for themselves; the AI
+    /// deciding for P1's seat submits as P0, for the election and for the pick.
+    #[test]
+    fn ai_elects_search_zones_for_the_player_its_mindslaver_controls() {
+        use engine::game::engine::apply;
+
+        let db = CardDatabase::from_integration_fixture_cached().unwrap();
+        let config = create_config(AiDifficulty::Hard, Platform::Native);
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for player in [P0, P1] {
+            scenario.with_library_top(player, &["Cover One", "Cover Two", "Cover Three"]);
+        }
+        scenario.with_mana_pool(
+            P0,
+            (0..4)
+                .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+                .collect(),
+        );
+        let mindslaver = scenario.add_real_card(P0, "Mindslaver", Zone::Battlefield, &db);
+        let supplicant = scenario.add_real_card(P1, "Dark Supplicant", Zone::Battlefield, &db);
+        let clerics: Vec<ObjectId> = (0..3)
+            .map(|_| scenario.add_real_card(P1, "Shrine Keeper", Zone::Battlefield, &db))
+            .collect();
+        let scion = scenario.add_real_card(P1, "Scion of Darkness", Zone::Library, &db);
+        let mut runner = scenario.build();
+        runner.activate(mindslaver, 0).target_player(P1).resolve();
+        assert_eq!(runner.state().objects[&mindslaver].zone, Zone::Graveyard);
+
+        let reached = |state: &GameState| {
+            state.active_player == P1
+                && state.phase == Phase::PreCombatMain
+                && matches!(state.waiting_for, WaitingFor::Priority { player: P1 })
+        };
+        for _ in 0..40 {
+            if reached(runner.state()) {
+                break;
+            }
+            let action = match runner.state().waiting_for {
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                    attacks: vec![],
+                    bands: vec![],
+                },
+                ref other => panic!("unexpected question before P1's turn: {other:?}"),
+            };
+            runner.act(action).unwrap();
+        }
+        assert!(reached(runner.state()), "{:?}", runner.state().waiting_for);
+        assert_eq!(runner.state().turn_decision_controller, Some(P0));
+
+        for action in [
+            GameAction::ActivateAbility {
+                source_id: supplicant,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            },
+            GameAction::SelectCards { cards: clerics },
+        ] {
+            apply(runner.state_mut(), P0, action).expect("P0 acts for P1");
+        }
+        for _ in 0..4 {
+            if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            runner.act(GameAction::PassPriority).unwrap();
+        }
+        assert!(
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::NamedChoice {
+                    player: P1,
+                    purpose: Some(NamedChoicePurpose::SearchZones),
+                    ..
+                }
+            ),
+            "{:?}",
+            runner.state().waiting_for
+        );
+
+        // The AI's answer for P1's seat: refused from P1, accepted from P0.
+        let answer = |runner: &mut GameRunner| {
+            let contract = AiDecisionContract::issue(runner.state(), P1);
+            assert_eq!(contract.authorized_actor, P0);
+            let mut rng = SmallRng::seed_from_u64(464);
+            let action =
+                choose_action(runner.state(), P1, &config, &mut rng).expect("an answer is owed");
+            assert!(contract.permits(runner.state(), P0, &action));
+            assert!(!contract.permits(runner.state(), P1, &action));
+            let before = runner.state().clone();
+            assert!(apply(runner.state_mut(), P1, action.clone()).is_err());
+            assert!(*runner.state() == before, "the refusal changed the game");
+            apply(runner.state_mut(), P0, action.clone()).expect("the controller answers");
+            action
+        };
+        assert_eq!(
+            answer(&mut runner),
+            GameAction::ChooseOption {
+                choice: "Graveyard + Hand + Library".to_string()
+            }
+        );
+        assert!(matches!(
+            &runner.state().waiting_for,
+            WaitingFor::SearchChoice { player: P1, cards, .. } if cards == &[scion]
+        ));
+        answer(&mut runner);
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+        assert!(runner.state().stack.is_empty());
     }
 
     const PACT_OF_NEGATION_ORACLE: &str =

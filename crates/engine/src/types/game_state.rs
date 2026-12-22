@@ -29867,6 +29867,9 @@ pub enum DigChoiceMode {
 pub enum NamedChoicePurpose {
     /// CR 805.6: choose which teammate's outstanding decision comes next.
     PerPlayerChoiceOrder,
+    /// CR 608.2d + CR 701.23a: choose which of an "and/or" search's listed zones
+    /// to search. The answer settles the parked search, not a named choice.
+    SearchZones,
 }
 
 // clippy::large_enum_variant: Intentional. `WaitingFor` is stored inline in

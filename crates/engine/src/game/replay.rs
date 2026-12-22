@@ -19,7 +19,7 @@ use crate::types::ability::{Effect, EffectKind, ResolvedAbility};
 use crate::types::actions::GameAction;
 use crate::types::events::{EventObjectSnapshot, GameEvent};
 use crate::types::game_state::{
-    GameState, PendingCounterPostAction, PriorityPassingMode, WaitingFor,
+    GameState, NamedChoicePurpose, PendingCounterPostAction, PriorityPassingMode, WaitingFor,
 };
 use crate::types::identifiers::{ObjectIncarnationRef, LEGACY_INCARNATION};
 use crate::types::player::PlayerId;
@@ -29,7 +29,8 @@ use crate::types::replay::{
     RecordedAction, RecordedActionKind, ReplayHeader, ReplayLog, AUTO_PASS_EXPIRY_FORMAT_VERSION,
     COMBAT_DAMAGE_WINDOW_FORMAT_VERSION, EXACT_TEAM_DEAL_VERSION,
     EXPLORE_COMPLETION_FORMAT_VERSION, OWNED_PRIORITY_PASS_FORMAT_VERSION, REPLAY_FORMAT_VERSION,
-    STICKER_SELECTION_FORMAT_VERSION, SUPPLEMENTARY_DECK_RESTART_FORMAT_VERSION,
+    SEARCH_ZONE_ELECTION_FORMAT_VERSION, STICKER_SELECTION_FORMAT_VERSION,
+    SUPPLEMENTARY_DECK_RESTART_FORMAT_VERSION,
 };
 use crate::types::resolution::ResolutionFrame;
 use crate::types::triggers::{TriggerEventKey, TriggerMode};
@@ -401,6 +402,7 @@ impl ReplayPlayer {
             .enumerate()
         {
             admit_recorded_pass(self.log.format_version, &state, recorded)?;
+            reject_pre_kept_referent_recording(self.log.format_version, &state, recorded)?;
             let game_before = game_on_board(&state);
             let first_strike_done_before = state
                 .combat
@@ -471,6 +473,7 @@ impl ReplayPlayer {
                 &applied.events,
                 recorded,
             )?;
+            reject_pre_zone_election_recording(self.log.format_version, &state, recorded.seq)?;
             let after_action_count = start_idx + offset as u32 + 1;
             for boundary in self
                 .log
@@ -506,6 +509,7 @@ impl ReplayPlayer {
                     &fast_forward.events,
                     recorded,
                 )?;
+                reject_pre_zone_election_recording(self.log.format_version, &state, recorded.seq)?;
             }
         }
         Ok(state)
@@ -1056,6 +1060,71 @@ fn reject_pre_explore_completion_recording(
         }),
         None => Ok(()),
     }
+}
+
+/// CR 608.2d + CR 701.23a: a recording made before
+/// `SEARCH_ZONE_ELECTION_FORMAT_VERSION` searched every zone of an "and/or"
+/// search without asking which ones. Replaying it stops at an election the
+/// recording never answered, so it is rejected at the action that opens one,
+/// whether the seek ends there or the next recorded action would settle it some
+/// other way (a concession). Every other recording replays as it was written.
+fn reject_pre_zone_election_recording(
+    format_version: Option<u32>,
+    state: &GameState,
+    index: u32,
+) -> Result<(), ReplayError> {
+    let predates_election =
+        format_version.is_none_or(|version| version < SEARCH_ZONE_ELECTION_FORMAT_VERSION);
+    if predates_election
+        && matches!(
+            state.waiting_for,
+            WaitingFor::NamedChoice {
+                purpose: Some(NamedChoicePurpose::SearchZones),
+                ..
+            }
+        )
+    {
+        return Err(ReplayError::Desync {
+            index,
+            message: format!(
+                "recording predates replay format version {SEARCH_ZONE_ELECTION_FORMAT_VERSION}: \
+                 it does not record which zones an \"and/or\" search looked through"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// CR 608.2c + CR 608.2h: before `SEARCH_ZONE_ELECTION_FORMAT_VERSION` a search
+/// that found nothing lost the object it was about, so "then that player
+/// shuffles" (Surgical Extraction) shuffled the caster's library. Replaying that
+/// pick now shuffles the right library, which no later recorded action need
+/// contradict, so the recording is rejected at the pick. An empty find that names
+/// the same player either way replays as it was written.
+fn reject_pre_kept_referent_recording(
+    format_version: Option<u32>,
+    state: &GameState,
+    recorded: &RecordedAction,
+) -> Result<(), ReplayError> {
+    let predates =
+        format_version.is_none_or(|version| version < SEARCH_ZONE_ELECTION_FORMAT_VERSION);
+    let finds_nothing = matches!(
+        &recorded.action,
+        GameAction::SelectCards { cards } if cards.is_empty()
+    );
+    if predates
+        && finds_nothing
+        && super::engine_resolution_choices::empty_find_names_another_player(state)
+    {
+        return Err(ReplayError::Desync {
+            index: recorded.seq,
+            message: format!(
+                "recording predates replay format version {SEARCH_ZONE_ELECTION_FORMAT_VERSION}: \
+                 a search that found nothing passed its next instruction to a different player"
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Verify owned passes against the pre-action window. Only untyped passes
@@ -5592,5 +5661,225 @@ mod tests {
         for recording in &recordings {
             recording.assert_replays(EXPLORE_COMPLETION_FORMAT_VERSION);
         }
+    }
+
+    // ───────────── Search-zone elections (format 13) ─────────────
+
+    fn zone_election_open(state: &GameState) -> bool {
+        matches!(
+            state.waiting_for,
+            WaitingFor::NamedChoice {
+                purpose: Some(NamedChoicePurpose::SearchZones),
+                ..
+            }
+        )
+    }
+
+    /// Dark Supplicant with three other Clerics to sacrifice and a Scion of
+    /// Darkness in P0's library: its ability is activated and paid for, and
+    /// waits on the stack.
+    fn supplicant_activated() -> (ExploreRecording, ObjectId) {
+        let db = CardDatabase::from_integration_fixture_cached().expect("integration fixture");
+        let p0 = PlayerId(0);
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for player in [p0, PlayerId(1)] {
+            scenario.with_library_top(player, &["Cover One", "Cover Two"]);
+        }
+        let supplicant = scenario.add_real_card(p0, "Dark Supplicant", Zone::Battlefield, &db);
+        let clerics: Vec<ObjectId> = (0..3)
+            .map(|_| scenario.add_real_card(p0, "Shrine Keeper", Zone::Battlefield, &db))
+            .collect();
+        let scion = scenario.add_real_card(p0, "Scion of Darkness", Zone::Library, &db);
+        let mut recording = ExploreRecording::new(scenario.build().state().clone());
+        recording.record(
+            p0,
+            GameAction::ActivateAbility {
+                source_id: supplicant,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+        assert!(
+            matches!(recording.live.waiting_for, WaitingFor::PayCost { .. }),
+            "reach: four Clerics leave a choice of three, got {:?}",
+            recording.live.waiting_for
+        );
+        recording.record(p0, GameAction::SelectCards { cards: clerics });
+        assert_eq!(recording.live.stack.len(), 1);
+        (recording, scion)
+    }
+
+    /// [`supplicant_activated`] recorded up to the election, and the sequence
+    /// number of the action that opened it.
+    fn supplicant_at_its_election() -> (ExploreRecording, ObjectId, u32) {
+        let (mut recording, scion) = supplicant_activated();
+        recording.drive(DigAnswer::PutBack, zone_election_open);
+        assert!(zone_election_open(&recording.live));
+        let opening = recording
+            .first_step("the election", |step| zone_election_open(&step.after))
+            .seq;
+        assert_eq!(opening + 1, recording.len());
+        (recording, scion, opening)
+    }
+
+    /// Every seek of a format 12 stamp up to `opening` replays, and every seek
+    /// past it is rejected there, naming format 13.
+    fn assert_election_rejected_at(recording: &ExploreRecording, opening: u32) {
+        for target in opening + 1..=recording.len() {
+            let mut player = recording.player(EXPLORE_COMPLETION_FORMAT_VERSION);
+            player.seek(opening).expect("the actions before replay");
+            let error = player
+                .seek(target)
+                .expect_err("the unanswered election is rejected");
+            assert!(
+                matches!(
+                    error,
+                    ReplayError::Desync { index, ref message }
+                        if index == opening && message.contains("replay format version 13")
+                ),
+                "{target}: {error:?}"
+            );
+        }
+    }
+
+    /// CR 608.2d + CR 701.23a: a current recording holds the elected zones, so a
+    /// seek stops at the open election and a seek past it repeats the search,
+    /// the Scion's arrival and the shuffle.
+    #[test]
+    fn a_recorded_zone_election_replays() {
+        let (mut recording, scion, opening) = supplicant_at_its_election();
+        let p0 = PlayerId(0);
+        recording.record(
+            p0,
+            GameAction::ChooseOption {
+                choice: "Hand + Library".to_string(),
+            },
+        );
+        recording.record(p0, GameAction::SelectCards { cards: vec![scion] });
+        let delivery = &recording.steps.last().expect("the pick").events;
+        assert!(delivery.iter().any(|event| matches!(
+            event,
+            GameEvent::PlayerPerformedAction {
+                player_id,
+                action: crate::types::events::PlayerActionKind::ShuffledLibrary,
+                ..
+            } if *player_id == p0
+        )));
+
+        let mut player = recording.player(SEARCH_ZONE_ELECTION_FORMAT_VERSION);
+        let at_election = player.seek(opening + 1).expect("the election replays");
+        assert!(zone_election_open(at_election));
+        assert!(matches!(
+            at_election.waiting_for,
+            WaitingFor::NamedChoice { player, .. } if player == p0
+        ));
+        let finished = player.seek(recording.len()).expect("the search replays");
+        assert_eq!(finished.objects[&scion].zone, Zone::Battlefield);
+        recording.assert_replays(SEARCH_ZONE_ELECTION_FORMAT_VERSION);
+    }
+
+    /// An older recording of the same activation went straight to its card pick.
+    /// It is rejected at the action that opens the election: with that pick next,
+    /// with a concession next, or with nothing next.
+    #[test]
+    fn a_format_12_recording_is_rejected_where_it_would_elect_zones() {
+        let p0 = PlayerId(0);
+        let p1 = PlayerId(1);
+        let (recording, _, opening) = supplicant_at_its_election();
+        assert_election_rejected_at(&recording, opening);
+
+        let (mut recording, scion, opening) = supplicant_at_its_election();
+        recording
+            .log
+            .push_action(p0, GameAction::SelectCards { cards: vec![scion] });
+        assert_election_rejected_at(&recording, opening);
+
+        let (mut recording, _, opening) = supplicant_at_its_election();
+        recording.record(p1, GameAction::Concede { player_id: p1 });
+        assert_election_rejected_at(&recording, opening);
+        recording.assert_replays(SEARCH_ZONE_ELECTION_FORMAT_VERSION);
+    }
+
+    /// The election can also open inside a recorded Resolve All, whose grant is
+    /// the last action before it.
+    #[test]
+    fn a_format_12_resolve_all_that_would_elect_zones_is_rejected() {
+        let (p0, p1) = (PlayerId(0), PlayerId(1));
+        let mut initial = supplicant_activated().0.live;
+        for player in [p0, p1] {
+            initial.auto_pass.insert(
+                player,
+                AutoPassMode::UntilTurnBoundary {
+                    until: TurnBoundary::EndOfCurrentTurn,
+                },
+            );
+        }
+        let begin = GameAction::BeginResolveAll {
+            max_resolutions: 0,
+            scope: ResolveAllScope::Shared,
+        };
+        apply(&mut initial, p0, begin).expect("P0 begins Resolve All consent");
+        let WaitingFor::ResolveAllConsent { epoch, .. } = initial.waiting_for else {
+            panic!("P1 is asked for consent, got {:?}", initial.waiting_for);
+        };
+        initial
+            .resolve_all_consent_run
+            .as_mut()
+            .expect("the consent prompt retains its private run")
+            .auto_pass_baseline = None;
+        initial.auto_pass.remove(&p0);
+
+        let mut recording = ExploreRecording::new(initial);
+        recording.record(
+            p1,
+            GameAction::RespondResolveAllConsent {
+                epoch,
+                decision: ResolveAllConsentDecision::Grant,
+            },
+        );
+        resolve_all_ready_prefix(&mut recording.live, p0)
+            .expect("the Resolve All prefix is representable");
+        recording.log.push_resolve_all_boundary(p0);
+        assert!(
+            zone_election_open(&recording.live),
+            "reach: the boundary opens the election, got {:?}",
+            recording.live.waiting_for
+        );
+
+        assert_election_rejected_at(&recording, recording.steps[0].seq);
+        recording.assert_replays(SEARCH_ZONE_ELECTION_FORMAT_VERSION);
+    }
+
+    /// CR 701.23a: a recording whose searches name their zones needs no election
+    /// and still replays at its own version.
+    #[test]
+    fn a_format_12_fixed_zone_search_still_replays() {
+        let db = CardDatabase::from_integration_fixture_cached().expect("integration fixture");
+        let p0 = PlayerId(0);
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let wilds = scenario.add_real_card(p0, "Evolving Wilds", Zone::Battlefield, &db);
+        let forest = scenario.add_real_card(p0, "Forest", Zone::Library, &db);
+        let mut recording = ExploreRecording::new(scenario.build().state().clone());
+        recording.record(
+            p0,
+            GameAction::ActivateAbility {
+                source_id: wilds,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+        recording.drive(DigAnswer::PutBack, |state| {
+            matches!(state.waiting_for, WaitingFor::SearchChoice { .. })
+        });
+        recording.record(
+            p0,
+            GameAction::SelectCards {
+                cards: vec![forest],
+            },
+        );
+        assert_eq!(recording.live.objects[&forest].zone, Zone::Battlefield);
+        recording.assert_replays(EXPLORE_COMPLETION_FORMAT_VERSION);
     }
 }

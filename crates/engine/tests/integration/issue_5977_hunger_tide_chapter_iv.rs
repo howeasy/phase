@@ -22,12 +22,14 @@ use engine::game::zones::create_object;
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
-use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::game_state::{GameState, NamedChoicePurpose, WaitingFor};
 use engine::types::identifiers::{CardId, ObjectId};
 use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
+
+use crate::support::elect_search_zones;
 
 const HUNGER_TIDE_ORACLE: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after IV.)\nI, II, III — Create a 1/1 black and green Insect creature token.\nIV — Sacrifice any number of creatures. Search your library and/or graveyard for a creature card with mana value less than or equal to the number of creatures sacrificed this way and put it onto the battlefield. If you search your library this way, shuffle.";
 
@@ -163,6 +165,13 @@ fn resolve_chapter_iv_choices(
                         "sacrificed creature {id:?} must be in graveyard"
                     );
                 }
+            }
+            // CR 608.2d: "your library and/or graveyard".
+            WaitingFor::NamedChoice {
+                purpose: Some(NamedChoicePurpose::SearchZones),
+                ..
+            } => {
+                elect_search_zones(runner, P0, "Graveyard + Library");
             }
             WaitingFor::SearchChoice {
                 player,

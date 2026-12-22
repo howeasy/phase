@@ -3,8 +3,8 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, take_till1, take_until};
 use nom::character::complete::space1;
 use nom::combinator::{all_consuming, map, opt, peek, rest, value, verify};
-use nom::multi::separated_list1;
-use nom::sequence::{preceded, terminated};
+use nom::multi::{many0, separated_list1};
+use nom::sequence::{pair, preceded, terminated};
 use nom::Parser;
 
 use super::super::oracle_nom::bridge::nom_on_lower;
@@ -28,8 +28,8 @@ use crate::parser::oracle_ir::diagnostic::OracleDiagnostic;
 use crate::types::ability::{
     AggregateFunction, ChooseFromZoneConstraint, Comparator, ControllerRef, FilterProp,
     ObjectProperty, ObjectScope, QuantityExpr, QuantityRef, SearchDestinationSplit,
-    SearchSelectionConstraint, SharedQuality, SharedQualityRelation, TargetFilter, TypeFilter,
-    TypedFilter,
+    SearchSelectionConstraint, SearchZonePolicy, SharedQuality, SharedQualityRelation,
+    TargetFilter, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::{CoreType, Supertype};
 #[cfg(test)]
@@ -1013,39 +1013,73 @@ fn parse_name_terminator(input: &str) -> Result<(&str, ()), nom::Err<OracleError
 }
 
 /// CR 701.23a: Match a separator between zones in a zone list — handles commas,
-/// "and", "or", and the "and/or" conjunction in any combination. Longer forms
-/// are tried first so the list parser consumes the whole connective.
-fn parse_search_zone_separator(input: &str) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
-    value(
-        (),
-        alt((
-            tag(", and/or "),
-            tag(", and "),
-            tag(", or "),
-            tag(" and/or "),
-            tag(" and "),
-            tag(" or "),
-            tag(", "),
-        )),
-    )
+/// "and", "or", and the "and/or" conjunction in any combination — and the zone
+/// policy that connective prints. Longer forms are tried first so the list
+/// parser consumes the whole connective.
+///
+/// CR 608.2d: only "and/or" offers the searcher a choice of zones; a comma, a
+/// plain "and" and a bare "or" keep searching every listed zone.
+fn parse_search_zone_separator(
+    input: &str,
+) -> Result<(&str, SearchZonePolicy), nom::Err<OracleError<'_>>> {
+    alt((
+        value(
+            SearchZonePolicy::ChooseSubset,
+            alt((tag(", and/or "), tag(" and/or "))),
+        ),
+        value(
+            SearchZonePolicy::AllListed,
+            alt((
+                tag(", and "),
+                tag(", or "),
+                tag(" and "),
+                tag(" or "),
+                tag(", "),
+            )),
+        ),
+    ))
     .parse(input)
 }
 
-/// CR 701.23a: The zone list of a "search <possessive> <zones> for …" clause:
-/// the zones parsed, and the text left after the last recognized zone.
-fn search_zone_list(lower: &str) -> Option<(Vec<Zone>, &str)> {
-    fn run(input: &str) -> Result<(Vec<Zone>, &str), nom::Err<OracleError<'_>>> {
+/// CR 109.5: Whose zones a search clause's possessive names. Only "your" makes
+/// the ability's controller both the searcher and the zones' owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchZonePossessive {
+    Your,
+    AnotherPlayer,
+}
+
+/// The zone list a search clause prints: the zones in printed order, the policy
+/// of the list's last connective, and the text after the last recognized zone.
+struct PrintedSearchZones<'a> {
+    zones: Vec<Zone>,
+    policy: SearchZonePolicy,
+    rest: &'a str,
+}
+
+/// CR 701.23a: The zone list of a "search <possessive> <zones> for …" clause.
+///
+/// CR 608.2d: the last connective governs the whole flat list ("your graveyard,
+/// hand, and/or library" elects among all three). The election is bound only for
+/// the controller searching their own zones: the "If you search your library
+/// this way, shuffle" guard reads the controller's search, so another player's
+/// "their library and/or graveyard" keeps searching every listed zone.
+fn search_zone_list(lower: &str) -> Option<PrintedSearchZones<'_>> {
+    fn run(input: &str) -> Result<PrintedSearchZones<'_>, nom::Err<OracleError<'_>>> {
         let (input, _) = take_until::<_, _, OracleError<'_>>("search ").parse(input)?;
         let (input, _) = tag("search ").parse(input)?;
-        // Strip the possessive that precedes the zone list. Multi-zone tutors are
-        // always controller-owned ("your"); the opponent-search forms remain
-        // single-zone and never reach here.
-        let (input, _) = opt(alt((
-            tag("your "),
-            tag("their "),
-            tag("target player's "),
-            tag("target opponent's "),
-            tag("an opponent's "),
+        // The possessive that precedes the zone list.
+        let (input, possessive) = opt(alt((
+            value(SearchZonePossessive::Your, tag("your ")),
+            value(
+                SearchZonePossessive::AnotherPlayer,
+                alt((
+                    tag("their "),
+                    tag("target player's "),
+                    tag("target opponent's "),
+                    tag("an opponent's "),
+                )),
+            ),
         )))
         .parse(input)?;
         // `take_until` yields `(remaining, consumed_before)` — the zone list is
@@ -1053,9 +1087,27 @@ fn search_zone_list(lower: &str) -> Option<(Vec<Zone>, &str)> {
         let (_, region) = take_until(" for ").parse(input)?;
         // Reuse the canonical zone-word combinator (handles plurals + the full
         // zone vocabulary).
-        let (rest, zones) =
-            separated_list1(parse_search_zone_separator, parse_zone_word).parse(region)?;
-        Ok((zones, rest))
+        let (rest, (first, further)) = pair(
+            parse_zone_word,
+            many0(pair(parse_search_zone_separator, parse_zone_word)),
+        )
+        .parse(region)?;
+        let printed_policy = further
+            .last()
+            .map(|(policy, _)| *policy)
+            .unwrap_or_default();
+        let policy = match possessive {
+            Some(SearchZonePossessive::Your) => printed_policy,
+            Some(SearchZonePossessive::AnotherPlayer) | None => SearchZonePolicy::AllListed,
+        };
+        let zones = std::iter::once(first)
+            .chain(further.into_iter().map(|(_, zone)| zone))
+            .collect();
+        Ok(PrintedSearchZones {
+            zones,
+            policy,
+            rest,
+        })
     }
     run(lower).ok()
 }
@@ -1065,7 +1117,12 @@ fn search_zone_list(lower: &str) -> Option<(Vec<Zone>, &str)> {
 /// searched zones in [`parse_search_library_details`].
 pub(super) fn classify_search_zone_list(lower: &str) -> SearchZoneList {
     const SEARCHABLE: [Zone; 3] = [Zone::Graveyard, Zone::Hand, Zone::Library];
-    let Some((zones, rest)) = search_zone_list(lower) else {
+    let Some(PrintedSearchZones {
+        zones,
+        policy,
+        rest,
+    }) = search_zone_list(lower)
+    else {
         return SearchZoneList::Unlisted;
     };
     // A further list leg that the zone vocabulary doesn't read.
@@ -1083,7 +1140,7 @@ pub(super) fn classify_search_zone_list(lower: &str) -> SearchZoneList {
         .filter(|z| zones.contains(z))
         .collect();
     if set.len() >= 2 {
-        SearchZoneList::Zones(set)
+        SearchZoneList::Zones { zones: set, policy }
     } else {
         SearchZoneList::Unlisted
     }
@@ -3206,7 +3263,10 @@ mod tests {
             let details = parse_search_library_details(lower, &mut ctx);
             assert_eq!(
                 details.source_zones,
-                SearchZoneList::Zones(vec![Zone::Graveyard, Zone::Hand, Zone::Library]),
+                SearchZoneList::Zones {
+                    zones: vec![Zone::Graveyard, Zone::Hand, Zone::Library],
+                    policy: SearchZonePolicy::ChooseSubset,
+                },
                 "multi-zone detection failed for {lower:?}"
             );
         }
@@ -3228,6 +3288,85 @@ mod tests {
         assert_eq!(single.source_zones, SearchZoneList::Unlisted);
     }
 
+    /// CR 608.2d + CR 701.23a: the last connective of the controller's own zone
+    /// list decides whether zones are elected, whatever the printed order, the
+    /// zone count, or the serial comma. "And", "or" and another player's list
+    /// keep searching every listed zone.
+    #[test]
+    fn zone_list_connective_decides_the_zone_policy() {
+        use SearchZonePolicy::{AllListed, ChooseSubset};
+        const TWO: &[Zone] = &[Zone::Graveyard, Zone::Library];
+        const THREE: &[Zone] = &[Zone::Graveyard, Zone::Hand, Zone::Library];
+        for (list, zones, policy) in [
+            // Finale of Devastation, Arachnus Spinner, Last Light of Durin's Day.
+            ("your library and/or graveyard", TWO, ChooseSubset),
+            ("your graveyard and/or library", TWO, ChooseSubset),
+            (
+                "your hand and/or library",
+                &[Zone::Hand, Zone::Library][..],
+                ChooseSubset,
+            ),
+            // Dark Supplicant, Runed Crown, Agency Outfitter.
+            ("your graveyard, hand, and/or library", THREE, ChooseSubset),
+            ("your library, hand, and/or graveyard", THREE, ChooseSubset),
+            ("your graveyard, hand and/or library", THREE, ChooseSubset),
+            // Doomsday, Kassandra, Eagle Bearer.
+            ("your library and graveyard", TWO, AllListed),
+            ("your graveyard, hand, and library", THREE, AllListed),
+            ("your graveyard, hand or library", THREE, AllListed),
+            // Auditore Ambush, Unmoored Ego.
+            ("their library and/or graveyard", TWO, AllListed),
+            (
+                "target opponent's graveyard, hand, and library",
+                THREE,
+                AllListed,
+            ),
+        ] {
+            assert_eq!(
+                classify_search_zone_list(&format!("search {list} for a creature card")),
+                SearchZoneList::Zones {
+                    zones: zones.to_vec(),
+                    policy,
+                },
+                "{list:?}"
+            );
+        }
+        // Turtles Forever, Invasion of Arcavios, and a leg inside the list.
+        for list in [
+            "your library and/or outside the game",
+            "your library, graveyard, and/or outside the game",
+            "your graveyard, sideboard, and/or library",
+        ] {
+            assert_eq!(
+                classify_search_zone_list(&format!("search {list} for a creature card")),
+                SearchZoneList::Unrepresentable,
+                "{list:?}"
+            );
+        }
+    }
+
+    /// CR 701.23a: "for" ends the zone list, so Captain Kirk's "or" between the
+    /// two cards it may find is one filter and not a further zone.
+    #[test]
+    fn zone_election_is_separate_from_a_candidate_disjunction() {
+        let details = parse_search_library_details(
+            "search your library and/or graveyard for a basic land card or a card named starship enterprise, reveal it, and put it into your hand",
+            &mut ParseContext::default(),
+        );
+        assert_eq!(
+            details.source_zones,
+            SearchZoneList::Zones {
+                zones: vec![Zone::Graveyard, Zone::Library],
+                policy: SearchZonePolicy::ChooseSubset,
+            }
+        );
+        assert_eq!(details.count, QuantityExpr::Fixed { value: 1 });
+        let TargetFilter::Or { filters } = &details.filter else {
+            panic!("expected one disjunction, got {:?}", details.filter);
+        };
+        assert_eq!(filters.len(), 2, "{filters:?}");
+    }
+
     #[test]
     fn multi_zone_chosen_name_exile_search_has_exile_destination() {
         // CR 201.2 + CR 701.23a + CR 701.18a: Unmoored Ego / The Stone Brain
@@ -3240,7 +3379,10 @@ mod tests {
 
         assert_eq!(
             details.source_zones,
-            SearchZoneList::Zones(vec![Zone::Graveyard, Zone::Hand, Zone::Library])
+            SearchZoneList::Zones {
+                zones: vec![Zone::Graveyard, Zone::Hand, Zone::Library],
+                policy: SearchZonePolicy::AllListed,
+            }
         );
         assert!(details.up_to);
         assert_eq!(details.count, QuantityExpr::Fixed { value: 4 });

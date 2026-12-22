@@ -23488,6 +23488,7 @@ fn parse_threshold_land_balance_ir(
         selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
         split: None,
         source_zones: vec![Zone::Library],
+        zone_policy: Default::default(),
     });
     search.sub_ability = Some(Box::new(delivery));
 
@@ -23719,6 +23720,7 @@ fn parse_uneven_land_search_ir(
         selection_constraint: crate::types::ability::SearchSelectionConstraint::None,
         split: None,
         source_zones: vec![Zone::Library],
+        zone_policy: Default::default(),
     });
     search.sub_ability = Some(Box::new(delivery));
 
@@ -24310,19 +24312,37 @@ fn parsed_for_each_quantity_effect(
     }
 }
 
+/// CR 701.23a + CR 608.2d: bind a controller-defaulted search to the player the
+/// chain names. The zone election is offered only to the ability's controller,
+/// whose search the "If you search your library this way" guard reads, so a
+/// search bound to a named player searches every listed zone.
+fn bind_search_to_named_player(
+    target_player: &mut Option<TargetFilter>,
+    zone_policy: &mut crate::types::ability::SearchZonePolicy,
+    player: TargetFilter,
+) {
+    *target_player = Some(player);
+    *zone_policy = crate::types::ability::SearchZonePolicy::AllListed;
+}
+
 fn bind_search_library_for_each_antecedent(
     effect: &mut Effect,
     target: &TargetFilter,
     text_lower: &str,
 ) {
-    if let Effect::SearchLibrary { target_player, .. } = effect {
+    if let Effect::SearchLibrary {
+        target_player,
+        zone_policy,
+        ..
+    } = effect
+    {
         if target_player
             .as_ref()
             .is_some_and(search_library_target_player_is_for_each_antecedent)
             || (target_player.is_none()
                 && nom_primitives::scan_contains(text_lower, "search that player's "))
         {
-            *target_player = Some(target.clone());
+            bind_search_to_named_player(target_player, zone_policy, target.clone());
         }
     }
 }
@@ -39084,9 +39104,10 @@ fn apply_anchor_subject(
         }
         Effect::SearchLibrary {
             target_player: tp @ None,
+            zone_policy,
             ..
         } if !owner_anchor && !preserve_search_controller => {
-            *tp = Some(anchor.clone());
+            bind_search_to_named_player(tp, zone_policy, anchor.clone());
         }
         // CR 608.2c: "If that player does, they reveal …" after a source-owner
         // shuffle names the same owner. The chain anchor is the parser's shared
@@ -40550,9 +40571,10 @@ fn sync_player_into_nested_shuffle_sub(
             }
             Effect::SearchLibrary {
                 target_player: target_player @ None,
+                zone_policy,
                 ..
             } => {
-                *target_player = Some(subject_filter.clone());
+                bind_search_to_named_player(target_player, zone_policy, subject_filter.clone());
             }
             _ => {}
         }
@@ -41196,14 +41218,16 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         // library" earlier in the pipeline.
         Effect::SearchLibrary {
             target_player: target_player @ None,
+            zone_policy,
             ..
         } if subject_names_player && subject_filter != TargetFilter::Controller => {
             // The subject searches its own library, and only the context refs
             // `search_library::searcher_is_library_owner` lists say so.
-            *target_player = Some(match subject_filter {
+            let searcher = match subject_filter {
                 TargetFilter::ParentTarget => TargetFilter::ParentTargetController,
                 other => other,
-            });
+            };
+            bind_search_to_named_player(target_player, zone_policy, searcher);
         }
         // CR 508.1d / CR 509.1c + CR 611.2c: "<set-scoped subject> attack(s) this
         // combat if able" / "... must be blocked ...". A non-targeted set subject
@@ -54960,6 +54984,7 @@ fn commit_inherited_search_delivery(
                 search.parsed.effect,
                 Effect::SearchLibrary {
                     ref source_zones,
+                    zone_policy: crate::types::ability::SearchZonePolicy::AllListed,
                     filter: TargetFilter::Typed(_),
                     count: QuantityExpr::Fixed { value: 1 },
                     reveal: false,

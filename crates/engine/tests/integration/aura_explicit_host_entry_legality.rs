@@ -65,7 +65,7 @@ use engine::types::player::PlayerId;
 use engine::types::resolution::ResolutionFrame;
 use engine::types::zones::Zone;
 
-use crate::support::shared_card_db;
+use crate::support::{elect_search_zones, shared_card_db};
 
 /// Pass priority until the stack is empty or a prompt other than priority is
 /// open, collecting every event the passes emit.
@@ -226,6 +226,11 @@ fn boonweaver_search(
         GameAction::DecideOptionalEffect { accept: true },
         &mut events,
     );
+    events.extend(elect_search_zones(
+        &mut runner,
+        P0,
+        "Graveyard + Hand + Library",
+    ));
     (runner, giant, ids, events)
 }
 
@@ -711,6 +716,11 @@ fn runed_crown_rune_of_might_enters_attached_to_equipment() {
         GameAction::DecideOptionalEffect { accept: true },
         &mut events,
     );
+    events.extend(elect_search_zones(
+        &mut runner,
+        P0,
+        "Graveyard + Hand + Library",
+    ));
     choose_search(&mut runner, rune, &mut events);
 
     assert_settled(&runner);
@@ -1855,6 +1865,11 @@ fn lattice_giant(extra: Extra) -> (GameRunner, ObjectId, ObjectId, Vec<GameEvent
         GameAction::DecideOptionalEffect { accept: true },
         &mut events,
     );
+    events.extend(elect_search_zones(
+        &mut runner,
+        P0,
+        "Graveyard + Hand + Library",
+    ));
     (runner, giant, pacifism, events)
 }
 

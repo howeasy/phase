@@ -45,7 +45,7 @@ use engine::types::ability::{
     SubAbilityLink, TargetFilter, TargetRef,
 };
 use engine::types::actions::{CastChoice, GameAction, ResolutionOptionalPaymentChoice};
-use engine::types::events::GameEvent;
+use engine::types::events::{GameEvent, PlayerActionKind};
 use engine::types::format::{ChallengeDeck, FormatConfig};
 use engine::types::game_state::{
     ActiveSearchDecisionAuthority, GameState, PayCostKind, PendingCostMoveResume,
@@ -449,10 +449,11 @@ fn pass_until_prompt(runner: &mut GameRunner) -> Vec<GameEvent> {
     events
 }
 
-fn concede(runner: &mut GameRunner, player: PlayerId) {
+fn concede(runner: &mut GameRunner, player: PlayerId) -> Vec<GameEvent> {
     runner
         .act(GameAction::Concede { player_id: player })
-        .expect("a concession is accepted");
+        .expect("a concession is accepted")
+        .events
 }
 
 fn hand_size(runner: &GameRunner, player: PlayerId) -> usize {
@@ -965,6 +966,53 @@ fn the_prompt_owner_conceding_ends_the_game() {
 
     assert!(runner.state().players[0].is_eliminated);
     assert_finished_game_retired_its_resolution(&runner, Some(P1));
+}
+
+/// CR 104.3a + CR 608.2d: either player concedes while Vraska's Scorn waits for its zone election, or for the
+/// card its elected search may find. The parked search goes with the game, and the concession neither searches
+/// nor shuffles a library.
+#[test]
+fn conceding_under_a_zone_election_or_its_search_ends_the_game() {
+    for elected in [false, true] {
+        for leaver in [P0, P1] {
+            let mut runner = vraskas_scorn_at_its_offer(None);
+            runner
+                .act(GameAction::DecideOptionalEffect { accept: true })
+                .expect("P0 searches");
+            assert_eq!(
+                crate::support::offered_search_zones(runner.state(), P0),
+                ["Graveyard", "Library", "Graveyard + Library"]
+            );
+            if elected {
+                // A findable Vraska keeps the search open.
+                let vraska = runner.state().players[0].library[0];
+                let card = runner.state_mut().objects.get_mut(&vraska).unwrap();
+                card.name = "Vraska, Scheming Gorgon".to_string();
+                card.base_name = card.name.clone();
+                crate::support::elect_search_zones(&mut runner, P0, "Library");
+                assert!(matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::SearchChoice { player: P0, .. }
+                ));
+            }
+
+            let events = concede(&mut runner, leaver);
+
+            assert!(
+                !events.iter().any(|event| matches!(
+                    event,
+                    GameEvent::PlayerPerformedAction {
+                        action: PlayerActionKind::SearchedLibrary
+                            | PlayerActionKind::ShuffledLibrary,
+                        ..
+                    }
+                )),
+                "elected {elected}, {leaver:?} leaves: {events:?}"
+            );
+            let winner = if leaver == P0 { P1 } else { P0 };
+            assert_finished_game_retired_its_resolution(&runner, Some(winner));
+        }
+    }
 }
 
 /// CR 104.3a: P1 concedes while Shadow Slice (verbatim, cipher as its keyword)

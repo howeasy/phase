@@ -6121,6 +6121,9 @@ fn rw_effect(
         }
         Effect::SearchLibrary {
             source_zones: _,
+            // CR 608.2d: an elective search writes at most what the pooled
+            // search over the same zones writes.
+            zone_policy: _,
             filter: _,
             count,
             reveal: _,
@@ -11737,6 +11740,7 @@ mod tests {
     fn search_own() -> Effect {
         Effect::SearchLibrary {
             source_zones: vec![Zone::Library],
+            zone_policy: Default::default(),
             filter: creature(),
             count: qfix(1),
             reveal: false,

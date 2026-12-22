@@ -19212,6 +19212,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Graveyard, Zone::Library],
+            zone_policy: Default::default(),
         };
         let result = parse_followup_continuation_ast(
             "Put the chosen cards on top of your library in any order.",
@@ -19236,6 +19237,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Graveyard, Zone::Library],
+            zone_policy: Default::default(),
         };
         let result = parse_followup_continuation_ast(
             "Exile the rest.",
@@ -19255,6 +19257,7 @@ mod tests {
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![Zone::Library],
+            zone_policy: Default::default(),
         };
         assert_eq!(
             parse_followup_continuation_ast(
