@@ -52,6 +52,10 @@ interface PopoverMenuProps {
   ariaLabel: string;
   /** The default menu preserves existing action-menu semantics. */
   variant?: "menu" | "dialog";
+  /** For a `dialog` panel: Tab off either end closes it and returns to the
+   *  trigger. The panel sits at the end of the page, so Tab would otherwise
+   *  leave the page. */
+  closeOnTabOut?: boolean;
   /** Keep activation of the default trigger and of focused board-menu options
    *  out of global game shortcuts, and keep an open menu's Escape to closing
    *  it. A `renderTrigger` element handles its own activation keys. */
@@ -99,6 +103,7 @@ export function PopoverMenu({
   ariaLabel,
   variant = "menu",
   ownsActivationKeys = false,
+  closeOnTabOut = false,
   focusWhenTriggerHidden,
   menuWidthPx = 224,
   matchTriggerScale = false,
@@ -401,6 +406,15 @@ export function PopoverMenu({
               // Keep dialog controls' native defaults without invoking game shortcuts.
               event.stopPropagation();
               if (event.key === "Escape") close();
+              if (event.key !== "Tab" || !closeOnTabOut) return;
+              const controls = tabbableElements(event.currentTarget);
+              const active = document.activeElement;
+              const leaving = event.shiftKey
+                ? active === event.currentTarget || active === controls[0]
+                : active === controls.at(-1);
+              if (!leaving) return;
+              event.preventDefault();
+              close();
             } : ownsActivationKeys ? keepActivationKeys : undefined}
             style={{
               top: style.top,
