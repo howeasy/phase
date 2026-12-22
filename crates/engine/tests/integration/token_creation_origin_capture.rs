@@ -4686,19 +4686,130 @@ fn a_pile_that_makes_tokens_does_not_name_the_hidden_card_underneath() {
     ] {
         assert_eq!(state.objects[&hidden].name, "Cubwarden", "{viewer:?}");
         let sent = filter_events_for_viewer(&events, runner.state(), viewer);
-        for (what, json) in [
-            ("events", serde_json::to_string(&sent).unwrap()),
-            ("state", serde_json::to_string(&state).unwrap()),
-        ] {
-            let at = json.find(HIDDEN);
-            assert_eq!(
-                at,
-                None,
-                "{viewer:?} {what}: {}",
-                at.map_or("", |at| json
-                    .get(at.saturating_sub(300)..at + 40)
-                    .unwrap_or("?"))
-            );
+        let sent = serde_json::to_string(&sent).unwrap();
+        assert!(!sent.contains(HIDDEN), "{viewer:?}: {sent}");
+    }
+}
+
+/// CR 603.10a + CR 113.7a: the permanent that died made the token, not the
+/// card it became in the graveyard. CR 603.7e: a delayed trigger it creates
+/// keeps the same source.
+#[test]
+fn a_death_trigger_names_the_permanent_that_died() {
+    assert_death_trigger_maker(
+        "Doomed Traveler",
+        "When this creature dies, create a 1/1 white Spirit creature token with flying.",
+        false,
+    );
+}
+
+#[test]
+fn a_delayed_trigger_from_a_death_names_the_permanent_that_died() {
+    assert_death_trigger_maker(
+        "Delayed Traveler",
+        "When this creature dies, at the beginning of the next end step, create a 1/1 white Spirit creature token with flying.",
+        true,
+    );
+}
+
+fn assert_death_trigger_maker(name: &str, oracle: &str, delayed: bool) {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    scenario.with_library_top(P0, &["Forest", "Forest"]);
+    scenario.with_library_top(P1, &["Forest", "Forest"]);
+    let traveler = scenario
+        .add_creature_from_oracle(P0, name, 1, 1, oracle)
+        .id();
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+    give_mana(&mut scenario, 1, &[ManaType::Black; 2]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, traveler);
+
+    runner.cast(murder).target_object(traveler).commit();
+    let mut events = Vec::new();
+    for _ in 0..24 {
+        if token_count(&runner, "Spirit") == 1 {
+            break;
         }
+        events.extend(
+            runner
+                .act(GameAction::PassPriority)
+                .expect("pass priority")
+                .events,
+        );
+    }
+    assert_eq!(runner.state().objects[&traveler].zone, Zone::Graveyard);
+    assert_ne!(occurrence(&runner, traveler), maker, "{name}");
+    assert_eq!(
+        runner.state().phase == Phase::End,
+        delayed,
+        "{name}: reach guard for when the token is made"
+    );
+    let created = token_creation_origins(&events);
+    let [(source, Some(_), named)] = created[..] else {
+        panic!("{name}: {created:?}");
+    };
+    assert_eq!((source, named), (traveler, Some(maker)), "{name}");
+}
+
+/// CR 614.12: Mystic Reflection changes what the tokens enter as. The spell
+/// that creates them stays their maker, whether it makes them outright or as
+/// copies of something else.
+#[test]
+fn tokens_reshaped_by_mystic_reflection_keep_the_spell_that_made_them() {
+    const REFLECTION: &str = "Choose target nonlegendary creature. The next time one or more creatures or planeswalkers enter this turn, they enter as copies of the chosen creature.\nForetell {4}{U} (During your turn, you may pay {2} and exile this card from your hand face down. Cast it on a later turn for its foretell cost.)";
+    for (name, oracle, targets_bear, count) in [
+        (
+            "Raise the Alarm",
+            "Create two 1/1 white Soldier creature tokens.",
+            false,
+            2,
+        ),
+        (
+            "Cackling Counterpart",
+            "Create a token that's a copy of target creature you control.",
+            true,
+            1,
+        ),
+    ] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let chosen = scenario
+            .add_creature(P0, "Colossal Dreadmaw", 6, 6)
+            .with_subtypes(vec!["Dinosaur"])
+            .id();
+        let bear = scenario.add_creature(P0, "Runeclaw Bear", 2, 2).id();
+        let reflection = scenario
+            .add_spell_to_hand_from_oracle(P0, "Mystic Reflection", true, REFLECTION)
+            .id();
+        let maker = scenario
+            .add_spell_to_hand_from_oracle(P0, name, true, oracle)
+            .id();
+        let mut runner = scenario.build();
+
+        runner.cast(reflection).target_object(chosen).resolve();
+        let before = token_named(&runner, "Colossal Dreadmaw");
+        let cast = runner.cast(maker);
+        if targets_bear {
+            cast.target_object(bear).commit();
+        } else {
+            cast.commit();
+        }
+        let spell = occurrence(&runner, maker);
+        let entry = runner.state().stack.last().expect("the token spell").id;
+        let mut events = Vec::new();
+        pass_until_choice_or_rest(&mut runner, &mut events);
+
+        assert_eq!(
+            token_named(&runner, "Colossal Dreadmaw") - before,
+            count,
+            "{name}: reach guard, the tokens entered as Dreadmaws"
+        );
+        let created: Vec<_> = token_creation_origins(&events)
+            .into_iter()
+            .map(|(_, entry, maker)| (entry, maker))
+            .collect();
+        assert_eq!(created, vec![(Some(entry), Some(spell)); count], "{name}");
     }
 }

@@ -18330,9 +18330,14 @@ fn apply_replacement_with(
                         _ => {}
                     }
                 }
-                if let (Some(copy_spec), ProposedEvent::CreateToken { copy, .. }) =
+                if let (Some(mut copy_spec), ProposedEvent::CreateToken { spec, copy, .. }) =
                     (entry_copy.clone(), &mut new_event)
                 {
+                    // CR 614.12: this changes how the tokens enter, not what
+                    // creates them, so they keep their recorded maker.
+                    copy_spec.creation_origin = copy
+                        .as_ref()
+                        .map_or(spec.creation_origin, |copy| copy.creation_origin);
                     *copy = Some(Box::new(copy_spec));
                 }
                 if let (

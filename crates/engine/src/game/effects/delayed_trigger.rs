@@ -1244,6 +1244,12 @@ pub fn resolve(
                     .push(crate::types::ability::ChosenAttribute::Color(color));
             }
         }
+        let recorded = *ability.creation_origin.get();
+        if !recorded.is_empty()
+            && recorded.source_incarnation != Some(source_context.identity.reference)
+        {
+            delayed_ability.capture_delayed_maker(recorded.source_incarnation);
+        }
         delayed_ability.set_trigger_source_recursive(source_context);
     }
 
