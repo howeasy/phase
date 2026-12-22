@@ -3,5 +3,5 @@
     "full",
     "wire"
   ],
-  "reason": "Add optional GameEvent::TokenCreated.stack_entry and source_incarnation fields. This phase emits neither key and continues to accept older keyless event JSON. The full-game and P2P wire versions advance together."
+  "reason": "Add optional GameEvent::TokenCreated.stack_entry and source_incarnation fields. The engine sends each key only when it knows the value, and still accepts older event JSON without them. The full-game and P2P wire versions advance together."
 }
