@@ -10862,6 +10862,7 @@ fn scan_token_spec(spec: &TokenSpec, mode: ScanMode) -> Axes<'_> {
         blocking_attacker: _,
         blocking_attacker_incarnation: _,
         creation_origin: _,
+        blocking_choice: _,
     } = spec;
     let TokenCharacteristics {
         // Display name, fixed P/T/loyalty, types/subtypes/supertypes and colors
@@ -20177,6 +20178,7 @@ mod comparator_query_tests {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
                 creation_origin: Default::default(),
+                blocking_choice: Default::default(),
             }
         };
         for carrier in ["keywords", "static_abilities", "sacrifice_at"] {

@@ -14822,6 +14822,7 @@ fn token_description_to_spec(
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
         creation_origin: crate::types::display_only::DisplayOnly::default(),
+        blocking_choice: Default::default(),
     })
 }
 

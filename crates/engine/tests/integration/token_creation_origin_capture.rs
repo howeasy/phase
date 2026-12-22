@@ -1767,28 +1767,14 @@ fn warden_endure_counters_branch_adds_counters_and_creates_no_spirit() {
     );
 }
 
-/// P5-Mirror: Mirror Match's blocking copy carries the spell's popped stack
-/// entry and occurrence, and the copies block their attacker.
-#[test]
-fn mirror_match_blocking_copy_inherits_spell_origin() {
-    let db = shared_card_db().expect("shared card db");
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let attacker = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
-    let mirror = scenario.add_real_card(P1, "Mirror Match", Zone::Hand, db);
-    scenario.add_enchantment_from_oracle(P1, "Parallel Lives", PARALLEL_LIVES);
-    scenario.add_enchantment_from_oracle(P1, "Doubling Season", DOUBLING_SEASON);
-    let mut runner = scenario.build();
-    runner.advance_to_combat();
-    runner
-        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
-        .expect("Grizzly Bears attacks");
+/// Pass from the declared attack to P1's priority in the declare blockers step.
+fn pass_to_p1_declare_blockers_priority(runner: &mut GameRunner) {
     for _ in 0..20 {
         match runner.state().waiting_for.clone() {
             WaitingFor::Priority { player }
                 if player == P1 && runner.state().phase == Phase::DeclareBlockers =>
             {
-                break;
+                return;
             }
             WaitingFor::Priority { .. } => {
                 runner.act(GameAction::PassPriority).expect("pass priority");
@@ -1810,6 +1796,26 @@ fn mirror_match_blocking_copy_inherits_spell_origin() {
             other => panic!("unexpected decision before Mirror Match: {other:?}"),
         }
     }
+    panic!("P1 never received priority in the declare blockers step");
+}
+
+/// P5-Mirror: Mirror Match's blocking copy carries the spell's popped stack
+/// entry and occurrence, and the copies block their attacker.
+#[test]
+fn mirror_match_blocking_copy_inherits_spell_origin() {
+    let db = shared_card_db().expect("shared card db");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let attacker = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let mirror = scenario.add_real_card(P1, "Mirror Match", Zone::Hand, db);
+    scenario.add_enchantment_from_oracle(P1, "Parallel Lives", PARALLEL_LIVES);
+    scenario.add_enchantment_from_oracle(P1, "Doubling Season", DOUBLING_SEASON);
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("Grizzly Bears attacks");
+    pass_to_p1_declare_blockers_priority(&mut runner);
     // Seed Mirror Match's mana after the precombat-main pool emptied (CR 106.4).
     give_mirror_match_mana(&mut runner);
     let commit = runner.cast(mirror).commit();
@@ -1838,11 +1844,8 @@ fn mirror_match_blocking_copy_inherits_spell_origin() {
             other => panic!("unexpected decision while resolving Mirror Match: {other:?}"),
         }
     }
-    // Pre-existing defect (known limitation): a replacement prompt that pauses
-    // copy creation (Jinnie Fay) leaves the post-resolve blocking loop with no
-    // created ids, so the copies never block. This no-pause drive measures the
-    // base flow: the journaled copy commands carry the spell origin and every
-    // created copy blocks the attacker.
+    // No replacement pauses here: the journaled copy commands carry the spell
+    // origin and every created copy blocks the attacker.
     let mut saw_copy = false;
     for entry in runner.state().resolved_rules_journal.entries() {
         let Some(ResolvedRulesCommand::TokenCreation(command)) = entry.command.as_ref() else {
@@ -1897,6 +1900,87 @@ fn mirror_match_blocking_copy_inherits_spell_origin() {
             "the copy enters blocking the attacker"
         );
     }
+}
+
+/// CR 509.4 + CR 614.1a: Queen Allenal adds a Soldier to Mirror Match's two
+/// copies, and creation pauses while its controller chooses which attacker the
+/// Soldier blocks. After the answer the Soldier still names Queen Allenal, with
+/// no stack entry, and each copy names Mirror Match, not the attacker it copies.
+#[test]
+fn a_token_paused_on_its_blocking_choice_still_names_its_own_maker() {
+    let db = shared_card_db().expect("shared card db");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let ox = scenario.add_real_card(P0, "Yoked Ox", Zone::Battlefield, db);
+    let walker = scenario.add_real_card(P0, "Phyrexian Walker", Zone::Battlefield, db);
+    let queen = scenario.add_real_card(P1, "Queen Allenal of Ruadach", Zone::Battlefield, db);
+    let mirror = scenario.add_real_card(P1, "Mirror Match", Zone::Hand, db);
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (ox, AttackTarget::Player(P1)),
+            (walker, AttackTarget::Player(P1)),
+        ])
+        .expect("both creatures attack");
+    pass_to_p1_declare_blockers_priority(&mut runner);
+    give_mirror_match_mana(&mut runner);
+    let commit = runner.cast(mirror).commit();
+    let spell_entry = commit
+        .state()
+        .stack
+        .back()
+        .expect("Mirror Match is on the stack")
+        .id;
+    let spell = ObjectIncarnationRef::of(mirror, commit.state().objects[&mirror].incarnation);
+    drop(commit);
+    let queen_pin = ObjectIncarnationRef::of(queen, runner.state().objects[&queen].incarnation);
+
+    let mut events = Vec::new();
+    let mut soldier = None;
+    for _ in 0..80 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::EntryBlockingAttackerChoice { object_id, .. } => {
+                assert_eq!(soldier.replace(object_id), None, "one token asks, once");
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(walker)),
+                }
+            }
+            other => panic!("unexpected decision while resolving Mirror Match: {other:?}"),
+        };
+        events.extend(runner.act(action).expect("Mirror Match resolves").events);
+    }
+    let soldier = soldier.expect("reach guard: creation paused on the Soldier's blocking choice");
+
+    let mut soldiers = 0;
+    let mut copies = 0;
+    for event in &events {
+        let GameEvent::TokenCreated {
+            object_id,
+            stack_entry,
+            source_incarnation,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        if *object_id == soldier {
+            soldiers += 1;
+            assert_eq!(
+                (*stack_entry.get(), *source_incarnation.get()),
+                (None, Some(queen_pin))
+            );
+        } else {
+            copies += 1;
+            assert_eq!(
+                (*stack_entry.get(), *source_incarnation.get()),
+                (Some(spell_entry), Some(spell))
+            );
+        }
+    }
+    assert_eq!((copies, soldiers), (2, 1), "every token is announced once");
 }
 
 /// P5-Mirror negative: Mirror Match cast while the only attacker attacks a

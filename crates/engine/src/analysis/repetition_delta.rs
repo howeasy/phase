@@ -3185,6 +3185,7 @@ fn walk_post_action_origins(
         | PendingCounterPostAction::AddSubtype { .. }
         | PendingCounterPostAction::ContinueEmpowerJaceAfterTokenCreation { .. }
         | PendingCounterPostAction::InjectPredefinedTokenAbilities { .. }
+        | PendingCounterPostAction::SettleEntryBlocking { .. }
         | PendingCounterPostAction::FinalizeOutsideGameCardEntry { .. }
         | PendingCounterPostAction::EmitCommittedCopyTokenEntry { .. }
         | PendingCounterPostAction::FinishCopyTargetChoiceEntry { .. }
@@ -5951,6 +5952,7 @@ impl AdvanceOperands for WaitingFor {
             | WaitingFor::MeldPairChoice { .. }
             | WaitingFor::MeldAttackTargetChoice { .. }
             | WaitingFor::EntryAttackTargetChoice { .. }
+            | WaitingFor::EntryBlockingAttackerChoice { .. }
             | WaitingFor::MulliganDecision { .. }
             | WaitingFor::OpeningHandBottomCards { .. }
             | WaitingFor::ManaPayment { .. }
@@ -17297,6 +17299,7 @@ mod tests {
             attach_to: Default::default(),
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            blocking_choice: Default::default(),
             creation_origin: DisplayOnly::new(origin),
         };
         ResolvedTokenCreationCommand {

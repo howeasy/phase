@@ -128,6 +128,7 @@ fn squirrel_spec() -> TokenSpec {
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
         creation_origin: Default::default(),
+        blocking_choice: Default::default(),
         characteristics: TokenCharacteristics {
             display_name: "Squirrel".to_string(),
             power: Some(1),

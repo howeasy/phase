@@ -158,6 +158,7 @@ fn redact_paid_cast_cleanup_authority(waiting_for: &mut WaitingFor) {
         | WaitingFor::MeldPairChoice { .. }
         | WaitingFor::MeldAttackTargetChoice { .. }
         | WaitingFor::EntryAttackTargetChoice { .. }
+        | WaitingFor::EntryBlockingAttackerChoice { .. }
         | WaitingFor::MulliganDecision { .. }
         | WaitingFor::OpeningHandBottomCards { .. }
         | WaitingFor::ManaPayment { .. }
@@ -7881,6 +7882,7 @@ mod tests {
                 name: "Bear".to_string(),
                 source_id: ObjectId(9),
                 blocking_attacker: None,
+                blocking_choice: Default::default(),
                 creation_origin: stamped,
             },
         ));

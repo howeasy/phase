@@ -2006,6 +2006,7 @@ mod tests {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
             creation_origin: Default::default(),
+            blocking_choice: Default::default(),
             characteristics: crate::types::proposed_event::TokenCharacteristics {
                 display_name: "Treasure".to_string(),
                 power: None,
@@ -2107,6 +2108,7 @@ mod tests {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
             creation_origin: Default::default(),
+            blocking_choice: Default::default(),
             characteristics: crate::types::proposed_event::TokenCharacteristics {
                 display_name: "Goblin".to_string(),
                 power: Some(1),
@@ -2203,6 +2205,7 @@ mod tests {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
             creation_origin: Default::default(),
+            blocking_choice: Default::default(),
             characteristics: crate::types::proposed_event::TokenCharacteristics {
                 display_name: "Saproling".to_string(),
                 power: Some(1),
