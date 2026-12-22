@@ -6,16 +6,20 @@
 //! "your next main phase" is whichever of them comes first.
 
 use std::io::BufReader;
+use std::sync::Arc;
 
 use crate::support::shared_card_db;
+use engine::database::card_db::CardDatabase;
+use engine::game::replay::{ReplayError, ReplayPlayer};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
-use engine::types::game_state::{PersistedGameState, WaitingFor};
+use engine::types::game_state::{GameState, PersistedGameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
+use engine::types::replay::ReplayLog;
 use engine::types::zones::Zone;
 use flate2::read::GzDecoder;
 
@@ -27,10 +31,18 @@ const ABRUPT_DECAY: &str =
 const RELENTLESS_ASSAULT: &str = "Untap all creatures that attacked this turn. After this main phase, there is an additional combat phase followed by an additional main phase.";
 const OVERWHELMING_INTELLECT: &str =
     "Counter target creature spell. Draw cards equal to that spell's mana value.";
+const DIG_THROUGH_TIME: &str = "Delve (Each card you exile from your graveyard while casting this spell pays for {1}.)\nLook at the top seven cards of your library. Put two of them into your hand and the rest on the bottom of your library in any order.";
 /// {X}{2}{U} instant.
 const STROKE_OF_GENIUS: &str = "Target player draws X cards.";
 /// {3}{U} instant, mana value 4.
 const INSPIRATION: &str = "Target player draws two cards.";
+
+/// Printed by the writer: the action that resolved main's Mana Drain.
+const DRAIN_INSTALL_SEQ: u32 = 54;
+/// Main's live game at the end of the Arcane Denial recording: turn, phase,
+/// hand sizes and both graveyards.
+const DENIAL_END: (u32, Phase, [usize; 2], [&str; 1], [&str; 1]) =
+    (7, Phase::Upkeep, [6, 6], ["Arcane Denial"], ["Sol Ring"]);
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -426,8 +438,19 @@ fn scattering_stroke_asks_only_on_a_win_and_only_when_the_delayed_trigger_resolv
 fn mana_sculpt_refunds_mana_spent_at_next_main_only_with_a_wizard() {
     for has_wizard in [true, false] {
         let mut scenario = board(Phase::PreCombatMain);
-        let target = Target::X(3);
-        let spell = target_spell(&mut scenario, target);
+        // Mana value 8, of which delve pays six: only two mana is spent, so the
+        // refund tells "mana spent to cast" apart from mana value.
+        let spell = scenario
+            .add_spell_to_hand_from_oracle(P1, "Dig Through Time", true, DIG_THROUGH_TIME)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Blue; 2],
+                generic: 6,
+            })
+            .id();
+        let delved: Vec<ObjectId> = (0..6)
+            .map(|_| scenario.add_spell_to_graveyard(P1, "Shock", true).id())
+            .collect();
+        scenario.with_mana_pool(P1, units(ManaType::Blue, 2));
         let counter = counterspell(&mut scenario, "Mana Sculpt", MANA_SCULPT, 1);
         if has_wizard {
             scenario
@@ -435,7 +458,15 @@ fn mana_sculpt_refunds_mana_spent_at_next_main_only_with_a_wizard() {
                 .with_subtypes(vec!["Human", "Wizard"]);
         }
         let mut runner = scenario.build();
-        cast_target(&mut runner, spell, target);
+        pass(&mut runner);
+        let committed = runner.cast(spell).delve_with(&delved).commit();
+        let state = committed.state();
+        assert_eq!(state.objects[&spell].spell_mana_value(), 8);
+        for card in &delved {
+            assert_eq!(state.objects[card].zone, Zone::Exile);
+        }
+        assert!(state.players[1].mana_pool.is_empty());
+        pass(&mut runner);
         resolve_counter(&mut runner, counter, spell);
         assert_eq!(
             runner.state().delayed_triggers.len(),
@@ -444,9 +475,104 @@ fn mana_sculpt_refunds_mana_spent_at_next_main_only_with_a_wizard() {
         let start_turn = runner.state().turn_number;
         assert_eq!(
             sample_next_main(&mut runner, start_turn),
-            (0, Phase::PostCombatMain, if has_wizard { 6 } else { 0 })
+            (0, Phase::PostCombatMain, if has_wizard { 2 } else { 0 })
         );
     }
+}
+
+/// A save unmodified main (615558ddd5) wrote with Mana Drain still on the stack,
+/// targeting Stroke of Genius cast with X=3. The stored ability keeps main's
+/// timing (precombat main only, so next turn's); the amount is now the departed
+/// spell's mana value, 6. Main paid 3 from the same save (measured by the
+/// writer).
+#[test]
+fn main_written_drain_on_the_stack_keeps_old_timing_and_pays_the_mana_value() {
+    let envelope: serde_json::Value = gunzip_json(include_bytes!(
+        "../fixtures/base_615558ddd5_mana_drain_on_stack.json.gz"
+    ));
+    assert_eq!(envelope["state"]["resolution_state_version"], 27);
+    let state = serde_json::from_value::<PersistedGameState>(envelope)
+        .expect("the predecessor's persisted resolution wire is admitted")
+        .into_game_state()
+        .expect("restore the predecessor save");
+    let mut restored = GameRunner::from_state(state);
+    assert_eq!(restored.state().stack.len(), 2);
+    assert!(restored.state().delayed_triggers.is_empty());
+    restored.advance_until_stack_empty();
+    assert_priority_and_empty_stack(&restored);
+    assert_eq!(restored.state().delayed_triggers.len(), 1);
+    assert_eq!(
+        sample_main_phases(&mut restored),
+        vec![
+            (0, Phase::PostCombatMain, 0),
+            (2, Phase::PreCombatMain, 6),
+            (2, Phase::PostCombatMain, 0),
+        ]
+    );
+}
+
+fn gunzip_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> T {
+    serde_json::from_reader(BufReader::new(GzDecoder::new(bytes))).expect("fixture is JSON")
+}
+
+/// Load a recording unmodified main (615558ddd5) wrote, through the public loader.
+fn load_main_recording(bytes: &[u8]) -> ReplayPlayer {
+    let log: ReplayLog = gunzip_json(bytes);
+    assert_eq!(log.format_version, Some(12));
+    let db = Arc::new(CardDatabase::from_integration_fixture().expect("fixture loads"));
+    ReplayPlayer::load(log, Some(&db), &Default::default()).expect("a format 12 recording loads")
+}
+
+fn graveyard(state: &GameState, player: usize) -> Vec<&str> {
+    state.players[player]
+        .graveyard
+        .iter()
+        .map(|id| state.objects[id].name.as_str())
+        .collect()
+}
+
+#[test]
+fn main_written_recording_casting_mana_drain_stops_at_the_installing_action() {
+    let mut replay = load_main_recording(include_bytes!(
+        "../fixtures/base_615558ddd5_replay_mana_drain.json.gz"
+    ));
+    let install = DRAIN_INSTALL_SEQ;
+    assert!(replay.len() > install + 1, "the recording plays on past it");
+    let prefix = replay.seek(install).expect("the prefix is playable");
+    assert!(prefix.delayed_triggers.is_empty());
+    assert_eq!(prefix.stack.len(), 1 + 1, "Sol Ring and Mana Drain");
+    for target in [install + 1, replay.len()] {
+        let error = replay.seek(target).expect_err("the install is refused");
+        assert!(
+            matches!(
+                &error,
+                ReplayError::Desync { index, message }
+                    if *index == install && message.contains("your next main phase")
+            ),
+            "unexpected {error:?}"
+        );
+    }
+}
+
+/// Arcane Denial installs delayed triggers too, but none of them is a "your next
+/// main phase" one, so the same age of recording still replays to its end.
+#[test]
+fn main_written_recording_without_a_next_main_trigger_replays_to_its_end() {
+    let mut replay = load_main_recording(include_bytes!(
+        "../fixtures/base_615558ddd5_replay_arcane_denial.json.gz"
+    ));
+    let end = replay.len();
+    let state = replay.seek(end).expect("unaffected recording replays");
+    // The facts below are what main's live game held when the recording ended.
+    assert_eq!(state.turn_number, DENIAL_END.0);
+    assert_eq!(state.phase, DENIAL_END.1);
+    assert_eq!(
+        [state.players[0].hand.len(), state.players[1].hand.len()],
+        DENIAL_END.2
+    );
+    assert_eq!(graveyard(state, 0), DENIAL_END.3);
+    assert_eq!(graveyard(state, 1), DENIAL_END.4);
+    assert_eq!(state.delayed_triggers.len(), 0);
 }
 
 #[test]

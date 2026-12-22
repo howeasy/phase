@@ -1231,6 +1231,7 @@ mod tests {
     };
     use crate::types::events::GameEvent;
     use crate::types::format::FormatConfig;
+    use crate::types::game_state::AutoPassRequest;
     use crate::types::game_state::{
         AutoPassMode, CastPaymentMode, CompanionDeclaration, ProductionOverride, StackEntry,
         StackEntryKind, StackResolutionPolicy, TurnBoundary, WaitingFor,
@@ -3695,6 +3696,41 @@ mod tests {
         resolve_all_ready_prefix(&mut live, P0).expect("the boundary resolves the counterspell");
         log.push_resolve_all_boundary(P0);
         assert_mana_drain_replay_boundary(&initial, &live, log);
+    }
+
+    #[test]
+    fn legacy_recording_stops_when_one_action_installs_and_consumes_mana_drain() {
+        let mut initial = mana_drain_checkpoint();
+        // P1 stands on Auto-pass, so it passes over P0's Mana Drain unprompted.
+        let stand =
+            GameAction::pick_priority_passing_mode(&initial, P1, PriorityPassingMode::AutoPass);
+        apply(&mut initial, P1, stand).unwrap();
+        let mut live = initial.clone();
+        let mut log = ReplayLog::new(two_player_header(1));
+        let pass_turn = GameAction::SetAutoPass {
+            mode: AutoPassRequest::UntilTurnBoundary {
+                until: TurnBoundary::EndOfCurrentTurn,
+                first_pass: Default::default(),
+            },
+        };
+        apply(&mut live, P0, pass_turn.clone()).unwrap();
+        log.push_action(P0, pass_turn);
+        assert!(
+            live.turn_number > initial.turn_number,
+            "reach guard: the one action ran on past the turn that installed it"
+        );
+        assert!(
+            live.delayed_triggers.is_empty(),
+            "reach guard: the installed trigger already fired"
+        );
+
+        log.format_version = Some(EITHER_MAIN_FORMAT_VERSION - 1);
+        let mut legacy = player_from(&initial, log);
+        assert!(matches!(
+            legacy.seek(1),
+            Err(ReplayError::Desync { index: 0, message })
+                if message.contains("your next main phase")
+        ));
     }
 
     fn first_step_window(state: &GameState) -> bool {

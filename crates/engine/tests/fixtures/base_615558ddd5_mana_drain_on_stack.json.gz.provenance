@@ -1,0 +1,18 @@
+Frozen resolution-state v27 save for #468, taken in P0's precombat main phase
+with two objects on the stack: P1's Stroke of Genius cast with X=3, and P0's
+Mana Drain targeting it. No delayed trigger exists yet. Restored and played on by
+the writer, the predecessor paid 3 colorless mana, at P0's next turn's precombat
+main phase.
+
+Writer commit: 615558ddd537ebaab52a8aba134f141c13729f95
+Test-only writer source SHA-256: ae75bc5907f199a8b38f68ca3bfbbd4cd96d4aac8dd303159bb518ec2df2389a
+Writer JSON SHA-256: 98d5714a2585ae3bad7d8c93582bc855ef4ded918542d54f057dbe1cf234f575
+Fixture SHA-256: f554905950f9515741f311bd87391a7f75f687be8b9a7669a9e6c9ab2a437fa8
+
+Written in a detached worktree of the unchanged predecessor by the temporary
+example mana_drain_468_main_writer:
+
+  cargo run --locked -p phase-engine --features test-support,bracket-corpus --example mana_drain_468_main_writer -- save OUTPUT
+
+The writer worktree was removed, and the original JSON was compressed verbatim
+with gzip -9 -n.
