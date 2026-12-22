@@ -81,6 +81,14 @@ describe("the game log sheet on a phone", () => {
     expect(isOpen()).toBe(false);
   });
 
+  it("does not open by itself over the result when the game ends", () => {
+    render(<GameLogPanel />);
+
+    ask({ type: "GameOver", data: { winner: 0 } } as unknown as WaitingFor);
+
+    expect(isOpen()).toBe(false);
+  });
+
   it("stays open while another player is asked", () => {
     openSheet();
 

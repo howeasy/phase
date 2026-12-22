@@ -175,8 +175,9 @@ export function GameLogPanel() {
   }, [gameSessionGeneration, hasGame, isMobile, logPanelLastChoice, setLogPanelOpen]);
 
   useEffect(() => {
-    if (isGameOver) setLogPanelOpen(true);
-  }, [isGameOver, setLogPanelOpen]);
+    // A phone's sheet would lie over the result, so there it opens only by hand.
+    if (isGameOver && !isPhone) setLogPanelOpen(true);
+  }, [isGameOver, isPhone, setLogPanelOpen]);
 
   // Before the prompt takes focus, and without touching the remembered choice.
   useLayoutEffect(() => {
@@ -382,7 +383,7 @@ export function GameLogPanel() {
           // measures the space available without the tab.
           className={`[body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[--restore-end:calc(max(64px,3rem_+_2px)_+_48px_+_env(safe-area-inset-left,0px))] [body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[&>div:not([data-log-header])]:pl-[var(--restore-end)]! relative flex ${isPhone ? "h-full" : "h-[min(50dvh,28rem)] min-[640px]:max-lg:portrait:h-[min(30dvh,28rem)] lg:h-full lg:w-80 lg:border-l lg:border-t-0"} w-full shrink-0 flex-col border-t border-gray-700 bg-gray-900/95 pb-[env(safe-area-inset-bottom)] shadow-2xl max-lg:overflow-y-auto max-lg:[container:game-log/size] max-lg:[--spacing:4px] max-lg:[--text-sm:min(0.875rem,18px)]`}
         >
-          <div data-log-header="" className="flex shrink-0 items-center gap-1 border-b border-gray-700 px-3 py-2 max-lg:[@media(max-height:380px)]:py-1 max-lg:pr-[max(12px,env(safe-area-inset-right,0px))] max-lg:[body:has([data-un-launcher])_&]:pl-[calc(64px_+_env(safe-area-inset-left,0px))]">
+          <div data-log-header="" className={`${isPhone ? "touch-none " : ""}flex shrink-0 items-center gap-1 border-b border-gray-700 px-3 py-2 max-lg:[@media(max-height:380px)]:py-1 max-lg:pr-[max(12px,env(safe-area-inset-right,0px))] max-lg:[body:has([data-un-launcher])_&]:pl-[calc(64px_+_env(safe-area-inset-left,0px))]`}>
             <h3 className={`ml-[max(0px,var(--restore-end,0px)_-_12px)] max-lg:[body:has([data-un-launcher])_&]:ml-[max(0px,var(--restore-end,0px)_-_64px_-_env(safe-area-inset-left,0px))] min-w-0 flex-1 truncate text-sm font-semibold text-gray-100 max-lg:text-[min(0.875rem,18px)] ${PEEK_LOG_TITLE_SLOT}`}>{t("log.title")}</h3>
             <div data-log-actions="" className="flex shrink-0 items-center gap-1 [@container_game-log_(height<105px)]:gap-0">
               <button

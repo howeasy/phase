@@ -97,30 +97,36 @@ function Sheet({ onClose, onEscape, children }: LogSheetProps) {
         onContextMenu={(event) => event.preventDefault()}
         onClick={onClose}
       />
-      <motion.div
-        data-log-sheet=""
-        className={`fixed left-0 overflow-hidden rounded-t-xl ${present ? "" : "pointer-events-none"}`}
+      {/* Clips the slide at the sheet's own foot, so it never passes over the buttons below. */}
+      <div
+        className="pointer-events-none fixed left-0 overflow-hidden"
         style={{ zIndex: GAME_Z.gameLog, right: bounds.right, bottom: bounds.bottom, height: bounds.height }}
-        initial={{ y: "100%", opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        exit={{ y: "100%", opacity: 0 }}
-        transition={reducedMotion ? { duration: 0 } : { type: "spring", damping: 30, stiffness: 320 }}
-        drag="y"
-        // Only the header pulls the sheet: a swipe inside the list scrolls it.
-        dragControls={dragControls}
-        dragListener={false}
-        dragConstraints={{ top: 0, bottom: 0 }}
-        dragElastic={{ top: 0, bottom: 0.6 }}
-        onPointerDown={(event) => {
-          const target = event.target as Element;
-          if (target.closest("[data-log-header]") && !target.closest("button")) dragControls.start(event);
-        }}
-        onDragEnd={(_, info) => {
-          if (info.offset.y > SWIPE_OFFSET || info.velocity.y > SWIPE_VELOCITY) onClose();
-        }}
       >
-        {children(present)}
-      </motion.div>
+        <motion.div
+          data-log-sheet=""
+          inert={!present}
+          className={`h-full overflow-hidden rounded-t-xl ${present ? "pointer-events-auto" : ""}`}
+          initial={{ y: "100%" }}
+          animate={{ y: 0 }}
+          exit={{ y: "100%" }}
+          transition={reducedMotion ? { duration: 0 } : { type: "spring", damping: 30, stiffness: 320 }}
+          drag="y"
+          // Only the header pulls the sheet: a swipe inside the list scrolls it.
+          dragControls={dragControls}
+          dragListener={false}
+          dragConstraints={{ top: 0, bottom: 0 }}
+          dragElastic={{ top: 0, bottom: 0.6 }}
+          onPointerDown={(event) => {
+            const target = event.target as Element;
+            if (target.closest("[data-log-header]") && !target.closest("button")) dragControls.start(event);
+          }}
+          onDragEnd={(_, info) => {
+            if (info.offset.y > SWIPE_OFFSET || info.velocity.y > SWIPE_VELOCITY) onClose();
+          }}
+        >
+          {children(present)}
+        </motion.div>
+      </div>
     </>
   );
 }
