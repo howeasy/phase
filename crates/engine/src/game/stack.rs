@@ -2827,16 +2827,20 @@ fn finish_deferred_resolution_of_departed_spell(
 /// `ResolvedAbility` and take no stamp.
 fn stamp_resolved_stack_entry_creation_origin(state: &GameState, entry: &mut StackEntry) {
     let entry_id = entry.id;
-    let activation_source = match &entry.kind {
-        StackEntryKind::ActivatedAbility { source_id, .. } => Some(*source_id),
-        _ => None,
-    };
-    if let Some(ability) = entry.ability_mut() {
-        if let Some(source) = activation_source {
-            ability.stamp_activation_creation_origin(entry_id, source, state);
-        } else {
-            ability.stamp_creation_origin(entry_id, state);
+    match &mut entry.kind {
+        StackEntryKind::ActivatedAbility { source_id, ability } => {
+            ability.stamp_activation_creation_origin(entry_id, *source_id, state);
         }
+        StackEntryKind::TriggeredAbility { ability, .. } => {
+            ability.stamp_trigger_creation_origin(entry_id, state);
+        }
+        StackEntryKind::Spell {
+            ability: Some(ability),
+            ..
+        } => ability.stamp_creation_origin(entry_id, state),
+        StackEntryKind::Spell { ability: None, .. }
+        | StackEntryKind::KeywordAction { .. }
+        | StackEntryKind::CombatDamage { .. } => {}
     }
 }
 

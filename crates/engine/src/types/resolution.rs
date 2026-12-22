@@ -9465,6 +9465,7 @@ impl LegacyReplacementTailsWire {
                 self.post_replacement_drains.install(
                     PostReplacementDrain {
                         status: DrainStatus::Ready(continuation),
+                        creation_origin: Default::default(),
                         source: self.post_replacement_source,
                         applied: self.post_replacement_applied,
                         event_source: self.post_replacement_event_source,

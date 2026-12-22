@@ -14,6 +14,7 @@ use crate::types::ability::{
     REMOVE_COUNTER_COST_ALL, REMOVE_COUNTER_COST_X,
 };
 use crate::types::counter::{CounterMatch, CounterType};
+use crate::types::display_only::DisplayOnly;
 use crate::types::events::{ActivatedAbilityKind, BoundActivationCost, GameEvent, ManaTapState};
 use crate::types::game_state::{
     CastPaymentMode, CostResume, GameState, ManaAbilityActivationStage, ManaAbilityCostCursor,
@@ -33,6 +34,7 @@ use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
 use crate::types::resolution::OptionalEffectPromptOwner;
 use crate::types::statics::StaticModeKind;
+use crate::types::token_spec::TokenCreationOrigin;
 use crate::types::triggers::trigger_mode_observes_mana_event;
 use crate::types::zones::Zone;
 use std::collections::HashSet;
@@ -441,6 +443,28 @@ fn visit_links_any(ability: &ResolvedAbility, pred: &dyn Fn(&ResolvedAbility) ->
     super::triggers::any_reachable_link(ability, pred)
 }
 
+fn has_reflexive_creation_gate(ability: &ResolvedAbility) -> bool {
+    ability
+        .condition
+        .as_ref()
+        .is_some_and(AbilityCondition::has_when_you_do_marker)
+}
+
+/// Inline mana abilities have no popped entry to capture the maker. Record it
+/// on reflexive bodies before resolving the mana ability, not on other effects.
+fn capture_inline_reflexive_maker(ability: &mut ResolvedAbility, maker: ObjectIncarnationRef) {
+    if has_reflexive_creation_gate(ability) {
+        ability.inherit_creation_origin(DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation: Some(maker),
+        }));
+    } else {
+        for (_, child) in ability.child_links_mut() {
+            capture_inline_reflexive_maker(child, maker);
+        }
+    }
+}
+
 /// CR 605.4a: Resolve a triggered mana ability inline (stack-skipped).
 /// The ability's effect chain is executed immediately; mana additions land in the
 /// controller's pool before any player could respond.
@@ -499,6 +523,17 @@ pub fn resolve_triggered_mana_ability_inline(
         // CR 605.4a: mark the inline subresolution so work that must belong to
         // a resolution carrier refuses to park inside it.
         run_inline_mana_subresolution(state, |state| {
+            let carried;
+            let ability = if let Some(maker) =
+                source.filter(|_| visit_links_any(ability, &has_reflexive_creation_gate))
+            {
+                let mut owned = ability.clone();
+                capture_inline_reflexive_maker(&mut owned, maker);
+                carried = owned;
+                &carried
+            } else {
+                ability
+            };
             let _ = super::effects::resolve_ability_chain(state, ability, events, 0);
         });
         state.current_triggered_mana_override = previous_mana_override;
@@ -1057,6 +1092,14 @@ fn with_bound_mana_activation<R>(
         announced_source_incarnation,
     );
     resolved.context.cost_removed_counter_amount = cost_removed_counters;
+    if visit_links_any(&resolved, &has_reflexive_creation_gate) {
+        if let Some(maker) = announced_source_incarnation
+            .map(|incarnation| ObjectIncarnationRef::of(source_id, incarnation))
+            .or_else(|| resolved.effect_source_ref(state))
+        {
+            capture_inline_reflexive_maker(&mut resolved, maker);
+        }
+    }
     let result = body(state, &resolved);
     if let Some(outer) = outer_last_effect_amount {
         super::effects::set_last_effect_amount(state, outer);
@@ -8051,6 +8094,52 @@ mod tests {
             safety -= 1;
         }
         assert_eq!(state.players[1].life, opponent_life - 2);
+    }
+
+    #[test]
+    fn inline_mana_reflexive_names_the_mana_ability_source() {
+        let mut state = GameState::new_two_player(42);
+        let player = PlayerId(0);
+        state.set_waiting_for(WaitingFor::Priority { player });
+        let source = create_object(
+            &mut state,
+            CardId(9901),
+            player,
+            "Mana source".to_string(),
+            Zone::Battlefield,
+        );
+        let maker = ObjectIncarnationRef::from_object(&state.objects[&source]);
+        let mut reflexive = crate::parser::oracle_effect::parse_effect_chain(
+            "Create a 1/1 white Soldier creature token.",
+            AbilityKind::Spell,
+        );
+        reflexive.condition = Some(AbilityCondition::WhenYouDo);
+        let mana = make_mana_ability(ManaProduction::Fixed {
+            colors: vec![ManaColor::Green],
+            contribution: ManaContribution::Base,
+        })
+        .sub_ability(reflexive);
+        Arc::make_mut(&mut state.objects.get_mut(&source).unwrap().abilities).push(mana);
+
+        crate::game::engine::apply_as_current(
+            &mut state,
+            crate::types::actions::GameAction::ActivateAbility {
+                source_id: source,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        )
+        .expect("activate the mana ability");
+        let entry = state.stack.back().expect("the mana tail's reflexive").id;
+        let mut events = Vec::new();
+        assert_eq!(crate::game::stack::resolve_top(&mut state, &mut events), 1);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            GameEvent::TokenCreated { source_id, stack_entry, source_incarnation, .. }
+                if *source_id == source
+                    && *stack_entry.get() == Some(entry)
+                    && *source_incarnation.get() == Some(maker)
+        )));
     }
 
     #[test]

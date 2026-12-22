@@ -93,9 +93,14 @@ pub fn without_creation_origins<T>(serialize: impl FnOnce() -> T) -> T {
     serialize()
 }
 
+/// Whether the serializer is omitting internal token creation provenance.
+pub fn creation_origins_are_hidden() -> bool {
+    OMIT_CREATION_ORIGINS.get()
+}
+
 /// Serde skip predicate for an empty or viewer-private token creation origin.
 pub fn creation_origin_is_empty(origin: &DisplayOnly<TokenCreationOrigin>) -> bool {
-    OMIT_CREATION_ORIGINS.get() || origin.get().is_empty()
+    creation_origins_are_hidden() || origin.get().is_empty()
 }
 
 /// CR 111.1 + CR 111.4 + CR 111.10: Fully-resolved token creation specification.

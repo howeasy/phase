@@ -23,6 +23,7 @@ use crate::types::ability::{
 use crate::types::actions::ReplacementAutoChoice;
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
+use crate::types::display_only::DisplayOnly;
 use crate::types::statics::{StaticMode, StaticModeKind};
 
 use super::effects::deal_damage::{
@@ -56,6 +57,7 @@ use crate::types::game_state::{
 use crate::types::game_state_kinds::DistributionUnit;
 use crate::types::identifiers::{
     ObjectId, ObjectIncarnationRef, ProtectionReplacementSourceExt, ReplacementContinuationId,
+    LEGACY_INCARNATION,
 };
 use crate::types::keywords::{
     MatchedProtectionQuality, ProtectionColorlessness, ProtectionPlayerScope,
@@ -69,6 +71,7 @@ use crate::types::proposed_event::{
     SearchFoundDisposition, TokenAttackRequest, TokenBatch, TokenSpec,
 };
 use crate::types::replacements::ReplacementEvent;
+use crate::types::token_spec::TokenCreationOrigin;
 use crate::types::zones::Zone;
 
 use super::ability_utils::{build_resolved_from_def, build_resolved_from_def_with_targets};
@@ -1234,6 +1237,7 @@ pub(crate) fn damage_batch_holds_riders(state: &GameState) -> bool {
 /// context they read.
 fn mandatory_post_drain(
     continuation: PostReplacementContinuation,
+    creation_origin: DisplayOnly<TokenCreationOrigin>,
     source: ObjectId,
     controller: Option<PlayerId>,
     applied: HashSet<AppliedReplacementKey>,
@@ -1247,6 +1251,7 @@ fn mandatory_post_drain(
     } = replaced;
     PostReplacementDrain {
         status: DrainStatus::Ready(continuation),
+        creation_origin,
         source: Some(source),
         applied,
         event_source,
@@ -7565,6 +7570,74 @@ pub(crate) fn replacement_host_creation_origin(
     }
 }
 
+/// Only a live occurrence carrying this characteristic definition can name
+/// the maker. A liminal projection or a recipient's runtime slot cannot.
+fn template_host_creation_origin(
+    state: &GameState,
+    rid: ReplacementId,
+    definition: &ReplacementDefinition,
+) -> DisplayOnly<TokenCreationOrigin> {
+    if rid.source == ObjectId(0)
+        || state.liminal_entries.contains_key(&rid.source)
+        || definition.is_resolution_installed()
+        || definition.runtime_execute.is_some()
+        || definition.triggering_spell.is_some()
+        || definition.granting_object.is_some()
+        || definition.source_object.is_some()
+    {
+        return Default::default();
+    }
+    let Some(host) = state.objects.get(&rid.source) else {
+        return Default::default();
+    };
+    if host.face_down || host.incarnation == LEGACY_INCARNATION {
+        return Default::default();
+    }
+    let baseline = if let Some(copy) = host.layer1_copy_effect {
+        let Some(ContinuousModification::CopyValues { values, .. }) = state
+            .transient_continuous_effects
+            .iter()
+            .find(|effect| effect.id == copy.continuous_effect_id)
+            .and_then(|effect| effect.modifications.get(copy.modification_index))
+        else {
+            return Default::default();
+        };
+        &values.replacement_definitions
+    } else {
+        &host.base_replacement_definitions
+    };
+    if rid.index_as_usize().and_then(|index| baseline.get(index)) != Some(definition) {
+        return Default::default();
+    }
+    DisplayOnly::new(TokenCreationOrigin {
+        stack_entry: None,
+        source_incarnation: Some(ObjectIncarnationRef::from_object(host)),
+    })
+}
+
+fn applied_template_creation_origin(
+    state: &GameState,
+    proposed: &ProposedEvent,
+    rid: ReplacementId,
+    definition: &ReplacementDefinition,
+) -> DisplayOnly<TokenCreationOrigin> {
+    match proposed {
+        ProposedEvent::ZoneChange {
+            object_id,
+            from,
+            to: Zone::Battlefield,
+            ..
+        } if *object_id == rid.source && *from != Zone::Battlefield => Default::default(),
+        ProposedEvent::TokenEntry { entry_ref, .. }
+        | ProposedEvent::OutsideGameCardEntry { entry_ref, .. }
+            if *entry_ref == rid.source =>
+        {
+            Default::default()
+        }
+        _ => template_host_creation_origin(state, rid, definition),
+    }
+}
+
 /// CR 614.1a: add a replacement-built batch to its CreateToken event, and record
 /// its single-batch view for the speculative resolution probe (it never passes
 /// through `pipeline_loop` on its own).
@@ -11394,6 +11467,7 @@ fn hold_unpreventable_counter_removal(
         timing: RiderTiming::AfterEvent,
         drain: mandatory_post_drain(
             post,
+            Default::default(),
             host.object_id,
             Some(controller),
             proposed.applied_set().clone(),
@@ -11462,6 +11536,7 @@ fn queue_unpreventable_prevention_rider(
     rid: ReplacementId,
     continuation: PostReplacementContinuation,
     controller: Option<PlayerId>,
+    creation_origin: DisplayOnly<TokenCreationOrigin>,
 ) {
     let ProposedEvent::Damage {
         source_id,
@@ -11482,6 +11557,7 @@ fn queue_unpreventable_prevention_rider(
         });
     let drain = mandatory_post_drain(
         continuation,
+        creation_origin,
         rid.source,
         controller,
         event.applied_set().clone(),
@@ -11544,6 +11620,9 @@ fn queue_batch_prevention_rider(
                 && rider.drain.event_source == drain.event_source
         })
     }) {
+        if prior.drain.creation_origin.get() != drain.creation_origin.get() {
+            prior.drain.creation_origin = Default::default();
+        }
         prior.drain.damage_offered = prior
             .drain
             .damage_offered
@@ -17765,6 +17844,17 @@ fn apply_replacement_with(
             None => return Ok(proposed),
         };
 
+    let creation_origin = if matches!(
+        mandatory_post_effect,
+        Some(PostReplacementContinuation::Template(_))
+    ) {
+        repl_def_ref.map_or_else(Default::default, |definition| {
+            applied_template_creation_origin(state, &proposed, rid, definition)
+        })
+    } else {
+        Default::default()
+    };
+
     // CR 615.12: the mandatory continuation still applies to damage that
     // can't be prevented. Hold it for the batch without invoking prevention.
     if let Some(host) = unpreventable_removal_host {
@@ -17786,7 +17876,14 @@ fn apply_replacement_with(
     // consume shield capacity. Optional branches queue their work on acceptance.
     if unpreventable_prevention {
         if let Some(post) = mandatory_post_effect {
-            queue_unpreventable_prevention_rider(state, &proposed, rid, post, ability_controller);
+            queue_unpreventable_prevention_rider(
+                state,
+                &proposed,
+                rid,
+                post,
+                ability_controller,
+                creation_origin,
+            );
         }
         if branch == ReplacementBranch::Execute {
             events.push(GameEvent::ReplacementApplied {
@@ -18218,6 +18315,7 @@ fn apply_replacement_with(
                     // continuation had no handle on its own controller).
                     let drain = mandatory_post_drain(
                         post,
+                        creation_origin,
                         if grouped_prevention {
                             rid.source
                         } else {
@@ -18304,6 +18402,7 @@ fn apply_replacement_with(
                 if let Some(post) = mandatory_post_effect {
                     let drain = mandatory_post_drain(
                         post,
+                        creation_origin,
                         rid.source,
                         // CR 109.5: same authority as the Modified arm — the
                         // prevention rider's "you" is the shield's controller.
@@ -25113,6 +25212,19 @@ fn continue_replacement_impl(
         let grouped_prevention = collecting_damage(state)
             && matches!(proposed, ProposedEvent::Damage { .. })
             && replacement_definition_for_id(state, rid).is_some_and(optional_damage_prevention);
+        // Paying a MayCost can change the occurrence or the definition named
+        // by the ordinal. Neither a paid resume nor the old branch proves it.
+        let creation_origin = if post_effect.is_some()
+            && !resuming_after_paid_cost
+            && (chosen_index != 0 || may_cost.is_none())
+            && !(branch == ReplacementBranch::Execute && grouped_prevention)
+        {
+            stored_replacement_definition(state, rid).map_or_else(Default::default, |definition| {
+                applied_template_creation_origin(state, &proposed, rid, definition)
+            })
+        } else {
+            Default::default()
+        };
         match (branch, post_effect) {
             // CR 615.5 + CR 615.12: the pending occurrence alone cannot
             // supply the offered amount. Its batch owns the accepted rider.
@@ -25133,12 +25245,14 @@ fn continue_replacement_impl(
                         rid,
                         continuation,
                         branch_controller,
+                        creation_origin,
                     );
                 }
             }
             (ReplacementBranch::Execute | ReplacementBranch::Decline, Some(def)) => {
                 let drain = PostReplacementDrain {
                     status: DrainStatus::Ready(PostReplacementContinuation::Template(def)),
+                    creation_origin,
                     source: Some(rid.source),
                     applied: applied_after,
                     event_source: replaced.source,
@@ -25827,6 +25941,148 @@ mod tests {
     use super::*;
 
     #[test]
+    fn template_origin_requires_the_hosts_own_definition_at_the_selected_slot() {
+        let host = ObjectId(10);
+        let other = ObjectIncarnationRef::of(ObjectId(20), 3);
+        let maker = ObjectIncarnationRef::of(host, 7);
+        let selected = ReplacementId {
+            source: host,
+            index: 0,
+        };
+        let printed = printed_replacements("Kalitas, Traitor of Ghet")[0].clone();
+
+        let assert_origin =
+            |label, live: ReplacementDefinition, baseline: Vec<ReplacementDefinition>, expected| {
+                let mut state = test_state_with_object(host, Zone::Battlefield, vec![live]);
+                let object = state.objects.get_mut(&host).unwrap();
+                object.incarnation = maker.incarnation;
+                object.base_replacement_definitions = baseline.into();
+                let definition = stored_replacement_definition(&state, selected)
+                    .expect("the selected slot is present in the host's live store");
+
+                assert_eq!(
+                    *template_host_creation_origin(&state, selected, definition).get(),
+                    TokenCreationOrigin {
+                        stack_entry: None,
+                        source_incarnation: expected,
+                    },
+                    "{label}"
+                );
+            };
+        assert_origin(
+            "the host's own definition at the selected slot",
+            printed.clone(),
+            vec![printed.clone()],
+            Some(maker),
+        );
+
+        // A matching baseline slot alone must not authorize a definition
+        // that identifies a grant, an external source, or captured runtime work.
+        for (label, definition) in [
+            (
+                "granted definition",
+                ReplacementDefinition {
+                    granting_object: Some(other),
+                    ..printed.clone()
+                },
+            ),
+            (
+                "externally sourced definition",
+                ReplacementDefinition {
+                    source_object: Some(other.object_id),
+                    ..printed.clone()
+                },
+            ),
+            (
+                "captured runtime continuation",
+                ReplacementDefinition {
+                    runtime_execute: Some(ReplacementContinuationId(1)),
+                    ..printed.clone()
+                },
+            ),
+        ] {
+            assert_origin(label, definition.clone(), vec![definition], None);
+        }
+
+        assert_origin(
+            "the same definition exists in the baseline, but at a different slot",
+            printed.clone(),
+            vec![
+                ReplacementDefinition::new(ReplacementEvent::DamageDone),
+                printed,
+            ],
+            None,
+        );
+    }
+
+    #[test]
+    fn merged_prevention_retains_only_a_maker_shared_by_every_portion() {
+        use crate::types::ability::AbilityKind;
+
+        let shield = ObjectId(30);
+        let player = PlayerId(0);
+        let dealer = ObjectId(10);
+        let maker = ObjectIncarnationRef::of(shield, 4);
+        let continuation = PostReplacementContinuation::Template(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::NoOp,
+        )));
+        let application = Some((
+            AppliedReplacementKey::object(shield, 0),
+            PreventionApplicationScope::PerSource,
+        ));
+
+        for (first, second, expected) in [
+            (Some(maker), Some(maker), Some(maker)),
+            (Some(maker), Some(ObjectIncarnationRef::of(shield, 5)), None),
+            (
+                Some(maker),
+                Some(ObjectIncarnationRef::of(ObjectId(31), 4)),
+                None,
+            ),
+            (Some(maker), None, None),
+            (None, Some(maker), None),
+        ] {
+            let mut riders = Vec::new();
+            for (source_incarnation, offered, prevented) in [(first, 2, 2), (second, 3, 0)] {
+                let drain = mandatory_post_drain(
+                    continuation.clone(),
+                    DisplayOnly::new(TokenCreationOrigin {
+                        stack_entry: None,
+                        source_incarnation,
+                    }),
+                    shield,
+                    Some(player),
+                    HashSet::new(),
+                    ReplacedEventContext {
+                        source: Some(dealer),
+                        target: Some(TargetRef::Player(player)),
+                        amount: Some(prevented),
+                        damage_offered: Some(offered),
+                    },
+                );
+                queue_batch_prevention_rider(&mut riders, player, drain, application);
+            }
+
+            let [merged] = riders.as_slice() else {
+                panic!("portions of the same application must share one rider");
+            };
+            assert_eq!(
+                (merged.drain.damage_offered, merged.drain.event_amount),
+                (Some(5), Some(2))
+            );
+            assert_eq!(
+                *merged.drain.creation_origin.get(),
+                TokenCreationOrigin {
+                    stack_entry: None,
+                    source_incarnation: expected,
+                },
+                "{first:?} + {second:?}"
+            );
+        }
+    }
+
+    #[test]
     fn source_scoped_prevention_riders_merge_only_the_same_source_and_recipient() {
         let shield = ObjectId(30);
         let player = PlayerId(0);
@@ -25853,6 +26109,7 @@ mod tests {
                         target: TargetFilter::SelfRef,
                     },
                 ))),
+                Default::default(),
                 shield,
                 Some(player),
                 HashSet::new(),
@@ -32592,6 +32849,7 @@ mod tests {
             );
             let installed = state.install_post_replacement_drain(
                 PostReplacementDrain {
+                    creation_origin: Default::default(),
                     status: DrainStatus::Ready(PostReplacementContinuation::Template(Box::new(
                         lose_one_life(),
                     ))),

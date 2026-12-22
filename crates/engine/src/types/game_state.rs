@@ -43252,6 +43252,14 @@ pub struct PostReplacementDrain {
     /// The work to run, and whether it has been taken yet.
     pub status: DrainStatus,
 
+    /// The replacing object's occurrence when this template was applied. The
+    /// rules subject in `source` can name a different object.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+    )]
+    pub creation_origin: DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
+
     /// CR 615.5: the replacement's own source (Swans of Bryn Argoll), so a
     /// `SelfRef`-targeted post-effect resolves against the shield rather than the
     /// damaged object.
@@ -43468,6 +43476,7 @@ impl PostReplacementDrain {
     pub fn ready(continuation: crate::types::ability::PostReplacementContinuation) -> Self {
         Self {
             status: DrainStatus::Ready(continuation),
+            creation_origin: Default::default(),
             source: None,
             applied: HashSet::new(),
             event_source: None,
@@ -43486,6 +43495,7 @@ impl PostReplacementDrain {
     pub fn paused_owner_of(entrant: crate::types::identifiers::ObjectIncarnationRef) -> Self {
         Self {
             status: DrainStatus::Paused,
+            creation_origin: Default::default(),
             source: None,
             applied: HashSet::new(),
             event_source: None,

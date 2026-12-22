@@ -3051,6 +3051,40 @@ fn walk_creation_origin(
     *field = crate::types::display_only::DisplayOnly::new(origin);
 }
 
+fn walk_post_replacement_drain(
+    drain: &mut crate::types::game_state::PostReplacementDrain,
+    f: &mut impl FnMut(Operand<'_>),
+) {
+    let original = drain.creation_origin.get().source_incarnation;
+    walk_creation_origin(&mut drain.creation_origin, &mut |operand| {
+        if let Operand::CreationOrigin(origin) = operand {
+            f(Operand::CreationOrigin(origin));
+            // A member binding does not prove a different object supplied this
+            // drain's definition, even when the old host was the member source.
+            if let Some(source) = origin.source_incarnation {
+                if original.is_none_or(|original| original.object_id != source.object_id) {
+                    origin.source_incarnation = None;
+                }
+            }
+        }
+    });
+    if let crate::types::game_state::DrainStatus::Ready(
+        crate::types::ability::PostReplacementContinuation::Resolved(ability),
+    ) = &mut drain.status
+    {
+        walk_ability_creation_origins(ability, f);
+    }
+}
+
+fn walk_post_replacement_drains(
+    stack: &mut crate::types::game_state::PostReplacementDrainStack,
+    f: &mut impl FnMut(Operand<'_>),
+) {
+    for drain in stack.drains_mut() {
+        walk_post_replacement_drain(drain, f);
+    }
+}
+
 /// Walks a `TokenSpec`'s creation-origin carrier.
 fn walk_spec_creation_origin(
     spec: &mut crate::types::proposed_event::TokenSpec,
@@ -3937,6 +3971,20 @@ impl AdvanceOperands for ResolutionFrame {
                 if let Some(current) = frame.paused_current.as_mut() {
                     walk_proposed_event_origins(&mut current.expected_event, f);
                 }
+                if let Some(staged) = &mut frame.staged {
+                    for member in &mut staged.members {
+                        if let Some(drains) = &mut member.approved_post_replacement {
+                            walk_post_replacement_drains(drains, f);
+                        }
+                        if let Some(drains) = member
+                            .held_decision
+                            .as_mut()
+                            .and_then(|decision| decision.drain.as_mut())
+                        {
+                            walk_post_replacement_drains(drains, f);
+                        }
+                    }
+                }
             }
             Self::CopyToken(frame) => {
                 for batch in &mut frame.remaining {
@@ -3976,16 +4024,7 @@ impl AdvanceOperands for ResolutionFrame {
                     }
                 }
             }
-            Self::PostReplacement(frame) => {
-                for drain in frame.drains_mut() {
-                    if let crate::types::game_state::DrainStatus::Ready(
-                        crate::types::ability::PostReplacementContinuation::Resolved(ability),
-                    ) = &mut drain.status
-                    {
-                        walk_ability_creation_origins(ability, f);
-                    }
-                }
-            }
+            Self::PostReplacement(frame) => walk_post_replacement_drains(frame, f),
             Self::CounterMoves(_)
             | Self::CounterRemovals(_)
             | Self::DebugCardEntries(_)
@@ -4517,13 +4556,14 @@ impl AdvanceOperands for PendingForwardedZoneResult {
 impl AdvanceOperands for SpellContext {
     fn operands(&mut self, f: &mut impl FnMut(Operand<'_>)) {
         let Self {
+            stack_creation_source: _, // display-only token maker provenance
             granted_activation_mana_spending,
             branch_instruction_card_type: _,
             revealed_cards_by_player,
             resolving_controller: _,
             delayed_watch_incarnation,
             settled_damage_guards: _,
-            parked_damage_batch: _,
+            parked_damage_batch,
             joined_damage_run: _,
             face_down_in_exile: _,
             discard_cause: _,
@@ -4588,6 +4628,16 @@ impl AdvanceOperands for SpellContext {
         } = self;
         granted_activation_mana_spending.operands(f);
         delayed_watch_incarnation.operands(f);
+        if let Some(batch) = parked_damage_batch {
+            for rider in &mut batch.held {
+                walk_post_replacement_drain(&mut rider.drain, f);
+            }
+            if let Some(choices) = &mut batch.pending_rider_choices {
+                for choice in &mut choices.entries {
+                    walk_post_replacement_drain(&mut choice.rider.drain, f);
+                }
+            }
+        }
         granting_object.operands(f);
         creation_lookback_event.operands(f);
         creation_illegal_referents.operands(f);
@@ -18846,6 +18896,105 @@ mod tests {
                 ],
             );
         }
+    }
+
+    #[test]
+    fn ready_drain_origin_advances_only_for_the_same_replacement_host() {
+        use crate::types::ability::{AbilityDefinition, AbilityKind, PostReplacementContinuation};
+        use crate::types::display_only::rules_projection;
+        use crate::types::game_state::{
+            PostReplacementDrain, PostReplacementDrainStack, ResidentDrainPolicy,
+        };
+
+        let mut start = GameState::new_two_player(7);
+        let host = origin_fixture_card(&mut start, Zone::Battlefield, 4);
+        let other = origin_fixture_card(&mut start, Zone::Battlefield, 9);
+        let original = captured_occurrence(&start, host);
+        let mut next = start.clone();
+        next.objects.get_mut(&host).unwrap().incarnation = 7;
+        let continuation = PostReplacementContinuation::Template(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::NoOp,
+        )));
+        let mut drain = PostReplacementDrain::ready(continuation);
+        drain.source = Some(other);
+        let mut blank = PostReplacementDrainStack::default();
+        blank.install(drain.clone(), ResidentDrainPolicy::KeepResident);
+        drain.creation_origin = DisplayOnly::new(off_stack_origin(original));
+        let mut stamped = PostReplacementDrainStack::default();
+        stamped.install(drain, ResidentDrainPolicy::KeepResident);
+
+        let journal_slice = |drains| {
+            let mut end = start.clone();
+            let journal = &mut end.resolved_rules_journal;
+            let cause = journal.begin_proposal().unwrap();
+            journal
+                .record_frame_transition(ResolvedFrameTransitionCommand {
+                    transition: ResolvedFrameTransition::Push {
+                        frame: ResolutionFrame::PostReplacement(drains),
+                    },
+                    cause,
+                })
+                .unwrap();
+            slice_between(&start, &end).expect("frame push is journaled")
+        };
+        let advance = |slice| {
+            steady_origin_delta(slice, &start, &next, |_| 0)
+                .advancing()
+                .advance(&next)
+                .expect("the display pin cannot change the shortcut verdict")
+        };
+        let advanced = advance(journal_slice(stamped));
+        let unstamped = advance(journal_slice(blank));
+        let (entry, command) = advanced
+            .entries
+            .iter()
+            .find_map(|entry| match &entry.command {
+                Some(ResolvedRulesCommand::FrameTransition(command)) => Some((entry, command)),
+                _ => None,
+            })
+            .expect("the frame push survives");
+        let ResolvedFrameTransition::Push {
+            frame: ResolutionFrame::PostReplacement(drains),
+        } = &command.transition
+        else {
+            panic!("the ready drain survives advancement");
+        };
+        let resident = drains.resident().expect("the ready resident");
+        assert_eq!(resident.source, Some(other));
+        assert_eq!(
+            *resident.creation_origin.get(),
+            off_stack_origin(captured_occurrence(&next, host))
+        );
+        assert_eq!(advanced.entries, unstamped.entries);
+        for (stamped, blank) in advanced.entries.iter().zip(&unstamped.entries) {
+            assert_eq!(
+                rules_projection(stamped.as_ref()).unwrap(),
+                rules_projection(blank.as_ref()).unwrap()
+            );
+        }
+
+        let binding = |state: &GameState, id: ObjectId| MemberBinding {
+            source: trigger_source_context_for_latch(state, &state.objects[&id]),
+            definition: None,
+            index: None,
+        };
+        let from = binding(&next, host);
+        let to = binding(&next, other);
+        let mut frame = ResolutionFrame::PostReplacement(drains.clone());
+        let slots = bound_slots(|f| frame.operands(&mut |op| f(op)), &from);
+        assert_eq!(slots, vec![true], "reach the member-bound rewrite");
+        write_bound(|f| frame.operands(&mut |op| f(op)), &slots, &to, &[], None)
+            .expect("the member's different host is representable");
+        let ResolutionFrame::PostReplacement(drains) = frame else {
+            unreachable!();
+        };
+        let resident = drains.resident().expect("the ready resident");
+        assert_eq!(resident.source, Some(other));
+        assert_eq!(
+            *resident.creation_origin.get(),
+            TokenCreationOrigin::default()
+        );
     }
 
     fn carried_origin_frames(

@@ -3792,6 +3792,7 @@ fn markerless_rest(rest: TerminalRest, core_type: CoreType, zone: Zone) -> (Game
         drains.install(
             PostReplacementDrain {
                 status: DrainStatus::Dispatching,
+                creation_origin: Default::default(),
                 source: None,
                 applied: Default::default(),
                 event_source: None,

@@ -3397,12 +3397,103 @@ fn copied_trigger_token_origin_names_the_copy_entry_and_original_host() {
     assert_eq!(token_count(&runner, "Goblin"), 2);
 }
 
+fn occurrence(runner: &GameRunner, id: ObjectId) -> ObjectIncarnationRef {
+    ObjectIncarnationRef::from_object(&runner.state().objects[&id])
+}
+
+fn assert_replacement_applied(events: &[GameEvent], source: ObjectId) {
+    assert!(
+        events.iter().any(|event| matches!(
+            event, GameEvent::ReplacementApplied { source_id, .. } if *source_id == source
+        )),
+        "{source:?} applied a replacement: {events:#?}"
+    );
+}
+
+fn assert_token_origin_events(
+    runner: &GameRunner,
+    events: &[GameEvent],
+    subtype: &str,
+    count: usize,
+    source: ObjectId,
+    maker: Option<ObjectIncarnationRef>,
+) {
+    let mut created = 0;
+    for event in events {
+        if let GameEvent::TokenCreated {
+            object_id,
+            source_id,
+            stack_entry,
+            source_incarnation,
+            ..
+        } = event
+        {
+            let object = &runner.state().objects[object_id];
+            assert!(object.is_token && object.card_types.subtypes.iter().any(|s| s == subtype));
+            assert_eq!(*source_id, source);
+            assert_eq!(*stack_entry.get(), None);
+            assert_eq!(*source_incarnation.get(), maker);
+            created += 1;
+        }
+    }
+    assert_eq!(created, count, "{subtype} creation events");
+}
+
+fn pass_until_choice_or_rest(runner: &mut GameRunner, events: &mut Vec<GameEvent>) {
+    for _ in 0..32 {
+        if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+            || runner.state().stack.is_empty()
+        {
+            return;
+        }
+        events.extend(
+            runner
+                .act(GameAction::PassPriority)
+                .expect("pass priority")
+                .events,
+        );
+    }
+    panic!("spell did not settle or reach a choice");
+}
+
+fn choose_replacement_host(runner: &mut GameRunner, host: ObjectId) -> Vec<GameEvent> {
+    let WaitingFor::ReplacementChoice {
+        kind: ReplacementChoiceKind::Order,
+        candidates,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected a replacement order, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let index = candidates
+        .iter()
+        .position(|candidate| candidate.source_id == host)
+        .expect("selected host is offered");
+    runner
+        .act(GameAction::ChooseReplacement { index })
+        .expect("choose a replacement to apply")
+        .events
+}
+
+fn give_mana(scenario: &mut GameScenario, generic: usize, colored: &[ManaType]) {
+    let mut mana = colorless_mana(generic);
+    mana.extend(
+        colored
+            .iter()
+            .map(|&color| ManaUnit::new(color, ObjectId(0), false, vec![])),
+    );
+    scenario.with_mana_pool(P0, mana);
+}
+
 #[test]
-fn kalitas_zombie_does_not_name_the_exiled_victim() {
+fn kalitas_zombie_names_the_replacement_host_instead_of_the_victim() {
     let db = shared_card_db().expect("integration card fixture");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let kalitas = scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
     scenario.add_real_card(P0, "Jinnie Fay, Jetmir's Second", Zone::Battlefield, db);
     let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
     let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
@@ -3413,18 +3504,646 @@ fn kalitas_zombie_does_not_name_the_exiled_victim() {
     );
     scenario.with_mana_pool(P0, mana);
     let mut runner = scenario.build();
+    let maker = occurrence(&runner, kalitas);
     runner.cast(murder).target_object(bear).commit();
-    runner.pass_both_players();
+    let mut events = Vec::new();
+    pass_until_choice_or_rest(&mut runner, &mut events);
 
     let ProposedEvent::CreateToken { spec, owner, .. } = proposed_create(&runner) else {
         panic!("Jinnie Fay pauses Kalitas's Zombie proposal");
     };
     assert_eq!(*owner, P0);
     assert!(spec.characteristics.subtypes.iter().any(|s| s == "Zombie"));
-    assert!(spec.creation_origin.get().is_empty());
-    finish_priority(&mut runner);
+    assert_eq!(spec.source_id, bear);
+    assert_eq!(
+        *spec.creation_origin.get(),
+        TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation: Some(maker),
+        }
+    );
+    events.extend(decline_replacement(&mut runner));
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    assert_token_origin_events(&runner, &events, "Zombie", 1, bear, Some(maker));
     assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
     assert_eq!(token_count(&runner, "Zombie"), 1);
+}
+
+#[test]
+fn each_kalitas_names_only_the_occurrence_selected_for_that_death() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let second = scenario.add_real_card(P1, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let victims =
+        [(); 2].map(|()| scenario.add_real_card(P2, "Grizzly Bears", Zone::Battlefield, db));
+    let spells = [(); 2].map(|()| scenario.add_real_card(P0, "Murder", Zone::Hand, db));
+    give_mana(&mut scenario, 2, &[ManaType::Black; 4]);
+    let mut runner = scenario.build();
+
+    for ((victim, murder), chosen) in victims.into_iter().zip(spells).zip([first, second]) {
+        let maker = occurrence(&runner, chosen);
+        runner.cast(murder).target_object(victim).commit();
+        let mut events = Vec::new();
+        pass_until_choice_or_rest(&mut runner, &mut events);
+        events.extend(choose_replacement_host(&mut runner, chosen));
+        pass_until_choice_or_rest(&mut runner, &mut events);
+        assert_replacement_applied(&events, chosen);
+        assert_token_origin_events(&runner, &events, "Zombie", 1, victim, Some(maker));
+        assert_eq!(runner.state().objects[&victim].zone, Zone::Exile);
+    }
+    assert_eq!(token_count(&runner, "Zombie"), 2);
+}
+
+#[test]
+fn clone_of_kalitas_names_its_own_occurrence_when_its_replacement_applies() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let original = scenario.add_real_card(P1, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let clone = scenario.add_real_card(P0, "Clone", Zone::Hand, db);
+    let bear = scenario.add_real_card(P2, "Grizzly Bears", Zone::Battlefield, db);
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+    give_mana(
+        &mut scenario,
+        4,
+        &[ManaType::Blue, ManaType::Black, ManaType::Black],
+    );
+    let mut runner = scenario.build();
+
+    runner
+        .cast(clone)
+        .replacement_choice(0)
+        .accept_optional()
+        .copy_target(original)
+        .resolve();
+    let copy = &runner.state().objects[&clone];
+    assert_eq!(copy.zone, Zone::Battlefield);
+    assert_eq!(copy.name, runner.state().objects[&original].name);
+    let maker = occurrence(&runner, clone);
+
+    runner.cast(murder).target_object(bear).commit();
+    let mut events = Vec::new();
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    assert!(matches!(
+        &runner.state().waiting_for,
+        WaitingFor::ReplacementChoice { candidates, .. }
+            if candidates.iter().any(|candidate| candidate.source_id == original)
+    ));
+    events.extend(choose_replacement_host(&mut runner, clone));
+    pass_until_choice_or_rest(&mut runner, &mut events);
+
+    assert_replacement_applied(&events, clone);
+    assert_eq!(runner.state().objects[&original].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_token_origin_events(&runner, &events, "Zombie", 1, bear, Some(maker));
+}
+
+#[test]
+fn departing_kalitas_names_its_battlefield_occurrence() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kalitas = scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let wipe = scenario.add_real_card(P0, "Day of Judgment", Zone::Hand, db);
+    give_mana(&mut scenario, 2, &[ManaType::White; 2]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, kalitas);
+
+    let result = runner.cast(wipe).resolve();
+    let events = result.events();
+    assert_replacement_applied(events, kalitas);
+    let departure = events
+        .iter()
+        .position(|event| matches!(
+            event,
+            GameEvent::ZoneChanged { object_id, to: Zone::Graveyard, .. } if *object_id == kalitas
+        ))
+        .expect("Kalitas departed in the wipe");
+    let creation = events
+        .iter()
+        .position(|event| matches!(event, GameEvent::TokenCreated { .. }))
+        .expect("the replacement made a Zombie");
+    assert!(departure < creation);
+    assert_ne!(occurrence(&runner, kalitas), maker);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_token_origin_events(&runner, events, "Zombie", 1, bear, Some(maker));
+}
+
+#[test]
+fn stolen_kalitas_names_kalitas_and_creates_for_its_new_controller() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kalitas = scenario.add_real_card(P1, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let magic = scenario.add_real_card(P0, "Control Magic", Zone::Hand, db);
+    let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+    give_mana(
+        &mut scenario,
+        3,
+        &[
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Black,
+            ManaType::Black,
+        ],
+    );
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, kalitas);
+    runner.cast(magic).target_object(kalitas).resolve();
+    assert_eq!(runner.state().objects[&kalitas].owner, P1);
+    assert_eq!(runner.state().objects[&kalitas].controller, P0);
+
+    let result = runner.cast(murder).target_object(bear).resolve();
+    assert_replacement_applied(result.events(), kalitas);
+    assert_token_origin_events(&runner, result.events(), "Zombie", 1, bear, Some(maker));
+    assert!(result.events().iter().any(|event| matches!(
+        event,
+        GameEvent::TokenCreated { object_id, .. }
+            if runner.state().objects[object_id].controller == P0
+    )));
+}
+
+#[test]
+fn face_down_kalitas_cannot_apply_or_create_a_zombie() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kalitas = scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let conversion = scenario.add_real_card(P0, "Cyber Conversion", Zone::Hand, db);
+    let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+    give_mana(
+        &mut scenario,
+        1,
+        &[
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Black,
+            ManaType::Black,
+        ],
+    );
+    let mut runner = scenario.build();
+    runner.cast(conversion).target_object(kalitas).resolve();
+    assert!(runner.state().objects[&kalitas].face_down);
+
+    let result = runner.cast(murder).target_object(bear).resolve();
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Graveyard);
+    assert!(!result.events().iter().any(|event| matches!(
+        event, GameEvent::ReplacementApplied { source_id, .. } if *source_id == kalitas
+    )));
+    assert!(!result
+        .events()
+        .iter()
+        .any(|event| matches!(event, GameEvent::TokenCreated { .. })));
+}
+
+#[test]
+fn kalitas_origin_depends_on_which_death_replacement_applies() {
+    let db = shared_card_db().expect("integration card fixture");
+    for kalitas_first in [true, false] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let kalitas = scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+        let rest = scenario.add_real_card(P0, "Rest in Peace", Zone::Battlefield, db);
+        let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+        let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+        give_mana(&mut scenario, 1, &[ManaType::Black; 2]);
+        let mut runner = scenario.build();
+        let maker = occurrence(&runner, kalitas);
+
+        runner.cast(murder).target_object(bear).commit();
+        let mut events = Vec::new();
+        pass_until_choice_or_rest(&mut runner, &mut events);
+        let chosen = if kalitas_first { kalitas } else { rest };
+        events.extend(choose_replacement_host(&mut runner, chosen));
+        pass_until_choice_or_rest(&mut runner, &mut events);
+        assert_replacement_applied(&events, chosen);
+        assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+        assert_token_origin_events(
+            &runner,
+            &events,
+            "Zombie",
+            usize::from(kalitas_first),
+            bear,
+            Some(maker),
+        );
+    }
+}
+
+#[test]
+fn parallel_lives_preserves_kalitas_as_the_maker_of_both_zombies() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kalitas = scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let lives = scenario.add_real_card(P0, "Parallel Lives", Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+    give_mana(&mut scenario, 1, &[ManaType::Black; 2]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, kalitas);
+
+    let result = runner.cast(murder).target_object(bear).resolve();
+    assert_replacement_applied(result.events(), kalitas);
+    assert_replacement_applied(result.events(), lives);
+    assert_token_origin_events(&runner, result.events(), "Zombie", 2, bear, Some(maker));
+}
+
+#[test]
+fn jinnie_replaces_kalitas_as_maker_only_when_her_substitute_is_accepted() {
+    let db = shared_card_db().expect("integration card fixture");
+    for accept in [true, false] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let kalitas = scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+        let jinnie =
+            scenario.add_real_card(P0, "Jinnie Fay, Jetmir's Second", Zone::Battlefield, db);
+        let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+        let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+        give_mana(&mut scenario, 1, &[ManaType::Black; 2]);
+        let mut runner = scenario.build();
+        let kalitas_maker = occurrence(&runner, kalitas);
+        let jinnie_maker = occurrence(&runner, jinnie);
+        runner.cast(murder).target_object(bear).commit();
+        let mut events = Vec::new();
+        pass_until_choice_or_rest(&mut runner, &mut events);
+        assert_optional_substitute(&runner, jinnie);
+        let (subtype, source, maker) = if accept {
+            accept_substitute(&mut runner, jinnie);
+            events.extend(
+                runner
+                    .act(GameAction::ChooseBranch { index: 0 })
+                    .expect("choose the Cat substitute")
+                    .events,
+            );
+            assert_replacement_applied(&events, jinnie);
+            ("Cat", jinnie, jinnie_maker)
+        } else {
+            events.extend(decline_replacement(&mut runner));
+            ("Zombie", bear, kalitas_maker)
+        };
+        pass_until_choice_or_rest(&mut runner, &mut events);
+        assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+        assert_token_origin_events(&runner, &events, subtype, 1, source, Some(maker));
+    }
+}
+
+#[test]
+fn head_of_the_hunt_names_itself_after_exiling_the_creature() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let head = scenario.add_real_card(P0, "Head of the Hunt", Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+    give_mana(&mut scenario, 1, &[ManaType::Black; 2]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, head);
+
+    // "When you do" is its own triggered ability, so the Wolf has a stack entry too.
+    runner.cast(murder).target_object(bear).commit();
+    let mut events = Vec::new();
+    while runner.state().objects[&bear].zone != Zone::Exile {
+        events.extend(
+            runner
+                .act(GameAction::PassPriority)
+                .expect("resolve the removal spell")
+                .events,
+        );
+    }
+    let entry = runner.state().stack.back().expect("the reflexive trigger");
+    let entry = entry.id;
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    assert_replacement_applied(&events, head);
+    let created: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::TokenCreated {
+                source_id,
+                stack_entry,
+                source_incarnation,
+                ..
+            } => Some((*source_id, *stack_entry.get(), *source_incarnation.get())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(created, [(bear, Some(entry), Some(maker))]);
+    assert_eq!(token_count(&runner, "Wolf"), 1);
+}
+
+fn token_creation_origins(
+    events: &[GameEvent],
+) -> Vec<(ObjectId, Option<ObjectId>, Option<ObjectIncarnationRef>)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::TokenCreated {
+                source_id,
+                stack_entry,
+                source_incarnation,
+                ..
+            } => Some((*source_id, *stack_entry.get(), *source_incarnation.get())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn replacement_reflexive_on_stack(
+    mut scenario: GameScenario,
+    host: &str,
+) -> (GameRunner, ObjectId, ObjectIncarnationRef, ObjectId) {
+    let db = shared_card_db().expect("integration card fixture");
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_real_card(P0, host, Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
+    give_mana(&mut scenario, 3, &[ManaType::Black; 2]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, host);
+
+    runner.cast(murder).target_object(bear).commit();
+    let mut events = runner.pass_holding_team().expect("pass priority on Murder");
+    events.extend(runner.pass_holding_team().expect("resolve Murder"));
+    assert_replacement_applied(&events, host);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_eq!(runner.state().stack.len(), 1, "only the reflexive is left");
+    let entry = runner.state().stack.back().expect("reflexive trigger").id;
+    (runner, bear, maker, entry)
+}
+
+#[test]
+fn restored_reflexive_with_no_recorded_maker_does_not_name_the_exiled_creature() {
+    let (runner, bear, maker, entry) =
+        replacement_reflexive_on_stack(GameScenario::new(), "Head of the Hunt");
+    for (viewer, view) in viewer_json(runner.state()) {
+        assert!(
+            !view.to_string().contains("\"stack_creation_source\""),
+            "{viewer} must not receive the private source policy"
+        );
+    }
+
+    let saved = trusted_snapshot(&runner);
+    let mut missing_maker = saved.clone();
+    let ability = &mut missing_maker["state"]["stack"][0]["kind"]["data"]["ability"];
+    assert!(
+        ability
+            .as_object_mut()
+            .expect("saved trigger ability")
+            .remove("creation_origin")
+            .is_some(),
+        "the trusted save recorded Head as the maker"
+    );
+    for (snapshot, expected) in [(saved, Some(maker)), (missing_maker, None)] {
+        let mut restored = checked_restore(snapshot);
+        let mut events = Vec::new();
+        pass_until_choice_or_rest(&mut restored, &mut events);
+        assert_eq!(
+            token_creation_origins(&events),
+            [(bear, Some(entry), expected)]
+        );
+        assert_eq!(token_count(&restored, "Wolf"), 1);
+    }
+}
+
+#[test]
+fn copied_reflexive_keeps_the_replacement_maker_and_gets_its_own_entry() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    let resonator = scenario.add_real_card(P0, "Strionic Resonator", Zone::Battlefield, db);
+    let (mut runner, bear, maker, original) =
+        replacement_reflexive_on_stack(scenario, "Head of the Hunt");
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: resonator,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Strionic Resonator");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(original)),
+            })
+            .expect("target the reflexive");
+    }
+    runner
+        .pass_holding_team()
+        .expect("pass priority on Resonator");
+    runner.pass_holding_team().expect("resolve Resonator");
+    assert_eq!(
+        runner.state().stack.len(),
+        2,
+        "copy and original are on the stack"
+    );
+    let copy = runner.state().stack.back().expect("reflexive copy").id;
+    assert_ne!(copy, original);
+
+    let mut events = Vec::new();
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    assert_eq!(
+        token_creation_origins(&events),
+        [
+            (bear, Some(copy), Some(maker)),
+            (bear, Some(original), Some(maker))
+        ]
+    );
+    assert_eq!(token_count(&runner, "Wolf"), 2);
+}
+
+#[test]
+fn caesar_modal_reflexive_names_caesar_and_its_own_stack_entry() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let caesar = scenario.add_real_card(P0, "Caesar, Legion's Emperor", Zone::Battlefield, db);
+    let bear = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, caesar);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(caesar, AttackTarget::Player(P1))])
+        .expect("attack with Caesar");
+    let original = runner
+        .state()
+        .stack
+        .back()
+        .expect("Caesar's attack trigger")
+        .id;
+
+    let mut events = Vec::new();
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::OptionalEffectChoice { player: P0, .. }
+    ));
+    events.extend(
+        runner
+            .act(GameAction::DecideOptionalEffect { accept: true })
+            .expect("accept the sacrifice")
+            .events,
+    );
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::EffectZoneChoice { .. }
+    ) {
+        events.extend(
+            runner
+                .act(GameAction::SelectCards { cards: vec![bear] })
+                .expect("sacrifice the Bear")
+                .events,
+        );
+    }
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Graveyard);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::AbilityModeChoice { player: P0, .. }
+    ));
+    let entry = runner.state().stack.back().expect("Caesar's reflexive").id;
+    assert_ne!(entry, original);
+    events.extend(
+        runner
+            .act(GameAction::SelectModes {
+                indices: vec![0, 2],
+            })
+            .expect("choose the Soldier and damage modes")
+            .events,
+    );
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TriggerTargetSelection { .. }
+    ) {
+        events.extend(
+            runner
+                .act(GameAction::SelectTargets {
+                    targets: vec![TargetRef::Player(P1)],
+                })
+                .expect("target the opponent with Caesar's damage mode")
+                .events,
+        );
+    }
+    pass_until_choice_or_rest(&mut runner, &mut events);
+
+    assert_eq!(
+        token_creation_origins(&events),
+        [(caesar, Some(entry), Some(maker)); 2]
+    );
+    assert_eq!(token_count(&runner, "Soldier"), 2);
+}
+
+#[test]
+fn hullbreacher_names_itself_for_each_substituted_draw() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let hullbreacher = scenario.add_real_card(P0, "Hullbreacher", Zone::Battlefield, db);
+    let inspiration = scenario.add_real_card(P0, "Inspiration", Zone::Hand, db);
+    scenario.with_library_top(P1, &["Island", "Island"]);
+    give_mana(&mut scenario, 3, &[ManaType::Blue]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, hullbreacher);
+    let hand_before = runner.state().players[1].hand.len();
+
+    let result = runner.cast(inspiration).target_player(P1).resolve();
+    assert_replacement_applied(result.events(), hullbreacher);
+    assert_eq!(runner.state().players[1].hand.len(), hand_before);
+    assert_token_origin_events(
+        &runner,
+        result.events(),
+        "Treasure",
+        2,
+        hullbreacher,
+        Some(maker),
+    );
+}
+
+const HOSTILITY: &str = "Haste\nIf a spell you control would deal damage to an opponent, prevent that damage. Create a 3/1 red Elemental Shaman creature token with haste for each 1 damage prevented this way.\nWhen Hostility is put into a graveyard from anywhere, shuffle it into its owner's library.";
+
+#[test]
+fn hostility_names_itself_for_a_single_prevented_hit() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let hostility = scenario
+        .add_creature_from_oracle(P0, "Hostility", 6, 6, HOSTILITY)
+        .id();
+    let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
+    give_mana(&mut scenario, 0, &[ManaType::Red]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, hostility);
+
+    let result = runner.cast(bolt).target_player(P1).resolve();
+    assert_replacement_applied(result.events(), hostility);
+    assert_eq!(runner.life(P1), 20);
+    assert_token_origin_events(
+        &runner,
+        result.events(),
+        "Elemental",
+        3,
+        hostility,
+        Some(maker),
+    );
+}
+
+#[test]
+fn hostility_names_itself_for_each_opponent_after_a_damage_multiplier() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let hostility = scenario
+        .add_creature_from_oracle(P0, "Hostility", 6, 6, HOSTILITY)
+        .id();
+    let dictate = scenario.add_real_card(P0, "Dictate of the Twin Gods", Zone::Battlefield, db);
+    let rift = scenario.add_real_card(P0, "Flame Rift", Zone::Hand, db);
+    give_mana(&mut scenario, 1, &[ManaType::Red]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, hostility);
+
+    runner.cast(rift).commit();
+    let mut events = Vec::new();
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    for opponent in [P1, P2] {
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { player, .. } if player == opponent
+        ));
+        events.extend(choose_replacement_host(&mut runner, dictate));
+        pass_until_choice_or_rest(&mut runner, &mut events);
+    }
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    assert_replacement_applied(&events, dictate);
+    assert_replacement_applied(&events, hostility);
+    assert_eq!(
+        (runner.life(P0), runner.life(P1), runner.life(P2)),
+        (12, 20, 20)
+    );
+    let first_token = events
+        .iter()
+        .position(|event| matches!(event, GameEvent::TokenCreated { .. }))
+        .expect("the prevented damage creates tokens");
+    assert!(events[..first_token].iter().any(|event| matches!(
+        event,
+        GameEvent::DamageDealt { source_id, target: TargetRef::Player(P0), amount: 8, .. }
+            if *source_id == rift
+    )));
+    for opponent in [P1, P2] {
+        assert!(events.iter().any(|event| matches!(
+            event,
+            GameEvent::DamagePrevented { target: TargetRef::Player(player), amount: 8, .. }
+                if *player == opponent
+        )));
+    }
+    assert_token_origin_events(&runner, &events, "Elemental", 16, hostility, Some(maker));
 }
 
 fn raise_the_alarm_with_jinnie() -> (GameScenario, ObjectId, ObjectId) {
@@ -3667,6 +4386,124 @@ fn checked_restore(saved: Value) -> GameRunner {
         .into_game_state()
         .expect("trusted save passes checked restore");
     GameRunner::from_state(restored)
+}
+
+#[test]
+fn saved_ready_kalitas_drain_keeps_its_maker_but_an_older_save_does_not_invent_one() {
+    use engine::types::display_only::rules_projection;
+    use engine::types::game_state::DrainStatus;
+
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kalitas = scenario.add_real_card(P0, "Kalitas, Traitor of Ghet", Zone::Battlefield, db);
+    let rest = scenario.add_real_card(P0, "Rest in Peace", Zone::Battlefield, db);
+    let first = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let second = scenario.add_real_card(P1, "Grizzly Bears", Zone::Battlefield, db);
+    let wipe = scenario.add_real_card(P0, "Day of Judgment", Zone::Hand, db);
+    give_mana(&mut scenario, 2, &[ManaType::White; 2]);
+    let mut runner = scenario.build();
+    let maker = occurrence(&runner, kalitas);
+    runner.cast(wipe).commit();
+    let mut events = Vec::new();
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    let WaitingFor::ReplacementDecisionOrder {
+        player: P1,
+        objects,
+    } = &runner.state().waiting_for
+    else {
+        panic!("both creatures should need a replacement decision");
+    };
+    assert_eq!(objects.len(), 2);
+    assert!(objects.contains(&first) && objects.contains(&second));
+    runner
+        .act(GameAction::SelectCards { cards: vec![first] })
+        .expect("choose which creature's decision to answer first");
+    events.extend(choose_replacement_host(&mut runner, kalitas));
+    assert_eq!(
+        runner
+            .state()
+            .pending_replacement
+            .as_ref()
+            .and_then(|pending| pending.proposed.affected_object_id()),
+        Some(second),
+        "the second creature still awaits its replacement decision"
+    );
+    let batch = runner
+        .state()
+        .resolution_stack
+        .active_batch_delivery_or_post_replacement_child()
+        .expect("the wipe owns the approval");
+    let drain = batch
+        .staged
+        .as_ref()
+        .expect("staged wipe")
+        .members
+        .iter()
+        .find(|member| member.identity.object_id == first)
+        .and_then(|member| member.approved_post_replacement.as_ref())
+        .and_then(|drains| drains.resident())
+        .expect("the first creature still owes its token");
+    assert!(matches!(drain.status, DrainStatus::Ready(_)));
+    assert_eq!(drain.source, Some(first));
+    let origin = TokenCreationOrigin {
+        stack_entry: None,
+        source_incarnation: Some(maker),
+    };
+    assert_eq!(*drain.creation_origin.get(), origin);
+    assert_eq!(token_count(&runner, "Zombie"), 0);
+    assert_token_origin_events(&runner, &events, "Zombie", 0, first, None);
+
+    for (viewer, view) in viewer_json(runner.state()) {
+        let mut origins = Vec::new();
+        find_creation_origin_keys(&view, "", &mut origins);
+        assert!(origins.is_empty(), "{viewer} receives origins: {origins:?}");
+    }
+    let saved = trusted_snapshot(&runner);
+    let mut legacy = saved.clone();
+    let live_frames = &mut legacy["state"]["resolution_frames"];
+    let mut paths = Vec::new();
+    find_creation_origin_keys(live_frames, "", &mut paths);
+    // The wipe's own stamped origin sits beside the drain's.
+    paths.retain(|path| path.contains("/approved_post_replacement/drains/"));
+    let [path] = paths.as_slice() else {
+        panic!("expected exactly the live drain's origin, got {paths:?}");
+    };
+    assert_eq!(
+        live_frames.pointer(path),
+        Some(&serde_json::to_value(origin).expect("origin serializes"))
+    );
+    let (parent, field) = path.rsplit_once('/').expect("path ends in a field");
+    live_frames
+        .pointer_mut(parent)
+        .and_then(Value::as_object_mut)
+        .expect("the drain is an object")
+        .remove(field)
+        .expect("remove only the retained drain's new field");
+
+    let mut current = checked_restore(saved);
+    let mut legacy = checked_restore(legacy);
+    assert_eq!(current.state().waiting_for, legacy.state().waiting_for);
+    assert_eq!(
+        current.state().active_interaction_slots,
+        legacy.state().active_interaction_slots
+    );
+    assert_eq!(
+        rules_projection(current.state()).unwrap(),
+        rules_projection(legacy.state()).unwrap()
+    );
+    for (runner, expected) in [(&mut current, Some(maker)), (&mut legacy, None)] {
+        let mut resumed = choose_replacement_host(runner, rest);
+        pass_until_choice_or_rest(runner, &mut resumed);
+        assert_replacement_applied(&resumed, rest);
+        assert_eq!(runner.state().objects[&first].zone, Zone::Exile);
+        assert_eq!(runner.state().objects[&second].zone, Zone::Exile);
+        assert_token_origin_events(runner, &resumed, "Zombie", 1, first, expected);
+    }
+    assert_eq!(
+        rules_projection(current.state()).unwrap(),
+        rules_projection(legacy.state()).unwrap()
+    );
 }
 
 fn restore_without_creation_origins(runner: &GameRunner) -> GameRunner {

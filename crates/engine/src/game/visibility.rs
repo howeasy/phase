@@ -6298,9 +6298,8 @@ fn redact_ability_payment(
     ability.announced_usage_key = None;
     ability.context.granted_activation_mana_spending = None;
     ability.activation_record = None;
-    // Charter Decision 7: presentation-only creation origin is reset on every
-    // prompt-held/resolving ability in every per-viewer projection.
-    ability.creation_origin = DisplayOnly::default();
+    // Presentation-only creation provenance is reset on viewer copies.
+    ability.clear_creation_origin();
     if let Some(context) = ability.trigger_source.as_mut() {
         redact_source_context_hidden_members(context, hidden_ids);
     }

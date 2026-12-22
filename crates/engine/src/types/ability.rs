@@ -2453,10 +2453,29 @@ pub struct GrantedActivationPaymentSnapshot {
     pub mana_color_constraint: crate::types::mana::ActivationManaColorConstraint,
 }
 
+/// Where a triggered stack entry gets its display-only token maker.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StackCreationSource {
+    /// Also used for saved triggers without a recorded source policy.
+    #[default]
+    AbilitySource,
+    CapturedMaker,
+}
+
+fn omit_stack_creation_source(source: &DisplayOnly<StackCreationSource>) -> bool {
+    crate::types::token_spec::creation_origins_are_hidden()
+        || *source.get() == StackCreationSource::AbilitySource
+}
+
 /// Casting-time facts that flow with a spell from casting through resolution.
 /// Conditions in the sub_ability chain are evaluated against this context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SpellContext {
+    /// A materialized reflexive uses the maker already captured by the
+    /// creating instruction. Even an absent maker must not be inferred from
+    /// the reflexive's rules source, which can be an affected object.
+    #[serde(default, skip_serializing_if = "omit_stack_creation_source")]
+    pub stack_creation_source: DisplayOnly<StackCreationSource>,
     /// CR 602.2a + CR 609.4b: The activated instance's payment context, captured before costs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted_activation_mana_spending: Option<Box<GrantedActivationPaymentSnapshot>>,
@@ -5759,18 +5778,38 @@ impl ResolvedAbility {
         }
     }
 
+    pub(crate) fn stamp_trigger_creation_origin(
+        &mut self,
+        stack_entry: ObjectId,
+        state: &crate::types::game_state::GameState,
+    ) {
+        match self.context.stack_creation_source.get() {
+            StackCreationSource::AbilitySource => self.stamp_creation_origin(stack_entry, state),
+            StackCreationSource::CapturedMaker => {
+                self.set_creation_origin_recursive(TokenCreationOrigin {
+                    stack_entry: Some(stack_entry),
+                    source_incarnation: self.creation_origin.get().source_incarnation,
+                });
+            }
+        }
+    }
+
     /// CR 614.6: the detached substitute runs on its own, without the
     /// installer's stack entry. An unknown occurrence stays unknown.
     pub(crate) fn capture_detached_creation_origin(
         &mut self,
         source_incarnation: Option<ObjectIncarnationRef>,
     ) {
-        self.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+        self.set_creation_origin_recursive(TokenCreationOrigin {
             stack_entry: None,
             source_incarnation,
         });
+    }
+
+    fn set_creation_origin_recursive(&mut self, origin: TokenCreationOrigin) {
+        self.creation_origin = DisplayOnly::new(origin);
         for (_, child) in self.child_links_mut() {
-            child.capture_detached_creation_origin(source_incarnation);
+            child.set_creation_origin_recursive(origin);
         }
     }
 
@@ -5806,10 +5845,15 @@ impl ResolvedAbility {
         }
     }
 
+    pub(crate) fn clear_creation_origin(&mut self) {
+        self.creation_origin = DisplayOnly::default();
+        self.context.stack_creation_source = DisplayOnly::default();
+    }
+
     /// Clears this node's creation origin and every child's. Used for viewer
     /// copies and by-value replacement preference identities.
     pub(crate) fn clear_creation_origin_recursive(&mut self) {
-        self.creation_origin = DisplayOnly::default();
+        self.clear_creation_origin();
         for (_, child) in self.child_links_mut() {
             child.clear_creation_origin_recursive();
         }

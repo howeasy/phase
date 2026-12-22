@@ -43,10 +43,10 @@ use crate::types::ability::{
     PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtValue,
     QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ResolvedAbility,
     RevealUntilDisposition, SacrificeCost, SacrificeRequirement, SearchSelectionConstraint,
-    SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext, StaticDefinition,
-    SubAbilityLink, TapStateChange, TargetChoiceTiming, TargetDamageSourceBinding, TargetFilter,
-    TargetReadOrigin, TargetRef, ThisWayCause, TrackedAnaphorSource, TypedFilter,
-    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
+    SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext, StackCreationSource,
+    StaticDefinition, SubAbilityLink, TapStateChange, TargetChoiceTiming,
+    TargetDamageSourceBinding, TargetFilter, TargetReadOrigin, TargetRef, ThisWayCause,
+    TrackedAnaphorSource, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
@@ -6261,6 +6261,9 @@ fn build_reflexive_pending_trigger(
         }),
         "build_reflexive_pending_trigger requires a WhenYouDo, QuantityCheck, or QuantityQuality gate"
     );
+    // Its rules source can be an object the creating instruction affected, so
+    // the token maker is the one that instruction recorded, even when absent.
+    ability.context.stack_creation_source = DisplayOnly::new(StackCreationSource::CapturedMaker);
     consume_reflexive_creation_gate(&mut ability);
     // CR 603.12 + CR 106.12b: a reflexive triggered ability is a separate
     // ability, not the mana ability whose resolution created it, so it is not
@@ -6783,6 +6786,8 @@ fn try_materialize_reflexive_trigger_inner(
     // CR 603.12 + CR 608.2c: a reflexive triggered ability is its own resolution, so
     // the creating chain's "this way" player actions are not its own.
     reflexive_clone.context.performed_actions_this_way.clear();
+    reflexive_clone.context.stack_creation_source =
+        DisplayOnly::new(StackCreationSource::CapturedMaker);
     let trigger_description = reflexive_clone
         .description
         .clone()
@@ -7312,7 +7317,9 @@ fn bind_parent_chain_context(
     let child_table_quality_choice_seat = child.context.table_quality_choice_seat;
     let child_table_quality_choice_team =
         std::mem::take(&mut child.context.table_quality_choice_team);
+    let child_stack_creation_source = child.context.stack_creation_source;
     child.context = parent.context.clone();
+    child.context.stack_creation_source = child_stack_creation_source;
     child.context.table_quality_choice_team = child_table_quality_choice_team;
     child.context.table_quality_choice_seat = child_table_quality_choice_seat;
     child.context.revealed_cards_by_player = child_revealed_cards_by_player;
@@ -50979,6 +50986,51 @@ mod tests {
         };
         assert_eq!(state.stack[0].controller, PlayerId(0));
         assert_eq!(ability.targets, [TargetRef::Object(target)]);
+    }
+
+    #[test]
+    fn forwarded_move_reflexive_keeps_the_instruction_maker() {
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        state.set_waiting_for(WaitingFor::Priority {
+            player: PlayerId(0),
+        });
+        let source = reflexive_test_creature(&mut state, PlayerId(0), "Maker");
+        let moved = reflexive_test_creature(&mut state, PlayerId(1), "Moved card");
+        let maker = ObjectIncarnationRef::from_object(&state.objects[&source]);
+        let def = crate::parser::oracle_effect::parse_effect_chain(
+            "Create a 1/1 white Soldier creature token.",
+            AbilityKind::Spell,
+        );
+        let mut child = build_resolved_from_def(&def, source, PlayerId(0))
+            .condition(AbilityCondition::WhenYouDo);
+        child.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(99)),
+            source_incarnation: Some(maker),
+        });
+
+        state.park_ability_continuation(PendingContinuation::new(Box::new(child), &state));
+        let result = ForwardedResultContext::from_object_ids(&state, &[moved]);
+        bind_active_continuation_to_moved_objects(&mut state, source, &[], result);
+        let mut events = Vec::new();
+        drain_pending_continuation(&mut state, &mut events);
+        let _ = crate::game::triggers::drain_deferred_trigger_queue(&mut state, &mut events);
+
+        let trigger = state
+            .stack
+            .back()
+            .expect("the rebound reflexive is on the stack");
+        assert_eq!(trigger.ability().unwrap().source_id, moved);
+        let reflexive_entry = trigger.id;
+        assert_eq!(crate::game::stack::resolve_top(&mut state, &mut events), 1);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            GameEvent::TokenCreated { source_id, stack_entry, source_incarnation, .. }
+                if *source_id == moved
+                    && *stack_entry.get() == Some(reflexive_entry)
+                    && *source_incarnation.get() == Some(maker)
+        )));
     }
 
     #[test]
