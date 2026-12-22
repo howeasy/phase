@@ -523,20 +523,23 @@ impl ReplayPlayer {
 
 /// An installation can be consumed within the same replay step, so inspect the
 /// committed reducer facts, not only the delayed triggers left in state.
+///
+/// A delayed mana payment sized from a spell is refused even where the older card
+/// data names no alternate main phase, and even where the amount would match.
 fn reject_pre_either_main_recording(
     lifecycle: Option<ActionLifecycleGuard>,
     index: u32,
 ) -> Result<(), ReplayError> {
     if lifecycle
         .and_then(ActionLifecycleGuard::take_outer_facts)
-        .is_some_and(|facts| facts.installs_either_step())
+        .is_some_and(|facts| facts.installs_either_step() || facts.creates_spell_mana_payment())
     {
         return Err(ReplayError::Desync {
             index,
             message: format!(
                 "recording predates replay format version {EITHER_MAIN_FORMAT_VERSION}: \
-                 a \"your next main phase\" trigger now fires at either main phase and \
-                 reads the countered spell's last known mana value"
+                 a \"your next main phase\" trigger now fires at either main phase, and a \
+                 delayed mana payment sized from a spell is now read differently"
             ),
         });
     }
@@ -1222,6 +1225,7 @@ mod tests {
     use crate::game::scenario_db::GameScenarioDbExt;
     use crate::game::stickers::sticker_registration;
     use crate::test_support::shared_card_db;
+    use crate::types::ability::DelayedTriggerCondition;
     use crate::types::ability::{
         Effect, ResolvedAbility, TargetRef, TriggerBaseSetInstanceRef,
         TriggerDefinitionOccurrenceRef,
@@ -3554,6 +3558,15 @@ mod tests {
     }
 
     fn mana_drain_checkpoint() -> GameState {
+        counter_checkpoint(
+            "Mana Drain",
+            "Counter target spell. At the beginning of your next main phase, add an amount of {C} equal to that spell's mana value.",
+            0,
+        )
+    }
+
+    /// P1's Inspiration with P0's counterspell above it, both still on the stack.
+    fn counter_checkpoint(name: &str, oracle: &str, generic: u32) -> GameState {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let inspiration = scenario
@@ -3568,15 +3581,18 @@ mod tests {
                 generic: 3,
             })
             .id();
-        let drain = scenario.add_spell_to_hand_from_oracle(
-            P0,
-            "Mana Drain",
-            true,
-            "Counter target spell. At the beginning of your next main phase, add an amount of {C} equal to that spell's mana value.",
-        )
-        .with_mana_cost(ManaCost::Cost { shards: vec![ManaCostShard::Blue; 2], generic: 0 })
-        .id();
-        for (player, count) in [(P0, 2), (P1, 4)] {
+        let counter = scenario
+            .add_spell_to_hand_from_oracle(P0, name, true, oracle)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Blue; 2],
+                generic,
+            })
+            .id();
+        // Mana Sculpt installs its refund only with a Wizard.
+        scenario
+            .add_creature(P0, "Sage of Epityr", 1, 1)
+            .with_subtypes(vec!["Human", "Wizard"]);
+        for (player, count) in [(P0, 2 + generic), (P1, 4)] {
             scenario.with_mana_pool(
                 player,
                 (0..count)
@@ -3588,7 +3604,7 @@ mod tests {
         runner.act(GameAction::PassPriority).unwrap();
         let mut committed = runner.cast(inspiration).target_player(P1).commit();
         committed.act(GameAction::PassPriority).unwrap();
-        committed.cast(drain).target_object(inspiration).commit();
+        committed.cast(counter).target_object(inspiration).commit();
         assert_eq!(runner.state().stack.len(), 2);
         assert!(runner.state().delayed_triggers.is_empty());
         runner.state().clone()
@@ -3645,6 +3661,45 @@ mod tests {
         apply(&mut live, P1, GameAction::PassPriority).unwrap();
         log.push_action(P1, GameAction::PassPriority);
         assert_mana_drain_replay_boundary(&initial, &live, log);
+    }
+
+    /// Card data that names no alternate main phase does not hide a spell-sized
+    /// payment: the amount's shape alone refuses the older recording.
+    #[test]
+    fn legacy_recording_stops_on_a_spell_sized_payment_without_an_alternate_phase() {
+        for mut initial in [
+            mana_drain_checkpoint(),
+            counter_checkpoint(
+                "Mana Sculpt",
+                "Counter target spell. If you control a Wizard, add an amount of {C} equal to the amount of mana spent to cast that spell at the beginning of your next main phase.",
+                1,
+            ),
+        ] {
+            let mut ability = initial.stack.back_mut().unwrap().ability_mut().unwrap();
+            loop {
+                if let Effect::CreateDelayedTrigger {
+                    condition: DelayedTriggerCondition::AtNextPhaseForPlayer { or_phase, .. },
+                    ..
+                } = &mut ability.effect
+                {
+                    assert!(or_phase.take().is_some(), "reach guard");
+                    break;
+                }
+                ability = ability.sub_ability.as_mut().expect("a delayed trigger");
+            }
+
+            let mut live = initial.clone();
+            let mut log = ReplayLog::new(two_player_header(1));
+            for player in [P0, P1] {
+                apply(&mut live, player, GameAction::PassPriority).unwrap();
+                log.push_action(player, GameAction::PassPriority);
+            }
+            assert!(matches!(
+                live.delayed_triggers[0].condition,
+                DelayedTriggerCondition::AtNextPhaseForPlayer { or_phase: None, .. }
+            ));
+            assert_mana_drain_replay_boundary(&initial, &live, log);
+        }
     }
 
     #[test]

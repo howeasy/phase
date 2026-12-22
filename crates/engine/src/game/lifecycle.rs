@@ -1,4 +1,5 @@
-//! Invocation-local observations emitted after delayed-trigger mutations commit.
+//! Invocation-local observations about delayed triggers: mutations once they
+//! commit, and the shape of a payload at the moment it is snapshotted.
 //!
 //! These facts deliberately stay outside game state, public events, and the
 //! resolved-rules journal. Prospective simulation and replay compatibility observe them.
@@ -41,6 +42,8 @@ enum ReducerLifecycleFact {
         binding: ImmutableBinding,
         or_phase: Option<MainPhase>,
     },
+    /// A delayed mana payment sized from a spell's mana value or mana spent.
+    SpellManaPayment,
     Due {
         origin: DelayedTriggerOrigin,
         binding: ImmutableBinding,
@@ -70,7 +73,9 @@ impl ProspectiveLifecycleFacts {
                 binding,
                 or_phase: _,
             } => Some((*origin, binding.source_id, binding.controller)),
-            ReducerLifecycleFact::Due { .. } | ReducerLifecycleFact::Terminal { .. } => None,
+            ReducerLifecycleFact::SpellManaPayment
+            | ReducerLifecycleFact::Due { .. }
+            | ReducerLifecycleFact::Terminal { .. } => None,
         })
     }
 
@@ -84,6 +89,12 @@ impl ProspectiveLifecycleFacts {
                 }
             )
         })
+    }
+
+    pub(super) fn creates_spell_mana_payment(&self) -> bool {
+        self.facts
+            .iter()
+            .any(|fact| matches!(fact, ReducerLifecycleFact::SpellManaPayment))
     }
 
     pub(super) fn receipt_finished_normally(&self, origin: DelayedTriggerOrigin) -> bool {
@@ -122,6 +133,7 @@ impl ProspectiveLifecycleFacts {
             } if *observed == origin => Some(*disposition),
             ReducerLifecycleFact::Terminal { .. }
             | ReducerLifecycleFact::Installed { .. }
+            | ReducerLifecycleFact::SpellManaPayment
             | ReducerLifecycleFact::Due { .. } => None,
         })
     }
@@ -213,6 +225,10 @@ pub(super) fn record_delayed_installed(
         binding,
         or_phase,
     });
+}
+
+pub(super) fn record_delayed_spell_mana_payment() {
+    append(ReducerLifecycleFact::SpellManaPayment);
 }
 
 pub(super) fn record_delayed_due(origin: DelayedTriggerOrigin, binding: ImmutableBinding) {

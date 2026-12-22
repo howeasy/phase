@@ -531,11 +531,7 @@ fn graveyard(state: &GameState, player: usize) -> Vec<&str> {
         .collect()
 }
 
-#[test]
-fn main_written_recording_casting_mana_drain_stops_at_the_installing_action() {
-    let mut replay = load_main_recording(include_bytes!(
-        "../fixtures/base_615558ddd5_replay_mana_drain.json.gz"
-    ));
+fn assert_refused_at_the_drain_install(replay: &mut ReplayPlayer) {
     let install = DRAIN_INSTALL_SEQ;
     assert!(replay.len() > install + 1, "the recording plays on past it");
     let prefix = replay.seek(install).expect("the prefix is playable");
@@ -552,6 +548,32 @@ fn main_written_recording_casting_mana_drain_stops_at_the_installing_action() {
             "unexpected {error:?}"
         );
     }
+}
+
+#[test]
+fn main_written_recording_casting_mana_drain_stops_at_the_installing_action() {
+    let mut replay = load_main_recording(include_bytes!(
+        "../fixtures/base_615558ddd5_replay_mana_drain.json.gz"
+    ));
+    assert_refused_at_the_drain_install(&mut replay);
+}
+
+/// The same recording played against the card export main had: Mana Drain there
+/// names no alternate main phase, yet the refund now reads the countered spell's
+/// last known mana value, so the shape of the delayed payment must refuse the
+/// older recording, whichever export is used.
+#[test]
+fn main_written_recording_stops_against_the_predecessor_card_export() {
+    let bytes = include_bytes!("../fixtures/base_615558ddd5_cards_mana_drain.json.gz");
+    let export: serde_json::Value = gunzip_json(bytes);
+    assert!(!export["mana drain"].to_string().contains("or_phase"));
+    let db = CardDatabase::from_json_str(&export.to_string()).expect("predecessor export loads");
+    let log: ReplayLog = gunzip_json(include_bytes!(
+        "../fixtures/base_615558ddd5_replay_mana_drain.json.gz"
+    ));
+    let mut replay = ReplayPlayer::load(log, Some(&Arc::new(db)), &Default::default())
+        .expect("a format 12 recording loads");
+    assert_refused_at_the_drain_install(&mut replay);
 }
 
 /// Arcane Denial installs delayed triggers too, but none of them is a "your next

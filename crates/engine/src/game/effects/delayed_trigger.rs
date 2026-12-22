@@ -2184,6 +2184,7 @@ fn snapshot_parent_dependent_quantities(
                 | ManaProduction::ChosenColor { count, .. },
             ..
         } => {
+            record_spell_mana_payment(count);
             snapshot_quantity_expr(count, state, ability, first_instruction_amount);
         }
         Effect::DealDamage { amount, .. }
@@ -2226,6 +2227,21 @@ fn snapshot_parent_dependent_quantities(
         }
         _ => {}
     }
+}
+
+/// A delayed "that much mana" payment sized from a spell. Older recordings that
+/// create one are refused on playback, so note it before the snapshot erases the
+/// reference. Card data cannot hide this: it depends only on the amount's shape.
+fn record_spell_mana_payment(count: &QuantityExpr) {
+    snapshot_quantity_leaves(&mut count.clone(), &|qty| {
+        if matches!(
+            qty,
+            QuantityRef::ObjectManaValue { .. } | QuantityRef::ManaSpentToCast { .. }
+        ) {
+            crate::game::lifecycle::record_delayed_spell_mana_payment();
+        }
+        None
+    });
 }
 
 /// Walks the delayed payload chain. `first_instruction_amount` is the creation-time amount

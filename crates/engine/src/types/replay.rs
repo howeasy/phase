@@ -54,7 +54,8 @@ use crate::game::deck_loading::{AcceptedLimitedRegistration, DeckList};
 /// `EXPLORE_COMPLETION_FORMAT_VERSION`).
 /// Version 13 starts "your next main phase" delayed triggers at either main
 /// phase and snapshots the countered spell's last known mana value. An older
-/// recording is rejected at the action that installs such a trigger.
+/// recording is rejected at the action that installs such a trigger, or that
+/// creates a delayed mana payment sized from a spell's mana value or mana spent.
 pub const REPLAY_FORMAT_VERSION: u32 = EITHER_MAIN_FORMAT_VERSION;
 
 /// First format version with either-main delayed triggers and their corrected mana refund.

@@ -1,0 +1,4 @@
+Card export for #468 playback: the Island, Mana Drain and Sol Ring rows of
+crates/engine/tests/fixtures/integration_cards at 615558ddd537ebaab52a8aba134f141c13729f95
+(unmodified main), joined verbatim into one export map and compressed with
+gzip level 9, mtime 0. Mana Drain there has no alternate main phase.
