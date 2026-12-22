@@ -15,7 +15,7 @@ use thiserror::Error;
 
 use crate::database::{CardDatabase, ComboTable};
 use crate::game::game_object::ObjectIncarnationRefExt;
-use crate::types::ability::{Effect, EffectKind, ResolvedAbility, TargetFilter};
+use crate::types::ability::{Effect, EffectKind, ResolvedAbility, TriggerDefinition};
 use crate::types::actions::GameAction;
 use crate::types::events::{EventObjectSnapshot, GameEvent};
 use crate::types::game_state::{
@@ -620,17 +620,26 @@ fn reject_pre_tapped_referent_recording(
                     .is_some_and(|object| object.zone == Zone::Battlefield)
         )
     });
+    // Over-inclusive on purpose: every phased-in permanent, and every one this
+    // step moved off the battlefield (an Aura follows its land to the graveyard).
     let watched = || {
+        let left = events.iter().filter_map(|event| match event {
+            GameEvent::ZoneChanged {
+                object_id,
+                from: Some(Zone::Battlefield),
+                ..
+            } => Some(*object_id),
+            _ => None,
+        });
         state
             .battlefield_phased_in_ids()
             .into_iter()
+            .chain(left)
             .filter_map(|id| state.objects.get(&id))
             .flat_map(|object| object.trigger_definitions.as_slice())
             .any(|entry| {
                 entry.definition.mode == TriggerMode::TapsForMana
-                    && entry.definition.execute.as_ref().is_some_and(|body| {
-                        body.effect.target_filter() == Some(&TargetFilter::TriggeringSource)
-                    })
+                    && names_tapped_permanent(&entry.definition)
             })
     };
     if departed && watched() {
@@ -644,6 +653,22 @@ fn reject_pre_tapped_referent_recording(
         });
     }
     Ok(())
+}
+
+/// Whether any part of a tap-for-mana trigger (its effects and their follow-ons,
+/// conditions, costs) refers to the permanent that was tapped. The serialized
+/// definition is searched, so no nesting is skipped; a definition that cannot be
+/// serialized counts as referring to it.
+fn names_tapped_permanent(definition: &TriggerDefinition) -> bool {
+    fn mentions(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(text) => text == "TriggeringSource" || text == "ParentTarget",
+            serde_json::Value::Array(items) => items.iter().any(mentions),
+            serde_json::Value::Object(map) => map.values().any(mentions),
+            _ => false,
+        }
+    }
+    serde_json::to_value(definition).map_or(true, |value| mentions(&value))
 }
 
 /// Which explore trigger observers are on the battlefield. Ordered, so that
@@ -5708,6 +5733,25 @@ mod tests {
             "{error:?}"
         );
         recording.assert_replays(REPLAY_FORMAT_VERSION);
+    }
+
+    /// Winter's Night names the land only in a follow-on instruction ("That land
+    /// doesn't untap"), after its mana effect.
+    #[test]
+    fn an_older_recording_with_a_follow_on_watcher_is_refused() {
+        let recording = sacrificed_vein_recording(Some("Winter's Night"));
+        let error = recording
+            .player(TAPPED_REFERENT_FORMAT_VERSION - 1)
+            .seek(recording.len())
+            .expect_err("the older recording is refused");
+        assert!(
+            matches!(
+                error,
+                ReplayError::Desync { ref message, .. }
+                    if message.contains("replay format version 13")
+            ),
+            "{error:?}"
+        );
     }
 
     /// Without a watching ability the same tap replays in an older recording.
