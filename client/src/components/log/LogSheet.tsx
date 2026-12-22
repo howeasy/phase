@@ -111,14 +111,14 @@ function Sheet({ onClose, onEscape, children }: LogSheetProps) {
           exit={{ y: "100%" }}
           transition={reducedMotion ? { duration: 0 } : { type: "spring", damping: 30, stiffness: 320 }}
           drag="y"
-          // Only the header pulls the sheet: a swipe inside the list scrolls it.
+          // Only the grip and header pull the sheet: a swipe inside the list scrolls it.
           dragControls={dragControls}
           dragListener={false}
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0, bottom: 0.6 }}
           onPointerDown={(event) => {
             const target = event.target as Element;
-            if (target.closest("[data-log-header]") && !target.closest("button")) dragControls.start(event);
+            if (target.closest("[data-log-sheet-grip], [data-log-header]") && !target.closest("button")) dragControls.start(event);
           }}
           onDragEnd={(_, info) => {
             if (info.offset.y > SWIPE_OFFSET || info.velocity.y > SWIPE_VELOCITY) onClose();
