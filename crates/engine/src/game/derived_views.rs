@@ -62,7 +62,7 @@ use crate::types::game_state::{
     StackEntryKind, StackPaidSnapshot, SyntheticTriggerProvenance, TriggerSourceRead,
     ViewerSerialization, WaitingFor,
 };
-use crate::types::identifiers::ObjectId;
+use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::interaction::{InteractionId, InteractionSubmission};
 use crate::types::keywords::{Keyword, KeywordKind};
 use crate::types::layers::Layer;
@@ -836,9 +836,21 @@ pub enum KickerFamily {
     },
 }
 
+/// CR 601.2b: fixed one-shot additions announced during casting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FixedCostKeyword {
+    Buyback,
+    Offspring,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ChoiceQuestion {
+    /// CR 601.2b: announce this addition before payment.
+    PayKeywordCost {
+        keyword: FixedCostKeyword,
+        cost: ManaCost,
+    },
     /// CR 702.33a: the offered addition, before determining the total cost.
     PayKicker {
         cost: ManaCost,
@@ -1031,7 +1043,8 @@ fn choice_default(
     outcomes: &[ChoiceOutcomeView; 2],
 ) -> Option<AutoMayChoice> {
     match question {
-        ChoiceQuestion::PayKicker { .. }
+        ChoiceQuestion::PayKeywordCost { .. }
+        | ChoiceQuestion::PayKicker { .. }
         | ChoiceQuestion::Generic { .. }
         | ChoiceQuestion::PayLifeForEntry { .. } => None,
         ChoiceQuestion::DiscardLandForEntry { .. } => outcomes
@@ -1182,12 +1195,12 @@ fn entry_payment_presentation(
     })
 }
 
-fn kicker_presentation(
+fn optional_cost_presentation(
     state: &GameState,
     filtered: &GameState,
     viewer: PlayerId,
 ) -> Option<ChoicePresentation> {
-    let (cost, family) = super::casting_costs::kicker_declaration(state)?;
+    use crate::types::ability::{AdditionalCost, AdditionalCostOrigin};
     let WaitingFor::OptionalCostChoice {
         player,
         pending_cast,
@@ -1203,7 +1216,8 @@ fn kicker_presentation(
         pending_cast: visible,
         cost: shown,
         times_kicked: count,
-        ..
+        origin,
+        gift_kind,
     } = &filtered.waiting_for
     else {
         return None;
@@ -1213,7 +1227,7 @@ fn kicker_presentation(
     }
     // CR 400.2 + CR 400.7: an offer alone does not disclose a name. Bind
     // inspection only to this live incarnation and its visible printed face.
-    let source = (|| {
+    let visible_face = (|| {
         let id = pending_cast.object_id;
         let spell = state.objects.get(&id)?;
         let seen = filtered.objects.get(&id)?;
@@ -1234,44 +1248,102 @@ fn kicker_presentation(
                     && !o.is_token
                     && o.characteristic_set() == crate::types::ability::CharacteristicSetRef::Own
                     && o.printed_ref.as_ref() == Some(printed)
-                    && o.base_printed_ref.as_ref() == Some(printed)
                     && o.name == printed.face_name
             }))
+        .then_some((spell, seen, printed))
+    })();
+    let source = visible_face.and_then(|(spell, seen, printed)| {
+        (spell.base_printed_ref.as_ref() == Some(printed)
+            && seen.base_printed_ref.as_ref() == Some(printed))
         .then(|| ChoiceSourceView {
             name: seen.name.clone(),
-            object_id: Some(id),
+            object_id: Some(seen.id),
         })
-    })();
-    let damage = if source.is_some() && family == KickerFamily::Single {
-        super::casting_costs::kicker_damage_instructions(state, pending_cast, &cost)
-    } else {
-        None
-    };
+    });
     let outcome = |answer, label| ChoiceOutcomeView {
         answer,
         label,
         tone: ChoiceOutcomeTone::Neutral,
         remembered_label: None,
     };
-    let outcomes = [
-        outcome(
-            AutoMayChoice::Accept,
-            ChoiceOutcomeLabel::Kick {
-                damage_instruction: damage.map(|pair| FixedDamageInstruction { amount: pair[0] }),
-                family: family.clone(),
-            },
-        ),
-        outcome(
-            AutoMayChoice::Decline,
-            ChoiceOutcomeLabel::DeclineKicker {
-                damage_instruction: damage.map(|pair| FixedDamageInstruction { amount: pair[1] }),
-                family: family.clone(),
-            },
-        ),
-    ];
-    let question = ChoiceQuestion::PayKicker { cost, family };
+
+    let interaction_id = super::interaction::single_prompt_id_for_viewer(state, *player, viewer);
+    let (question, outcomes) = if let AdditionalCost::Optional { cost: operand, .. } = offer {
+        use super::casting_costs;
+        let (_, seen, printed) = visible_face?;
+        if gift_kind.is_some()
+            || seen
+                .base_printed_ref
+                .as_ref()
+                .is_some_and(|base| base != printed)
+            || !super::interaction::valid_single_prompt_binding(state, interaction_id.as_ref())
+        {
+            return None;
+        }
+        let (keyword, cost) = match origin {
+            AdditionalCostOrigin::Other => {
+                let price = casting_costs::buyback_declaration(state)?;
+                casting_costs::unique_buyback(&seen.keywords, operand).then_some(())?;
+                (FixedCostKeyword::Buyback, price)
+            }
+            AdditionalCostOrigin::Offspring => {
+                let price = casting_costs::offspring_declaration(state)?;
+                if visible.additional_cost_prompt != pending_cast.additional_cost_prompt
+                    || visible.additional_cost_queue.first()
+                        != pending_cast.additional_cost_queue.first()
+                    || !casting_costs::unique_offspring(&seen.keywords, &price)
+                {
+                    return None;
+                }
+                (FixedCostKeyword::Offspring, price)
+            }
+            AdditionalCostOrigin::Kicker
+            | AdditionalCostOrigin::Casualty
+            | AdditionalCostOrigin::Squad
+            | AdditionalCostOrigin::Replicate
+            | AdditionalCostOrigin::Conspire
+            | AdditionalCostOrigin::Bargain
+            | AdditionalCostOrigin::Teamwork
+            | AdditionalCostOrigin::Gift
+            | AdditionalCostOrigin::Printed => return None,
+        };
+        (
+            ChoiceQuestion::PayKeywordCost { keyword, cost },
+            [
+                outcome(AutoMayChoice::Accept, ChoiceOutcomeLabel::Accept),
+                outcome(AutoMayChoice::Decline, ChoiceOutcomeLabel::Decline),
+            ],
+        )
+    } else {
+        let (cost, family) = super::casting_costs::kicker_declaration(state)?;
+        let damage = if source.is_some() && family == KickerFamily::Single {
+            super::casting_costs::kicker_damage_instructions(state, pending_cast, &cost)
+        } else {
+            None
+        };
+        let outcomes = [
+            outcome(
+                AutoMayChoice::Accept,
+                ChoiceOutcomeLabel::Kick {
+                    damage_instruction: damage
+                        .map(|pair| FixedDamageInstruction { amount: pair[0] }),
+                    family: family.clone(),
+                },
+            ),
+            outcome(
+                AutoMayChoice::Decline,
+                ChoiceOutcomeLabel::DeclineKicker {
+                    damage_instruction: damage
+                        .map(|pair| FixedDamageInstruction { amount: pair[1] }),
+                    family: family.clone(),
+                },
+            ),
+        ];
+        let question = ChoiceQuestion::PayKicker { cost, family };
+        (question, outcomes)
+    };
     Some(ChoicePresentation {
-        interaction_id: super::interaction::single_prompt_id_for_viewer(state, *player, viewer),
+        interaction_id,
         source,
         rules_text: None,
         trigger_events: vec![],
@@ -1293,7 +1365,7 @@ fn choice_presentation(
 
     let (player, source_id, name, description, remember, owner) = match &filtered.waiting_for {
         WaitingFor::OptionalCostChoice { .. } => {
-            return kicker_presentation(state, filtered, viewer)
+            return optional_cost_presentation(state, filtered, viewer)
         }
         WaitingFor::ReplacementChoice { .. } => {
             return entry_payment_presentation(state, filtered, viewer)
@@ -1591,6 +1663,17 @@ fn typed_choice(
     }
 }
 
+/// The viewing player's own applied Un-card touch: the permanent incarnation
+/// they touched and the board revision the engine began applying it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnTouchView {
+    pub target: ObjectIncarnationRef,
+    /// The board's revision when the engine began applying the touch. It
+    /// equals the revision the player pressed on unless something changed the
+    /// board in between, and then the press is refused.
+    pub from_revision: u64,
+}
+
 /// Engine-authored projections used by the display layer. Keep this struct
 /// small — every field becomes mandatory payload on every state snapshot
 /// the client receives. Add a new field only when the frontend would
@@ -1691,6 +1774,11 @@ pub struct DerivedViews {
     /// occurrence/count, never contents. Fresh-engine restores may lower the value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_revision: Option<u64>,
+    /// The viewing player's own applied Un-card touch, present only while the
+    /// board is still at the revision that touch produced. Absent for every
+    /// other viewer and spectator, and whenever no touch receipt is current.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_touch: Option<OwnTouchView>,
     /// Viewer-visible object ids in each player's shared exile pile. This is
     /// projected after face-down visibility filtering so the client can anchor
     /// rejection feedback without reimplementing private-information rules.
@@ -3921,6 +4009,39 @@ fn mana_values(state: &GameState) -> BTreeMap<ObjectId, u32> {
         .collect()
 }
 
+/// The viewer's own touch receipt, if it is still current and visible to them.
+///
+/// - Only the authenticated actor receives it: the receipt discloses who
+///   touched what, and that is private to the toucher.
+/// - Only while the authoritative board is still at the revision the touch
+///   produced: any later action (a laugh, a pass, a repair, a takeback bump)
+///   moved the board past the decision the touch opened, so the receipt must
+///   not match a later decision.
+/// - Only while the viewer's filtered board still names the touched
+///   incarnation: a hidden or replaced object cannot be the card the player
+///   pressed.
+fn own_touch_view(
+    authority: &GameState,
+    filtered: &GameState,
+    viewer: Option<PlayerId>,
+) -> Option<OwnTouchView> {
+    let viewer = viewer?;
+    let receipt = authority.touch_receipt.as_ref()?;
+    if receipt.actor != viewer || receipt.at_revision != authority.state_revision {
+        return None;
+    }
+    filtered
+        .objects
+        .get(&receipt.target.object_id)
+        .filter(|object| {
+            object.incarnation == receipt.target.incarnation && object.zone == Zone::Battlefield
+        })
+        .map(|_| OwnTouchView {
+            target: receipt.target,
+            from_revision: receipt.from_revision,
+        })
+}
+
 fn delivered_prompt_identity(filtered_state: &GameState) -> serde_json::Result<CanonicalDigest> {
     let projected = crate::game::visibility::project_paid_cast_cleanup_authority(filtered_state);
     let mut prompt = crate::types::display_only::rules_projection(&projected.waiting_for)?;
@@ -4028,6 +4149,10 @@ pub fn derive_filtered_views(
     }
     views.waiting_for_identity = delivered_prompt_identity(filtered_state).ok();
     views.state_revision = Some(authoritative_state.state_revision);
+    // Presentation receipt: only the actor who touched, only while the board
+    // is still at the revision the touch produced, and only if the viewer's
+    // filtered board still names that exact incarnation.
+    views.own_touch = own_touch_view(authoritative_state, filtered_state, viewer);
     // Presentation identity: read from the authoritative state (never `filtered_state`, whose
     // in-process clone zeroes the count); the same value for every viewer and spectator.
     // CR 708.5: a viewer who is shown ordinary priority while another seat announces a
@@ -5366,13 +5491,22 @@ fn trigger_event_display_with_record(
                 player: Some(*player_id),
             })
         }
-        // CR 400.7: neither event pins its permanent or records its controller.
-        // Preserve the recorded count without attributing it to a later object.
-        GameEvent::VehicleCrewed { creatures, .. } | GameEvent::Saddled { creatures, .. } => {
-            let action = if matches!(event, GameEvent::VehicleCrewed { .. }) {
-                "A vehicle was crewed"
-            } else {
-                "A permanent was saddled"
+        // CR 400.7: keep the display generic. The source pin identifies the original permanent, but the event stores no controller.
+        GameEvent::VehicleCrewed {
+            vehicle_id: id,
+            creatures,
+            ..
+        }
+        | GameEvent::Saddled {
+            mount_id: id,
+            creatures,
+            ..
+        } => {
+            let action = match (event, id) {
+                (GameEvent::VehicleCrewed { .. }, Some(_)) => "A vehicle was crewed",
+                (GameEvent::VehicleCrewed { .. }, None) => "The crew cost was paid",
+                (_, Some(_)) => "A permanent was saddled",
+                (_, None) => "The saddle cost was paid",
             };
             let label = match creatures.len() {
                 0 => action.to_owned(),

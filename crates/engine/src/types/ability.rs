@@ -3283,11 +3283,8 @@ pub enum CopyTargetPurpose {
 
 /// Typed payload for activated keyword abilities resolved from the stack.
 ///
-/// CR 113.3b requires activated abilities to go on the stack. CR 113.7a
-/// requires last-known-information carry-through when the source leaves
-/// its zone. Cost-payment snapshots (e.g. `Station::snapshot_power`) are
-/// captured at announcement time so resolution is safe even if the paid
-/// creature leaves the battlefield.
+/// CR 113.7 + CR 400.7: the source of each activation is the permanent
+/// whose ability was activated, even if it leaves and returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 pub enum KeywordAction {
@@ -3295,7 +3292,7 @@ pub enum KeywordAction {
     Equip {
         /// CR 400.7: the permanent whose ability was activated. Legacy bare ids
         /// cannot identify a permanent to move.
-        #[serde(alias = "equipment_id", serialize_with = "serialize_equip_pin")]
+        #[serde(alias = "equipment_id", serialize_with = "serialize_keyword_pin")]
         equipment: ObjectIncarnationRef,
         /// CR 702.6a + CR 601.2c + CR 400.7: the creature chosen as the target,
         /// pinned to the incarnation it had when it was chosen. A creature that
@@ -3304,27 +3301,30 @@ pub enum KeywordAction {
         /// decodes to `LEGACY_INCARNATION` in either field. Checked restore
         /// refuses a pending Equip with either incarnation unknown. Completed
         /// actions may retain these ids in the rules journal.
-        #[serde(alias = "target_creature_id", serialize_with = "serialize_equip_pin")]
+        #[serde(alias = "target_creature_id", serialize_with = "serialize_keyword_pin")]
         target_creature: ObjectIncarnationRef,
     },
     /// CR 702.122a: the Vehicle becomes an artifact creature until end of turn.
     /// Paid-creature ids are captured for logging and trigger context only.
     Crew {
-        vehicle_id: ObjectId,
+        #[serde(alias = "vehicle_id", serialize_with = "serialize_keyword_pin")]
+        source: ObjectIncarnationRef,
         paid_creature_ids: Vec<ObjectId>,
     },
     /// CR 702.171a: this permanent becomes saddled until end of turn.
-    /// Paid-creature ids are captured for logging and trigger context only.
+    /// CR 702.171c + CR 707.10: the riders are the creatures tapped to pay
+    /// for the original activation. The engine retains them until the
+    /// original or a copy reports the payment at resolution.
     Saddle {
-        mount_id: ObjectId,
+        #[serde(alias = "mount_id", serialize_with = "serialize_keyword_pin")]
+        source: ObjectIncarnationRef,
         paid_creature_ids: Vec<ObjectId>,
     },
     /// CR 702.184a: put charge counters on the Spacecraft equal to the tapped
-    /// creature's power. The power value is snapshot at cost-payment time so
-    /// resolution is stable under CR 113.7a even if the paid creature leaves
-    /// the battlefield between announcement and resolution.
+    /// creature's power.
     Station {
-        spacecraft_id: ObjectId,
+        #[serde(alias = "spacecraft_id", serialize_with = "serialize_keyword_pin")]
+        source: ObjectIncarnationRef,
         paid_creature_id: ObjectId,
         /// CR 702.184a + CR 702.184c: the exact contribution, at least 0
         /// (CR 107.1b); u32 like the charge counters it places.
@@ -3332,9 +3332,9 @@ pub enum KeywordAction {
     },
 }
 
-// Keep historical Equip ids bare when re-exporting a checkpoint. JavaScript
+// Keep historical keyword ids bare when re-exporting a checkpoint. JavaScript
 // would round the u64::MAX sentinel past the u64 range.
-fn serialize_equip_pin<S: Serializer>(
+fn serialize_keyword_pin<S: Serializer>(
     pin: &ObjectIncarnationRef,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
@@ -7510,6 +7510,17 @@ impl ResolvedAbility {
         }
     }
 
+    /// CR 608.2c + CR 109.5: a reader of this ability with "that player"
+    /// (`ControllerRef::ScopedPlayer` and the other scoped-player references) bound
+    /// to `player`, for evaluating one player's filter or quantity. The controller
+    /// is unchanged, so "you" keeps its meaning; the chain, its children and its
+    /// trigger binding are untouched (unlike `set_scoped_player_recursive`).
+    pub fn scoped_to_player(&self, player: PlayerId) -> Self {
+        let mut scoped = self.clone();
+        scoped.scoped_player = Some(player);
+        scoped
+    }
+
     /// Bind the current player for a `player_scope` resolution pass across the
     /// local ability chain. This intentionally does not change `controller`.
     pub fn set_scoped_player_recursive(&mut self, player: PlayerId) {
@@ -7605,15 +7616,16 @@ impl ResolvedAbility {
         }
     }
 
-    /// Marks only the first source-ordered `if you do` gate in a suspended
-    /// continuation. A paid resolution-time cast completes one
-    /// optional instruction; later, independent optional instructions must not
-    /// inherit that result.
+    /// Marks the first source-ordered node whose condition reads
+    /// `OptionalEffectPerformed` in either polarity ("If you do" / "If you
+    /// don't") or a composite `And`/`Or` in a suspended continuation. A paid
+    /// resolution-time cast completes one optional instruction; later,
+    /// independent optional instructions must not inherit that result.
     pub fn set_first_optional_effect_performed_gate(&mut self, performed: bool) -> bool {
         if self
             .condition
             .as_ref()
-            .is_some_and(AbilityCondition::is_optional_effect_performed)
+            .is_some_and(AbilityCondition::reads_optional_effect_performed)
         {
             self.context.optional_effect_performed = performed;
             return true;
@@ -7631,18 +7643,20 @@ impl ResolvedAbility {
     }
 
     /// CR 608.2c: Does any node in this local ability chain carry an
-    /// `EffectOutcome { OptionalEffectPerformed }` ("if you do") gate? Mirrors the
+    /// `EffectOutcome { OptionalEffectPerformed }` gate, in either polarity
+    /// ("If you do" / "If you don't") or a composite `And`/`Or`? Mirrors the
     /// traversal of [`Self::set_optional_effect_performed_recursive`] (self →
     /// sub-ability → else-branch). Used at the paid during-resolution cast-commit
     /// point to gate the retroactive latch: only a stashed continuation carrying
     /// such a rider (Conduit of Worlds' "If you do, you can't cast additional
-    /// spells this turn") is stamped, so the shared cast-finalize path does not
-    /// misfire on a during-resolution cast without an "if you do" rider (Cascade,
-    /// Discover) or on a normal hand cast.
+    /// spells this turn"; Chandra, Torch of Defiance's and Vaan, Street Thief's
+    /// "If you don't, …") is stamped, so the shared cast-finalize path does not
+    /// misfire on a during-resolution cast without an optional-effect rider
+    /// (Cascade, Discover) or on a normal hand cast.
     pub fn has_optional_effect_performed_gate(&self) -> bool {
         self.condition
             .as_ref()
-            .is_some_and(AbilityCondition::is_optional_effect_performed)
+            .is_some_and(AbilityCondition::reads_optional_effect_performed)
             || self
                 .child_links()
                 .any(|(_, child)| child.has_optional_effect_performed_gate())
@@ -8684,6 +8698,78 @@ mod tests {
                 .context
                 .optional_effect_performed
         );
+    }
+
+    /// CR 608.2c: "If you don't" is the negated optional-effect-performed gate
+    /// (Chandra, Torch of Defiance; Vaan, Street Thief). The cast-commit latch
+    /// must stamp the first source-ordered gate that reads the signal in either
+    /// polarity or inside a composite, while a later independent gate stays
+    /// untouched and a non-optional `EffectOutcome` signal is never a gate.
+    #[test]
+    fn first_optional_effect_gate_latches_negated_and_composite_gates() {
+        let positive = AbilityCondition::EffectOutcome {
+            signal: EffectOutcomeSignal::OptionalEffectPerformed,
+        };
+        let negated = AbilityCondition::Not {
+            condition: Box::new(positive.clone()),
+        };
+        let unrelated_quantity = AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Fixed { value: 1 },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        };
+        let composite = AbilityCondition::And {
+            conditions: vec![negated, unrelated_quantity],
+        };
+
+        for root_condition in [
+            AbilityCondition::Not {
+                condition: Box::new(positive.clone()),
+            },
+            composite,
+        ] {
+            let mut first = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+            first.condition = Some(root_condition);
+            let mut second = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+            second.condition = Some(positive.clone());
+            first.sub_ability = Some(Box::new(second));
+
+            assert!(
+                first.has_optional_effect_performed_gate(),
+                "reach guard: the chain carries a gate that reads OptionalEffectPerformed"
+            );
+            assert!(first.set_first_optional_effect_performed_gate(true));
+            assert!(first.context.optional_effect_performed);
+            assert!(
+                !first
+                    .sub_ability
+                    .as_ref()
+                    .expect("second independent gate exists")
+                    .context
+                    .optional_effect_performed,
+                "the first causal gate consumes the latch; a later independent gate stays untouched"
+            );
+        }
+
+        for non_reading in [
+            AbilityCondition::EffectOutcome {
+                signal: EffectOutcomeSignal::Guessed {
+                    outcome: GuessOutcome::Correct,
+                },
+            },
+            AbilityCondition::EffectOutcome {
+                signal: EffectOutcomeSignal::RevealUntilMatched,
+            },
+        ] {
+            let mut ability = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+            ability.condition = Some(non_reading);
+            assert!(
+                !ability.has_optional_effect_performed_gate(),
+                "a different EffectOutcome signal is not an optional-effect-performed gate"
+            );
+            assert!(!ability.set_first_optional_effect_performed_gate(true));
+            assert!(!ability.context.optional_effect_performed);
+        }
     }
 
     #[test]

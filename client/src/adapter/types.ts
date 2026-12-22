@@ -2666,14 +2666,14 @@ export interface ResolvedAbility {
 
 // ── Stack ────────────────────────────────────────────────────────────────
 
-/** A legacy journal entry may retain a bare id. Restoring a pending Equip requires both pins. */
-type EquipPin = ObjectIncarnationRef | ObjectId;
+/** A legacy journal entry may retain a bare id. Pending keyword activations require known incarnations. */
+type KeywordPin = ObjectIncarnationRef | ObjectId;
 
 export type KeywordAction =
-  | { type: "Equip"; data: { equipment: EquipPin; target_creature: EquipPin } }
-  | { type: "Crew"; data: { vehicle_id: ObjectId; paid_creature_ids: ObjectId[] } }
-  | { type: "Saddle"; data: { mount_id: ObjectId; paid_creature_ids: ObjectId[] } }
-  | { type: "Station"; data: { spacecraft_id: ObjectId; paid_creature_id: ObjectId; snapshot_power: number } };
+  | { type: "Equip"; data: { equipment: KeywordPin; target_creature: KeywordPin } }
+  | { type: "Crew"; data: { source: KeywordPin; paid_creature_ids: ObjectId[] } }
+  | { type: "Saddle"; data: { source: KeywordPin; paid_creature_ids: ObjectId[] } }
+  | { type: "Station"; data: { source: KeywordPin; paid_creature_id: ObjectId; snapshot_power: number } };
 
 export type StackEntryKind =
   | { type: "Spell"; data: { card_id: CardId; ability?: ResolvedAbility; actual_mana_spent?: number } }
@@ -2749,6 +2749,7 @@ export type KickerFamily =
   | { type: "Independent"; position: "First" | "Second"; retained: ManaCost | null }
   | { type: "Repeatable"; declared: number; next_total: number };
 export type ChoiceQuestion =
+  | { type: "PayKeywordCost"; keyword: "Buyback" | "Offspring"; cost: ManaCost }
   | { type: "PayKicker"; cost: ManaCost; family: KickerFamily }
   | LifeEntry | DiscardEntry
   | { type: "ShuffleLibrary"; library: PlayerRef }
@@ -5147,6 +5148,15 @@ export interface DerivedViews {
   priority_window_identity?: number;
   /** Authoritative transition count; compare only for equality, including decreases. */
   state_revision?: number;
+  /**
+   * The viewer's own applied Un-card touch: the touched permanent incarnation
+   * and the board's revision when the engine began applying the touch. It
+   * equals the revision the player pressed on unless something changed the
+   * board in between, and then the press is refused. Absent for every other
+   * viewer and whenever the board moved past the touch. Mirrors
+   * `engine::game::derived_views::OwnTouchView`.
+   */
+  own_touch?: { target: { object_id: ObjectId; incarnation: number }; from_revision: number };
   /** Viewer-visible object ids in each player's exile pile, keyed by PlayerId. */
   visible_exile_object_ids?: Record<string, ObjectId[]>;
   /**

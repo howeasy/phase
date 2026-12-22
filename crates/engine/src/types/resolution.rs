@@ -646,6 +646,12 @@ pub struct PendingDieRoll {
     /// was ignored" (stamp `None`) from "the surviving total happens to be 0".
     #[serde(default)]
     pub rolled_any: bool,
+    /// CR 706.4 + CR 706.6: the surviving dice's post-modifier results counted
+    /// so far, in roll order, carried across a mid-loop branch suspension so the
+    /// completed instruction publishes every result to
+    /// `GameState::die_results_this_resolution`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rolled_results: Vec<u8>,
     /// CR 706.6: the rolls the ignore rules DETERMINED must go, held across the
     /// tie-break prompt.
     ///
@@ -6631,7 +6637,12 @@ impl ResolutionStack {
 /// (`damage_source`); an earlier save decodes with none.
 /// Version 26 serializes `SettledDiscardReceipt` as `{discards, ledger_binding}`;
 /// earlier writers serialize a bare array and decode with `DiscardLedgerBinding::Current`.
-pub const RESOLUTION_STATE_WIRE_VERSION: u64 = 26;
+/// Version 27 lets a copy-entry continuation's BeforeCounters stage carry the
+/// counters card delivery collected before the copied choice paused it
+/// (`CopyEntryPendingCounters.delivered_counters`), omitted when absent;
+/// earlier versions decode it as absent. An older reader would drop those
+/// counters, so it must refuse this wire.
+pub const RESOLUTION_STATE_WIRE_VERSION: u64 = 27;
 
 /// The last writer without per-reader coordinated reveal bindings.
 const LEGACY_COORDINATED_REVEAL_RESOLUTION_STATE_WIRE_VERSION: u64 = 23;
@@ -8142,6 +8153,7 @@ impl ResolutionStateWire {
             | LEGACY_COORDINATED_REVEAL_RESOLUTION_STATE_WIRE_VERSION
             | 24
             | 25
+            | 26
             | RESOLUTION_STATE_WIRE_VERSION
                 if version <= latest_supported_version =>
             {
@@ -15313,7 +15325,7 @@ mod tests {
             GameState::new_two_player(42),
         ))
         .expect("wire serializes");
-        assert_eq!(RESOLUTION_STATE_WIRE_VERSION, 26);
+        assert_eq!(RESOLUTION_STATE_WIRE_VERSION, 27);
         assert_eq!(
             wire["resolution_state_version"],
             Value::from(RESOLUTION_STATE_WIRE_VERSION)
@@ -15329,6 +15341,7 @@ mod tests {
             LEGACY_COORDINATED_REVEAL_RESOLUTION_STATE_WIRE_VERSION,
             24,
             25,
+            26,
         ] {
             let mut predecessor = wire.clone();
             predecessor["resolution_state_version"] = Value::from(version);
@@ -15422,7 +15435,7 @@ mod tests {
             events.extend(restored.act(action).unwrap().events);
         }
         assert!(restored.state().stack.is_empty() && restored.state().resolution_stack.is_empty());
-        assert_eq!(events.iter().filter(|event| matches!(event, GameEvent::CreatureDestroyed { object_id, source_id: Some(source) } if *object_id == aura && *source == day)).count(), 1);
+        assert_eq!(events.iter().filter(|event| matches!(event, GameEvent::CreatureDestroyed { object_id, source_id: Some(source), .. } if *object_id == aura && *source == day)).count(), 1);
         assert!(restored.state().pending_replacement.is_none());
         assert_eq!(
             restored.state().objects[&host].zone,
@@ -15816,7 +15829,7 @@ mod tests {
 
     #[test]
     fn decode_mode_for_version_admits_recent_predecessors_as_v4_and_refuses_the_next_version() {
-        for version in [17, 18, 19, 20, 21, 22, 23, 24, 25] {
+        for version in [17, 18, 19, 20, 21, 22, 23, 24, 25, 26] {
             assert!(matches!(
                 ResolutionStateWire::decode_mode_for_version(
                     version,
@@ -15833,6 +15846,7 @@ mod tests {
         assert!(ResolutionStateWire::decode_mode_for_version(24, 23).is_err());
         assert!(ResolutionStateWire::decode_mode_for_version(25, 24).is_err());
         assert!(ResolutionStateWire::decode_mode_for_version(26, 25).is_err());
+        assert!(ResolutionStateWire::decode_mode_for_version(27, 26).is_err());
         let error = ResolutionStateWire::decode_mode_for_version(
             RESOLUTION_STATE_WIRE_VERSION + 1,
             RESOLUTION_STATE_WIRE_VERSION,
@@ -15863,6 +15877,7 @@ mod tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            rolled_results: Vec::new(),
             forced_ignored: vec![],
             chain_root_targets: vec![],
             trigger_context: None,
@@ -15975,6 +15990,7 @@ mod tests {
             targets: vec![],
             sides: 1,
             results: vec![1, 1],
+            rolled_results: vec![],
             ignore_rules: vec![crate::types::ability::DieRollIgnoreRule::Lowest],
             results_table: vec![],
             modifier: None,
@@ -16592,6 +16608,7 @@ mod tests {
             next_index: 0,
             running_total: 0,
             rolled_any: false,
+            rolled_results: Vec::new(),
             forced_ignored: vec![],
             chain_root_targets: vec![],
             trigger_context: context,
