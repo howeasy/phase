@@ -1248,11 +1248,11 @@ pub fn resolve(
         // An unrecorded maker stays unknown: the rules source can be a card the
         // creating ability only affected, or one its own cost moved.
         if maker != Some(source_context.identity.reference) {
-            delayed_ability.capture_delayed_maker(maker);
+            delayed_ability.capture_token_maker(maker);
         }
         delayed_ability.set_trigger_source_recursive(source_context);
     } else {
-        delayed_ability.capture_delayed_maker(maker);
+        delayed_ability.capture_token_maker(maker);
     }
 
     // CR 701.27f: A delayed triggered ability may transform its source only if

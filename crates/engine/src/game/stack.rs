@@ -2834,7 +2834,27 @@ fn stamp_resolved_stack_entry_creation_origin(state: &GameState, entry: &mut Sta
         StackEntryKind::ActivatedAbility { source_id, ability } => {
             ability.stamp_activation_creation_origin(entry_id, *source_id, state);
         }
-        StackEntryKind::TriggeredAbility { ability, .. } => {
+        StackEntryKind::TriggeredAbility {
+            ability,
+            trigger_event,
+            ..
+        } => {
+            // CR 702.110b + CR 603.10a: a creature that exploits itself
+            // triggers from the graveyard, but the event records the permanent
+            // that exploited.
+            if let Some(GameEvent::CreatureExploited {
+                exploiter,
+                exploiter_incarnation: Some(incarnation),
+                ..
+            }) = trigger_event
+            {
+                if *exploiter == ability.source_id {
+                    ability.capture_token_maker(Some(ObjectIncarnationRef::of(
+                        *exploiter,
+                        *incarnation,
+                    )));
+                }
+            }
             ability.stamp_trigger_creation_origin(entry_id, state);
         }
         StackEntryKind::Spell {

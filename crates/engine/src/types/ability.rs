@@ -5811,9 +5811,9 @@ impl ResolvedAbility {
         });
     }
 
-    /// CR 603.7d + CR 603.7e: a delayed trigger keeps the maker its creating
-    /// ability recorded, even when its rules source follows a moved card.
-    pub(crate) fn capture_delayed_maker(&mut self, maker: Option<ObjectIncarnationRef>) {
+    /// Fix the maker of the tokens this trigger makes, or that it is unknown.
+    /// Its rules source can follow a moved card (CR 603.7d + CR 603.7e).
+    pub(crate) fn capture_token_maker(&mut self, maker: Option<ObjectIncarnationRef>) {
         self.context.stack_creation_source = DisplayOnly::new(StackCreationSource::CapturedMaker);
         self.capture_detached_creation_origin(maker);
     }

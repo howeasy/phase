@@ -8172,7 +8172,7 @@ mod tests {
             let mut ability =
                 crate::game::ability_utils::build_resolved_from_def(&mana, source, player);
             if decided {
-                ability.capture_delayed_maker(None);
+                ability.capture_token_maker(None);
             }
 
             let mut events = Vec::new();

@@ -4743,6 +4743,47 @@ fn a_death_trigger_that_returns_its_creature_names_the_permanent_that_died() {
     assert_eq!(named, Some(maker));
 }
 
+/// CR 702.110b + CR 603.10a: the permanent that exploited made the Zombies,
+/// also when it sacrificed itself.
+#[test]
+fn an_exploiting_creature_is_named_even_when_it_sacrifices_itself() {
+    const GRAVECALLER: &str = "Exploit (When this creature enters, you may sacrifice a creature.)\nWhen this creature exploits a creature, create two 2/2 black Zombie creature tokens.";
+    for itself in [false, true] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let other = scenario.add_creature(P0, "Runeclaw Bear", 2, 2).id();
+        let gravecaller = scenario
+            .add_creature_to_hand_from_oracle(P0, "Rakshasa Gravecaller", 5, 6, GRAVECALLER)
+            .id();
+        let mut runner = scenario.build();
+
+        let mut commit = runner.cast(gravecaller).accept_optional().commit();
+        for _ in 0..2 {
+            commit.act(GameAction::PassPriority).expect("it enters");
+        }
+        let maker = ObjectIncarnationRef::from_object(&commit.state().objects[&gravecaller]);
+        let subject = if itself { gravecaller } else { other };
+        commit
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(subject)),
+            })
+            .expect("choose what to exploit");
+        let outcome = commit.resolve();
+
+        assert_eq!(outcome.state().objects[&subject].zone, Zone::Graveyard);
+        assert_eq!(
+            ObjectIncarnationRef::from_object(&outcome.state().objects[&gravecaller]) == maker,
+            !itself,
+            "reach guard: a card in the graveyard is a new object"
+        );
+        let named: Vec<_> = token_creation_origins(outcome.events())
+            .into_iter()
+            .map(|(_, _, maker)| maker)
+            .collect();
+        assert_eq!(named, [Some(maker); 2], "exploited itself: {itself}");
+    }
+}
+
 fn assert_death_trigger_maker(name: &str, oracle: &str, delayed: bool) {
     let db = shared_card_db().expect("integration card fixture");
     let mut scenario = GameScenario::new();
