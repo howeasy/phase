@@ -119812,9 +119812,9 @@ fn undercity_plague_sacrifice_is_scoped_to_target_player() {
 
 /// CR 608.2c + CR 701.21a: Nicol Bolas, Planeswalker's −9 "That player or that
 /// planeswalker's controller ... then sacrifices seven permanents" is the
-/// player declared by the damage node, the same one its discard reads.
+/// damaged target's controller, the same one its discard reads (CR 109.4).
 #[test]
-fn nicol_bolas_minus_nine_sacrifice_is_the_declared_player() {
+fn nicol_bolas_minus_nine_sacrifice_is_the_parent_targets_controller() {
     let parsed = parse_oracle_text(
         "[+3]: Destroy target noncreature permanent.\n[\u{2212}2]: Gain control of target creature.\n[\u{2212}9]: Nicol Bolas deals 7 damage to target player or planeswalker. That player or that planeswalker's controller discards seven cards, then sacrifices seven permanents of their choice.",
         "Nicol Bolas, Planeswalker",
@@ -119823,16 +119823,12 @@ fn nicol_bolas_minus_nine_sacrifice_is_the_declared_player() {
         &["Bolas".to_string()],
     );
     let nodes = all_card_defs(&parsed);
-    let group = nodes
-        .iter()
-        .find(|d| matches!(&*d.effect, Effect::DealDamage { .. }))
-        .and_then(|d| d.declares_chosen_group)
-        .expect("the damage node declares a group");
+    assert!(nodes.iter().all(|d| d.declares_chosen_group.is_none()));
     let legs = typed_legs(first_sacrifice(&nodes));
     assert_eq!(legs.len(), 1);
     assert_eq!(
         legs[0].controller,
-        Some(ControllerRef::DeclaredPlayer { group })
+        Some(ControllerRef::ParentTargetController)
     );
 }
 

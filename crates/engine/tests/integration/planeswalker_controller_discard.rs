@@ -1,0 +1,586 @@
+//! "That player or that planeswalker's controller" after "target player or
+//! planeswalker": a targeted planeswalker's controller does what the sentence
+//! says (CR 109.4 + CR 608.2c). The planeswalker is owned by P1 and controlled by
+//! P2, so its controller is neither the caster nor its owner.
+
+use engine::game::object_reads::Reader;
+use engine::game::scenario::{CastCommit, GameRunner, GameScenario, P0, P1};
+use engine::parser::oracle::parse_oracle_text;
+use engine::types::ability::{
+    AbilityDefinition, ControllerRef, Effect, TargetFilter, TargetRef, TypedFilter,
+};
+use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
+use engine::types::format::FormatConfig;
+use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{parse_mtgjson_mana_cost, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+const P2: PlayerId = PlayerId(2);
+const P3: PlayerId = PlayerId(3);
+
+const BOLAS_NAME: &str = "Nicol Bolas, Planeswalker";
+const BOLAS: &str = "[+3]: Destroy target noncreature permanent.\n[\u{2212}2]: Gain control of target creature.\n[\u{2212}9]: Nicol Bolas deals 7 damage to target player or planeswalker. That player or that planeswalker's controller discards seven cards, then sacrifices seven permanents of their choice.";
+const BLIGHTNING: &str = "Blightning deals 3 damage to target player or planeswalker. That player or that planeswalker's controller discards two cards.";
+const RAKDOS_RETURN: &str = "Rakdos's Return deals X damage to target opponent or planeswalker. That player or that planeswalker's controller discards X cards.";
+const WORD_OF_SEIZING: &str = "Split second (As long as this spell is on the stack, players can't cast spells or activate abilities that aren't mana abilities.)\nUntap target permanent and gain control of it until end of turn. It gains haste until end of turn.";
+const HEALING_SALVE: &str = "Choose one \u{2014}\n\u{2022} Target player gains 3 life.\n\u{2022} Prevent the next 3 damage that would be dealt to any target this turn.";
+const HARMS_WAY: &str = "The next 2 damage that a source of your choice would deal to you and/or permanents you control this turn is dealt to any target instead.";
+const HEROS_DOWNFALL: &str = "Destroy target creature or planeswalker.";
+
+/// A planeswalker owned by P1 and controlled by P2.
+fn borrowed_walker(scenario: &mut GameScenario, loyalty: u32) -> ObjectId {
+    scenario
+        .add_planeswalker_from_oracle(P1, "Chandra Nalaar", "Chandra", loyalty, "")
+        .controlled_by(P2)
+        .id()
+}
+
+fn hand(scenario: &mut GameScenario, player: PlayerId, count: usize) -> Vec<ObjectId> {
+    (0..count)
+        .map(|_| scenario.add_card_to_hand(player, "Filler"))
+        .collect()
+}
+
+fn black_red(scenario: &mut GameScenario, red: usize, black: usize) {
+    let mut pool = vec![ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]); red];
+    pool.extend(vec![
+        ManaUnit::new(
+            ManaType::Black,
+            ObjectId(0),
+            false,
+            vec![]
+        );
+        black
+    ]);
+    scenario.with_mana_pool(P0, pool);
+}
+
+fn blightning(scenario: &mut GameScenario) -> ObjectId {
+    black_red(scenario, 2, 1);
+    scenario
+        .add_spell_to_hand_from_oracle(P0, "Blightning", false, BLIGHTNING)
+        .with_mana_cost(parse_mtgjson_mana_cost("{1}{B}{R}"))
+        .id()
+}
+
+fn rakdos_return(scenario: &mut GameScenario) -> ObjectId {
+    black_red(scenario, 4, 1);
+    scenario
+        .add_spell_to_hand_from_oracle(P0, "Rakdos's Return", false, RAKDOS_RETURN)
+        .with_mana_cost(parse_mtgjson_mana_cost("{X}{B}{R}"))
+        .id()
+}
+
+fn loyalty(state: &GameState, walker: ObjectId) -> u32 {
+    state.objects[&walker].counters(Reader::Outside)[&CounterType::Loyalty]
+}
+
+fn life(state: &GameState, player: PlayerId) -> i32 {
+    state.players[usize::from(player.0)].life
+}
+
+fn zone(state: &GameState, id: ObjectId) -> Zone {
+    state.objects[&id].zone
+}
+
+fn assert_all_in(state: &GameState, cards: &[ObjectId], expected: Zone) {
+    for id in cards {
+        assert_eq!(zone(state, *id), expected, "card {id:?}");
+    }
+}
+
+/// The stack is empty and somebody has priority: nothing is left half-resolved.
+fn assert_settled(state: &GameState) {
+    assert!(state.stack.is_empty(), "stack: {:?}", state.stack);
+    assert!(
+        matches!(state.waiting_for, WaitingFor::Priority { .. }),
+        "waiting for {:?}",
+        state.waiting_for
+    );
+}
+
+fn assert_discard_prompt(state: &GameState, expected: PlayerId, expected_count: usize) {
+    let WaitingFor::DiscardChoice { player, count, .. } = &state.waiting_for else {
+        panic!("expected a discard prompt, got {:?}", state.waiting_for);
+    };
+    assert_eq!((*player, *count), (expected, expected_count));
+}
+
+fn select(runner: &mut GameRunner, cards: &[ObjectId]) {
+    runner
+        .act(GameAction::SelectCards {
+            cards: cards.to_vec(),
+        })
+        .expect("the named player chooses");
+}
+
+/// The named player is asked for `count` cards, picks the first ones, and
+/// exactly those leave the hand.
+fn discard_first(runner: &mut GameRunner, player: PlayerId, held: &[ObjectId], count: usize) {
+    assert_discard_prompt(runner.state(), player, count);
+    select(runner, &held[..count]);
+    assert_all_in(runner.state(), &held[..count], Zone::Graveyard);
+    assert_all_in(runner.state(), &held[count..], Zone::Hand);
+}
+
+/// Blightning at the borrowed planeswalker, or at P1 as a player.
+fn blightning_case(at_walker: bool) {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = blightning(&mut scenario);
+    let walker = borrowed_walker(&mut scenario, 10);
+    let mine = hand(&mut scenario, P0, 2);
+    let owners = hand(&mut scenario, P1, 4);
+    let theirs = hand(&mut scenario, P2, 4);
+    let mut runner = scenario.build();
+    let before = [P0, P1, P2].map(|player| life(runner.state(), player));
+
+    let cast = runner.cast(spell);
+    let cast = if at_walker {
+        cast.target_object(walker)
+    } else {
+        cast.target_player(P1)
+    };
+    cast.resolve();
+
+    let (victim, victims_hand, untouched) = if at_walker {
+        (P2, &theirs, &owners)
+    } else {
+        (P1, &owners, &theirs)
+    };
+    discard_first(&mut runner, victim, victims_hand, 2);
+    let state = runner.state();
+    assert_settled(state);
+    assert_eq!(zone(state, spell), Zone::Graveyard);
+    assert_all_in(state, &mine, Zone::Hand);
+    assert_all_in(state, untouched, Zone::Hand);
+    let damage = if at_walker { [0, 0, 0] } else { [0, -3, 0] };
+    for (seat, player) in [P0, P1, P2].into_iter().enumerate() {
+        assert_eq!(life(state, player), before[seat] + damage[seat]);
+    }
+    assert_eq!(loyalty(state, walker), if at_walker { 7 } else { 10 });
+}
+
+#[test]
+fn blightning_on_a_player_makes_that_player_discard() {
+    blightning_case(false);
+}
+
+#[test]
+fn blightning_on_a_planeswalker_makes_its_controller_discard() {
+    blightning_case(true);
+}
+
+/// Rakdos's Return for X against a hand of five.
+fn rakdos_case(at_walker: bool, x: u32) {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = rakdos_return(&mut scenario);
+    let walker = borrowed_walker(&mut scenario, 10);
+    let mine = hand(&mut scenario, P0, 2);
+    let owners = hand(&mut scenario, P1, 5);
+    let theirs = hand(&mut scenario, P2, 5);
+    let mut runner = scenario.build();
+    let before = life(runner.state(), P1);
+
+    let cast = runner.cast(spell).x(x);
+    let cast = if at_walker {
+        cast.target_object(walker)
+    } else {
+        cast.target_player(P1)
+    };
+    cast.resolve();
+
+    let (victim, victims_hand, untouched) = if at_walker {
+        (P2, &theirs, &owners)
+    } else {
+        (P1, &owners, &theirs)
+    };
+    discard_first(&mut runner, victim, victims_hand, x as usize);
+    let state = runner.state();
+    assert_settled(state);
+    assert_eq!(zone(state, spell), Zone::Graveyard);
+    assert_all_in(state, &mine, Zone::Hand);
+    assert_all_in(state, untouched, Zone::Hand);
+    if at_walker {
+        assert_eq!(loyalty(state, walker), 10 - x);
+        assert_eq!(life(state, P1), before);
+    } else {
+        assert_eq!(loyalty(state, walker), 10);
+        assert_eq!(life(state, P1), before - x as i32);
+    }
+}
+
+#[test]
+fn rakdos_return_on_a_player_makes_that_player_discard_x() {
+    rakdos_case(false, 2);
+}
+
+#[test]
+fn rakdos_return_on_a_planeswalker_makes_its_controller_discard_two() {
+    rakdos_case(true, 2);
+}
+
+#[test]
+fn rakdos_return_on_a_planeswalker_makes_its_controller_discard_three() {
+    rakdos_case(true, 3);
+}
+
+/// Resolve Bolas's −9 and answer both prompts as the player the sentence names.
+fn bolas_case(at_walker: bool, walker_loyalty: u32) {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let bolas = scenario
+        .add_planeswalker_from_oracle(P0, BOLAS_NAME, "Bolas", 10, BOLAS)
+        .id();
+    let walker = borrowed_walker(&mut scenario, walker_loyalty);
+    let (victim, bystander) = if at_walker { (P2, P1) } else { (P1, P2) };
+    let cards = hand(&mut scenario, victim, 9);
+    let permanents: Vec<ObjectId> = (0..8).map(|_| scenario.add_vanilla(victim, 1, 1)).collect();
+    let mine = [scenario.add_vanilla(P0, 1, 1)];
+    let my_hand = hand(&mut scenario, P0, 2);
+    let their_hand = hand(&mut scenario, bystander, 2);
+    let mut runner = scenario.build();
+    let before = life(runner.state(), victim);
+
+    let activation = runner.activate(bolas, 2);
+    let activation = if at_walker {
+        activation.target_object(walker)
+    } else {
+        activation.target_player(victim)
+    };
+    activation.resolve();
+
+    let state = runner.state();
+    assert_eq!(loyalty(state, bolas), 1);
+    // CR 704.3: a planeswalker at 0 loyalty is still there while the ability resolves.
+    assert_eq!(zone(state, walker), Zone::Battlefield);
+
+    // CR 608.2c: the discard comes first, then (CR 701.21a) the sacrifice of
+    // permanents the same player controls.
+    discard_first(&mut runner, victim, &cards, 7);
+    let WaitingFor::EffectZoneChoice {
+        player,
+        count,
+        cards: offered,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected a sacrifice prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!((*player, *count), (victim, 7));
+    assert!(mine.iter().all(|id| !offered.contains(id)));
+    select(&mut runner, &permanents[..7]);
+
+    let state = runner.state();
+    assert_settled(state);
+    assert_all_in(state, &permanents[..7], Zone::Graveyard);
+    assert_all_in(state, &permanents[7..], Zone::Battlefield);
+    assert_all_in(state, &mine, Zone::Battlefield);
+    assert_all_in(state, &my_hand, Zone::Hand);
+    assert_all_in(state, &their_hand, Zone::Hand);
+    if !at_walker {
+        assert_eq!(life(state, victim), before - 7);
+        assert_eq!(loyalty(state, walker), walker_loyalty);
+    } else if walker_loyalty > 7 {
+        assert_eq!(loyalty(state, walker), walker_loyalty - 7);
+        assert_eq!(life(state, victim), before);
+    } else {
+        assert_eq!(zone(state, walker), Zone::Graveyard);
+        assert_eq!(life(state, victim), before);
+    }
+}
+
+#[test]
+fn bolas_on_a_player_makes_that_player_discard_and_sacrifice() {
+    bolas_case(false, 10);
+}
+
+#[test]
+fn bolas_on_a_planeswalker_makes_its_controller_discard_and_sacrifice() {
+    bolas_case(true, 10);
+}
+
+#[test]
+fn bolas_killing_the_planeswalker_still_asks_its_controller_twice() {
+    bolas_case(true, 5);
+}
+
+/// Pass priority on a committed spell until `response` has left the stack, or a
+/// resolution choice is raised.
+fn resolve_response(cast: &mut CastCommit<'_>, response: ObjectId) {
+    for _ in 0..12 {
+        let on_stack = cast.state().stack.iter().any(|entry| entry.id == response);
+        if !on_stack || !matches!(cast.state().waiting_for, WaitingFor::Priority { .. }) {
+            return;
+        }
+        cast.act(GameAction::PassPriority).expect("pass priority");
+    }
+    panic!("the response did not resolve");
+}
+
+struct Board {
+    runner: GameRunner,
+    spell: ObjectId,
+    response: ObjectId,
+    walker: ObjectId,
+    mine: Vec<ObjectId>,
+    owners: Vec<ObjectId>,
+    theirs: Vec<ObjectId>,
+}
+
+/// Blightning aimed at the borrowed planeswalker, with one instant in `holder`'s hand.
+fn response_board(holder: PlayerId, name: &str, oracle: &str) -> Board {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = blightning(&mut scenario);
+    let walker = borrowed_walker(&mut scenario, 10);
+    let mine = hand(&mut scenario, P0, 2);
+    let owners = hand(&mut scenario, P1, 4);
+    let theirs = hand(&mut scenario, P2, 4);
+    let response = scenario
+        .add_spell_to_hand_from_oracle(holder, name, true, oracle)
+        .id();
+    Board {
+        runner: scenario.build(),
+        spell,
+        response,
+        walker,
+        mine,
+        owners,
+        theirs,
+    }
+}
+
+/// CR 608.2c: the controller is read as the spell resolves, not at announcement.
+#[test]
+fn a_controller_change_in_response_moves_the_discard() {
+    let mut board = response_board(P1, "Word of Seizing", WORD_OF_SEIZING);
+    let mut cast = board
+        .runner
+        .cast(board.spell)
+        .target_object(board.walker)
+        .commit();
+    cast.act(GameAction::PassPriority).expect("P0 passes");
+    cast.cast(board.response)
+        .target_object(board.walker)
+        .commit();
+    resolve_response(&mut cast, board.response);
+    assert_eq!(cast.state().objects[&board.walker].controller, P1);
+    cast.resolve();
+
+    discard_first(&mut board.runner, P1, &board.owners, 2);
+    let state = board.runner.state();
+    assert_settled(state);
+    assert_eq!(loyalty(state, board.walker), 7);
+    assert_all_in(state, &board.mine, Zone::Hand);
+    assert_all_in(state, &board.theirs, Zone::Hand);
+}
+
+/// The discard does not depend on the damage being dealt.
+#[test]
+fn prevented_damage_still_makes_the_controller_discard() {
+    let mut board = response_board(P0, "Healing Salve", HEALING_SALVE);
+    let mut cast = board
+        .runner
+        .cast(board.spell)
+        .target_object(board.walker)
+        .commit();
+    cast.cast(board.response)
+        .modes(&[1])
+        .target_object(board.walker)
+        .commit();
+    resolve_response(&mut cast, board.response);
+    cast.resolve();
+
+    discard_first(&mut board.runner, P2, &board.theirs, 2);
+    let state = board.runner.state();
+    assert_settled(state);
+    assert_eq!(loyalty(state, board.walker), 10);
+    assert_all_in(state, &board.mine, Zone::Hand);
+    assert_all_in(state, &board.owners, Zone::Hand);
+}
+
+/// CR 614.9: redirected damage moves, the instruction's player does not.
+#[test]
+fn redirected_damage_does_not_move_the_discard() {
+    let mut board = response_board(P2, "Harm's Way", HARMS_WAY);
+    let before = life(board.runner.state(), P0);
+    let mut cast = board
+        .runner
+        .cast(board.spell)
+        .target_object(board.walker)
+        .commit();
+    cast.act(GameAction::PassPriority).expect("P0 passes");
+    cast.act(GameAction::PassPriority).expect("P1 passes");
+    cast.cast(board.response).target_player(P0).commit();
+    resolve_response(&mut cast, board.response);
+    assert!(
+        matches!(
+            cast.state().waiting_for,
+            WaitingFor::DamageSourceChoice { player: P2, .. }
+        ),
+        "expected a source choice, got {:?}",
+        cast.state().waiting_for
+    );
+    cast.act(GameAction::ChooseDamageSource {
+        source: board.spell,
+    })
+    .expect("Blightning is the chosen source");
+    cast.resolve();
+
+    discard_first(&mut board.runner, P2, &board.theirs, 2);
+    let state = board.runner.state();
+    assert_settled(state);
+    assert_eq!(life(state, P0), before - 2);
+    assert_eq!(loyalty(state, board.walker), 9);
+    assert_all_in(state, &board.mine, Zone::Hand);
+    assert_all_in(state, &board.owners, Zone::Hand);
+}
+
+/// CR 608.2b: with its only target gone the spell does not resolve.
+#[test]
+fn a_planeswalker_leaving_in_response_means_nobody_discards() {
+    let mut board = response_board(P0, "Hero's Downfall", HEROS_DOWNFALL);
+    let mut cast = board
+        .runner
+        .cast(board.spell)
+        .target_object(board.walker)
+        .commit();
+    cast.cast(board.response)
+        .target_object(board.walker)
+        .commit();
+    resolve_response(&mut cast, board.response);
+    assert_eq!(zone(cast.state(), board.walker), Zone::Graveyard);
+    cast.resolve();
+
+    let state = board.runner.state();
+    assert_settled(state);
+    assert_eq!(zone(state, board.spell), Zone::Graveyard);
+    assert_all_in(state, &board.mine, Zone::Hand);
+    assert_all_in(state, &board.owners, Zone::Hand);
+    assert_all_in(state, &board.theirs, Zone::Hand);
+}
+
+fn two_headed_giant() -> GameScenario {
+    let mut scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario
+}
+
+#[test]
+fn two_headed_giant_rakdos_return_is_not_offered_the_teammate() {
+    let mut scenario = two_headed_giant();
+    let spell = rakdos_return(&mut scenario);
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Rakdos's Return");
+    if matches!(runner.state().waiting_for, WaitingFor::ChooseXValue { .. }) {
+        runner
+            .act(GameAction::ChooseX { value: 2 })
+            .expect("choose X");
+    }
+    let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected target selection, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let legal = &target_slots[0].legal_targets;
+    assert!(legal.contains(&TargetRef::Player(P2)), "{legal:?}");
+    assert!(legal.contains(&TargetRef::Player(P3)), "{legal:?}");
+    assert!(!legal.contains(&TargetRef::Player(P1)), "{legal:?}");
+}
+
+#[test]
+fn two_headed_giant_a_teammates_planeswalker_makes_the_teammate_discard() {
+    let mut scenario = two_headed_giant();
+    let spell = rakdos_return(&mut scenario);
+    let walker = scenario
+        .add_planeswalker_from_oracle(P1, "Chandra Nalaar", "Chandra", 10, "")
+        .id();
+    let mine = hand(&mut scenario, P0, 2);
+    let teammates = hand(&mut scenario, P1, 4);
+    let others = [hand(&mut scenario, P2, 2), hand(&mut scenario, P3, 2)];
+    let mut runner = scenario.build();
+
+    runner.cast(spell).x(2).target_object(walker).resolve();
+
+    discard_first(&mut runner, P1, &teammates, 2);
+    let state = runner.state();
+    assert_settled(state);
+    assert_eq!(loyalty(state, walker), 8);
+    assert_all_in(state, &mine, Zone::Hand);
+    for held in &others {
+        assert_all_in(state, held, Zone::Hand);
+    }
+}
+
+fn chain(definition: &AbilityDefinition) -> Vec<&AbilityDefinition> {
+    std::iter::successors(Some(definition), |node| node.sub_ability.as_deref()).collect()
+}
+
+/// The damage-and-discard chain of one of the three riders.
+fn rider_chain(text: &str, name: &str, card_type: &str) -> Vec<AbilityDefinition> {
+    let parsed = parse_oracle_text(text, name, &[], &[card_type.to_string()], &[]);
+    let damage = parsed
+        .abilities
+        .iter()
+        .find(|definition| matches!(&*definition.effect, Effect::DealDamage { .. }))
+        .expect("a damage ability");
+    chain(damage).into_iter().cloned().collect()
+}
+
+/// CR 109.4: the riders read the damage target's controller, which is the
+/// player themself for a player target.
+#[test]
+fn the_three_riders_name_the_parent_targets_controller() {
+    for (text, name, card_type) in [
+        (BLIGHTNING, "Blightning", "Sorcery"),
+        (RAKDOS_RETURN, "Rakdos's Return", "Sorcery"),
+        (BOLAS, BOLAS_NAME, "Planeswalker"),
+    ] {
+        let nodes = rider_chain(text, name, card_type);
+        assert!(
+            nodes
+                .iter()
+                .all(|node| node.declares_chosen_group.is_none()),
+            "{name}: {nodes:?}"
+        );
+        let discard = nodes
+            .iter()
+            .find_map(|node| match &*node.effect {
+                Effect::Discard { target, .. } => Some(target),
+                _ => None,
+            })
+            .expect("a discard node");
+        assert_eq!(*discard, TargetFilter::ParentTargetController, "{name}");
+        if name == BOLAS_NAME {
+            let sacrificed = nodes
+                .iter()
+                .find_map(|node| match &*node.effect {
+                    Effect::Sacrifice {
+                        target: TargetFilter::Typed(TypedFilter { controller, .. }),
+                        ..
+                    } => Some(controller),
+                    _ => None,
+                })
+                .expect("a sacrifice node");
+            assert_eq!(*sacrificed, Some(ControllerRef::ParentTargetController));
+        }
+    }
+}

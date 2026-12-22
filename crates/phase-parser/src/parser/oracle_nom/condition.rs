@@ -5080,7 +5080,9 @@ fn parse_parent_target_controller_more_life_than_you(
 /// effects. The sequence is deliberately ordered and fail-closed: reversing
 /// its referents changes the Oracle sentence rather than expressing a variant
 /// of the same target relation.
-fn parse_player_or_planeswalker_controller_referent(input: &str) -> OracleResult<'_, ()> {
+pub(crate) fn parse_player_or_planeswalker_controller_referent(
+    input: &str,
+) -> OracleResult<'_, ()> {
     let (rest, first) = parse_parent_target_referent(input)?;
     if !matches!(first, ParentTargetReferent::Player) {
         return Err(oracle_err(input));
