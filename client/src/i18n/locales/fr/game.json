@@ -1003,6 +1003,14 @@
     "skipSacrifice": "Skip Sacrifice"
   },
   "log": {
+    "yourTurn": "Votre tour",
+    "turnNumber": "Tour {{turn}}",
+    "manaWhite": "blanc",
+    "manaBlue": "bleu",
+    "manaBlack": "noir",
+    "manaRed": "rouge",
+    "manaGreen": "vert",
+    "manaColorless": "incolore",
     "title": "Journal de partie",
     "dockLeft": "Ancrer le journal à gauche",
     "dockRight": "Ancrer le journal à droite",

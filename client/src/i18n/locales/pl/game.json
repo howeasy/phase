@@ -1003,6 +1003,14 @@
     "skipSacrifice": "Skip Sacrifice"
   },
   "log": {
+    "yourTurn": "Twoja tura",
+    "turnNumber": "Tura {{turn}}",
+    "manaWhite": "biała",
+    "manaBlue": "niebieska",
+    "manaBlack": "czarna",
+    "manaRed": "czerwona",
+    "manaGreen": "zielona",
+    "manaColorless": "bezbarwna",
     "title": "Dziennik gry",
     "dockLeft": "Zadokuj dziennik gry po lewej",
     "dockRight": "Zadokuj dziennik gry po prawej",

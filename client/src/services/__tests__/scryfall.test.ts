@@ -4736,3 +4736,34 @@ describe("owner reader locale art", () => {
     }
   });
 });
+
+describe("logArtCard", () => {
+  const named = (name: string, type_line: string, extra: object = {}) => ({
+    ...validCardEntry(), name, face_names: [name.toLowerCase()], type_line, ...extra,
+  });
+
+  it("places a name only when it stands for one card", async () => {
+    const delver = named("Delver of Secrets // Insectile Aberration", "Creature — Human Wizard // Creature — Human Insect", {
+      face_names: ["delver of secrets", "insectile aberration"], colors: ["U"],
+    });
+    global.fetch = vi.fn().mockResolvedValue(jsonResponse({
+      "delver of secrets": delver,
+      "insectile aberration": delver,
+      "llanowar elves": named("Llanowar Elves", "Creature — Elf Druid"),
+      "token:llanowar elves": named("Llanowar Elves", "Token Creature — Elf Druid"),
+      scrap: named("Scrap", "Instant"),
+      "token:scrap": named("Scrap", "Token Artifact"),
+      treasure: named("Treasure", "Card", { layout: "front_card" }),
+    }));
+    const { loadScryfallData, logArtCard } = await loadScryfallModule();
+    await loadScryfallData();
+
+    expect(logArtCard("Delver of Secrets")?.faceIndex).toBe(0);
+    expect(logArtCard("Insectile Aberration")?.faceIndex).toBe(1);
+    // A token that copies the card is that card; a different one is not.
+    expect(logArtCard("Llanowar Elves")).not.toBeNull();
+    expect(logArtCard("Scrap")).toBeNull();
+    expect(logArtCard("Treasure")).toBeNull();
+    expect(logArtCard("No Such Card")).toBeNull();
+  });
+});

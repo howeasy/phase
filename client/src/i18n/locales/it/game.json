@@ -1003,6 +1003,14 @@
     "skipSacrifice": "Skip Sacrifice"
   },
   "log": {
+    "yourTurn": "Il tuo turno",
+    "turnNumber": "Turno {{turn}}",
+    "manaWhite": "bianco",
+    "manaBlue": "blu",
+    "manaBlack": "nero",
+    "manaRed": "rosso",
+    "manaGreen": "verde",
+    "manaColorless": "incolore",
     "title": "Registro di gioco",
     "dockLeft": "Ancora il registro a sinistra",
     "dockRight": "Ancora il registro a destra",

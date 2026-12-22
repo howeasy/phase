@@ -1,0 +1,85 @@
+import { useEffect, useRef, useState } from "react";
+
+import { useCardImage } from "../../hooks/useCardImage.ts";
+import { loadScryfallData, logArtCard, type LogArtCard } from "../../services/scryfall.ts";
+
+/** One observer for every tile: a long game keeps thousands of rows. */
+const waiting = new WeakMap<Element, () => void>();
+let observer: IntersectionObserver | null = null;
+
+function onceNearScreen(element: Element, run: () => void): () => void {
+  if (typeof IntersectionObserver === "undefined") {
+    run();
+    return () => {};
+  }
+  observer ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const found = waiting.get(entry.target);
+      waiting.delete(entry.target);
+      observer?.unobserve(entry.target);
+      found?.();
+    }
+  }, { rootMargin: "200px" });
+  waiting.set(element, run);
+  observer.observe(element);
+  return () => {
+    waiting.delete(element);
+    observer?.unobserve(element);
+  };
+}
+
+const FRAME_COLORS: Record<string, string> = {
+  W: "#d9d3bd",
+  U: "#3b82c4",
+  B: "#6b6670",
+  R: "#c8513f",
+  G: "#3f8f5a",
+};
+const GOLD = "#c4a24c";
+const NO_COLOR = "#7c8591";
+
+function frameColor(colors: string[]): string {
+  if (colors.length > 1) return GOLD;
+  return FRAME_COLORS[colors[0]] ?? NO_COLOR;
+}
+
+function ArtImage({ name, faceIndex }: { name: string; faceIndex: number }) {
+  const { src } = useCardImage(name, { size: "art_crop", faceIndex });
+  return src ? <img src={src} alt="" draggable={false} className="h-full w-full object-cover" /> : null;
+}
+
+/**
+ * The small art beside a log row. It is looked up from the name the row prints,
+ * never from the live object, so it cannot show more than the sentence says.
+ * A name that is unknown or could mean two cards leaves a plain grey tile.
+ */
+export function LogArt({ name }: { name: string }) {
+  const tileRef = useRef<HTMLSpanElement>(null);
+  const [card, setCard] = useState<LogArtCard | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    const stop = onceNearScreen(tileRef.current!, () => {
+      void loadScryfallData().then(() => {
+        if (live) setCard(logArtCard(name));
+      });
+    });
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [name]);
+
+  return (
+    <span
+      ref={tileRef}
+      aria-hidden="true"
+      data-log-art=""
+      className="mt-0.5 block h-9 w-11 shrink-0 overflow-hidden rounded-md border-2 bg-slate-700"
+      style={{ borderColor: card ? frameColor(card.colors) : "transparent" }}
+    >
+      {card && <ArtImage name={name} faceIndex={card.faceIndex} />}
+    </span>
+  );
+}

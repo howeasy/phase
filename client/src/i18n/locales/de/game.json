@@ -1003,6 +1003,14 @@
     "skipSacrifice": "Skip Sacrifice"
   },
   "log": {
+    "yourTurn": "Dein Zug",
+    "turnNumber": "Zug {{turn}}",
+    "manaWhite": "weißes",
+    "manaBlue": "blaues",
+    "manaBlack": "schwarzes",
+    "manaRed": "rotes",
+    "manaGreen": "grünes",
+    "manaColorless": "farbloses",
     "title": "Spielprotokoll",
     "dockLeft": "Spielprotokoll links andocken",
     "dockRight": "Spielprotokoll rechts andocken",

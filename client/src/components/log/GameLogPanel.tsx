@@ -21,6 +21,7 @@ import {
   uniqueTurns,
 } from "../../viewmodel/logSearch.ts";
 import { LogEntry } from "./LogEntry.tsx";
+import { LogDividerRow } from "./LogDividerRow.tsx";
 import { copyText } from "../../services/copyText";
 import { PEEK_LOG_ROW_SLOT } from "../modal/peekTabGeometry.ts";
 
@@ -359,28 +360,21 @@ export function GameLogPanel() {
                     {t("log.clearFilters")}
                   </button>
                 </div>
-              ) : rows.map((row) => row.type === "entry" ? (
-                <LogEntry
-                  key={row.entry.seq}
-                  entry={row.entry}
-                  categoryLabel={t(CATEGORY_LABEL_KEYS[row.entry.category])}
-                  showCategoryLabel={view !== "timeline"}
-                  onInspectObjectSticky={inspectLogCardSticky}
-                />
               ) : (
-                <div
-                  key={`divider-${row.divider.seq}`}
-                  data-boundary={row.divider.turnSegments ? "Turn" : row.divider.boundary}
-                  className={row.divider.turnSegments
-                    ? "my-3 rounded-md border-y border-cyan-700/70 bg-cyan-950/35 px-2 py-2 text-center text-xs font-bold uppercase tracking-[0.14em] text-cyan-100 shadow-sm"
-                    : "my-2 border-y border-gray-700/80 bg-gray-800/30 px-2 py-1.5 text-center text-[11px] font-semibold uppercase tracking-wider text-gray-300"}
-                >
-                  {row.divider.turnSegments
-                    ? `${segmentsToPlainText(row.divider.turnSegments)} · `
-                    : row.divider.turn > 0 && `${t("log.turnChip", { turn: row.divider.turn })} · `}
-                  {t(`phaseName.${row.divider.phase}`)}
+                <div role="list">
+                  {rows.map((row) => row.type === "entry" ? (
+                    <LogEntry
+                      key={row.entry.seq}
+                      entry={row.entry}
+                      categoryLabel={t(CATEGORY_LABEL_KEYS[row.entry.category])}
+                      showCategoryLabel={view !== "timeline"}
+                      onInspectObjectSticky={inspectLogCardSticky}
+                    />
+                  ) : (
+                    <LogDividerRow key={`divider-${row.divider.seq}`} divider={row.divider} />
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           </div>
           <p className="sr-only top-0" aria-live="polite">{copyStatus === "success" ? t("log.copySuccess") : copyStatus === "failure" ? t("log.copyFailure") : filterSummary}</p>

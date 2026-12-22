@@ -1421,6 +1421,25 @@ function lookupEntryByName(
   return data?.[resolveNameLookupKey(name, data, foldedIndex)];
 }
 
+export interface LogArtCard {
+  faceIndex: number;
+  colors: string[];
+}
+
+/**
+ * The card a log row's name stands for, or null when the name is unknown or
+ * could mean two cards. A token that copies the card of the same name is that
+ * card; a front card is a deck divider, not a card. Null until data loads.
+ */
+export function logArtCard(cardName: string): LogArtCard | null {
+  const entry = lookupEntryByName(cardName);
+  if (!entry || entry.layout === "front_card") return null;
+  const name = normalizeCardName(cardName).toLowerCase();
+  const token = scryfallDataResolved?.[`token:${name}`];
+  if (token && token.type_line !== `Token ${entry.type_line}`) return null;
+  return { faceIndex: Math.max(0, entry.face_names.indexOf(name)), colors: entry.colors };
+}
+
 export async function fetchCardData(cardName: string): Promise<ScryfallCard> {
   await loadScryfallData();
   const entry = lookupEntryByName(cardName);

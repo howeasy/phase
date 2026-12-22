@@ -1992,6 +1992,14 @@
     "surplus": "{{life}} 点生命，比初始总值多 {{surplus}}"
   },
   "log": {
+    "yourTurn": "你的回合",
+    "turnNumber": "第{{turn}}回合",
+    "manaWhite": "白色",
+    "manaBlue": "蓝色",
+    "manaBlack": "黑色",
+    "manaRed": "红色",
+    "manaGreen": "绿色",
+    "manaColorless": "无色",
     "abilityActivated": "异能已起动（来源 {{sourceId}}）",
     "allTurns": "所有回合",
     "attackersDeclared_one": "宣告了 {{count}} 个攻击者",

@@ -1039,6 +1039,14 @@
     "opponentChoice": "（対戦相手が選択）"
   },
   "log": {
+    "yourTurn": "あなたのターン",
+    "turnNumber": "ターン{{turn}}",
+    "manaWhite": "白",
+    "manaBlue": "青",
+    "manaBlack": "黒",
+    "manaRed": "赤",
+    "manaGreen": "緑",
+    "manaColorless": "無色",
     "title": "対戦ログ",
     "dockLeft": "対戦ログを左に固定",
     "dockRight": "対戦ログを右に固定",

@@ -4,7 +4,6 @@ import type {
   LogCategory,
   LogImportance,
   LogPresentation,
-  LogTone,
 } from "../adapter/types";
 
 export type LogView = "timeline" | "details" | "diagnostics";
@@ -125,19 +124,10 @@ export function timelineRows(
   return rows;
 }
 
-export function toneClass(tone: LogTone): string {
-  switch (tone) {
-    case "Positive":
-      return "border-l-emerald-400 bg-emerald-950/25";
-    case "Negative":
-      return "border-l-red-400 bg-red-950/25";
-    case "Informational":
-      return "border-l-cyan-400 bg-cyan-950/25";
-    case "Diagnostic":
-      return "border-l-fuchsia-400 bg-fuchsia-950/25";
-    case "Neutral":
-      return "border-l-gray-600 bg-gray-800/25";
-  }
+/** The player an engine-authored turn entry names, for the turn's heading. */
+export function turnPlayer(segments: GameLogEntry["segments"]) {
+  const player = segments.find((segment) => segment.type === "PlayerName");
+  return player?.type === "PlayerName" ? player.value : null;
 }
 
 export function importanceClass(importance: LogImportance): string {

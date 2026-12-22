@@ -1039,6 +1039,14 @@
     "opponentChoice": "(opponent's choice)"
   },
   "log": {
+    "yourTurn": "Your turn",
+    "turnNumber": "Turn {{turn}}",
+    "manaWhite": "white",
+    "manaBlue": "blue",
+    "manaBlack": "black",
+    "manaRed": "red",
+    "manaGreen": "green",
+    "manaColorless": "colorless",
     "title": "Game Log",
     "dockLeft": "Dock game log on the left",
     "dockRight": "Dock game log on the right",

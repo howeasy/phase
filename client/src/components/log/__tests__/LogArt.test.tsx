@@ -1,0 +1,111 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { GameLogEntry, LogSegment } from "../../../adapter/types.ts";
+import { useGameStore } from "../../../stores/gameStore.ts";
+import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
+import { LogDividerRow } from "../LogDividerRow.tsx";
+import { LogEntry } from "../LogEntry.tsx";
+
+const images = vi.hoisted(() => vi.fn());
+const known = vi.hoisted(() => new Map<string, { faceIndex: number; colors: string[] }>());
+
+vi.mock("../../../hooks/useCardImage.ts", () => ({
+  useCardImage: (name: string, options: { faceIndex: number; size: string }) => {
+    images(name, options);
+    return { src: `${name}-${options.faceIndex}.jpg`, isLoading: false };
+  },
+}));
+vi.mock("../../../services/scryfall.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../services/scryfall.ts")>()),
+  loadScryfallData: () => Promise.resolve(null),
+  logArtCard: (name: string) => known.get(name) ?? null,
+}));
+
+const card = (name: string): LogSegment => ({ type: "CardName", value: { name, object_id: 7 } });
+
+function entry(segments: LogSegment[], visibility: "Public" | "HiddenInformation" = "Public"): GameLogEntry {
+  return {
+    seq: 1,
+    turn: 4,
+    phase: "PreCombatMain",
+    category: "Stack",
+    segments,
+    presentation: { importance: "Essential", tone: "Neutral", boundary: "None", visibility },
+  };
+}
+
+const art = (container: HTMLElement) => container.querySelector<HTMLElement>("[data-log-art]");
+
+describe("log row art", () => {
+  beforeEach(() => {
+    // Every tile counts as on screen.
+    vi.stubGlobal("IntersectionObserver", undefined);
+    images.mockClear();
+    known.clear();
+    known.set("Lightning Bolt", { faceIndex: 0, colors: ["R"] });
+    known.set("Island", { faceIndex: 0, colors: [] });
+    known.set("Insectile Aberration", { faceIndex: 1, colors: ["U"] });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the art of the first card the sentence names, without reading it", async () => {
+    const { container } = render(<LogEntry entry={entry([card("Lightning Bolt"), card("Island")])} />);
+    await waitFor(() => expect(art(container)?.querySelector("img")).toHaveAttribute("src", "Lightning Bolt-0.jpg"));
+    expect(art(container)).toHaveAttribute("aria-hidden", "true");
+    expect(images).not.toHaveBeenCalledWith("Island", expect.anything());
+  });
+
+  it("asks for a back face by that face", async () => {
+    const { container } = render(<LogEntry entry={entry([card("Insectile Aberration")])} />);
+    await waitFor(() => expect(art(container)?.querySelector("img")).toHaveAttribute("src", "Insectile Aberration-1.jpg"));
+    expect(images).toHaveBeenCalledWith("Insectile Aberration", { size: "art_crop", faceIndex: 1 });
+  });
+
+  it("keeps a plain tile and looks up no image for a name it cannot place", async () => {
+    const { container } = render(<LogEntry entry={entry([card("Spirit")])} />);
+    await Promise.resolve();
+    expect(art(container)).toBeInTheDocument();
+    expect(art(container)?.querySelector("img")).toBeNull();
+    expect(images).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a hidden card's empty name", entry([card("")])],
+    ["a row hidden from players", entry([card("Island")], "HiddenInformation")],
+    ["a row naming no card", entry([{ type: "Text", value: "Drew a card" }])],
+  ])("draws no tile for %s", (_case, row) => {
+    const { container } = render(<LogEntry entry={row} />);
+    expect(art(container)).toBeNull();
+    expect(images).not.toHaveBeenCalled();
+  });
+});
+
+describe("log turn heading", () => {
+  beforeEach(() => useGameStore.setState({ gameState: buildGameState() }));
+  afterEach(() => {
+    cleanup();
+    useGameStore.getState().reset();
+  });
+
+  it.each([
+    [0, "Ann", "Your turn Turn 4"],
+    [1, "Sorin", "Sorin Turn 4"],
+  ])("says whose turn it is for player %i", (player_id, name, heading) => {
+    render(
+      <LogDividerRow
+        divider={{
+          seq: 1,
+          turn: 4,
+          phase: "Untap",
+          boundary: "Turn",
+          turnSegments: [{ type: "PlayerName", value: { name, player_id } }],
+        }}
+      />,
+    );
+    expect(within(screen.getByRole("listitem")).getByRole("heading", { name: heading })).toBeInTheDocument();
+  });
+});

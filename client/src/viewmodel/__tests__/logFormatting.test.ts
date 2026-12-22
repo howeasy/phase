@@ -6,7 +6,6 @@ import {
   importanceClass,
   logPresentation,
   timelineRows,
-  toneClass,
 } from "../logFormatting";
 
 function entry(
@@ -115,14 +114,6 @@ describe("game log presentation", () => {
     expect(timelineRows([{ ...firstBoundary, turn: 0 }], true)).toEqual([]);
   });
 
-  it("uses typed tones for both rail and surface cues", () => {
-    expect(toneClass("Positive")).toContain("border-l-emerald");
-    expect(toneClass("Positive")).toContain("bg-emerald");
-    expect(toneClass("Negative")).toContain("border-l-red");
-    expect(toneClass("Negative")).toContain("bg-red");
-    expect(toneClass("Diagnostic")).toContain("border-l-fuchsia");
-    expect(toneClass("Diagnostic")).toContain("bg-fuchsia");
-  });
 
   it("uses typed importance for text hierarchy", () => {
     expect(importanceClass("Essential")).toBe("text-gray-100");

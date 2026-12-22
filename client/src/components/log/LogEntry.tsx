@@ -1,8 +1,9 @@
+import type { ParseKeys } from "i18next";
 import { memo } from "react";
+import { useTranslation } from "react-i18next";
 
 import type {
   GameLogEntry,
-  LogCategory,
   LogSegment,
   ObjectId,
   PlayerId,
@@ -11,27 +12,19 @@ import { useClickPointerType } from "../../hooks/useClickPointerType.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { assertNever } from "../../utils/assertNever.ts";
-import {
-  importanceClass,
-  logPresentation,
-  toneClass,
-} from "../../viewmodel/logFormatting.ts";
+import { importanceClass, logPresentation } from "../../viewmodel/logFormatting.ts";
+import { RichLabel } from "../mana/RichLabel.tsx";
+import { LogArt } from "./LogArt.tsx";
 
-const CATEGORY_GLYPHS: Record<LogCategory, string> = {
-  Game: "◆",
-  Turn: "◷",
-  Stack: "↑",
-  Combat: "⚔",
-  Zone: "↔",
-  Life: "♥",
-  Mana: "✦",
-  State: "◈",
-  Token: "◉",
-  Trigger: "⚡",
-  Special: "★",
-  Destroy: "×",
-  Debug: "◌",
-};
+/** What a screen reader says for a mana symbol; the sentence supplies "mana". */
+const MANA_WORD_KEYS = {
+  "{W}": "log.manaWhite",
+  "{U}": "log.manaBlue",
+  "{B}": "log.manaBlack",
+  "{R}": "log.manaRed",
+  "{G}": "log.manaGreen",
+  "{C}": "log.manaColorless",
+} as const satisfies Record<string, ParseKeys<"game">>;
 
 type InspectLogCard = (objectId: ObjectId, fallbackCardName: string, pointerType?: string) => void;
 
@@ -46,7 +39,7 @@ function LogCardButton({ card: { object_id, name }, inspect }: {
       type="button"
       data-segment="CardName"
       onClick={(event) => inspect(object_id, name, click.takePointerType(event))}
-      className="-my-3 inline-flex min-h-11 min-w-11 items-center justify-center rounded-sm align-middle font-bold text-yellow-200 underline decoration-yellow-500/50 underline-offset-2 transition hover:text-yellow-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
+      className="-my-3 inline-flex min-h-11 min-w-11 items-center justify-center rounded-sm align-middle font-bold text-white underline-offset-2 transition hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300"
     >
       {name}
     </button>
@@ -58,6 +51,18 @@ interface LogEntryProps {
   categoryLabel?: string;
   showCategoryLabel?: boolean;
   onInspectObjectSticky?: InspectLogCard;
+}
+
+function LogMana({ symbol }: { symbol: string }) {
+  const { t } = useTranslation("game");
+  const wordKey = MANA_WORD_KEYS[symbol as keyof typeof MANA_WORD_KEYS];
+  return (
+    <span data-segment="Mana" role="img" aria-label={wordKey ? t(wordKey) : symbol}>
+      <span aria-hidden="true">
+        <RichLabel text={symbol} size="xs" />
+      </span>
+    </span>
+  );
 }
 
 function renderSegment(
@@ -73,7 +78,7 @@ function renderSegment(
       return onInspectObjectSticky ? (
         <LogCardButton key={index} card={segment.value} inspect={onInspectObjectSticky} />
       ) : (
-        <span key={index} data-segment="CardName" className="font-bold text-yellow-200">
+        <span key={index} data-segment="CardName" className="font-bold text-white">
           {segment.value.name}
         </span>
       );
@@ -93,41 +98,21 @@ function renderSegment(
         <span
           key={index}
           data-segment="Number"
-          className="mx-0.5 inline-flex min-w-5 items-center justify-center rounded bg-white/10 px-1 py-px font-bold leading-none tabular-nums text-white ring-1 ring-inset ring-white/20"
+          className="font-bold tabular-nums text-white"
         >
           {segment.value}
         </span>
       );
     case "Zone":
-      return (
-        <span
-          key={index}
-          data-segment="Zone"
-          className="mx-0.5 inline-flex items-center rounded bg-sky-950/70 px-1.5 py-px text-[0.8em] font-semibold uppercase tracking-wide text-sky-200 ring-1 ring-inset ring-sky-700/50"
-        >
-          {segment.value}
-        </span>
-      );
+      return <span key={index} data-segment="Zone">{segment.value}</span>;
     case "Keyword":
       return (
-        <span
-          key={index}
-          data-segment="Keyword"
-          className="mx-0.5 inline-flex items-center rounded bg-violet-950/70 px-1.5 py-px text-[0.8em] font-semibold text-violet-200 ring-1 ring-inset ring-violet-700/50"
-        >
+        <span key={index} data-segment="Keyword" className="font-semibold">
           {segment.value}
         </span>
       );
     case "Mana":
-      return (
-        <span
-          key={index}
-          data-segment="Mana"
-          className="mx-0.5 inline-flex items-center rounded-full bg-amber-950/70 px-1.5 py-px text-[0.8em] font-bold text-amber-100 ring-1 ring-inset ring-amber-600/50"
-        >
-          {segment.value}
-        </span>
-      );
+      return <LogMana key={index} symbol={segment.value} />;
     default:
       // Exhaustive over LogSegment — a new engine segment type fails to compile
       // here instead of silently rendering nothing.
@@ -146,24 +131,25 @@ export const LogEntry = memo(function LogEntry({
   onInspectObjectSticky,
 }: LogEntryProps) {
   const presentation = logPresentation(entry);
-  const surfaceClass = toneClass(presentation.tone);
-  const emphasisClass = importanceClass(presentation.importance);
   const seatOrder = useGameStore((s) => s.gameState?.seat_order);
+  // Only a card the row itself names, and none for a row hidden from players.
+  const card = presentation.visibility === "HiddenInformation"
+    ? undefined
+    : entry.segments.find((segment) => segment.type === "CardName" && segment.value.name !== "");
 
   return (
     <div
+      role="listitem"
       data-category={entry.category}
       data-importance={presentation.importance}
       data-tone={presentation.tone}
-      className={`flex gap-2 border-b border-l-2 border-b-gray-800/70 px-2.5 py-2 text-sm leading-5 break-words ${surfaceClass} ${emphasisClass}`}
+      // Rows far off screen are not laid out or painted.
+      className={`flex gap-3 px-1.5 py-1.5 text-sm leading-5 break-words [contain-intrinsic-size:auto_3rem] [content-visibility:auto] ${
+        card ? importanceClass(presentation.importance) : "text-gray-400"
+      }`}
     >
-      <span
-        aria-hidden="true"
-        className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-black/25 text-[10px] font-bold text-gray-300 ring-1 ring-inset ring-white/10"
-      >
-        {CATEGORY_GLYPHS[entry.category]}
-      </span>
-      <span className="min-w-0 flex-1">
+      {card?.type === "CardName" && <LogArt name={card.value.name} />}
+      <span className="min-w-0 flex-1 self-center">
         {showCategoryLabel && categoryLabel ? (
           <span className="mr-1.5 inline-flex rounded bg-black/25 px-1.5 py-px text-[9px] font-bold uppercase tracking-wider text-gray-400 ring-1 ring-inset ring-white/10">
             {categoryLabel}

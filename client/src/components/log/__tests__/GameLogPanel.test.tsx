@@ -256,7 +256,7 @@ describe("GameLogPanel", () => {
     await user.click(screen.getByRole("button", { name: "Filters (0)" }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Filter by turn" }), "2");
 
-    expect(screen.getByText("Turn 2 · Upkeep")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Turn 2" })).toBeInTheDocument();
     expect(screen.queryByText("No matching events")).not.toBeInTheDocument();
   });
 
@@ -286,10 +286,8 @@ describe("GameLogPanel", () => {
     });
     render(<GameLogPanel />);
 
-    const divider = screen.getByText(/Turn 2 — Chandra · Declare Attackers/);
-    expect(divider).toBeInTheDocument();
-    expect(divider).toHaveAttribute("data-boundary", "Turn");
-    expect(divider).toHaveClass("border-cyan-700/70", "font-bold", "tracking-[0.14em]");
+    const heading = screen.getByRole("heading", { name: "Chandra Turn 2" });
+    expect(heading.closest("[data-boundary]")).toHaveAttribute("data-boundary", "Turn");
   });
 
   it("renders typed presentation metadata and segments as a readable visual hierarchy", () => {
@@ -321,15 +319,13 @@ describe("GameLogPanel", () => {
     expect(row).toHaveAttribute("data-category", "Combat");
     expect(row).toHaveAttribute("data-tone", "Negative");
     expect(row).toHaveAttribute("data-importance", "Essential");
-    expect(row).toHaveClass("border-l-red-400", "bg-red-950/25", "text-gray-100");
-    expect(row?.querySelector('[aria-hidden="true"]')).toHaveTextContent("⚔");
-    expect(row?.querySelector('[data-segment="Number"]')).toHaveClass("tabular-nums", "bg-white/10");
-    expect(row?.querySelector('[data-segment="CardName"]')).toHaveClass("font-bold", "text-yellow-200");
+    expect(row).toHaveClass("text-gray-100");
+    expect(row?.querySelector('[data-segment="Number"]')).toHaveClass("tabular-nums");
+    expect(row?.querySelector('[data-segment="CardName"]')).toHaveClass("font-bold", "text-white");
     expect(cardButton).toHaveClass("min-h-11", "min-w-11", "-my-3");
     expect(row?.querySelector('[data-segment="PlayerName"]')).toHaveClass("font-bold");
-    expect(row?.querySelector('[data-segment="Zone"]')).toHaveClass("bg-sky-950/70");
-    expect(row?.querySelector('[data-segment="Keyword"]')).toHaveClass("bg-violet-950/70");
-    expect(row?.querySelector('[data-segment="Mana"]')).toHaveClass("bg-amber-950/70");
+    expect(row?.querySelector('[data-segment="Zone"]')).toHaveTextContent("Battlefield");
+    expect(within(row as HTMLElement).getByRole("img", { name: "white" })).toHaveAttribute("data-segment", "Mana");
     expect(screen.getByText("Combat:")).toHaveClass("sr-only");
   });
 
@@ -362,10 +358,9 @@ describe("GameLogPanel", () => {
     });
     render(<GameLogPanel />);
 
-    const divider = screen.getByText("T1 · Upkeep");
+    const divider = screen.getByText("Turn 1 · Upkeep");
     expect(divider).toHaveAttribute("data-boundary", "Phase");
-    expect(divider).toHaveClass("bg-gray-800/30", "font-semibold", "tracking-wider");
-    expect(divider).not.toHaveClass("border-cyan-700/70", "font-bold");
+    expect(within(divider).queryByRole("heading")).not.toBeInTheDocument();
   });
 
   it("opens a closed panel when the game ends and can then be dismissed", () => {
