@@ -360,6 +360,7 @@ fn high_tide_runtime_bonus_mana_routes_to_triggering_player_and_expires_at_eot()
             source_id: isl0,
             produced: vec![ManaType::Blue],
             tap_state: ManaTapState::FromTap,
+            incarnation: None,
         }],
     );
     assert_eq!(
@@ -382,6 +383,7 @@ fn high_tide_runtime_bonus_mana_routes_to_triggering_player_and_expires_at_eot()
             source_id: isl1,
             produced: vec![ManaType::Blue],
             tap_state: ManaTapState::FromTap,
+            incarnation: None,
         }],
     );
     assert_eq!(
@@ -425,6 +427,7 @@ fn high_tide_runtime_bonus_mana_routes_to_triggering_player_and_expires_at_eot()
             source_id: isl0,
             produced: vec![ManaType::Blue],
             tap_state: ManaTapState::FromTap,
+            incarnation: None,
         }],
     );
     assert_eq!(

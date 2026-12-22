@@ -419,6 +419,7 @@ mod tracked_set_member_resolution_pick;
 mod tracked_set_zone_scan_merged;
 mod trample_lethal_assigned_this_step;
 mod treasure_map_landmark_transform;
+mod treasure_nabber_control;
 mod treasured_find_regression;
 mod trench_behemoth_landfall_force_attack;
 mod trespassers_curse_enchanted_player_trigger;

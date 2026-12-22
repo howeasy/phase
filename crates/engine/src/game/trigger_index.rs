@@ -1812,6 +1812,7 @@ mod tests {
             source_id: ObjectId(79),
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: crate::types::events::ManaTapState::FromTap,
+            incarnation: None,
         };
         assert_eq!(
             candidates_for_event(&restored, &event).as_slice(),
@@ -1895,6 +1896,7 @@ mod tests {
             source_id: ObjectId(999),
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: crate::types::events::ManaTapState::FromTap,
+            incarnation: None,
         };
         let candidates = candidates_for_event(&state, &event);
 
@@ -1941,6 +1943,7 @@ mod tests {
             source_id: ObjectId(999),
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: crate::types::events::ManaTapState::FromTap,
+            incarnation: None,
         }
     }
 

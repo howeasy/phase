@@ -15822,6 +15822,14 @@ impl TriggerConditionAnaphors {
             return Some(DemonstrativeObjectPin::object(filter.clone()));
         }
 
+        // CR 608.2k + CR 106.12a: "that <object>" names the permanent tapped
+        // for mana.
+        if definition.mode == TriggerMode::TapsForMana {
+            return Some(DemonstrativeObjectPin::object(
+                TargetFilter::TriggeringSource,
+            ));
+        }
+
         // CR 608.2k: a characteristic comparand can name the singular event
         // object. This pin is limited to the mana-value grammar so that the
         // object-target grammar still leaves cast-spell replacements alone.

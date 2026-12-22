@@ -1899,6 +1899,7 @@ fn sacrificed_vorinclex_does_not_read_an_unrelated_trigger_event() {
         source_id: ObjectId(9999),
         produced: vec![ManaType::White],
         tap_state: Default::default(),
+        incarnation: None,
     });
     assert!(
         matches!(

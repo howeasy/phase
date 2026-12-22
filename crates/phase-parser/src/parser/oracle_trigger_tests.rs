@@ -33678,6 +33678,46 @@ fn price_of_glory_attaches_triggering_player_negation() {
         }),
         "Price of Glory must gate on it NOT being the tapping player's turn"
     );
+    // CR 608.2k + CR 106.12a: "that land" is the land tapped for mana.
+    let execute = def
+        .execute
+        .as_deref()
+        .expect("Price of Glory has an effect");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::Destroy {
+                target: TargetFilter::TriggeringSource,
+                ..
+            }
+        ),
+        "got {:?}",
+        execute.effect
+    );
+}
+
+/// CR 608.2k + CR 106.12a: "that artifact" is the artifact tapped for mana.
+#[test]
+fn taps_for_mana_demonstrative_names_the_tapped_artifact() {
+    let def = parse_trigger_line(
+        "Whenever an opponent taps an artifact for mana, gain control of that artifact until the end of your next turn.",
+        "Treasure Nabber",
+    );
+    assert_eq!(def.mode, TriggerMode::TapsForMana);
+    let execute = def
+        .execute
+        .as_deref()
+        .expect("Treasure Nabber has an effect");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::GainControl {
+                target: TargetFilter::TriggeringSource
+            }
+        ),
+        "got {:?}",
+        execute.effect
+    );
 }
 
 #[test]

@@ -52103,6 +52103,7 @@ pub mod tests {
             source_id: forest,
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: ManaTapState::FromTap,
+            incarnation: None,
         }];
 
         process_triggers(&mut state, &events);
@@ -52214,6 +52215,7 @@ pub mod tests {
             source_id: forest,
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: ManaTapState::FromTap,
+            incarnation: None,
         }];
 
         process_triggers(&mut state, &events);
@@ -52310,6 +52312,7 @@ pub mod tests {
             source_id: forest,
             produced: vec![crate::types::mana::ManaType::Green],
             tap_state: ManaTapState::FromTap,
+            incarnation: None,
         }];
 
         process_triggers(&mut state, &events);

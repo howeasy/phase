@@ -1363,6 +1363,13 @@ pub(crate) fn event_context_incarnation(
                 incarnation: Some(incarnation),
                 ..
             } if *object_id == id => Some(ObjectIncarnationRef::of(id, *incarnation)),
+            // CR 400.7 + CR 106.12a: the permanent tapped for mana, as it was
+            // before the ability's costs were paid.
+            GameEvent::TappedForMana {
+                source_id,
+                incarnation: Some(incarnation),
+                ..
+            } if *source_id == id => Some(ObjectIncarnationRef::of(id, *incarnation)),
             // CR 400.7 + CR 608.2h: a turn-face-up trigger stamps the permanent's
             // battlefield incarnation so departed/blinked LKI resolves its turned-up
             // characteristics (Pyrotechnic Performer).
@@ -1534,6 +1541,18 @@ pub(crate) fn event_recorded_pin(event: &GameEvent, id: ObjectId) -> Option<Obje
     }
 }
 
+/// The pin `triggers::seed_event_referent_pins` took for `id`, unless it is the
+/// incarnation-less sentinel.
+fn collection_pin(ability: &ResolvedAbility, id: ObjectId) -> Option<ObjectIncarnationRef> {
+    ability
+        .target_incarnations
+        .iter()
+        .find(|pin| {
+            pin.object_id == id && pin.incarnation != crate::types::identifiers::LEGACY_INCARNATION
+        })
+        .copied()
+}
+
 /// CR 400.7 + CR 400.7e + CR 400.7j + CR 701.50b + CR 702.26b + CR 110.1: whether object
 /// `id`, named by the trigger `event` through `filter`, is still the object the
 /// ability may affect.
@@ -1543,6 +1562,10 @@ pub(crate) fn event_recorded_pin(event: &GameEvent, id: ObjectId) -> Option<Obje
 /// (`ParentTarget`).
 ///
 /// - A phased-out permanent can't be affected (CR 702.26b).
+/// - A permanent tapped for mana (CR 106.12a) is found only as a phased-in
+///   permanent on the battlefield that is still the object the event stamped,
+///   else the collection pin; a forwarded result (CR 400.7j) needs its own
+///   current pin. An unstamped, unpinned event requires the battlefield only.
 /// - The same resolution's own moved object, forwarded as its result, is found (CR 400.7j).
 ///   Then an effect-completion event's recorded subject decides by its own incarnation
 ///   (CR 400.7 + CR 701.50b). Then the ability's own source is found while the
@@ -1567,10 +1590,21 @@ pub(crate) fn event_referent_is_findable(
     {
         return event.crew_or_saddle_recipient(state) == Some(id);
     }
+    // CR 106.12a: `Some` when `id` is the permanent this event tapped for mana,
+    // holding the event's stamp if it has one.
+    let tapped = match event {
+        GameEvent::TappedForMana {
+            source_id,
+            incarnation,
+            ..
+        } if *source_id == id => Some(*incarnation),
+        _ => None,
+    };
     // An id with no object is no new incarnation either; the caller's own
-    // existence check decides it, as before.
+    // existence check decides it, as before. A permanent sacrificed for its own
+    // mana that has ceased to exist (a token) is not a permanent (CR 111.7).
     let Some(obj) = state.objects.get(&id) else {
-        return true;
+        return tapped.is_none();
     };
     if obj.zone == Zone::Battlefield && !obj.is_phased_in() {
         return false;
@@ -1581,7 +1615,11 @@ pub(crate) fn event_referent_is_findable(
             .forwarded_result_context
             .as_ref()
             .is_some_and(|ctx| {
-                ctx.targets.contains(&TargetRef::Object(id)) && ctx.object_pin_is_current(id, state)
+                ctx.targets.contains(&TargetRef::Object(id))
+                    && ctx.object_pin_is_current(id, state)
+                    // CR 400.7: a missing pin proves nothing for a tapped source.
+                    && (tapped.is_none()
+                        || ctx.object_incarnations.iter().any(|pin| pin.object_id == id))
             })
         {
             return true;
@@ -1595,14 +1633,26 @@ pub(crate) fn event_referent_is_findable(
         if let Some(pin) = effect_subject_pin(event, id) {
             return pin.is_current(state);
         }
-        if id == ability.source_id && ability.self_ref_binding(state) == Some(id) {
-            return true;
+        if tapped.is_none() {
+            if id == ability.source_id && ability.self_ref_binding(state) == Some(id) {
+                return true;
+            }
+            if let Some(pin) = collection_pin(ability, id) {
+                return pin.is_current(state);
+            }
         }
-        if let Some(pin) = ability.target_incarnations.iter().find(|pin| {
-            pin.object_id == id && pin.incarnation != crate::types::identifiers::LEGACY_INCARNATION
-        }) {
-            return pin.is_current(state);
-        }
+    }
+    // CR 400.7 + CR 608.2k + CR 110.1: the event's stamp decides, else the pin
+    // taken when the trigger was collected; either way only a permanent can be
+    // affected.
+    if let Some(stamp) = tapped {
+        let pin = stamp
+            .map(|incarnation| ObjectIncarnationRef::of(id, incarnation))
+            .or_else(|| ability.and_then(|ability| collection_pin(ability, id)));
+        return match pin {
+            Some(pin) => phased_in_permanent_for_pin(state, pin).is_some(),
+            None => is_phased_in_battlefield_permanent(state, id),
+        };
     }
     // CR 120.1: a damage recipient's identity is in the damage ledger; every other
     // event-named object is judged by the event's own record.
@@ -5933,6 +5983,50 @@ mod tests {
             record: Box::new(record),
         };
         assert_eq!(extract_player_from_event(&event, &state), Some(PlayerId(1)));
+    }
+
+    /// CR 702.26b: a phased-out permanent is not found even when the same
+    /// resolution forwarded it with a current pin.
+    #[test]
+    fn a_phased_out_tapped_source_is_not_found_through_a_forwarded_pin() {
+        let mut state = GameState::new_two_player(42);
+        let land = crate::game::zones::create_object(
+            &mut state,
+            CardId(7),
+            PlayerId(0),
+            "Land".to_string(),
+            Zone::Battlefield,
+        );
+        let mut ability = ResolvedAbility::new(
+            Effect::GainControl {
+                target: TargetFilter::TriggeringSource,
+            },
+            vec![],
+            ObjectId(99),
+            PlayerId(0),
+        );
+        ability.context.forwarded_result_context = Some(Box::new(
+            crate::types::ability::ForwardedResultContext::from_object_ids(&state, &[land]),
+        ));
+        let event = GameEvent::TappedForMana {
+            player_id: PlayerId(0),
+            source_id: land,
+            produced: Vec::new(),
+            tap_state: crate::types::events::ManaTapState::FromTap,
+            incarnation: None,
+        };
+        let filter = TargetFilter::TriggeringSource;
+        let found = |state: &GameState| {
+            event_referent_is_findable(state, Some(&ability), &filter, &event, land)
+        };
+        assert!(found(&state), "reach guard: found while phased in");
+        crate::game::phasing::phase_out_object(
+            &mut state,
+            land,
+            crate::game::game_object::PhaseOutCause::Directly,
+            &mut Vec::new(),
+        );
+        assert!(!found(&state));
     }
 
     /// CR 400.7: an event pins the incarnation it recorded only for the object it names.

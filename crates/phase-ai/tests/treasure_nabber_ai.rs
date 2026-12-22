@@ -1,0 +1,106 @@
+//! The computer opponent taps an artifact for mana and Treasure Nabber takes it. Driven
+//! through `run_ai_actions_bounded`, the batch entry point the hosts use.
+
+use std::collections::{HashMap, HashSet};
+
+use engine::database::CardDatabase;
+use engine::game::scenario::{GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
+use engine::types::events::GameEvent;
+use engine::types::game_state::{StackEntryKind, WaitingFor};
+use engine::types::phase::Phase;
+use engine::types::zones::Zone;
+use phase_ai::auto_play::run_ai_actions_bounded;
+use phase_ai::config::{create_config_for_players, AiDifficulty, Platform};
+use phase_ai::session::AiSession;
+use rand::{rngs::SmallRng, SeedableRng};
+
+#[test]
+fn ai_opponent_auto_tap_is_taken_by_nabber() {
+    let db = CardDatabase::from_integration_fixture_cached().expect("integration card fixture");
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    for seat in [P0, P1, engine::types::player::PlayerId(2)] {
+        scenario.with_library_top(seat, &["Filler"; 12]);
+    }
+    let nabber = scenario.add_real_card(P0, "Treasure Nabber", Zone::Battlefield, &db);
+    let ring = scenario.add_real_card(P1, "Sol Ring", Zone::Battlefield, &db);
+    scenario.add_real_card(P1, "Mind Stone", Zone::Hand, &db);
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+
+    let ai_players = HashSet::from([P1]);
+    let configs = HashMap::from([(
+        P1,
+        create_config_for_players(AiDifficulty::VeryHard, Platform::Native, 3),
+    )]);
+    let session = AiSession::arc_from_game(runner.state());
+    let mut rng = SmallRng::seed_from_u64(42);
+
+    let mut events = Vec::new();
+    for _ in 0..6 {
+        let run = run_ai_actions_bounded(
+            runner.state_mut(),
+            &ai_players,
+            &configs,
+            &mut rng,
+            &session,
+            1,
+        );
+        for result in run {
+            println!("AI action: {:?}", result.action);
+            events.extend(result.events);
+        }
+        if runner.state().objects[&ring].tapped {
+            break;
+        }
+    }
+
+    assert!(
+        runner.state().objects[&ring].tapped,
+        "SETUP: the AI must tap Sol Ring"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            GameEvent::TappedForMana { player_id, source_id, produced, .. }
+                if *player_id == P1 && *source_id == ring && !produced.is_empty()
+        )),
+        "SETUP: TappedForMana from Sol Ring by the AI, events={events:?}"
+    );
+    let on_stack = runner
+        .state()
+        .stack
+        .iter()
+        .filter(|entry| {
+            entry.source_id == nabber
+                && matches!(entry.kind, StackEntryKind::TriggeredAbility { .. })
+        })
+        .count();
+    assert_eq!(on_stack, 1, "TRIGGER: stack={:?}", runner.state().stack);
+    for _ in 0..12 {
+        if !runner.state().stack.iter().any(|e| e.source_id == nabber) {
+            break;
+        }
+        runner
+            .act(engine::types::actions::GameAction::PassPriority)
+            .expect("pass priority");
+    }
+    let effects: Vec<_> = runner
+        .state()
+        .transient_continuous_effects
+        .iter()
+        .map(|tce| (tce.source_id, tce.controller, tce.affected.clone()))
+        .collect();
+    assert_eq!(
+        runner.state().objects[&ring].controller,
+        P0,
+        "RESOLUTION: trigger fired and resolved but P0 did not take the artifact: \
+         nabber={nabber:?} artifact={ring:?} control_effects={effects:?}"
+    );
+}
