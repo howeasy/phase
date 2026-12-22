@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render,screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameLogEntry, LogSegment } from "../../../adapter/types.ts";
@@ -75,8 +75,15 @@ describe("log row art", () => {
     expect(images).not.toHaveBeenCalled();
   });
 
+  it("keeps the grey tile for a nameless first card, whatever the row names next", async () => {
+    const { container } = render(<LogEntry entry={entry([card(""), card("Island")])} />);
+    await act(async () => {});
+    expect(art(container)).not.toBeNull();
+    expect(art(container)?.querySelector("img")).toBeNull();
+    expect(images).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ["a hidden card's empty name", entry([card("")])],
     ["a row hidden from players", entry([card("Island")], "HiddenInformation")],
     ["a row naming no card", entry([{ type: "Text", value: "Drew a card" }])],
   ])("draws no tile for %s", (_case, row) => {

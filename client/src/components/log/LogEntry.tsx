@@ -138,10 +138,11 @@ export const LogEntry = memo(function LogEntry({
   const presentation = logPresentation(entry);
   const seatOrder = useGameStore((s) => s.gameState?.seat_order);
   const boardNames = useMultiplayerStore((s) => s.playerNames);
-  // Only a card the row itself names, and none for a row hidden from players.
+  // The row's first card and no other: a nameless one keeps the grey tile rather than borrow
+  // a later card's art. None for a row hidden from players.
   const card = presentation.visibility === "HiddenInformation"
     ? undefined
-    : entry.segments.find((segment) => segment.type === "CardName" && segment.value.name !== "");
+    : entry.segments.find((segment) => segment.type === "CardName");
 
   return (
     <div

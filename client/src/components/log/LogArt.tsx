@@ -59,6 +59,8 @@ export function LogArt({ name }: { name: string }) {
   const [card, setCard] = useState<LogArtCard | null>(null);
 
   useEffect(() => {
+    // A card with no name is hidden: nothing to look up.
+    if (!name) return;
     let live = true;
     const stop = onceNearScreen(tileRef.current!, () => {
       void loadScryfallData().then(() => {
