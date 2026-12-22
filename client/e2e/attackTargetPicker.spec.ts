@@ -444,20 +444,18 @@ test.describe("short log behind a connection banner", () => {
     await expect(restore).toHaveCount(1);
     await page.getByRole("button", { name: "Close Un-actions menu" }).tap();
     await expect(restore).toBeVisible();
-    // The view row can scroll up into the same strip. Its buttons must
-    // still take their own taps beside the fixed launcher and Restore.
+    // The header's buttons take their own taps beside the fixed launcher and
+    // Restore, and the views are in the menu behind them.
     const log = page.getByRole("region", { name: "Game log panel", exact: true });
-    const timeline = log.getByRole("button", { name: "Timeline", exact: true });
-    await log.getByRole("button", { name: "Details", exact: true }).tap();
-    await expect(timeline).toHaveAttribute("aria-pressed", "false");
-    await log.evaluate((panel) => { panel.scrollTop = 61; });
-    const view = (await timeline.boundingBox())!;
-    const y = height / 2 + 15;
-    expect(view.y).toBeLessThan(y);
-    expect(view.y + view.height).toBeGreaterThan(y);
-    expect(view.x).toBeGreaterThanOrEqual(108);
-    await page.touchscreen.tap(view.x + 12, y);
-    await expect(timeline).toHaveAttribute("aria-pressed", "true");
+    const options = log.getByRole("button", { name: "Log options", exact: true });
+    expect((await options.boundingBox())!.x).toBeGreaterThanOrEqual(108);
+    await options.tap();
+    const views = page.getByRole("dialog", { name: "Log options", exact: true });
+    const details = views.getByRole("button", { name: "Details", exact: true });
+    await details.tap();
+    await expect(details).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(views).toHaveCount(0);
     const box = (await restore.boundingBox())!;
     const button = (await launcher.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(button.x + button.width);

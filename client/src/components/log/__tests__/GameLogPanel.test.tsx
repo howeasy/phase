@@ -44,7 +44,7 @@ function entry(
 }
 
 function entriesRegion(): HTMLElement {
-  return screen.getByRole("region", { name: "Game Log" });
+  return screen.getByRole("region", { name: "Game log" });
 }
 
 function setScrollMetrics(
@@ -102,7 +102,7 @@ describe("GameLogPanel", () => {
   it("layers the drawer above stack target arcs portaled over the board", () => {
     render(<GameLogPanel />);
 
-    const drawer = screen.getByRole("heading", { name: "Game Log" }).closest("aside");
+    const drawer = screen.getByRole("heading", { name: "Game log" }).closest("aside");
     expect(drawer).not.toBeNull();
     expect(drawer).toHaveClass("relative");
     expect(drawer!.style.zIndex).toBe(String(GAME_Z.gameLog));
@@ -133,10 +133,12 @@ describe("GameLogPanel", () => {
     expect(log.scrollTop).toBe(24);
     const jump = screen.getByRole("button", { name: "Jump to latest (1)" });
     // The shortcut must stay reachable without scrolling past unread entries.
-    expect(screen.getByRole("group", { name: "Log view" })).toContainElement(jump);
+    expect(log).not.toContainElement(jump);
+    expect(log.parentElement).not.toContainElement(jump);
     fireEvent.click(jump);
     expect(log.scrollTop).toBe(280);
     expect(jump).not.toBeInTheDocument();
+    expect(log).toHaveFocus();
     // The follow, and one more pass for each scroll once rows have laid out.
     expect(requestFrame).toHaveBeenCalledTimes(3);
   });
@@ -221,18 +223,21 @@ describe("GameLogPanel", () => {
 
     const log = entriesRegion();
     setScrollMetrics(log, { clientHeight: 100, scrollHeight: 300, scrollTop: 40 });
+    await user.click(screen.getByRole("button", { name: "Log options" }));
     await user.click(screen.getByRole("button", { name: "Details" }));
-    await user.click(screen.getByRole("button", { name: "Filters (0)" }));
     await user.click(screen.getByRole("button", { name: "Life" }));
     expect(screen.getByRole("button", { name: "Life" })).toHaveAttribute("aria-pressed", "true");
     expect(log.scrollTop).toBe(40);
 
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
     await user.type(screen.getByRole("searchbox", { name: "Search game log" }), "missing");
     expect(screen.getByText("No matching events")).toBeInTheDocument();
     expect(log.scrollTop).toBe(40);
 
     await user.click(within(log).getByRole("button", { name: "Clear filters" }));
+    expect(log).toHaveFocus();
     expect(screen.getByRole("searchbox", { name: "Search game log" })).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Log options" }));
     expect(screen.getByRole("button", { name: "Life" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "Details" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Life event")).toBeInTheDocument();
@@ -254,7 +259,7 @@ describe("GameLogPanel", () => {
     });
     render(<GameLogPanel />);
 
-    await user.click(screen.getByRole("button", { name: "Filters (0)" }));
+    await user.click(screen.getByRole("button", { name: "Log options" }));
     await user.selectOptions(screen.getByRole("combobox", { name: "Filter by turn" }), "2");
 
     expect(screen.getByRole("heading", { name: "Turn 2" })).toBeInTheDocument();
@@ -340,6 +345,7 @@ describe("GameLogPanel", () => {
     expect(screen.getByText("Stack:")).toHaveClass("sr-only");
     expect(screen.queryByText("Stack", { selector: "span" })).not.toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: "Log options" }));
     await user.click(screen.getByRole("button", { name: "Details" }));
 
     expect(screen.getByText("Stack", { selector: "span" })).not.toHaveClass("sr-only");
@@ -396,6 +402,7 @@ describe("GameLogPanel", () => {
     });
     render(<GameLogPanel />);
 
+    await user.click(screen.getByRole("button", { name: "Log options" }));
     await user.click(screen.getByRole("button", { name: "Diagnostics" }));
     expect(screen.queryByText("AI draws a card")).not.toBeInTheDocument();
 
@@ -689,9 +696,119 @@ describe("GameLogPanel", () => {
     useGameStore.setState({ logHistory: [entry(0, "casts Lightning Bolt")] });
     render(<GameLogPanel />);
 
+    await user.click(screen.getByRole("button", { name: "Log options" }));
     await user.click(screen.getByRole("button", { name: "Copy 1 filtered log entry" }));
 
     expect(writeText).toHaveBeenCalledWith("Turn 1 · Main Phase 1 · Stack: casts Lightning Bolt");
     expect(await screen.findByText("Log copied to clipboard")).toBeInTheDocument();
+  });
+
+  it("keeps search and filters behind the header until asked for", async () => {
+    const user = userEvent.setup();
+    render(<GameLogPanel />);
+
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
+    expect(screen.getByRole("searchbox", { name: "Search game log" })).toHaveFocus();
+    await user.keyboard("nothing");
+    expect(screen.getByText("Filtered")).toBeInTheDocument();
+
+    // Closing search by its button clears it, as Escape does.
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    expect(screen.queryByText("Filtered")).not.toBeInTheDocument();
+    expect(screen.getByText("Initial event")).toBeInTheDocument();
+  });
+
+  it("takes one Escape per step and keeps it from the game", async () => {
+    const user = userEvent.setup();
+    const heard = vi.fn();
+    render(<GameLogPanel />);
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
+    await user.keyboard("Initial");
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    const listen = (event: KeyboardEvent) => { if (event.key === "Escape") heard(); };
+    window.addEventListener("keydown", listen);
+    try {
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog", { name: "Log options" })).not.toBeInTheDocument();
+      expect(screen.getByRole("searchbox")).toHaveValue("Initial");
+
+      // Escape from anywhere in the panel closes search, not only from the field.
+      act(() => entriesRegion().focus());
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Search game log" })).toHaveFocus();
+      expect(heard).not.toHaveBeenCalled();
+
+      await user.keyboard("{Escape}");
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", listen);
+    }
+  });
+
+  it("reaches the menu by keyboard and returns to the dots on Tab off its end", async () => {
+    const user = userEvent.setup();
+    render(<GameLogPanel />);
+    const dots = screen.getByRole("button", { name: "Log options" });
+
+    act(() => screen.getByRole("button", { name: "Search game log" }).focus());
+    await user.tab();
+    expect(dots).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const menu = screen.getByRole("dialog", { name: "Log options" });
+    expect(menu).toHaveFocus();
+    const controls = within(menu).getAllByRole("button");
+    act(() => controls[controls.length - 1]!.focus());
+    await user.tab();
+    expect(menu).not.toBeInTheDocument();
+    expect(dots).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await user.tab({ shift: true });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(dots).toHaveFocus();
+  });
+
+  it("does not take focus when a log closed with search open is reopened", async () => {
+    const user = userEvent.setup();
+    render(<GameLogPanel />);
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
+    await user.click(screen.getByRole("button", { name: "Close game log" }));
+    act(() => useUiStore.getState().setLogPanelOpen(true));
+
+    expect(screen.getByRole("searchbox")).not.toHaveFocus();
+  });
+
+  it("starts the next game unfiltered, and keeps the reader's choices through a recovery", async () => {
+    const user = userEvent.setup();
+    useGameStore.setState({ gameId: "first" });
+    render(<GameLogPanel />);
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
+    await user.keyboard("Initial");
+
+    act(() => useGameStore.setState({ gameSessionGeneration: useGameStore.getState().gameSessionGeneration + 1 }));
+    act(() => useUiStore.getState().setLogPanelOpen(true));
+    expect(screen.getByRole("searchbox")).toHaveValue("Initial");
+
+    act(() => useGameStore.setState({ gameState: { ...useGameStore.getState().gameState!, game_number: 2 } }));
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    expect(screen.queryByText("Filtered")).not.toBeInTheDocument();
+  });
+
+  it("says when a category from the menu is narrowing the log", async () => {
+    const user = userEvent.setup();
+    render(<GameLogPanel />);
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    await user.click(screen.getByRole("button", { name: "Life" }));
+    expect(screen.getByText("Filtered")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Log options" }).querySelector("[data-log-dot]")).not.toBeNull();
+
+    // The line's Clear, above the list's own.
+    await user.click(screen.getAllByRole("button", { name: "Clear filters" })[0]!);
+    expect(screen.queryByText("Filtered")).not.toBeInTheDocument();
+    expect(entriesRegion()).toHaveFocus();
   });
 });

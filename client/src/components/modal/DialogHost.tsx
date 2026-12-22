@@ -270,34 +270,39 @@ export function PeekRestoreTab({
   const { t } = useTranslation("game");
   const logOpen = useUiStore((s) => s.logPanelOpen);
   const stacked = useMediaQuery("(width < 64rem)");
-  const [slotCenter, setSlotCenter] = useState<number | null>(null);
+  const [slot, setSlot] = useState<{ top: number; right: number } | null>(null);
   useLayoutEffect(() => {
     if (!stacked || !logOpen) return;
     const panel = document.querySelector<HTMLElement>("[data-game-log-panel]");
     const header = panel?.querySelector<HTMLElement>("[data-log-header]");
-    const views = panel?.querySelector<HTMLElement>("[data-log-views]");
-    const firstView = views?.querySelector("button");
-    if (!panel || !header || !views || !firstView) return;
+    const actions = header?.querySelector<HTMLElement>("[data-log-actions]");
+    if (!panel || !header || !actions) return;
 
-    // Match the first 44px of the rendered view buttons. The padded row
-    // starts 6px lower than the compact one. Measure at the panel's resting
-    // scroll position so scrolling to an event can't move the fixed tab.
+    // The square stands in the log header, just left of its buttons. Measure at
+    // the panel's resting scroll position so scrolling to an event can't move
+    // the fixed tab.
     const measure = () => {
       const bounds = panel.getBoundingClientRect();
       const safeBottom = bounds.bottom - parseFloat(getComputedStyle(panel).paddingBottom);
-      const slotTop = firstView.getBoundingClientRect().top + panel.scrollTop;
-      const style = getComputedStyle(header);
-      const width = header.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      // When the header can scroll away, leave room for the launcher,
-      // the three views and the unread shortcut beside the slot.
-      const hasWidth = safeBottom - bounds.top >= 160 || width >= 244;
-      setSlotCenter(hasWidth && slotTop + 44 <= safeBottom ? slotTop + 22 : null);
+      const buttons = actions.getBoundingClientRect();
+      const top = buttons.top + buttons.height / 2 + panel.scrollTop;
+      // The 36px square and a 4px gap on each side, inside the header's padding.
+      const headerBox = header.getBoundingClientRect();
+      const room = buttons.left - headerBox.left - parseFloat(getComputedStyle(header).paddingLeft);
+      // A short panel scrolls its header. The square stays put, so the header
+      // may move no further than the space under its buttons, or the square
+      // would be left over the events.
+      const scrolls = panel.scrollHeight - panel.clientHeight;
+      const stays = scrolls <= Math.max(1, headerBox.bottom - buttons.bottom);
+      setSlot(stays && room >= 44 && top + 22 <= safeBottom
+        ? { top, right: document.documentElement.clientWidth - buttons.left + 8 }
+        : null);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(panel);
     observer.observe(header);
-    observer.observe(views, { box: "border-box" });
+    observer.observe(actions, { box: "border-box" });
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
@@ -305,7 +310,7 @@ export function PeekRestoreTab({
     };
   }, [logOpen, stacked]);
   const inLog = logOpen && stacked;
-  const square = inLog ? slotCenter !== null : direction === "bottom";
+  const square = inLog ? slot !== null : direction === "bottom";
   // On a very short board the land pile occupies the left edge directly
   // below Game Menu. Keep the fallback beside the menu, above that pile.
   // The banner can push this tab into the log header. Clear the launcher's
@@ -325,7 +330,7 @@ export function PeekRestoreTab({
       type="button"
       data-peek-restore=""
       data-restore-beside-menu={besideMenu ? "" : undefined}
-      style={inLog && slotCenter !== null ? { top: slotCenter } : undefined}
+      style={inLog && slot !== null ? slot : undefined}
       // The Un-actions button stands clear of a restore tab on its side of the screen (`UnActionsMenu`).
       data-peek-tab={square ? "square" : ""}
       onClick={onClick}

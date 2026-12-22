@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { gameObjectFactory } from "../src/test/factories/gameObjectFactory.ts";
 import { gameStateFactory } from "../src/test/factories/gameStateFactory.ts";
@@ -568,7 +568,7 @@ test.describe("square Restore with Un-actions and the open log", () => {
     await page.getByLabel(PEEK).tap();
     const log = await openLog(page);
     const launcher = launcherOf(page);
-    for (const name of ["Copy", "Export", "Close game log"]) {
+    for (const name of ["Search game log", "Log options", "Close game log"]) {
       const control = log.getByRole("button", { name: new RegExp(`^${name}`, "i") }).first();
       expect(await control.evaluate((el) => {
         const r = el.getBoundingClientRect();
@@ -578,11 +578,7 @@ test.describe("square Restore with Un-actions and the open log", () => {
     await launcher.tap();
     await expect(page.getByRole("menu")).toBeVisible();
     await page.getByRole("button", { name: "Close Un-actions menu" }).tap();
-    for (const name of ["Details", "Timeline"]) {
-      const view = log.getByRole("button", { name, exact: true });
-      await view.tap();
-      await expect(view).toHaveAttribute("aria-pressed", "true");
-    }
+    for (const name of ["Details", "Timeline"]) await chooseView(page, log, name);
     await log.getByRole("button", { name: "Close game log" }).tap();
     await expect(log).toHaveCount(0);
     const restore = page.getByLabel(RESTORE);
@@ -625,10 +621,12 @@ for (const { width, height, rootFont, log } of [
       expect(box.x >= tab.area.right || box.x + box.width <= tab.area.left || box.y >= tab.drawn.bottom,
         "the button stands clear of the tab").toBe(true);
       if (width === 932) {
-        const diagnostics = page.getByRole("button", { name: "Diagnostics", exact: true });
-        const r = (await diagnostics.boundingBox())!;
+        const options = page.getByRole("button", { name: "Log options", exact: true });
+        const r = (await options.boundingBox())!;
         await page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
-        await expect(diagnostics).toHaveAttribute("aria-pressed", "true");
+        await expect(logMenu(page)).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(logMenu(page)).toHaveCount(0);
       }
       // Check the centre at enlarged fonts and the old interception point otherwise.
       await page.touchscreen.tap(box.x + (rootFont === 40 ? box.width / 2 : 14), box.y + (rootFont === 40 ? box.height / 2 : 6));
@@ -668,7 +666,7 @@ for (const height of [375, 498]) {
   test.describe(`coarse 812x${height} game log under a moved-aside dialog`, () => {
     test.use({ viewport: { width: 812, height }, hasTouch: true });
 
-    test("the restore tab owns its slot in the log view row", async ({ page }) => {
+    test("the restore tab owns its slot in the log header", async ({ page }) => {
       await load(page, named4);
       await page.getByLabel(PEEK).tap();
       await page.getByRole("button", { name: "Game menu", exact: true }).tap();
@@ -677,7 +675,7 @@ for (const height of [375, 498]) {
       await expect(log).toBeVisible();
       await page.waitForTimeout(700);
       const tab = await probe(page, RESTORE);
-      const row = (await log.getByRole("group").first().boundingBox())!;
+      const row = (await log.locator("[data-log-header]").boundingBox())!;
       expect(tab.drawn.top - 4).toBeGreaterThanOrEqual(row.y);
       expect(tab.drawn.bottom + 4).toBeLessThanOrEqual(row.y + row.height);
       expect((await beneath(page)).controls).toEqual([]);
@@ -729,12 +727,12 @@ test.describe("short stacked log resize", () => {
           && (tab.drawn.top >= height / 2) === (height === 254);
       }).toBe(true);
     }
-    const details = log.getByRole("button", { name: "Details", exact: true });
     // Use a real coordinate above the bottom inset, without autoscrolling.
-    const box = (await details.boundingBox())!;
+    const box = (await optionsOf(log).boundingBox())!;
     expect(box.y + 12).toBeLessThan(212 - 21);
     await page.touchscreen.tap(box.x + box.width / 2, box.y + 12);
-    await expect(details).toHaveAttribute("aria-pressed", "true");
+    await expect(logMenu(page)).toBeVisible();
+    await page.keyboard.press("Escape");
     await page.getByLabel(RESTORE).tap();
     await expect(page.getByLabel(RESTORE)).toHaveCount(0);
     await expect(log).toBeVisible();
@@ -746,19 +744,18 @@ test.describe("short stacked log resize", () => {
     const log = await openLog(page);
     const cdp = await page.context().newCDPSession(page);
     await page.setViewportSize({ width: 568, height: 382 });
-    for (const bottom of [79, 84]) {
+    // At 84 the header keeps the square; at 90 the panel scrolls its header away.
+    for (const bottom of [84, 90]) {
       await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom } });
       await expect.poll(async () => {
         const tab = await probe(page, RESTORE);
         return tab.drawn.top >= 191;
-      }, { timeout: 3000 }).toBe(bottom === 79);
+      }, { timeout: 3000 }).toBe(bottom === 84);
       const tab = await probe(page, RESTORE);
       expect(tab.exactReach).toBeCloseTo(44, 1);
       expect(tab.tall).toBeGreaterThanOrEqual(44);
       expect(tab.drawn.bottom + Math.max(0, (44 - tab.drawn.h) / 2)).toBeLessThanOrEqual(382 - bottom);
-      const view = log.getByRole("button", { name: bottom === 79 ? "Details" : "Timeline", exact: true });
-      await view.tap();
-      await expect(view).toHaveAttribute("aria-pressed", "true");
+      await chooseView(page, log, bottom === 84 ? "Details" : "Timeline");
       await expect(page.getByLabel(RESTORE)).toBeVisible();
     }
     await page.getByLabel(RESTORE).tap();
@@ -773,9 +770,7 @@ test.describe("short stacked log resize", () => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 21, left: 44, right: 44 } });
     await page.setViewportSize({ width: 320, height: 254 });
-    const diagnostics = log.getByRole("button", { name: "Diagnostics", exact: true });
-    await diagnostics.tap();
-    await expect(diagnostics).toHaveAttribute("aria-pressed", "true");
+    await chooseView(page, log, "Diagnostics");
     await launcherOf(page).tap();
     await expect(page.getByRole("menu")).toBeVisible();
     await page.getByRole("button", { name: "Close Un-actions menu", exact: true }).tap();
@@ -793,7 +788,7 @@ test.describe("short stacked log resize", () => {
     await load(page, discard(2));
     await page.getByLabel(PEEK).tap();
     const log = await openLog(page);
-    for (const height of [212, 211, 160, 120]) {
+    for (const height of [212, 200, 160, 120]) {
       await page.setViewportSize({ width: 568, height });
       await expect.poll(async () => (await probe(page, RESTORE)).tall).toBeGreaterThanOrEqual(43);
       const tab = await probe(page, RESTORE);
@@ -1751,6 +1746,18 @@ for (const viewport of [{ width: 820, height: 1180 }, { width: 1180, height: 820
   });
 }
 
+// The views, filters, Copy and Export are in the header's menu, drawn on the page.
+const logMenu = (page: Page) => page.getByRole("dialog", { name: "Log options", exact: true });
+const optionsOf = (log: Locator) => log.getByRole("button", { name: "Log options", exact: true });
+async function chooseView(page: Page, log: Locator, name: string) {
+  await optionsOf(log).tap();
+  const view = logMenu(page).getByRole("button", { name, exact: true });
+  await view.tap();
+  await expect(view).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(logMenu(page)).toHaveCount(0);
+}
+
 async function openLog(page: Page) {
   const log = page.getByRole("region", { name: "Game log panel", exact: true });
   // A scene that casts at desktop width arrives with the log already open.
@@ -1796,7 +1803,7 @@ for (const [width, height, side] of [[812, 375, 0], [812, 375, 44], [568, 320, 0
 
 test.describe("log filter space", () => {
   test.use({ hasTouch: true });
-  for (const [width, height, inset] of [[568, 320, 0], [568, 254, 21], [568, 160, 34], [568, 120, 21], [320, 160, 22], [320, 254, 21], [320, 254, 22], [320, 375, 21]] as const) test(`Jump to latest reveals an arriving play hidden by expanded Filters at ${width}x${height}, bottom inset ${inset}`, async ({ page }) => {
+  for (const [width, height, inset] of [[568, 320, 0], [568, 254, 21], [568, 160, 34], [568, 120, 21], [320, 160, 22], [320, 254, 21], [320, 254, 22], [320, 375, 21]] as const) test(`Jump to latest reveals an arriving play hidden by search at ${width}x${height}, bottom inset ${inset}`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const state = JSON.parse(abradeModes.save);
     // Seed a populated Timeline in the inset case. The next play arrives
@@ -1821,9 +1828,9 @@ test.describe("log filter space", () => {
     await load(page, inset ? withGesture(scene) : scene);
     await page.setViewportSize({ width: 568, height: 320 });
     const log = await openLog(page);
-    await log.getByRole("button", { name: /^Filters/ }).tap();
+    await log.getByRole("button", { name: "Search game log", exact: true }).tap();
     await log.locator("#game-log-search").fill("Mountain");
-    await expect(log.getByRole("button", { name: "Filters (1)" })).toBeVisible();
+    await expect(log.getByText("Filtered", { exact: true })).toBeAttached();
     const play = log.locator("[data-category]").filter({ hasText: /plays Mountain/ });
     await expect(play).toHaveCount(earlier.length);
     const cdp = await page.context().newCDPSession(page);
@@ -1855,7 +1862,7 @@ test.describe("log filter space", () => {
     await expect(play.last()).not.toBeInViewport();
     const jump = log.getByRole("button", { name: "Jump to latest (1)" });
     if (width === 320) {
-      // Keep Filters covering the entries during the cast. Growing to a
+      // Keep search covering the entries during the cast. Growing to a
       // desktop viewport here would reveal the list and clear unread.
       await lift(301);
       await page.getByLabel(PEEK).tap();
@@ -1866,7 +1873,7 @@ test.describe("log filter space", () => {
         const close = log.getByRole("button", { name: "Close game log", exact: true });
         const a = (await close.boundingBox())!;
         const b = (await jump.boundingBox())!;
-        expect(a.x + a.width).toBeLessThanOrEqual(b.x);
+        expect(b.y + b.height, "the pill stands clear above the header").toBeLessThanOrEqual(a.y);
         await page.touchscreen.tap(a.x + a.width - 3, a.y + a.height / 2);
         await expect(log).toHaveCount(0);
         await openLog(page);
@@ -1876,19 +1883,18 @@ test.describe("log filter space", () => {
         await expect(play.last()).toBeInViewport();
         return;
       }
-      const views = log.getByRole("button", { name: "Diagnostics", exact: true });
+      const views = optionsOf(log);
       await views.scrollIntoViewIfNeeded();
       const tab = await probe(page, RESTORE);
       const target = (await jump.boundingBox())!;
       const view = (await views.boundingBox())!;
       expect(target.x + target.width).toBeLessThanOrEqual(width - 44);
-      expect(target.x + target.width <= tab.area.left || target.y > tab.drawn.bottom).toBe(true);
-      expect(view.x + view.width).toBeLessThanOrEqual(target.x);
+      expect(target.x + target.width <= tab.area.left || target.y > tab.drawn.bottom || target.y + target.height <= tab.drawn.top).toBe(true);
+      expect(target.y >= view.y + view.height || target.y + target.height <= view.y, "the pill stays off the header buttons").toBe(true);
       await jump.tap();
       await expect(jump).toHaveCount(0);
       await expect(play.last()).toBeInViewport();
-      await views.tap();
-      await expect(views).toHaveAttribute("aria-pressed", "true");
+      await chooseView(page, log, "Diagnostics");
       await page.getByLabel(RESTORE).tap();
       await expect(page.getByLabel(RESTORE)).toHaveCount(0);
       return;
@@ -1909,12 +1915,12 @@ test.describe("log filter space", () => {
     if (height < 254) expect(row.x).toBeGreaterThanOrEqual(56);
     await expect(jump).toHaveCount(0);
     if (height === 254) {
-      const timeline = log.getByRole("button", { name: "Timeline", exact: true });
-      await expect(timeline).toBeInViewport({ ratio: 1 });
-      const tab = (await timeline.boundingBox())!;
+      const options = optionsOf(log);
+      await expect(options).toBeInViewport({ ratio: 1 });
+      const tab = (await options.boundingBox())!;
       await expect(launcherOf(page)).toBeVisible();
       expect(tab.x).toBeGreaterThanOrEqual(56);
-      expect(await timeline.evaluate((button) => {
+      expect(await options.evaluate((button) => {
         const r = button.getBoundingClientRect();
         return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       })).toBe(true);
@@ -1934,20 +1940,20 @@ test.describe("log filter space", () => {
     }
   });
 
-  test("collapsed Filters is visible on a short screen", async ({ page }) => {
+  test("search and the menu are on a short screen", async ({ page }) => {
     await page.setViewportSize({ width: 568, height: 320 });
     await load(page, { ...abradeModes, open: async (p) => {
       await expect(p.getByTestId("player-area-0")).toBeVisible();
     } });
     const log = await openLog(page);
-    const filters = log.getByRole("button", { name: /^Filters/ });
-    await expect(filters).toBeInViewport({ ratio: 1 });
-    await filters.tap();
-    await expect(filters).toHaveAttribute("aria-expanded", "true");
+    await expect(log.getByRole("button", { name: "Search game log", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(optionsOf(log)).toBeInViewport({ ratio: 1 });
+    await optionsOf(log).tap();
+    await expect(logMenu(page)).toBeInViewport({ ratio: 1 });
   });
 
   for (const [width, height, view] of [[375, 812, "Timeline"], [568, 320, "Timeline"], [320, 700, "Diagnostics"]] as const)
-  test(`a matching play is readable below expanded Filters at ${width}x${height} in ${view}`, async ({ page }) => {
+  test(`a matching play is readable below search at ${width}x${height} in ${view}`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const state = JSON.parse(abradeModes.save);
     state.objects[312] = { ...state.objects[310], id: 312, card_id: 312, zone: "Hand" };
@@ -1966,14 +1972,12 @@ test.describe("log filter space", () => {
     if (view === "Diagnostics") await page.addStyleTag({ content: "html { font-size: 40px }" });
     await page.getByLabel(PEEK).tap();
     const log = await openLog(page);
-    await log.getByRole("button", { name: view, exact: true }).tap();
-    const filters = log.getByRole("button", { name: /^Filters/ });
+    await chooseView(page, log, view);
     const entry = log.locator('[data-category]').filter({ hasText: /plays Mountain/ }).first();
     await expect(entry).toBeVisible();
-    await filters.tap();
+    await log.getByRole("button", { name: "Search game log", exact: true }).tap();
     await log.locator("#game-log-search").fill("Mountain");
-    await expect(filters).toHaveText("Filters (1)");
-    await expect(filters).toHaveAttribute("aria-expanded", "true");
+    await expect(log.getByText("Filtered", { exact: true })).toBeAttached();
     if (width !== 375) await entry.scrollIntoViewIfNeeded({ timeout: 4_000 });
     await expect(entry).toBeInViewport({ ratio: 0.9, timeout: 3_000 });
     // Intersection alone cannot see a dialog painted over the result.
@@ -1985,7 +1989,7 @@ test.describe("log filter space", () => {
 
 test.describe("square Restore beside translated log buttons", () => {
   test.use({ viewport: { width: 320, height: 700 }, hasTouch: true });
-  test("Portuguese view labels fit beside a 44px cutout", async ({ page }) => {
+  test("Portuguese view labels fit in the menu beside a 44px cutout", async ({ page }) => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { right: 44 } });
     const panics = await load(page, { ...discard(2), preferences: { language: "pt" } });
@@ -1999,12 +2003,15 @@ test.describe("square Restore beside translated log buttons", () => {
     const close = log.getByRole("button", { name: "Fechar o registro do jogo" });
     const box = (await close.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(276);
+    await log.getByRole("button", { name: "Opções do registro", exact: true }).tap();
+    const menu = page.getByRole("dialog", { name: "Opções do registro", exact: true });
     for (const name of ["Detalhes", "Diagnóstico", "Linha do tempo"]) {
-      const view = log.getByRole("button", { name, exact: true });
+      const view = menu.getByRole("button", { name, exact: true });
       expect(await view.evaluate((el) => el.scrollWidth <= el.clientWidth), name).toBe(true);
       await view.tap();
       await expect(view).toHaveAttribute("aria-pressed", "true");
     }
+    await page.keyboard.press("Escape");
     await close.tap();
     await expect(log).toHaveCount(0);
     await page.getByLabel("Restaurar diálogo").tap();
@@ -2017,61 +2024,53 @@ for (const { width, height, rootFont } of [{ width: 375, height: 812, rootFont: 
   for (const scene of [aura, fullBoard(4)]) test.describe(`coarse ${width}x${height} square restore tab over the game log, ${scene.seats} seats, ${rootFont}px font`, () => {
     test.use({ viewport: { width, height }, hasTouch: true });
 
-    test("the tab stands on the log's view row past its buttons, and a touch on Timeline selects it", async ({ page }) => {
+    test("the tab stands in the log's header before its buttons, and a touch on the menu opens it", async ({ page }) => {
       const panics = await load(page, scene);
       await page.addStyleTag({ content: `html { font-size: ${rootFont}px }` });
       await page.getByLabel(PEEK).tap();
       const log = await openLog(page);
       const tab = await probe(page, RESTORE);
-      const views = (await log.getByRole("group").first().boundingBox())!;
-      expect(tab.drawn.top - 4, "its whole touch area is on the log's view row").toBeGreaterThanOrEqual(views.y);
-      expect(tab.drawn.bottom + 4, "from top to bottom").toBeLessThanOrEqual(views.y + views.height + 0.5);
-      for (const view of ["Diagnostics", "Details"]) {
-        await log.getByRole("button", { name: view, exact: true }).tap();
-        await expect(log.getByRole("button", { name: view, exact: true })).toHaveAttribute("aria-pressed", "true");
-      }
-      const row = log.getByRole("group").first();
-      // Neither the view buttons nor the entry count lies under the tab's touch area.
-      for (const part of [...await row.getByRole("button").all(), row.locator("span").last()]) {
+      const header = log.locator("[data-log-header]");
+      const row = (await header.boundingBox())!;
+      expect(tab.drawn.top - 4, "its whole touch area is on the log's header").toBeGreaterThanOrEqual(row.y);
+      expect(tab.drawn.bottom + 4, "from top to bottom").toBeLessThanOrEqual(row.y + row.height + 0.5);
+      for (const view of ["Diagnostics", "Details"]) await chooseView(page, log, view);
+      for (const part of await header.getByRole("button").all()) {
         const at = (await part.boundingBox())!;
-        expect(await part.evaluate((el) => el.scrollWidth <= el.clientWidth), `${await part.textContent()} fits without clipping`).toBe(true);
-        expect(at.x + at.width <= tab.area.left || at.y >= tab.drawn.bottom + 4 || at.y + at.height <= tab.drawn.top - 4,
-          `${await part.textContent()} is clear of the tab`).toBe(true);
+        expect(at.x >= tab.area.right || at.x + at.width <= tab.area.left, "no header button is under the tab").toBe(true);
       }
+      // The title gives up the tab's room rather than running under it.
+      expect(await header.getByRole("heading").evaluate((el) => {
+        const style = getComputedStyle(el);
+        return el.getBoundingClientRect().right - parseFloat(style.paddingRight);
+      })).toBeLessThanOrEqual(tab.area.left);
       expect(tab.reach.w, "the restore tab keeps 44px of width").toBeGreaterThanOrEqual(43);
       expect(tab.tall, "and of height").toBeGreaterThanOrEqual(43);
       expect(tab.stolen, "its added area covers no control").toEqual([]);
       const under = await beneath(page);
       expect(under.controls, "no control lies under it").toEqual([]);
       for (const card of under.overlapped) expect(card.point, `card ${card.id} keeps somewhere to take a touch`).not.toBeNull();
-      const timeline = log.getByRole("button", { name: "Timeline", exact: true });
-      await expect(timeline).toHaveAttribute("aria-pressed", "false");
-      const box = (await timeline.boundingBox())!;
+      const box = (await optionsOf(log).boundingBox())!;
       // Its upper part, where the tab's added area used to reach.
-      await page.touchscreen.tap(box.x + 12, box.y + 18);
-      await expect(timeline, "the touch selects Timeline").toHaveAttribute("aria-pressed", "true");
-      // What sits under the row is still on screen.
-      const filters = log.getByRole("button", { name: /^Filters/ });
-      await expect(filters, "Filters is on screen").toBeInViewport({ ratio: 0.9 });
-      const at = (await filters.boundingBox())!;
-      await page.touchscreen.tap(at.x + at.width / 2, at.y + 6);
-      await expect(filters, "and opens").toHaveAttribute("aria-expanded", "true");
+      await page.touchscreen.tap(box.x + 12, box.y + 10);
+      await expect(logMenu(page), "the touch opens the menu").toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(logMenu(page)).toHaveCount(0);
+      const searchButton = log.getByRole("button", { name: "Search game log", exact: true });
+      await expect(searchButton, "search is on screen").toBeInViewport({ ratio: 0.9 });
+      await searchButton.tap();
+      const search = log.locator("#game-log-search");
+      await expect(search).toBeFocused();
       if (rootFont === 40) {
-        const search = log.locator("#game-log-search");
         await expect(search, "Search opens above the moved-aside dialog").toBeInViewport({ ratio: 1 });
         const searchBox = (await search.boundingBox())!;
         expect(searchBox.y + searchBox.height).toBeLessThanOrEqual(height - 64);
-        await search.tap({ timeout: 4_000 });
-        await expect(search).toBeFocused();
         await search.fill("Mountain");
-        await expect(filters).toHaveText("Filters (1)");
-        const pane = filters.locator("..");
-        const clear = pane.getByRole("button", { name: "Clear filters", exact: true });
+        const clear = log.getByRole("button", { name: "Clear filters", exact: true }).first();
         await clear.scrollIntoViewIfNeeded();
-        expect(await pane.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
         await clear.tap();
         await expect(search).toHaveValue("");
-        await filters.tap();
+        await searchButton.tap();
         await log.getByRole("button", { name: "Close game log" }).tap({ timeout: 4_000 });
         await expect(log).toHaveCount(0);
       }

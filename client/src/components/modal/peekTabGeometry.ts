@@ -73,16 +73,10 @@ export const PEEK_SQUARE_LOG_OPEN = [
   "max-lg:[body:has([data-log-open])_&]:left-auto!",
   "max-lg:[body:has([data-log-open])_&]:right-[calc(12px_+_env(safe-area-inset-right,0px))]",
 ].join(" ");
-/** Reserve 12px inset + 36px square + 4px touch extension + 4px gap. Scaling the gaps and
- * padding with the root font squeezed out the 10px labels. Let translated labels wrap
- * inside their buttons rather than pushing the count into the Restore slot. */
-export const PEEK_LOG_ROW_SLOT = [
-  "max-lg:[body:has([data-peek-tab=square])_&]:[&_button]:min-w-11",
-  "max-lg:[body:has([data-peek-tab=square])_&]:[&_button]:px-[clamp(2px,8px_-_env(safe-area-inset-right,0px),8px)]",
-  "max-lg:[body:has([data-peek-tab=square])_&]:[&_button]:[overflow-wrap:anywhere]",
-  "max-lg:[body:has([data-peek-tab=square])_&]:[&>span]:shrink-[99]",
-  "max-lg:[body:has([data-peek-tab=square])_&]:pr-[calc(56px_+_env(safe-area-inset-right,0px))]",
-].join(" ");
+/** The square Restore stands just left of the log header's buttons (`DialogHost`
+ * measures them). Room for its 36px and a 4px gap on each side comes out of the
+ * title, which truncates. */
+export const PEEK_LOG_TITLE_SLOT = "max-lg:[body:has([data-peek-tab=square])_&]:pr-12";
 const HIT_INWARD =
   "pointer-coarse:before:absolute pointer-coarse:before:inset-y-0 pointer-coarse:before:-left-[9px] pointer-coarse:before:-right-px pointer-coarse:before:content-['']";
 
