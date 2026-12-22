@@ -581,6 +581,7 @@
   },
   "badges": {
     "hordeRulesAriaLabel": "Règles du deck de la Horde",
+    "more": "Autres badges : {{hidden}}",
     "monarch": "Monarque",
     "monarchTooltip": "Le Monarque — pioche une carte supplémentaire en fin de tour",
     "initiative": "Initiative",

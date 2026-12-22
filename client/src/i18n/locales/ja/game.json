@@ -616,6 +616,7 @@
     }
   },
   "badges": {
+    "more": "その他のバッジ: {{hidden}}",
     "monarch": "統治者",
     "monarchTooltip": "統治者 — ターン終了時に追加のカードを1枚引く",
     "initiative": "イニシアチブ",

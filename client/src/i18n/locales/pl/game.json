@@ -581,6 +581,7 @@
   },
   "badges": {
     "hordeRulesAriaLabel": "Zasady talii Hordy",
+    "more": "Więcej odznak: {{hidden}}",
     "monarch": "Monarcha",
     "monarchTooltip": "Monarcha — dobiera dodatkową kartę na końcu tury",
     "initiative": "Inicjatywa",

@@ -181,6 +181,17 @@ export function sceneState(scene: PhoneScene, seats: number): Record<string, unk
   }
 }
 
+/** Seat badges for `seats`. The first of them is the monarch, and with `many` also has the initiative: a game has one
+ *  holder of each. `many` gives every seat the City's Blessing, a Ring level and five kinds of counter. */
+export function withBadges(state: Record<string, unknown>, seats: number[], load: "one" | "many"): Record<string, unknown> {
+  if (load === "one") return { ...state, monarch: seats[0] };
+  const counters = { poison_counters: 3, energy: 4, speed: 2, player_counters: { Rad: 2, Experience: 3 } };
+  return {
+    ...state, monarch: seats[0], initiative: seats[0], city_blessing: seats, ring_level: Object.fromEntries(seats.map((seat) => [seat, 2])),
+    players: (state.players as Array<{ id: number }>).map((player) => (seats.includes(player.id) ? { ...player, ...counters } : player)),
+  };
+}
+
 /** Load a scene through the shipped Load Game State UI and wait for the board. */
 export async function openScene(page: Page, scene: PhoneScene, seats: number, layout: "auto" | "split" = "auto"): Promise<void> {
   await openSave(page, JSON.stringify(sceneState(scene, seats)), layout);

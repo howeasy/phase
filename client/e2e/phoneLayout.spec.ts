@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectReach44 } from "./hitTargetReach";
-import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame } from "./phoneLayoutState";
+import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges } from "./phoneLayoutState";
 
 // Phone layout at the four phone gate sizes, touch, real WASM engine and real layout. Two things are checked:
 // - what a phone player must reach is on screen and is at least 44x44 to a finger (a control's hit area may reach past
@@ -175,6 +175,41 @@ async function expectOnScreen(page: Page, target: Locator, what: string): Promis
   return box!;
 }
 
+/** What is wrong with the badges a seat draws, and which ones they are. A badge must lie inside every box that clips it and
+ *  on the screen, with nothing over its middle; where `withLife` says so, the life total must be whole and clear of them. */
+async function seatBadges(page: Page, seat: number, withLife = true) {
+  return page.locator(`[data-player-hud="${seat}"]`).filter({ visible: true }).first().evaluate((hud, withLife) => {
+    const wrong: string[] = [];
+    const view = new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    const within = (inner: DOMRect, outer: DOMRect) =>
+      inner.left >= outer.left - 0.5 && inner.right <= outer.right + 0.5 && inner.top >= outer.top - 0.5 && inner.bottom <= outer.bottom + 0.5;
+    const check = (name: string, element: Element) => {
+      const box = element.getBoundingClientRect();
+      if (!within(box, view)) wrong.push(`${name} is off the screen`);
+      for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+        if (getComputedStyle(node).overflowX !== "visible" && !within(box, node.getBoundingClientRect())) wrong.push(`${name} is cut`);
+      }
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      if (!hit || !element.contains(hit)) wrong.push(`${name} is covered`);
+      return box;
+    };
+    const label = (element: Element) => (element.getAttribute("aria-label") ?? "").split(/[,.]/)[0];
+    const drawn = Array.from(hud.querySelectorAll('[role="img"], [role="button"][aria-label^="More badges"]'))
+      .filter((element) => element.getBoundingClientRect().width > 0);
+    const boxes = drawn.map((element) => check(label(element), element));
+    boxes.forEach((box, index) => boxes.slice(index + 1).forEach((next, offset) => {
+      if (box.left < next.right - 0.5 && box.right > next.left + 0.5) wrong.push(`${label(drawn[index])} overlaps ${label(drawn[index + 1 + offset])}`);
+    }));
+    // The digits fill the middle of the life total's line box; above and below them is leading.
+    const life = withLife ? check("life", hud.querySelector("[data-life-total]")!) : null;
+    if (life) for (const box of boxes) {
+      const digits = { top: life.top + life.height * 0.3, bottom: life.bottom - life.height * 0.3 };
+      if (box.left < life.right - 0.5 && box.right > life.left + 0.5 && box.top < digits.bottom && box.bottom > digits.top) wrong.push("a badge lies over the life total");
+    }
+    return { wrong: [...new Set(wrong)], badges: drawn.map(label), height: hud.getBoundingClientRect().height };
+  }, withLife);
+}
+
 /** The settled roll with commander names: how the long names end, whether every part is on screen, and its rows. */
 async function longNameRoll(page: Page) {
   const snapshot = await (await page.waitForFunction((commander) => {
@@ -259,6 +294,63 @@ for (const { width, height } of PHONES) {
         }, centre)).toBe(true);
       });
     }
+
+    // The four places that show a player on a phone: the own plate, one opponent's plate, the tabs, the split headers.
+    for (const { place, seats, layout, seen } of [
+      { place: "both two-player plates", seats: 2, layout: "auto", seen: [0, 1] },
+      { place: "the opponent tabs", seats: 4, layout: "auto", seen: [1, 2] },
+      { place: "the split headers", seats: 4, layout: "split", seen: [1, 2] },
+      // The menu button lies over the first header, so its badge row starts beside the button.
+      { place: "the first of four split headers", seats: 5, layout: "split", seen: [1] },
+      // Not seat 1: with seven headers the first is hardly wider than the menu button, which lies over most of it.
+      { place: "eight seats' split headers", seats: 8, layout: "split", seen: [2, 7] },
+    ] as const) for (const load of ["one", "many"] as const) {
+      test(`${place} draw every badge whole with ${load}`, async ({ page }) => {
+        // One monarch at a time, so a single badge is checked on the last seat listed.
+        const badged = load === "one" ? [seen[seen.length - 1]] : [...seen];
+        await openSave(page, JSON.stringify(withBadges(sceneState("board", seats), badged, load)), layout);
+        await settled(page);
+        // Seven headers on an upright phone are narrower than a portrait and a life total, badges or not.
+        for (const seat of badged) {
+          const { wrong, badges, height } = await seatBadges(page, seat, seats < 8);
+          expect(wrong, `seat ${seat}`).toEqual([]);
+          if (load === "one") {
+            expect(badges).toEqual(["Monarch"]);
+            continue;
+          }
+          expect(badges).toContain("3 poison counters");
+          const total = seat === badged[0] ? 9 : 7;
+          const more = badges.find((name) => name.startsWith("More badges"));
+          // Every badge is in the row or counted on the chip.
+          const shown = badges.length - (more ? 1 : 0);
+          expect(shown + Number(more?.match(/\d+/)?.[0] ?? 0)).toBe(total);
+          // The badges add no height: seat 3 has none.
+          if (seats === 4) expect(height).toBeCloseTo((await seatBadges(page, 3)).height, 0);
+        }
+      });
+    }
+
+    test("+N on a split header opens the badges behind it, each with its explanation", async ({ page }) => {
+      await openSave(page, JSON.stringify(withBadges(sceneState("board", 8), [2], "many")), "split");
+      const header = page.getByTestId("opponent-seat-header-2");
+      const more = header.getByRole("button", { name: /^More badges/ });
+      await more.tap();
+      const list = page.getByRole("dialog", { name: /^More badges/ });
+      await expectOnScreen(page, list, "the list");
+      await expect(list.getByRole("img")).toHaveCount(Number((await more.textContent())!.replace("+", "")));
+      await list.getByRole("img").first().tap();
+      await expect(page.getByRole("tooltip").filter({ visible: true })).toHaveCount(1);
+    });
+
+    test("a tap on +N picks the seat while the seat is a target", async ({ page }) => {
+      await openSave(page, JSON.stringify(withBadges(sceneState("target", 8), [2], "many")), "split");
+      const more = page.getByTestId("opponent-seat-header-2").locator("[aria-label^='More badges']");
+      await expect(more).toBeVisible();
+      expect(await more.evaluate((chip) => {
+        const box = chip.getBoundingClientRect();
+        return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.hasAttribute("data-hud-target");
+      })).toBe(true);
+    });
 
     test("a revealed library is 44px to a finger, and a tap beside its face opens the viewer", async ({ page }) => {
       await openScene(page, "library", 2);
