@@ -7039,7 +7039,10 @@ pub(crate) mod tests {
         let state = planner_key_root_fixture();
 
         fn assert_wire_form<T: Serialize>(root: &T) -> serde_json::Value {
-            let wire = serde_json::to_value(root).unwrap();
+            // A fresh ability carries a display-only token maker policy.
+            let wire = engine::types::token_spec::without_creation_origins(|| {
+                serde_json::to_value(root).unwrap()
+            });
             assert_eq!(rules_projection(root).unwrap(), wire);
             wire
         }
