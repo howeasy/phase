@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameLogEntry, LogSegment } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import { LogDividerRow } from "../LogDividerRow.tsx";
 import { LogEntry } from "../LogEntry.tsx";
 
 const images = vi.hoisted(() => vi.fn());
-const known = vi.hoisted(() => new Map<string, { faceIndex: number; colors: string[] }>());
+const known = vi.hoisted(() => new Map<string, { name: string; faceIndex: number; colors: string[] }>());
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardImage: (name: string, options: { faceIndex: number; size: string }) => {
@@ -43,9 +44,9 @@ describe("log row art", () => {
     vi.stubGlobal("IntersectionObserver", undefined);
     images.mockClear();
     known.clear();
-    known.set("Lightning Bolt", { faceIndex: 0, colors: ["R"] });
-    known.set("Island", { faceIndex: 0, colors: [] });
-    known.set("Insectile Aberration", { faceIndex: 1, colors: ["U"] });
+    known.set("Lightning Bolt", { name: "Lightning Bolt", faceIndex: 0, colors: ["R"] });
+    known.set("Island", { name: "Island", faceIndex: 0, colors: [] });
+    known.set("Insectile Aberration", { name: "Delver // Insectile", faceIndex: 1, colors: ["U"] });
   });
   afterEach(() => {
     cleanup();
@@ -61,8 +62,8 @@ describe("log row art", () => {
 
   it("asks for a back face by that face", async () => {
     const { container } = render(<LogEntry entry={entry([card("Insectile Aberration")])} />);
-    await waitFor(() => expect(art(container)?.querySelector("img")).toHaveAttribute("src", "Insectile Aberration-1.jpg"));
-    expect(images).toHaveBeenCalledWith("Insectile Aberration", { size: "art_crop", faceIndex: 1 });
+    await waitFor(() => expect(art(container)?.querySelector("img")).toHaveAttribute("src", "Delver // Insectile-1.jpg"));
+    expect(images).toHaveBeenCalledWith("Delver // Insectile", { size: "art_crop", faceIndex: 1 });
   });
 
   it("keeps a plain tile and looks up no image for a name it cannot place", async () => {
@@ -89,6 +90,18 @@ describe("log turn heading", () => {
   afterEach(() => {
     cleanup();
     useGameStore.getState().reset();
+  });
+
+  it("keeps the phase the heading was merged with", () => {
+    render(<LogDividerRow divider={{ seq: 1, turn: 4, phase: "DeclareAttackers", boundary: "Phase", turnSegments: [] }} />);
+    expect(screen.getByText("Declare Attackers")).toBeInTheDocument();
+  });
+
+  it("calls no turn yours for a spectator", () => {
+    useMultiplayerStore.setState({ isSpectator: true });
+    render(<LogDividerRow divider={{ seq: 1, turn: 4, phase: "Untap", boundary: "Turn", turnSegments: [{ type: "PlayerName", value: { name: "Ann", player_id: 0 } }] }} />);
+    expect(screen.getByRole("heading", { name: "Ann Turn 4" })).toBeInTheDocument();
+    useMultiplayerStore.setState({ isSpectator: false });
   });
 
   it.each([

@@ -4748,7 +4748,6 @@ describe("logArtCard", () => {
     });
     global.fetch = vi.fn().mockResolvedValue(jsonResponse({
       "delver of secrets": delver,
-      "insectile aberration": delver,
       "llanowar elves": named("Llanowar Elves", "Creature — Elf Druid"),
       "token:llanowar elves": named("Llanowar Elves", "Token Creature — Elf Druid"),
       scrap: named("Scrap", "Instant"),
@@ -4759,7 +4758,8 @@ describe("logArtCard", () => {
     await loadScryfallData();
 
     expect(logArtCard("Delver of Secrets")?.faceIndex).toBe(0);
-    expect(logArtCard("Insectile Aberration")?.faceIndex).toBe(1);
+    // The data has no key for a back face; its card is found by the face list.
+    expect(logArtCard("Insectile Aberration")).toMatchObject({ faceIndex: 1, name: delver.name });
     // A token that copies the card is that card; a different one is not.
     expect(logArtCard("Llanowar Elves")).not.toBeNull();
     expect(logArtCard("Scrap")).toBeNull();

@@ -1422,6 +1422,8 @@ function lookupEntryByName(
 }
 
 export interface LogArtCard {
+  /** A name the image lookup resolves: the data has no key for a back face. */
+  name: string;
   faceIndex: number;
   colors: string[];
 }
@@ -1432,12 +1434,35 @@ export interface LogArtCard {
  * card; a front card is a deck divider, not a card. Null until data loads.
  */
 export function logArtCard(cardName: string): LogArtCard | null {
-  const entry = lookupEntryByName(cardName);
-  if (!entry || entry.layout === "front_card") return null;
   const name = normalizeCardName(cardName).toLowerCase();
+  const named = lookupEntryByName(cardName);
+  const backed = backFaces().get(name);
+  if (named && backed !== undefined && backed?.oracle_id !== named.oracle_id) return null;
+  const entry = named ?? backed;
+  if (!entry || entry.layout === "front_card") return null;
   const token = scryfallDataResolved?.[`token:${name}`];
   if (token && token.type_line !== `Token ${entry.type_line}`) return null;
-  return { faceIndex: Math.max(0, entry.face_names.indexOf(name)), colors: entry.colors };
+  return { name: entry.name, faceIndex: Math.max(0, entry.face_names.indexOf(name)), colors: entry.colors };
+}
+
+let backFaceIndex: { data: ScryfallDataMap; names: Map<string, ScryfallDataEntry | null> } | null = null;
+
+/** Back-face name to its card; null when two cards share that back face. */
+function backFaces(): Map<string, ScryfallDataEntry | null> {
+  const data = scryfallDataResolved;
+  if (!data) return new Map();
+  if (backFaceIndex?.data !== data) {
+    const names = new Map<string, ScryfallDataEntry | null>();
+    for (const [key, entry] of Object.entries(data)) {
+      if (key.startsWith("token:")) continue;
+      for (const face of entry.face_names.slice(1)) {
+        const known = names.get(face);
+        names.set(face, known === undefined || known?.oracle_id === entry.oracle_id ? entry : null);
+      }
+    }
+    backFaceIndex = { data, names };
+  }
+  return backFaceIndex.names;
 }
 
 export async function fetchCardData(cardName: string): Promise<ScryfallCard> {

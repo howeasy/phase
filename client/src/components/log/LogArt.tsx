@@ -44,7 +44,7 @@ function frameColor(colors: string[]): string {
   return FRAME_COLORS[colors[0]] ?? NO_COLOR;
 }
 
-function ArtImage({ name, faceIndex }: { name: string; faceIndex: number }) {
+function ArtImage({ name, faceIndex }: Pick<LogArtCard, "name" | "faceIndex">) {
   const { src } = useCardImage(name, { size: "art_crop", faceIndex });
   return src ? <img src={src} alt="" draggable={false} className="h-full w-full object-cover" /> : null;
 }
@@ -79,7 +79,7 @@ export function LogArt({ name }: { name: string }) {
       className="mt-0.5 block h-9 w-11 shrink-0 overflow-hidden rounded-md border-2 bg-slate-700"
       style={{ borderColor: card ? frameColor(card.colors) : "transparent" }}
     >
-      {card && <ArtImage name={name} faceIndex={card.faceIndex} />}
+      {card && <ArtImage name={card.name} faceIndex={card.faceIndex} />}
     </span>
   );
 }

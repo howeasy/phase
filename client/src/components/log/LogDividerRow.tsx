@@ -1,15 +1,20 @@
 import { useTranslation } from "react-i18next";
 
-import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
+import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { turnPlayer, type LogDivider } from "../../viewmodel/logFormatting.ts";
 
 /** A turn's heading (whose turn, which turn), or a phase as small text. */
 export function LogDividerRow({ divider }: { divider: LogDivider }) {
   const { t } = useTranslation("game");
   const seatOrder = useGameStore((s) => s.gameState?.seat_order);
-  const viewer = usePerspectivePlayerId();
+  // The seat this client occupies, not the side the board shows: a spectator
+  // has no turn, and controlling someone's turn does not make it yours.
+  const seat = usePlayerId();
+  const spectating = useSpectatorMode();
+  const viewer = spectating ? null : seat;
 
   if (!divider.turnSegments) {
     return (
@@ -33,6 +38,9 @@ export function LogDividerRow({ divider }: { divider: LogDivider }) {
         <span className="shrink-0 text-gray-400">{t("log.turnNumber", { turn: divider.turn })}</span>
         <span aria-hidden="true" className="h-px flex-1 opacity-40" style={{ backgroundColor: color }} />
       </h4>
+      {divider.boundary === "Phase" && (
+        <div className="pt-0.5 text-[11px] font-medium text-gray-500">{t(`phaseName.${divider.phase}`)}</div>
+      )}
     </div>
   );
 }

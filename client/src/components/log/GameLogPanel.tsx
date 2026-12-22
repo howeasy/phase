@@ -50,6 +50,15 @@ const CATEGORY_LABEL_KEYS = {
   Debug: "log.categoryDebug",
 } as const satisfies Record<LogCategory, ParseKeys<"game">>;
 
+// Rows off screen have estimated heights until laid out, so the end can move
+// once more after the first scroll.
+function scrollToEnd(element: HTMLDivElement) {
+  element.scrollTop = element.scrollHeight;
+  requestAnimationFrame(() => {
+    element.scrollTop = element.scrollHeight;
+  });
+}
+
 function isNearBottom(element: HTMLDivElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight < 32;
 }
@@ -178,9 +187,7 @@ export function GameLogPanel() {
     if (newEntries === 0) return;
     const element = scrollRef.current;
     if (element && nearBottomRef.current && listEndVisible(bodyRef.current)) {
-      requestAnimationFrame(() => {
-        element.scrollTop = element.scrollHeight;
-      });
+      requestAnimationFrame(() => scrollToEnd(element));
       return;
     }
     setUnreadCount((count) => count + newEntries);
@@ -193,7 +200,7 @@ export function GameLogPanel() {
   const jumpToLatest = useCallback(() => {
     const element = scrollRef.current;
     if (element) {
-      element.scrollTop = element.scrollHeight;
+      scrollToEnd(element);
       // Reveal the list as well as its last event on a short screen.
       const body = bodyRef.current;
       if (body) {

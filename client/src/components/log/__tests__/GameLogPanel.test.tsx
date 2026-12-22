@@ -137,7 +137,8 @@ describe("GameLogPanel", () => {
     fireEvent.click(jump);
     expect(log.scrollTop).toBe(280);
     expect(jump).not.toBeInTheDocument();
-    expect(requestFrame).toHaveBeenCalledOnce();
+    // The follow, and one more pass for each scroll once rows have laid out.
+    expect(requestFrame).toHaveBeenCalledTimes(3);
   });
 
   it("keeps the unread shortcut until both scrollports reveal the latest event", () => {
