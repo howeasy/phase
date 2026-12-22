@@ -849,6 +849,7 @@ fn opening_hand_delay_phrase(input: &str) -> OracleResult<'_, DelayedTriggerCond
                     )),
                     |phase| DelayedTriggerCondition::AtNextPhaseForPlayer {
                         phase,
+                        or_phase: None,
                         player: PlayerId(0),
                         gate: crate::types::ability::TurnGate::None,
                         binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,

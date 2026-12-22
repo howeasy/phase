@@ -1,0 +1,523 @@
+//! Ticket 468: Mana Drain through the real cast pipeline.
+//!
+//! CR 202.3e: a spell's mana value includes its chosen X while it is on the stack.
+//! CR 608.2h: a countered spell's information is its last known information.
+//! CR 505.1: both the precombat and the postcombat main phase are main phases, so
+//! "your next main phase" is whichever of them comes first.
+
+use std::io::BufReader;
+
+use crate::support::shared_card_db;
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
+use engine::types::actions::GameAction;
+use engine::types::events::GameEvent;
+use engine::types::game_state::{PersistedGameState, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::zones::Zone;
+use flate2::read::GzDecoder;
+
+const MANA_DRAIN: &str = "Counter target spell. At the beginning of your next main phase, add an amount of {C} equal to that spell's mana value.";
+const SCATTERING_STROKE: &str = "Counter target spell. Clash with an opponent. If you win, at the beginning of your next main phase, you may add an amount of {C} equal to that spell's mana value. (Each clashing player reveals the top card of their library, then puts that card on their choice of the top or bottom. A player wins if their card had a greater mana value.)";
+const MANA_SCULPT: &str = "Counter target spell. If you control a Wizard, add an amount of {C} equal to the amount of mana spent to cast that spell at the beginning of your next main phase.";
+const ABRUPT_DECAY: &str =
+    "This spell can't be countered.\nDestroy target nonland permanent with mana value 3 or less.";
+const RELENTLESS_ASSAULT: &str = "Untap all creatures that attacked this turn. After this main phase, there is an additional combat phase followed by an additional main phase.";
+const OVERWHELMING_INTELLECT: &str =
+    "Counter target creature spell. Draw cards equal to that spell's mana value.";
+/// {X}{2}{U} instant.
+const STROKE_OF_GENIUS: &str = "Target player draws X cards.";
+/// {3}{U} instant, mana value 4.
+const INSPIRATION: &str = "Target player draws two cards.";
+
+#[derive(Clone, Copy)]
+enum Target {
+    Normal,
+    X(u32),
+}
+
+fn units(color: ManaType, n: usize) -> Vec<ManaUnit> {
+    (0..n)
+        .map(|_| ManaUnit::new(color, ObjectId(0), false, vec![]))
+        .collect()
+}
+
+/// (turns after the cast, main phase, {C} in P0's pool once the stack is empty)
+type Observed = Vec<(u32, Phase, usize)>;
+
+fn pass(runner: &mut GameRunner) {
+    runner.act(GameAction::PassPriority).expect("pass priority");
+}
+
+/// CR 505.1 + CR 505.1a: advance to P0's next main, including an added main.
+fn advance_to_next_main(runner: &mut GameRunner) {
+    for _ in 0..150 {
+        let action = match runner.state().waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            ref prompt => panic!("unexpected prompt {prompt:?}"),
+        };
+        let result = runner
+            .act(action)
+            .expect("advance toward the next main phase");
+        let state = runner.state();
+        if state.active_player == P0
+            && matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain)
+            && result.events.iter().any(
+                |event| matches!(event, GameEvent::PhaseChanged { phase } if *phase == state.phase),
+            )
+        {
+            return;
+        }
+    }
+    panic!("did not reach P0's next main phase");
+}
+
+fn colorless(runner: &GameRunner) -> usize {
+    runner.state().players[0]
+        .mana_pool
+        .count_color(ManaType::Colorless)
+}
+
+fn assert_priority_and_empty_stack(runner: &GameRunner) {
+    assert!(runner.state().stack.is_empty(), "stack must finish");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "unexpected prompt {:?}",
+        runner.state().waiting_for
+    );
+}
+
+fn sample_next_main(runner: &mut GameRunner, start_turn: u32) -> (u32, Phase, usize) {
+    advance_to_next_main(runner);
+    let now = (runner.state().turn_number, runner.state().phase);
+    runner.advance_until_stack_empty();
+    assert_priority_and_empty_stack(runner);
+    assert_eq!(
+        (runner.state().turn_number, runner.state().phase),
+        now,
+        "resolving the stack must not leave the main phase",
+    );
+    (now.0 - start_turn, now.1, colorless(runner))
+}
+
+/// Walk forward through the game and sample P0's next three main phases.
+fn sample_main_phases(runner: &mut GameRunner) -> Observed {
+    let start_turn = runner.state().turn_number;
+    (0..3)
+        .map(|_| sample_next_main(runner, start_turn))
+        .collect()
+}
+
+fn board(phase: Phase) -> GameScenario {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(phase);
+    for _ in 0..12 {
+        scenario.add_card_to_library_top(P0, "Island");
+        scenario.add_card_to_library_top(P1, "Island");
+    }
+    scenario
+}
+
+fn counterspell(scenario: &mut GameScenario, name: &str, oracle: &str, generic: u32) -> ObjectId {
+    let id = scenario
+        .add_spell_to_hand_from_oracle(P0, name, true, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue; 2],
+            generic,
+        })
+        .id();
+    scenario.with_mana_pool(P0, units(ManaType::Blue, 2 + generic as usize));
+    id
+}
+
+fn target_spell(scenario: &mut GameScenario, target: Target) -> ObjectId {
+    let (name, text, cost, mana) = match target {
+        Target::Normal => ("Inspiration", INSPIRATION, vec![ManaCostShard::Blue], 4),
+        Target::X(x) => (
+            "Stroke of Genius",
+            STROKE_OF_GENIUS,
+            vec![ManaCostShard::X, ManaCostShard::Blue],
+            x + 3,
+        ),
+    };
+    let id = scenario
+        .add_spell_to_hand_from_oracle(P1, name, true, text)
+        .with_mana_cost(ManaCost::Cost {
+            shards: cost,
+            generic: if matches!(target, Target::Normal) {
+                3
+            } else {
+                2
+            },
+        })
+        .id();
+    scenario.with_mana_pool(P1, units(ManaType::Blue, mana as usize));
+    id
+}
+
+fn cast_target(runner: &mut GameRunner, spell: ObjectId, target: Target) {
+    pass(runner);
+    let cast = runner.cast(spell).target_player(P1);
+    let (committed, expected_mv) = match target {
+        Target::Normal => (cast.commit(), 4),
+        Target::X(x) => (cast.x(x).commit(), x + 3),
+    };
+    // CR 202.3e: check that X was chosen and counted on the stack.
+    assert_eq!(
+        committed.state().objects[&spell].spell_mana_value(),
+        expected_mv
+    );
+    pass(runner); // P1 passes back to P0 to respond.
+}
+
+fn resolve_counter(runner: &mut GameRunner, counter: ObjectId, spell: ObjectId) {
+    let outcome = runner.cast(counter).target_object(spell).resolve();
+    // CR 701.6a: the countered spell did not resolve.
+    outcome.assert_zone(&[spell, counter], Zone::Graveyard);
+    assert_priority_and_empty_stack(runner);
+}
+
+fn drain(phase: Phase, target: Target) -> GameRunner {
+    let mut scenario = board(phase);
+    let spell = target_spell(&mut scenario, target);
+    let counter = counterspell(&mut scenario, "Mana Drain", MANA_DRAIN, 0);
+    let mut runner = scenario.build();
+    cast_target(&mut runner, spell, target);
+    resolve_counter(&mut runner, counter, spell);
+    assert_eq!(runner.state().delayed_triggers.len(), 1);
+    runner
+}
+
+fn counter_and_sample(phase: Phase, target: Target) -> Observed {
+    sample_main_phases(&mut drain(phase, target))
+}
+
+#[test]
+fn normal_spell_countered_in_upkeep_pays_in_that_turns_precombat_main() {
+    assert_eq!(
+        counter_and_sample(Phase::Upkeep, Target::Normal),
+        vec![
+            (0, Phase::PreCombatMain, 4),
+            (0, Phase::PostCombatMain, 0),
+            (2, Phase::PreCombatMain, 0),
+        ]
+    );
+}
+
+#[test]
+fn x_spell_countered_in_upkeep_counts_the_chosen_x() {
+    assert_eq!(
+        counter_and_sample(Phase::Upkeep, Target::X(3)),
+        vec![
+            (0, Phase::PreCombatMain, 6),
+            (0, Phase::PostCombatMain, 0),
+            (2, Phase::PreCombatMain, 0),
+        ]
+    );
+}
+
+#[test]
+fn cast_in_own_precombat_main_pays_in_that_turns_postcombat_main() {
+    assert_eq!(
+        counter_and_sample(Phase::PreCombatMain, Target::Normal),
+        vec![
+            (0, Phase::PostCombatMain, 4),
+            (2, Phase::PreCombatMain, 0),
+            (2, Phase::PostCombatMain, 0),
+        ]
+    );
+}
+
+#[test]
+fn cast_in_own_combat_pays_in_that_turns_postcombat_main() {
+    assert_eq!(
+        counter_and_sample(Phase::BeginCombat, Target::Normal),
+        vec![
+            (0, Phase::PostCombatMain, 4),
+            (2, Phase::PreCombatMain, 0),
+            (2, Phase::PostCombatMain, 0),
+        ]
+    );
+}
+
+#[test]
+fn cast_in_own_postcombat_main_pays_in_next_turns_precombat_main() {
+    assert_eq!(
+        counter_and_sample(Phase::PostCombatMain, Target::Normal),
+        vec![
+            (2, Phase::PreCombatMain, 4),
+            (2, Phase::PostCombatMain, 0),
+            (4, Phase::PreCombatMain, 0),
+        ]
+    );
+}
+
+#[test]
+fn countered_split_spell_refunds_only_the_cast_half() {
+    let db = shared_card_db().expect("card fixture");
+    let mut scenario = board(Phase::Upkeep);
+    let ice = scenario.add_real_card(P1, "Fire // Ice", Zone::Hand, db);
+    let bear = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let counter = counterspell(&mut scenario, "Mana Drain", MANA_DRAIN, 0);
+    scenario.with_mana_pool(P1, units(ManaType::Blue, 2));
+    let mut runner = scenario.build();
+    pass(&mut runner);
+    let paid = runner
+        .cast(ice)
+        .modal_face(true)
+        .target_object(bear)
+        .commit();
+    // CR 202.3d + CR 709.4b: Ice has value 2 on the stack, and 4 in the graveyard.
+    assert_eq!(paid.state().objects[&ice].spell_mana_value(), 2);
+    pass(&mut runner);
+    resolve_counter(&mut runner, counter, ice);
+    assert_eq!(runner.state().objects[&ice].effective_mana_value(), 4);
+    assert_eq!(runner.state().delayed_triggers.len(), 1);
+    let start_turn = runner.state().turn_number;
+    assert_eq!(
+        sample_next_main(&mut runner, start_turn),
+        (0, Phase::PreCombatMain, 2)
+    );
+}
+
+#[test]
+fn legal_but_uncounterable_spell_still_refunds_at_the_next_main() {
+    let mut scenario = board(Phase::PreCombatMain);
+    let bear = scenario
+        .add_creature(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let decay = scenario
+        .add_spell_to_hand_from_oracle(P1, "Abrupt Decay", true, ABRUPT_DECAY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black, ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    let counter = counterspell(&mut scenario, "Mana Drain", MANA_DRAIN, 0);
+    let mut mana = units(ManaType::Black, 1);
+    mana.extend(units(ManaType::Green, 1));
+    scenario.with_mana_pool(P1, mana);
+    let mut runner = scenario.build();
+    pass(&mut runner);
+    runner.cast(decay).target_object(bear).commit();
+    pass(&mut runner);
+    let outcome = runner.cast(counter).target_object(decay).resolve();
+    // CR 609.3: Drain can't counter Decay, but it still creates the delayed trigger.
+    outcome.assert_zone(&[decay, counter, bear], Zone::Graveyard);
+    assert_priority_and_empty_stack(&runner);
+    assert_eq!(runner.state().delayed_triggers.len(), 1);
+    let start_turn = runner.state().turn_number;
+    assert_eq!(
+        sample_next_main(&mut runner, start_turn),
+        (0, Phase::PostCombatMain, 2)
+    );
+}
+
+#[test]
+fn added_main_phase_on_the_same_turn_receives_the_refund() {
+    let mut scenario = board(Phase::PostCombatMain);
+    let target = Target::Normal;
+    let inspiration = target_spell(&mut scenario, target);
+    let counter = counterspell(&mut scenario, "Mana Drain", MANA_DRAIN, 0);
+    let assault = scenario
+        .add_spell_to_hand_from_oracle(P0, "Relentless Assault", false, RELENTLESS_ASSAULT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red; 2],
+            generic: 2,
+        })
+        .id();
+    scenario.with_mana_pool(P0, units(ManaType::Red, 4));
+    let mut runner = scenario.build();
+    cast_target(&mut runner, inspiration, target);
+    resolve_counter(&mut runner, counter, inspiration);
+    assert_eq!(runner.state().delayed_triggers.len(), 1);
+    runner
+        .cast(assault)
+        .resolve()
+        .assert_zone(&[assault], Zone::Graveyard);
+    assert_priority_and_empty_stack(&runner);
+    // CR 500.8 + CR 505.1a: Relentless Assault schedules a second postcombat main.
+    assert_eq!(
+        sample_main_phases(&mut runner),
+        vec![
+            (0, Phase::PostCombatMain, 4),
+            (2, Phase::PreCombatMain, 0),
+            (2, Phase::PostCombatMain, 0),
+        ]
+    );
+}
+
+#[test]
+fn scattering_stroke_asks_only_on_a_win_and_only_when_the_delayed_trigger_resolves() {
+    for accept in [Some(true), Some(false), None] {
+        let mut scenario = board(Phase::PreCombatMain);
+        let winner = if accept.is_some() { P0 } else { P1 };
+        let high = scenario
+            .add_spell_to_library_top(winner, "Inspiration", true)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Blue],
+                generic: 3,
+            })
+            .id();
+        let target = Target::X(3);
+        let spell = target_spell(&mut scenario, target);
+        let counter = counterspell(&mut scenario, "Scattering Stroke", SCATTERING_STROKE, 2);
+        let mut runner = scenario.build();
+        cast_target(&mut runner, spell, target);
+        runner.cast(counter).target_object(spell).resolve();
+        // CR 701.30c + CR 701.30d: both players place their revealed cards even when P0 loses.
+        for player in [P0, P1] {
+            assert!(
+                matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::ClashCardPlacement { player: actor, card, .. }
+                        if actor == player && (card == high) == (player == winner)
+                ),
+                "unexpected Clash prompt {:?}",
+                runner.state().waiting_for
+            );
+            runner
+                .act(GameAction::ChooseTopOrBottom { top: player == P1 })
+                .unwrap();
+        }
+        assert_priority_and_empty_stack(&runner);
+        assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+        assert_eq!(runner.state().objects[&counter].zone, Zone::Graveyard);
+        assert_eq!(
+            runner.state().delayed_triggers.len(),
+            usize::from(accept.is_some())
+        );
+
+        advance_to_next_main(&mut runner);
+        assert_eq!(runner.state().phase, Phase::PostCombatMain);
+        // CR 608.2d: decide all-or-nothing during delayed resolution, not during the Clash.
+        runner.advance_until_stack_empty();
+        if let Some(accept) = accept {
+            assert!(
+                matches!(
+                    runner.state().waiting_for,
+                    WaitingFor::OptionalEffectChoice { player: P0, .. }
+                ),
+                "expected the mana choice, got {:?}",
+                runner.state().waiting_for
+            );
+            assert_eq!(colorless(&runner), 0);
+            runner
+                .act(GameAction::DecideOptionalEffect { accept })
+                .unwrap();
+        }
+        assert_priority_and_empty_stack(&runner);
+        assert_eq!(colorless(&runner), if accept == Some(true) { 6 } else { 0 });
+        assert!(runner.state().delayed_triggers.is_empty());
+    }
+}
+
+#[test]
+fn mana_sculpt_refunds_mana_spent_at_next_main_only_with_a_wizard() {
+    for has_wizard in [true, false] {
+        let mut scenario = board(Phase::PreCombatMain);
+        let target = Target::X(3);
+        let spell = target_spell(&mut scenario, target);
+        let counter = counterspell(&mut scenario, "Mana Sculpt", MANA_SCULPT, 1);
+        if has_wizard {
+            scenario
+                .add_creature(P0, "Sage of Epityr", 1, 1)
+                .with_subtypes(vec!["Human", "Wizard"]);
+        }
+        let mut runner = scenario.build();
+        cast_target(&mut runner, spell, target);
+        resolve_counter(&mut runner, counter, spell);
+        assert_eq!(
+            runner.state().delayed_triggers.len(),
+            usize::from(has_wizard)
+        );
+        let start_turn = runner.state().turn_number;
+        assert_eq!(
+            sample_next_main(&mut runner, start_turn),
+            (0, Phase::PostCombatMain, if has_wizard { 6 } else { 0 })
+        );
+    }
+}
+
+#[test]
+fn main_written_pending_drain_keeps_its_original_phase_and_amount() {
+    let bytes = include_bytes!("../fixtures/base_615558ddd5_mana_drain_pending.json.gz");
+    let json = BufReader::new(GzDecoder::new(bytes.as_slice()));
+    let envelope: serde_json::Value = serde_json::from_reader(json).expect("save is JSON");
+    assert_eq!(envelope["state"]["resolution_state_version"], 27);
+    let state = serde_json::from_value::<PersistedGameState>(envelope)
+        .expect("the predecessor's persisted resolution wire is admitted")
+        .into_game_state()
+        .expect("restore the predecessor save");
+    let mut restored = GameRunner::from_state(state);
+    assert_eq!(restored.state().delayed_triggers.len(), 1);
+    assert_eq!(
+        sample_main_phases(&mut restored),
+        vec![
+            (0, Phase::PostCombatMain, 0),
+            (2, Phase::PreCombatMain, 4),
+            (2, Phase::PostCombatMain, 0),
+        ]
+    );
+    let mut fresh = drain(Phase::PreCombatMain, Target::Normal);
+    fresh.state_mut().capture_rng_word_pos();
+    let saved = serde_json::to_value(PersistedGameState::capture(fresh.state().clone())).unwrap();
+    let restored = serde_json::from_value::<PersistedGameState>(saved)
+        .unwrap()
+        .into_game_state()
+        .unwrap();
+    let start_turn = restored.turn_number;
+    assert_eq!(
+        sample_next_main(&mut GameRunner::from_state(restored), start_turn),
+        (0, Phase::PostCombatMain, 4)
+    );
+}
+
+/// The other immediate shape: the parser binds "that spell" demonstratively.
+#[test]
+fn overwhelming_intellect_draws_the_countered_creatures_mana_value() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::Upkeep);
+    for _ in 0..12 {
+        scenario.add_card_to_library_top(P0, "Island");
+    }
+    let creature = {
+        let mut card = scenario.add_creature_to_hand_from_oracle(P1, "Ambush Viper", 2, 1, "");
+        card.flash().with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        });
+        card.id()
+    };
+    let intellect = scenario
+        .add_spell_to_hand_from_oracle(P0, "Overwhelming Intellect", true, OVERWHELMING_INTELLECT)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 4,
+        })
+        .id();
+    scenario.with_mana_pool(P0, units(ManaType::Blue, 6));
+    scenario.with_mana_pool(P1, units(ManaType::Green, 2));
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    let mut committed = runner.cast(creature).commit();
+    committed
+        .act(GameAction::PassPriority)
+        .expect("P1 passes back to P0");
+    committed.cast(intellect).target_object(creature).resolve();
+    let state = runner.state();
+    assert_eq!(state.objects[&creature].zone, Zone::Graveyard, "countered");
+    assert_eq!(state.players[0].hand.len(), 2);
+}

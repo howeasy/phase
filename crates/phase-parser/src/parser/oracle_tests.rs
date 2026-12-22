@@ -3742,6 +3742,7 @@ fn phytotitan_dies_return_waits_for_owners_next_upkeep() {
         *condition,
         DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: crate::types::phase::Phase::Upkeep,
+            or_phase: None,
             player: crate::types::player::PlayerId(0),
             gate: crate::types::ability::TurnGate::None,
             binding: crate::types::ability::DelayedTriggerPlayerBinding::ParentTargetOwner,
@@ -10079,6 +10080,7 @@ fn devourer_of_destiny_opening_hand_reveal_creates_first_upkeep_dig() {
         condition,
         &DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::Upkeep,
+            or_phase: None,
             player: PlayerId(0),
             gate: crate::types::ability::TurnGate::None,
             binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -44835,6 +44837,7 @@ fn printed_damage_prevention_suppression_inside_resolving_abilities_stays_floati
 fn opening_hand_delay_phrase_works_before_and_after_the_effect() {
     let for_controller = |phase| DelayedTriggerCondition::AtNextPhaseForPlayer {
         phase,
+        or_phase: None,
         player: PlayerId(0),
         gate: crate::types::ability::TurnGate::None,
         binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,

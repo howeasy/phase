@@ -28,7 +28,7 @@ use super::mana::{
     AbilityActivationScope, CouldProduceMeasure, ManaColor, ManaCost, ManaType, SpellCostCriterion,
     SpellProperty, ZoneSpend,
 };
-use super::phase::{Phase, PhaseGroup, TurnSegment};
+use super::phase::{MainPhase, Phase, PhaseGroup, TurnSegment};
 use super::player::{PlayerCounterKind, PlayerId};
 use super::replacements::ReplacementEvent;
 use super::statics::{
@@ -6942,6 +6942,10 @@ pub enum DelayedTriggerCondition {
     /// `PlayerId` at delayed-trigger creation per `binding`.
     AtNextPhaseForPlayer {
         phase: Phase,
+        /// CR 505.1: an alternate main phase that also satisfies this
+        /// condition. The first qualifying phase fires the trigger.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        or_phase: Option<MainPhase>,
         player: PlayerId,
         /// CR 513.2: turn-floor gate for "on your next turn" skip-current
         /// semantics. `None` (default) = fire at the nearest matching phase.
@@ -7077,6 +7081,26 @@ pub enum DelayedTriggerCondition {
 }
 
 impl DelayedTriggerCondition {
+    /// Whether this condition names a step, independently of its player, gate,
+    /// or any particular added phase or turn it must observe.
+    pub fn names_step(&self, step: Phase) -> bool {
+        match self {
+            Self::AtNextPhaseForPlayer {
+                phase, or_phase, ..
+            } => *phase == step || or_phase.map(Phase::from) == Some(step),
+            Self::AtNextPhase { phase }
+            | Self::AtBeginningOfAddedPhase { phase, .. }
+            | Self::AtBeginningOfGrantedTurn { phase, .. } => *phase == step,
+            Self::WhenLeavesPlay { .. }
+            | Self::WhenDies { .. }
+            | Self::WhenLeavesPlayFiltered { .. }
+            | Self::WhenEntersBattlefield { .. }
+            | Self::WhenDiesOrExiled { .. }
+            | Self::WhenNextEvent { .. }
+            | Self::WheneverEvent { .. } => false,
+        }
+    }
+
     /// Phase-delayed triggers capture the creating event's subject because the
     /// phase change supplies none. Event-based triggers, including `WhenNextEvent`,
     /// resolve `TriggeringSource` from the event that fires them.
@@ -59887,6 +59911,7 @@ mod delayed_trigger_lifetime_tests {
             DelayedTriggerCondition::AtNextPhase { phase: Phase::End },
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::End,
+                or_phase: None,
                 player: PlayerId(0),
                 gate: TurnGate::None,
                 binding: DelayedTriggerPlayerBinding::Controller,

@@ -6504,6 +6504,7 @@ fn scan_delayed_trigger_condition(c: &DelayedTriggerCondition, mode: ScanMode) -
         // reaches a filter or a quantity.
         DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: _,
+            or_phase: _,
             player: _,
             gate: _,
             binding: _,
@@ -17254,6 +17255,7 @@ mod tests {
                 "AtNextPhaseForPlayer",
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::Upkeep,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: TurnGate::AfterCreationTurn,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,

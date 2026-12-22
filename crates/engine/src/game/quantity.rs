@@ -591,6 +591,19 @@ fn tracked_member_characteristic_view<'s>(
     }
 }
 
+/// CR 608.2h + CR 400.7: read a departed target's mana value from that
+/// incarnation, never from a different object now stored under the same id.
+pub(crate) fn departed_mana_value(state: &GameState, pin: ObjectIncarnationRef) -> Option<u32> {
+    if pin.is_current(state) {
+        return None;
+    }
+    state
+        .lki_by_incarnation
+        .get(&pin.object_id)?
+        .get(&pin.incarnation)
+        .map(|lki| lki.mana_value)
+}
+
 /// CR 608.2h + CR 400.7: the characteristic view for one selected target
 /// occurrence. A stale pin reads the occurrence's departure LKI from exact
 /// incarnation history — never the retained live entry (a different object)

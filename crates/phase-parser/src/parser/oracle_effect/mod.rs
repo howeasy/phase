@@ -36582,6 +36582,7 @@ fn rebind_temporal_to_chosen_player(
     match delayed {
         Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase,
+            or_phase,
             player,
             gate,
             binding: DelayedTriggerPlayerBinding::ParentTargetOwner,
@@ -36591,6 +36592,7 @@ fn rebind_temporal_to_chosen_player(
                 .unwrap_or(DelayedTriggerPlayerBinding::ParentTargetOwner);
             Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase,
+                or_phase,
                 player,
                 gate,
                 binding,

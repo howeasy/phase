@@ -6626,7 +6626,12 @@ impl ResolutionStack {
 /// (`CopyEntryPendingCounters.delivered_counters`), omitted when absent;
 /// earlier versions decode it as absent. An older reader would drop those
 /// counters, so it must refuse this wire.
-pub const RESOLUTION_STATE_WIRE_VERSION: u64 = 27;
+/// Version 28 can name an alternate main phase in `AtNextPhaseForPlayer`.
+/// Earlier saves name only their original phase; an older reader would drop
+/// the alternate and fire at the wrong time.
+pub const RESOLUTION_STATE_WIRE_VERSION: u64 = 28;
+
+const LEGACY_SINGLE_PHASE_RESOLUTION_STATE_WIRE_VERSION: u64 = 27;
 
 /// The last writer without per-reader coordinated reveal bindings.
 const LEGACY_COORDINATED_REVEAL_RESOLUTION_STATE_WIRE_VERSION: u64 = 23;
@@ -8138,6 +8143,7 @@ impl ResolutionStateWire {
             | 24
             | 25
             | 26
+            | LEGACY_SINGLE_PHASE_RESOLUTION_STATE_WIRE_VERSION
             | RESOLUTION_STATE_WIRE_VERSION
                 if version <= latest_supported_version =>
             {
@@ -15304,7 +15310,7 @@ mod tests {
             GameState::new_two_player(42),
         ))
         .expect("wire serializes");
-        assert_eq!(RESOLUTION_STATE_WIRE_VERSION, 27);
+        assert_eq!(RESOLUTION_STATE_WIRE_VERSION, 28);
         assert_eq!(
             wire["resolution_state_version"],
             Value::from(RESOLUTION_STATE_WIRE_VERSION)
@@ -15321,6 +15327,7 @@ mod tests {
             24,
             25,
             26,
+            27,
         ] {
             let mut predecessor = wire.clone();
             predecessor["resolution_state_version"] = Value::from(version);
@@ -15808,7 +15815,7 @@ mod tests {
 
     #[test]
     fn decode_mode_for_version_admits_recent_predecessors_as_v4_and_refuses_the_next_version() {
-        for version in [17, 18, 19, 20, 21, 22, 23, 24, 25, 26] {
+        for version in [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28] {
             assert!(matches!(
                 ResolutionStateWire::decode_mode_for_version(
                     version,
@@ -15826,6 +15833,7 @@ mod tests {
         assert!(ResolutionStateWire::decode_mode_for_version(25, 24).is_err());
         assert!(ResolutionStateWire::decode_mode_for_version(26, 25).is_err());
         assert!(ResolutionStateWire::decode_mode_for_version(27, 26).is_err());
+        assert!(ResolutionStateWire::decode_mode_for_version(28, 27).is_err());
         let error = ResolutionStateWire::decode_mode_for_version(
             RESOLUTION_STATE_WIRE_VERSION + 1,
             RESOLUTION_STATE_WIRE_VERSION,

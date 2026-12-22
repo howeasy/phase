@@ -27,7 +27,7 @@ use crate::types::proposed_event::ProposedEvent;
 use crate::types::replacements::ReplacementEvent;
 use crate::types::replay::{
     RecordedAction, RecordedActionKind, ReplayHeader, ReplayLog, AUTO_PASS_EXPIRY_FORMAT_VERSION,
-    COMBAT_DAMAGE_WINDOW_FORMAT_VERSION, EXACT_TEAM_DEAL_VERSION,
+    COMBAT_DAMAGE_WINDOW_FORMAT_VERSION, EITHER_MAIN_FORMAT_VERSION, EXACT_TEAM_DEAL_VERSION,
     EXPLORE_COMPLETION_FORMAT_VERSION, OWNED_PRIORITY_PASS_FORMAT_VERSION, REPLAY_FORMAT_VERSION,
     STICKER_SELECTION_FORMAT_VERSION, SUPPLEMENTARY_DECK_RESTART_FORMAT_VERSION,
 };
@@ -43,6 +43,7 @@ use super::engine::{
     priority_window_holder, resolve_all_ready_access, resolve_all_ready_prefix, start_game,
     start_game_winner_plays_first, start_game_with_starting_player, ResolveAllReadyAccess,
 };
+use super::lifecycle::{enter_action_frame, ActionLifecycleGuard};
 use super::match_flow::game_on_board;
 use super::trigger_index::keys_from_trigger_def;
 use super::{players, priority, turn_control};
@@ -396,6 +397,10 @@ impl ReplayPlayer {
             .log
             .format_version
             .is_some_and(|version| version < SUPPLEMENTARY_DECK_RESTART_FORMAT_VERSION);
+        let observe_either_main = self
+            .log
+            .format_version
+            .is_some_and(|version| version < EITHER_MAIN_FORMAT_VERSION);
         for (offset, recorded) in self.log.actions[start_idx as usize..target as usize]
             .iter()
             .enumerate()
@@ -411,6 +416,7 @@ impl ReplayPlayer {
                 .then(|| state.waiting_for.acting_player())
                 .flatten();
             let explore_before = ExploreStepContext::capture(self.log.format_version, &state);
+            let lifecycle = observe_either_main.then(enter_action_frame);
             let applied = match recorded.kind {
                 RecordedActionKind::Submitted => {
                     apply(&mut state, recorded.actor, recorded.action.clone())
@@ -436,6 +442,7 @@ impl ReplayPlayer {
                 index: recorded.seq,
                 message: e.to_string(),
             })?;
+            reject_pre_either_main_recording(lifecycle, recorded.seq)?;
             // Earlier recordings dropped these decks at restart, which also
             // changed the starting object IDs and RNG position for that game.
             if recorded_without_supplementary_restart
@@ -495,11 +502,13 @@ impl ReplayPlayer {
                     });
                 }
                 let boundary_before = ExploreStepContext::capture(self.log.format_version, &state);
+                let lifecycle = observe_either_main.then(enter_action_frame);
                 let fast_forward = resolve_all_ready_prefix(&mut state, boundary.requester)
                     .map_err(|error| ReplayError::Desync {
                         index: recorded.seq,
                         message: format!("Resolve All boundary is not reproducible: {error}"),
                     })?;
+                reject_pre_either_main_recording(lifecycle, recorded.seq)?;
                 reject_pre_explore_completion_recording(
                     boundary_before,
                     &state,
@@ -510,6 +519,28 @@ impl ReplayPlayer {
         }
         Ok(state)
     }
+}
+
+/// An installation can be consumed within the same replay step, so inspect the
+/// committed reducer facts, not only the delayed triggers left in state.
+fn reject_pre_either_main_recording(
+    lifecycle: Option<ActionLifecycleGuard>,
+    index: u32,
+) -> Result<(), ReplayError> {
+    if lifecycle
+        .and_then(ActionLifecycleGuard::take_outer_facts)
+        .is_some_and(|facts| facts.installs_either_step())
+    {
+        return Err(ReplayError::Desync {
+            index,
+            message: format!(
+                "recording predates replay format version {EITHER_MAIN_FORMAT_VERSION}: \
+                 a \"your next main phase\" trigger now fires at either main phase and \
+                 reads the countered spell's last known mana value"
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// CR 510.3 + CR 510.4: a recording made before
@@ -1187,7 +1218,7 @@ mod tests {
     use super::*;
 
     use crate::game::deck_loading::{DeckList, PlayerDeckList};
-    use crate::game::scenario::GameScenario;
+    use crate::game::scenario::{GameScenario, P0, P1};
     use crate::game::scenario_db::GameScenarioDbExt;
     use crate::game::stickers::sticker_registration;
     use crate::test_support::shared_card_db;
@@ -1206,7 +1237,8 @@ mod tests {
     };
     use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
     use crate::types::mana::{
-        ManaSourceOutput, ManaSourcePenalty, ManaSourceSelection, ManaType, TapsForManaSelection,
+        ManaCost, ManaCostShard, ManaSourceOutput, ManaSourcePenalty, ManaSourceSelection,
+        ManaType, ManaUnit, TapsForManaSelection,
     };
     use crate::types::match_config::{DeckCardCount, MatchConfig, MatchType};
     use crate::types::phase::Phase;
@@ -3518,6 +3550,151 @@ mod tests {
             checkpoints,
             scratch: None,
         }
+    }
+
+    fn mana_drain_checkpoint() -> GameState {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let inspiration = scenario
+            .add_spell_to_hand_from_oracle(
+                P1,
+                "Inspiration",
+                true,
+                "Target player draws two cards.",
+            )
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Blue],
+                generic: 3,
+            })
+            .id();
+        let drain = scenario.add_spell_to_hand_from_oracle(
+            P0,
+            "Mana Drain",
+            true,
+            "Counter target spell. At the beginning of your next main phase, add an amount of {C} equal to that spell's mana value.",
+        )
+        .with_mana_cost(ManaCost::Cost { shards: vec![ManaCostShard::Blue; 2], generic: 0 })
+        .id();
+        for (player, count) in [(P0, 2), (P1, 4)] {
+            scenario.with_mana_pool(
+                player,
+                (0..count)
+                    .map(|_| ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]))
+                    .collect(),
+            );
+        }
+        let mut runner = scenario.build();
+        runner.act(GameAction::PassPriority).unwrap();
+        let mut committed = runner.cast(inspiration).target_player(P1).commit();
+        committed.act(GameAction::PassPriority).unwrap();
+        committed.cast(drain).target_object(inspiration).commit();
+        assert_eq!(runner.state().stack.len(), 2);
+        assert!(runner.state().delayed_triggers.is_empty());
+        runner.state().clone()
+    }
+
+    fn assert_mana_drain_replay_boundary(
+        initial: &GameState,
+        live: &GameState,
+        mut log: ReplayLog,
+    ) {
+        let len = log.actions.len() as u32;
+        let install_index = log.actions.last().unwrap().seq;
+        assert_eq!(
+            live.delayed_triggers.len(),
+            1,
+            "the recorded sequence installed a trigger"
+        );
+        let mut current = player_from(initial, log.clone());
+        assert_eq!(current.seek(len).expect("current recording replays"), live);
+
+        log.format_version = Some(EITHER_MAIN_FORMAT_VERSION - 1);
+        let mut legacy = player_from(initial, log);
+        assert!(legacy
+            .seek(len - 1)
+            .expect("prefix before installation replays")
+            .delayed_triggers
+            .is_empty());
+        assert!(matches!(
+            legacy.seek(len),
+            Err(ReplayError::Desync { index, message })
+                if index == install_index && message.contains("your next main phase")
+        ));
+    }
+
+    #[test]
+    fn legacy_recording_stops_when_a_priority_pass_installs_mana_drain() {
+        let initial = mana_drain_checkpoint();
+        let mut live = initial.clone();
+        let mut log = ReplayLog::new(two_player_header(1));
+        apply(&mut live, P0, GameAction::PassPriority).unwrap();
+        log.push_action(P0, GameAction::PassPriority);
+
+        // An older recording ending without any changed install still seeks to its end.
+        let mut unaffected_log = log.clone();
+        unaffected_log.format_version = Some(EITHER_MAIN_FORMAT_VERSION - 1);
+        let mut unaffected = player_from(&initial, unaffected_log);
+        assert_eq!(
+            unaffected
+                .seek(1)
+                .expect("unaffected legacy recording replays"),
+            &live
+        );
+
+        apply(&mut live, P1, GameAction::PassPriority).unwrap();
+        log.push_action(P1, GameAction::PassPriority);
+        assert_mana_drain_replay_boundary(&initial, &live, log);
+    }
+
+    #[test]
+    fn legacy_recording_stops_when_resolve_all_installs_mana_drain() {
+        let mut initial = mana_drain_checkpoint();
+        for player in [P0, P1] {
+            initial.auto_pass.insert(
+                player,
+                AutoPassMode::UntilTurnBoundary {
+                    until: TurnBoundary::EndOfCurrentTurn,
+                },
+            );
+        }
+        apply(
+            &mut initial,
+            P0,
+            GameAction::BeginResolveAll {
+                max_resolutions: 0,
+                scope: ResolveAllScope::Shared,
+            },
+        )
+        .unwrap();
+        let WaitingFor::ResolveAllConsent { epoch, .. } = initial.waiting_for else {
+            panic!("expected a Resolve All consent prompt");
+        };
+        // Reconstruct the historical external Ready boundary rather than the
+        // engine-owned modern run, as in replay_player_reconstructs_a_legacy_atomic_resolve_all_boundary.
+        initial
+            .resolve_all_consent_run
+            .as_mut()
+            .unwrap()
+            .auto_pass_baseline = None;
+        initial.auto_pass.remove(&P0);
+
+        let mut live = initial.clone();
+        let mut log = ReplayLog::new(two_player_header(1));
+        let grant = GameAction::RespondResolveAllConsent {
+            epoch,
+            decision: ResolveAllConsentDecision::Grant,
+        };
+        apply(&mut live, P1, grant.clone()).unwrap();
+        assert!(matches!(
+            live.waiting_for,
+            WaitingFor::ResolveAllReady { .. }
+        ));
+        assert!(live.delayed_triggers.is_empty());
+        log.push_action(P1, grant);
+
+        resolve_all_ready_prefix(&mut live, P0).expect("the boundary resolves the counterspell");
+        log.push_resolve_all_boundary(P0);
+        assert_mana_drain_replay_boundary(&initial, &live, log);
     }
 
     fn first_step_window(state: &GameState) -> bool {

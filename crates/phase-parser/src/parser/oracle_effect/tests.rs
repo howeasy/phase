@@ -29043,6 +29043,7 @@ fn strip_temporal_suffix_your_next_main_phase() {
         cond,
         Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::PreCombatMain,
+            or_phase: Some(crate::types::phase::MainPhase::PostCombatMain),
             player: crate::types::player::PlayerId(0),
             gate: crate::types::ability::TurnGate::None,
             binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -29080,6 +29081,7 @@ fn strip_temporal_suffix_player_next_step_shapes() {
                 cond,
                 Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase,
+                    or_phase: None,
                     player: crate::types::player::PlayerId(0),
                     gate,
                     binding,
@@ -29098,6 +29100,7 @@ fn strip_temporal_suffix_player_next_step_shapes() {
         strip_temporal_suffix(quenchable).1,
         Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::Upkeep,
+            or_phase: None,
             player: crate::types::player::PlayerId(0),
             gate: crate::types::ability::TurnGate::None,
             binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -29141,6 +29144,7 @@ fn strip_temporal_suffix_their_next_step_names_owner_antecedent() {
                 cond,
                 Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase,
+                    or_phase: None,
                     player: crate::types::player::PlayerId(0),
                     gate: G::None,
                     binding: B::ParentTargetOwner,
@@ -29233,14 +29237,28 @@ fn strip_temporal_prefix_your_next_main_phase() {
         text,
         "add an amount of {C} equal to that spell's mana value"
     );
+    let cond = cond.expect("the timing prefix parsed");
     assert_eq!(
         cond,
-        Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
+        DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::PreCombatMain,
+            or_phase: Some(crate::types::phase::MainPhase::PostCombatMain),
             player: crate::types::player::PlayerId(0),
             gate: crate::types::ability::TurnGate::None,
             binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
-        })
+        }
+    );
+    let mut wire = serde_json::to_value(&cond).expect("the condition serializes");
+    assert_eq!(wire["or_phase"], "PostCombatMain");
+    assert_eq!(
+        serde_json::from_value::<DelayedTriggerCondition>(wire.clone())
+            .expect("the condition restores"),
+        cond
+    );
+    wire["or_phase"] = serde_json::json!("End");
+    assert!(
+        serde_json::from_value::<DelayedTriggerCondition>(wire).is_err(),
+        "the wire must not admit a non-main alternate"
     );
 }
 
@@ -29255,6 +29273,7 @@ fn temporal_end_step_on_your_next_turn_carries_after_creation_gate() {
     use crate::types::ability::TurnGate;
     let expected = DelayedTriggerCondition::AtNextPhaseForPlayer {
         phase: Phase::End,
+        or_phase: None,
         player: crate::types::player::PlayerId(0),
         gate: TurnGate::AfterCreationTurn,
         binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -29284,6 +29303,7 @@ fn your_next_end_step_keeps_none_gate_not_shadowed_by_kav_arm() {
     use crate::types::ability::TurnGate;
     let expected = DelayedTriggerCondition::AtNextPhaseForPlayer {
         phase: Phase::End,
+        or_phase: None,
         player: crate::types::player::PlayerId(0),
         gate: TurnGate::None,
         binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -29371,6 +29391,7 @@ fn kav_landseeker_etb_lowers_to_token_plus_delayed_sacrifice() {
         *condition,
         DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::End,
+            or_phase: None,
             player: crate::types::player::PlayerId(0),
             gate: TurnGate::AfterCreationTurn,
             binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -29548,7 +29569,7 @@ fn subject_first_multi_untap_chooses_at_resolution() {
 ///   the OUTER level (the Wizard gate evaluates at spell resolution per
 ///   CR 608.2c, not at delayed-trigger firing),
 /// - sub_ability's effect is `CreateDelayedTrigger` with
-///   `AtNextPhaseForPlayer { PreCombatMain, PlayerId(0) /* placeholder */ }`,
+///   `AtNextPhaseForPlayer` naming either main phase for the controller,
 /// - delayed trigger's inner effect is `Mana { Colorless { count:
 ///   Ref(triggering-spell spent-mana) } }`.
 #[test]
@@ -29609,10 +29630,11 @@ fn mana_sculpt_full_parse_tree() {
             delayed_cond,
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::PreCombatMain,
+                or_phase: Some(crate::types::phase::MainPhase::PostCombatMain),
                 ..
             }
         ),
-        "expected AtNextPhaseForPlayer(PreCombatMain), got {delayed_cond:?}"
+        "expected either main phase, got {delayed_cond:?}"
     );
 
     // Inner delayed effect: Mana(Colorless, Ref(triggering-spell spent-mana)).
@@ -29651,7 +29673,7 @@ fn mana_sculpt_full_parse_tree() {
 /// Asserts:
 /// - primary effect is `Counter` targeting stack spell,
 /// - sub_ability's effect is `CreateDelayedTrigger` with
-///   `AtNextPhaseForPlayer { PreCombatMain, PlayerId(0) /* placeholder */ }`,
+///   `AtNextPhaseForPlayer` naming either main phase for the controller,
 /// - delayed trigger's inner effect is `Mana { Colorless { count:
 ///   Ref(ObjectManaValue{CostPaidObject}) } }`.
 #[test]
@@ -29686,10 +29708,11 @@ fn mana_drain_full_parse_tree() {
             delayed_cond,
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::PreCombatMain,
+                or_phase: Some(crate::types::phase::MainPhase::PostCombatMain),
                 ..
             }
         ),
-        "expected AtNextPhaseForPlayer(PreCombatMain), got {delayed_cond:?}"
+        "expected either main phase, got {delayed_cond:?}"
     );
 
     // Inner delayed effect: Mana(Colorless, Ref(ObjectManaValue{Demonstrative})).

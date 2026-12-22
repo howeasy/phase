@@ -8202,9 +8202,15 @@ fn delayed_trigger_acts_only_on_grown(
     frame_phase: Phase,
 ) -> bool {
     use crate::types::ability::DelayedTriggerCondition;
+    // Keep alternate-phase triggers in the remainder: the single-step order
+    // below does not classify a condition with two possible firing steps.
     let later_step = match trigger.condition {
         DelayedTriggerCondition::AtNextPhase { phase }
-        | DelayedTriggerCondition::AtNextPhaseForPlayer { phase, .. } => phase > frame_phase,
+        | DelayedTriggerCondition::AtNextPhaseForPlayer {
+            phase,
+            or_phase: None,
+            ..
+        } => phase > frame_phase,
         _ => false,
     };
     later_step && trigger.one_shot && ability_acts_only_on_grown(&trigger.ability, grown)
@@ -10825,6 +10831,57 @@ mod tests {
     use crate::types::ability::TurnWindow;
     use crate::types::events::GameEvent;
     use crate::types::proposed_event::CounterCause;
+
+    #[test]
+    fn either_main_delayed_trigger_stays_out_of_the_growth_quotient() {
+        use super::{delayed_trigger_acts_only_on_grown, HashSet, ObjectId, Phase, PlayerId};
+        use crate::types::ability::{
+            DelayedTriggerCondition, Effect, QuantityExpr, ResolvedAbility, SacrificeSelection,
+            TargetFilter, TargetRef,
+        };
+        use crate::types::game_state::DelayedTrigger;
+        use crate::types::phase::MainPhase;
+
+        let source = ObjectId(1);
+        let member = ObjectId(2);
+        let controller = PlayerId(0);
+        let grown = HashSet::from([member]);
+        let trigger = |or_phase| {
+            DelayedTrigger::new(
+                DelayedTriggerCondition::AtNextPhaseForPlayer {
+                    phase: Phase::PreCombatMain,
+                    or_phase,
+                    player: controller,
+                    gate: Default::default(),
+                    binding: Default::default(),
+                },
+                Box::new(ResolvedAbility::new(
+                    Effect::Sacrifice {
+                        target: TargetFilter::ParentTarget,
+                        count: SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
+                        min_count: 0,
+                    },
+                    vec![TargetRef::Object(member)],
+                    source,
+                    controller,
+                )),
+                controller,
+                source,
+                true,
+            )
+        };
+
+        assert!(delayed_trigger_acts_only_on_grown(
+            &trigger(None),
+            &grown,
+            Phase::Draw
+        ));
+        assert!(!delayed_trigger_acts_only_on_grown(
+            &trigger(Some(MainPhase::PostCombatMain)),
+            &grown,
+            Phase::Draw,
+        ));
+    }
 
     /// CR 732.2a: the member bit set and the last-turn damage-history
     /// diagnostic share one carrier but stay independent: `ALL` keeps every

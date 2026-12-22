@@ -70,6 +70,7 @@ pub fn arm_rebound(
         // CR 603.7b: fires once at the controller's next upkeep.
         condition: crate::types::ability::DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::Upkeep,
+            or_phase: None,
             player: controller,
             gate: crate::types::ability::TurnGate::None,
             // Already-concrete `player` (constructed directly, never passed

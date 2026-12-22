@@ -52,7 +52,13 @@ use crate::game::deck_loading::{AcceptedLimitedRegistration, DeckList};
 /// that removes an open explore prompt's chooser while the game continues; or
 /// an explore whose counter waits on a replacement order choice (CR 616.1) (see
 /// `EXPLORE_COMPLETION_FORMAT_VERSION`).
-pub const REPLAY_FORMAT_VERSION: u32 = 12;
+/// Version 13 starts "your next main phase" delayed triggers at either main
+/// phase and snapshots the countered spell's last known mana value. An older
+/// recording is rejected at the action that installs such a trigger.
+pub const REPLAY_FORMAT_VERSION: u32 = EITHER_MAIN_FORMAT_VERSION;
+
+/// First format version with either-main delayed triggers and their corrected mana refund.
+pub const EITHER_MAIN_FORMAT_VERSION: u32 = 13;
 
 /// First format version that records the named owner of a priority pass.
 pub const OWNED_PRIORITY_PASS_FORMAT_VERSION: u32 = 9;

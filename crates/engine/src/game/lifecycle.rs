@@ -1,11 +1,12 @@
 //! Invocation-local observations emitted after delayed-trigger mutations commit.
 //!
 //! These facts deliberately stay outside game state, public events, and the
-//! resolved-rules journal. They are a prospective-simulation sidecar only.
+//! resolved-rules journal. Prospective simulation and replay compatibility observe them.
 
 use std::cell::RefCell;
 
 use crate::types::identifiers::{DelayedTriggerOrigin, ObjectId, TriggerFiring};
+use crate::types::phase::MainPhase;
 use crate::types::player::PlayerId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +39,7 @@ enum ReducerLifecycleFact {
     Installed {
         origin: DelayedTriggerOrigin,
         binding: ImmutableBinding,
+        or_phase: Option<MainPhase>,
     },
     Due {
         origin: DelayedTriggerOrigin,
@@ -49,7 +51,7 @@ enum ReducerLifecycleFact {
     },
 }
 
-/// Opaque, immutable observations from one successful outer prospective action.
+/// Opaque, immutable observations from one successful outer action.
 ///
 /// Only the action boundary can construct this value. Consumers may inspect
 /// receipt-relevant facts but cannot create, reorder, or merge observations.
@@ -63,10 +65,24 @@ impl ProspectiveLifecycleFacts {
         &self,
     ) -> impl Iterator<Item = (DelayedTriggerOrigin, ObjectId, PlayerId)> + '_ {
         self.facts.iter().filter_map(|fact| match fact {
-            ReducerLifecycleFact::Installed { origin, binding } => {
-                Some((*origin, binding.source_id, binding.controller))
-            }
+            ReducerLifecycleFact::Installed {
+                origin,
+                binding,
+                or_phase: _,
+            } => Some((*origin, binding.source_id, binding.controller)),
             ReducerLifecycleFact::Due { .. } | ReducerLifecycleFact::Terminal { .. } => None,
+        })
+    }
+
+    pub(super) fn installs_either_step(&self) -> bool {
+        self.facts.iter().any(|fact| {
+            matches!(
+                fact,
+                ReducerLifecycleFact::Installed {
+                    or_phase: Some(_),
+                    ..
+                }
+            )
         })
     }
 
@@ -187,8 +203,16 @@ impl Drop for ActionLifecycleGuard {
     }
 }
 
-pub(super) fn record_delayed_installed(origin: DelayedTriggerOrigin, binding: ImmutableBinding) {
-    append(ReducerLifecycleFact::Installed { origin, binding });
+pub(super) fn record_delayed_installed(
+    origin: DelayedTriggerOrigin,
+    binding: ImmutableBinding,
+    or_phase: Option<MainPhase>,
+) {
+    append(ReducerLifecycleFact::Installed {
+        origin,
+        binding,
+        or_phase,
+    });
 }
 
 pub(super) fn record_delayed_due(origin: DelayedTriggerOrigin, binding: ImmutableBinding) {
@@ -240,6 +264,7 @@ mod tests {
                 source_id: ObjectId(3),
                 controller: PlayerId(4),
             },
+            None,
         );
 
         let inner = enter_action_frame();
@@ -280,6 +305,7 @@ mod tests {
                 source_id: ObjectId(3),
                 controller: PlayerId(4),
             },
+            None,
         );
 
         let inner = enter_action_frame();
@@ -328,6 +354,7 @@ mod tests {
                 source_id: ObjectId(3),
                 controller: PlayerId(4),
             },
+            None,
         );
         let facts = enter_action_frame()
             .take_outer_facts()

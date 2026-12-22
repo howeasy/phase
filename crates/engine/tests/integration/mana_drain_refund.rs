@@ -17,7 +17,7 @@ use engine::types::ability::{
 use engine::types::game_state::{CastingVariant, GameState, StackEntry, StackEntryKind};
 use engine::types::identifiers::{CardId, ObjectId};
 use engine::types::mana::{ManaCost, ManaType};
-use engine::types::phase::Phase;
+use engine::types::phase::{MainPhase, Phase};
 use engine::types::zones::Zone;
 use engine::types::PlayerId;
 
@@ -35,7 +35,7 @@ fn mana_colorless_effect(count: QuantityExpr) -> Effect {
 }
 
 /// Asserts that Mana Drain's primary effect is `Counter` and its
-/// sub-ability is a `CreateDelayedTrigger` at PreCombatMain whose inner
+/// sub-ability is a `CreateDelayedTrigger` at either main phase whose inner
 /// effect is `Mana { Colorless { count: ObjectManaValue{CostPaidObject} } }`.
 /// This is a stricter version of the parser-only `mana_drain_full_parse_tree`
 /// test — it loads the live card-data.json (which the engine actually consumes
@@ -101,10 +101,11 @@ fn mana_drain_card_data_has_counter_plus_delayed_trigger() {
             condition,
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::PreCombatMain,
+                or_phase: Some(MainPhase::PostCombatMain),
                 ..
             }
         ),
-        "expected AtNextPhaseForPlayer(PreCombatMain), got {condition:?}"
+        "expected either main phase, got {condition:?}"
     );
 
     let Effect::Mana { produced, .. } = delayed_inner.effect.as_ref() else {
@@ -175,6 +176,7 @@ fn mana_drain_refunds_colorless_equal_to_countered_spells_mana_value() {
     let create_delayed_effect = Effect::CreateDelayedTrigger {
         condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::PreCombatMain,
+            or_phase: Some(MainPhase::PostCombatMain),
             // Placeholder — delayed_trigger::resolve rewrites this to ability.controller.
             player: PlayerId(0),
             gate: engine::types::ability::TurnGate::None,

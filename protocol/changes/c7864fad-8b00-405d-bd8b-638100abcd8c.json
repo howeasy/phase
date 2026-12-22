@@ -1,0 +1,7 @@
+{
+  "surfaces": [
+    "full",
+    "wire"
+  ],
+  "reason": "Delayed triggers for your next main phase carry an alternate main-phase selector that older game peers would silently drop"
+}

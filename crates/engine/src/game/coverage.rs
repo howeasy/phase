@@ -2912,17 +2912,35 @@ fn fmt_delayed_condition(cond: &DelayedTriggerCondition) -> String {
         DelayedTriggerCondition::AtNextPhase { phase } => {
             format!("at next {}", fmt_phase(phase))
         }
-        DelayedTriggerCondition::AtNextPhaseForPlayer { phase, binding, .. } => match binding {
-            crate::types::ability::DelayedTriggerPlayerBinding::Controller => {
-                format!("at your next {}", fmt_phase(phase))
+        DelayedTriggerCondition::AtNextPhaseForPlayer {
+            phase,
+            or_phase,
+            binding,
+            ..
+        } => {
+            use crate::types::ability::DelayedTriggerPlayerBinding;
+            let whose = match binding {
+                DelayedTriggerPlayerBinding::Controller => "your",
+                DelayedTriggerPlayerBinding::ParentTargetOwner
+                | DelayedTriggerPlayerBinding::ChosenPlayer { .. } => "that player's",
+            };
+            match or_phase.map(Phase::from) {
+                Some(_)
+                    if cond.names_step(Phase::PreCombatMain)
+                        && cond.names_step(Phase::PostCombatMain) =>
+                {
+                    format!("at {whose} next main phase")
+                }
+                Some(other) if other != *phase => {
+                    format!(
+                        "at {whose} next {} or {}",
+                        fmt_phase(phase),
+                        fmt_phase(&other)
+                    )
+                }
+                None | Some(_) => format!("at {whose} next {}", fmt_phase(phase)),
             }
-            crate::types::ability::DelayedTriggerPlayerBinding::ParentTargetOwner => {
-                format!("at that player's next {}", fmt_phase(phase))
-            }
-            crate::types::ability::DelayedTriggerPlayerBinding::ChosenPlayer { .. } => {
-                format!("at that player's next {}", fmt_phase(phase))
-            }
-        },
+        }
         DelayedTriggerCondition::AtBeginningOfAddedPhase { phase, .. } => {
             format!("at that added {}", fmt_phase(phase))
         }
