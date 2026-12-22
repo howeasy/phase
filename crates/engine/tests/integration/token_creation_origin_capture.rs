@@ -8,12 +8,13 @@ use engine::game::deck_loading::momir_emblem_ability;
 use engine::game::derived_views::ClientGameStateRef;
 use engine::game::effects::create_emblem::grant_emblem;
 use engine::game::game_object::ObjectIncarnationRefExt;
+use engine::game::merge::MergeSide;
 use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::transform::transform_permanent;
 use engine::game::visibility::{
-    filter_state_for_unseated_viewer, filter_state_for_viewer,
+    filter_events_for_viewer, filter_state_for_unseated_viewer, filter_state_for_viewer,
     filter_state_for_viewer_with_hand_disclosure, HandDisclosure,
 };
 use engine::types::ability::{
@@ -4585,4 +4586,119 @@ fn legacy_warden_endure_choice_leaves_spirit_origin_blank() {
     assert!(spec.creation_origin.get().is_empty());
     finish_priority(&mut runner);
     assert_eq!(token_count(&runner, "Spirit"), 1);
+}
+
+/// CR 702.140e + CR 730.2e: a face-up pile is named by its top card. The event
+/// names the pile, and nothing sent with it tells what the card underneath is.
+#[test]
+fn a_pile_that_makes_tokens_does_not_name_the_hidden_card_underneath() {
+    const HIDDEN: &str = "Grizzly Bears";
+    const CUBWARDEN: &str = "Mutate {2}{W}{W} (If you cast this spell for its mutate cost, put it over or under target non-Human creature you own. They mutate into the creature on top plus all abilities from under it.)\nLifelink\nWhenever this creature mutates, create two 1/1 white Cat creature tokens with lifelink.";
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let hidden = scenario.add_real_card(P0, HIDDEN, Zone::Library, db);
+    let coat = scenario.add_real_card(P0, "Cryptic Coat", Zone::Hand, db);
+    let cubwarden = {
+        let mut card = scenario.add_creature_to_hand_from_oracle(P0, "Cubwarden", 3, 5, CUBWARDEN);
+        // Out of reach, so the spell can only be cast for its mutate cost.
+        card.with_mana_cost(ManaCost::generic(9));
+        card.id()
+    };
+    give_mana(&mut scenario, 2, &[ManaType::Blue]);
+    let mut runner = scenario.build();
+
+    runner.cast(coat).commit();
+    pass_until_choice_or_rest(&mut runner, &mut Vec::new());
+    let cloaked = &runner.state().objects[&hidden];
+    assert_eq!((cloaked.zone, cloaked.face_down), (Zone::Battlefield, true));
+
+    for color in [
+        ManaType::Colorless,
+        ManaType::Colorless,
+        ManaType::White,
+        ManaType::White,
+    ] {
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            color,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    }
+    let mut events = runner
+        .cast(cubwarden)
+        .target_object(hidden)
+        .commit()
+        .events()
+        .to_vec();
+    pass_until_choice_or_rest(&mut runner, &mut events);
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::MutateMergeChoice { player: P0, .. }
+        ),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    events.extend(
+        runner
+            .act(GameAction::ChooseMutateMergeSide {
+                side: MergeSide::Top,
+            })
+            .expect("put Cubwarden on top")
+            .events,
+    );
+    let pile = &runner.state().objects[&hidden];
+    assert_eq!(pile.merged_components.as_slice(), &[cubwarden, hidden]);
+    assert_eq!(
+        (pile.face_down, pile.component_face_down),
+        (false, Some(true)),
+        "a face-up pile over a hidden card"
+    );
+    let pile = occurrence(&runner, hidden);
+    let trigger = runner.state().stack.last().expect("mutate trigger").id;
+    let mut created = Vec::new();
+    pass_until_choice_or_rest(&mut runner, &mut created);
+    assert_eq!(token_count(&runner, "Cat"), 2);
+
+    for viewer in [P0, P1, PlayerId(u8::MAX)] {
+        let sent = filter_events_for_viewer(&created, runner.state(), viewer);
+        assert_eq!(
+            token_creation_origins(&sent),
+            [(hidden, Some(trigger), Some(pile)); 2],
+            "{viewer:?}"
+        );
+    }
+    events.extend(created);
+    assert!(
+        serde_json::to_string(runner.state())
+            .unwrap()
+            .contains(HIDDEN),
+        "reach: the engine still knows the card underneath"
+    );
+    for (viewer, state) in [
+        (P1, filter_state_for_viewer(runner.state(), P1)),
+        (
+            PlayerId(u8::MAX),
+            filter_state_for_unseated_viewer(runner.state()),
+        ),
+    ] {
+        assert_eq!(state.objects[&hidden].name, "Cubwarden", "{viewer:?}");
+        let sent = filter_events_for_viewer(&events, runner.state(), viewer);
+        for (what, json) in [
+            ("events", serde_json::to_string(&sent).unwrap()),
+            ("state", serde_json::to_string(&state).unwrap()),
+        ] {
+            let at = json.find(HIDDEN);
+            assert_eq!(
+                at,
+                None,
+                "{viewer:?} {what}: {}",
+                at.map_or("", |at| json
+                    .get(at.saturating_sub(300)..at + 40)
+                    .unwrap_or("?"))
+            );
+        }
+    }
 }
