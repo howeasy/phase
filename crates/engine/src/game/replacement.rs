@@ -22289,7 +22289,9 @@ pub(crate) fn remember_replacement_choice(
             && record.key.kind == key.kind
             && same_identity_set(&record.key.candidates, &key.candidates))
     });
-    let encoded = serde_json::to_vec(&key).expect("replacement key serializes");
+    // Recordings store this id, so a rider's token maker must not change it.
+    let encoded = crate::types::token_spec::without_creation_origins(|| serde_json::to_vec(&key))
+        .expect("replacement key serializes");
     let id = ReplacementAutoChoiceId(format!("r{:x}", Sha256::digest(encoded)));
     state
         .replacement_auto_choices

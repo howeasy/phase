@@ -3025,7 +3025,16 @@ fn replacement_preference_id_preserves_the_base_bytes_for_an_origin_free_rider()
     // Base hashes the ordinary key JSON with the arena rider copied by value,
     // including its printed clause. Do not take the expected rider from the prompt.
     *inline_rider = original_rider;
-    let bytes = serde_json::to_vec(&base_key).expect("base key serializes");
+    let mut base_json = serde_json::to_value(&base_key).expect("base key serializes");
+    assert!(
+        strip_maker_record(&mut base_json).1 > 0,
+        "reach: the plain key has a field the base never wrote"
+    );
+    let mut bytes = serde_json::to_string(&base_key).expect("base key serializes");
+    for source in ["AbilitySource", "CapturedMaker"] {
+        bytes = bytes.replace(&format!("\"stack_creation_source\":\"{source}\","), "");
+    }
+    assert!(!bytes.contains("stack_creation_source") && !bytes.contains("creation_origin"));
     let expected = ReplacementAutoChoiceId(format!("r{:x}", Sha256::digest(bytes)));
 
     runner
@@ -4793,17 +4802,17 @@ fn a_death_trigger_names_the_permanent_that_died() {
     assert_death_trigger_maker(
         "Doomed Traveler",
         "When this creature dies, create a 1/1 white Spirit creature token with flying.",
+        "Spirit",
         false,
     );
 }
 
-/// The card is made up: no printed death trigger makes its token later. The
-/// nearest is Loyal Cathar, which returns at the beginning of the next end step.
 #[test]
 fn a_delayed_trigger_from_a_death_names_the_permanent_that_died() {
     assert_death_trigger_maker(
-        "Delayed Traveler",
-        "When this creature dies, at the beginning of the next end step, create a 1/1 white Spirit creature token with flying.",
+        "Rukh Egg",
+        "When this creature dies, create a 4/4 red Bird creature token with flying at the beginning of the next end step.",
+        "Bird",
         true,
     );
 }
@@ -4973,7 +4982,7 @@ fn a_blinked_exploiter_names_the_permanent_that_saw_the_exploit() {
     assert_eq!(named, Some(new));
 }
 
-fn assert_death_trigger_maker(name: &str, oracle: &str, delayed: bool) {
+fn assert_death_trigger_maker(name: &str, oracle: &str, token: &str, delayed: bool) {
     let db = shared_card_db().expect("integration card fixture");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PostCombatMain);
@@ -4990,7 +4999,7 @@ fn assert_death_trigger_maker(name: &str, oracle: &str, delayed: bool) {
     runner.cast(murder).target_object(traveler).commit();
     let mut events = Vec::new();
     for _ in 0..24 {
-        if token_count(&runner, "Spirit") == 1 {
+        if token_count(&runner, token) == 1 {
             break;
         }
         events.extend(
