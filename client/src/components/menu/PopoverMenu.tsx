@@ -62,6 +62,9 @@ interface PopoverMenuProps {
   ownsActivationKeys?: boolean;
   /** Menu panel width in px — the menu is wider than the kebab trigger. */
   menuWidthPx?: number;
+  /** A selector for an ancestor of the trigger the panel must not reach past, such
+   *  as a sheet with controls below it. The panel then only opens downwards. */
+  keepWithin?: string;
   /** Match HUD zoom / widget scale when portaling out of the trigger's tree. */
   matchTriggerScale?: boolean;
   /** Extra classes on the default kebab trigger button (ignored when
@@ -107,6 +110,7 @@ export function PopoverMenu({
   focusWhenTriggerHidden,
   menuWidthPx = 224,
   matchTriggerScale = false,
+  keepWithin,
   triggerClassName,
   renderTrigger,
   onOpenChange,
@@ -215,9 +219,11 @@ export function PopoverMenu({
         window.innerWidth - width - MENU_VIEWPORT_PADDING_PX,
       ),
     );
-    const spaceBelow = window.innerHeight - rect.bottom - MENU_GAP_PX - MENU_VIEWPORT_PADDING_PX;
+    const within = keepWithin ? trigger.closest(keepWithin) : null;
+    const floor = within ? Math.min(within.getBoundingClientRect().bottom, window.innerHeight) : window.innerHeight;
+    const spaceBelow = floor - rect.bottom - MENU_GAP_PX - MENU_VIEWPORT_PADDING_PX;
     const spaceAbove = rect.top - MENU_GAP_PX - MENU_VIEWPORT_PADDING_PX;
-    const openUp = spaceBelow < OPEN_UP_THRESHOLD_PX && spaceAbove > spaceBelow;
+    const openUp = !within && spaceBelow < OPEN_UP_THRESHOLD_PX && spaceAbove > spaceBelow;
     setStyle({
       top: openUp ? "auto" : rect.bottom + MENU_GAP_PX,
       bottom: openUp ? window.innerHeight - rect.top + MENU_GAP_PX : "auto",
@@ -227,7 +233,7 @@ export function PopoverMenu({
       contentScale,
       origin: `${Math.round(rect.left + rect.width / 2 - left)}px ${openUp ? "100%" : "0%"}`,
     });
-  }, [matchTriggerScale, menuWidthPx]);
+  }, [keepWithin, matchTriggerScale, menuWidthPx]);
 
   useLayoutEffect(() => {
     if (open) position();

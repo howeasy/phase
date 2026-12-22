@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WaitingFor } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -38,6 +38,7 @@ describe("the game log sheet on a phone", () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     setViewportWidth(width);
     useGameStore.getState().reset();
     useUiStore.setState({ logPanelOpen: false, pendingAbilityChoice: null });
@@ -78,6 +79,20 @@ describe("the game log sheet on a phone", () => {
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
 
     expect(screen.getByRole("button", { name: "Log options" }).querySelector("[data-log-dot]")).not.toBeNull();
+  });
+
+  it("opens its menu downwards and stops it at the sheet's foot", () => {
+    openSheet();
+    const box = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 390, width: 390, height: bottom - top, x: 0, y: top, toJSON: () => ({}) });
+    const trigger = screen.getByRole("button", { name: "Log options" });
+    vi.spyOn(document.querySelector("[data-log-sheet]")!, "getBoundingClientRect").mockReturnValue(box(264, 686));
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(box(280, 324));
+
+    fireEvent.click(trigger);
+
+    const menu = document.querySelector<HTMLElement>("[data-popover-menu]")!;
+    expect(menu.style.top).toBe("328px");
+    expect(menu.style.maxHeight).toBe("350px");
   });
 
   it("takes one Escape for the search and the next for itself", () => {

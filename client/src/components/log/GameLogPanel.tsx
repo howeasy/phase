@@ -547,7 +547,7 @@ export function GameLogPanel() {
                 onClick={jumpToLatest}
                 aria-label={t("log.jumpToLatest", { count: unreadCount })}
                 title={t("log.jumpToLatest", { count: unreadCount })}
-                className="absolute bottom-2 left-1/2 -translate-x-1/2 [@container_game-log_(height<105px)]:fixed [@container_game-log_(height<105px)]:z-10 [@container_game-log_(height<105px)]:left-auto [@container_game-log_(height<105px)]:translate-x-0 [@container_game-log_(height<105px)]:right-[env(safe-area-inset-right,0px)] [@container_game-log_(height<105px)]:bottom-[min(50dvh,28rem)] min-h-[44px] min-w-[44px] rounded-full bg-cyan-700 px-3 text-[11px] font-medium tabular-nums text-white shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-200"
+                className={`absolute bottom-2 ${isPhone ? "right-2" : "left-1/2 -translate-x-1/2"} [@container_game-log_(height<105px)]:fixed [@container_game-log_(height<105px)]:z-10 [@container_game-log_(height<105px)]:left-auto [@container_game-log_(height<105px)]:translate-x-0 [@container_game-log_(height<105px)]:right-[env(safe-area-inset-right,0px)] [@container_game-log_(height<105px)]:bottom-[min(50dvh,28rem)] min-h-[44px] min-w-[44px] rounded-full bg-cyan-700 px-3 text-[11px] font-medium tabular-nums text-white shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-200`}
               >
                 ↓ {unreadCount > 99 ? "99+" : unreadCount}
               </button>

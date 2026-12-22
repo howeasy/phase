@@ -88,6 +88,8 @@ export function LogMenu({
       ownsActivationKeys
       closeOnTabOut
       menuWidthPx={288}
+      // On a phone the panel stays in the sheet, clear of the buttons below it.
+      keepWithin="[data-log-sheet]"
       ariaLabel={t("log.options")}
       renderTrigger={({ ref, open, toggle }) => (
         <button
