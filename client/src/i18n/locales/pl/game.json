@@ -1033,6 +1033,7 @@
     "options": "Opcje dziennika",
     "show": "Pokaż",
     "filtered": "Filtrowane",
+    "times": "{{times}} razy",
     "clearFilters": "Wyczyść filtry",
     "searchLabel": "Szukaj w dzienniku gry",
     "noMatchingEvents": "Brak pasujących zdarzeń",

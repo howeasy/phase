@@ -1033,6 +1033,7 @@
     "options": "Options du journal",
     "show": "Afficher",
     "filtered": "Filtré",
+    "times": "{{times}} fois",
     "clearFilters": "Effacer les filtres",
     "searchLabel": "Rechercher dans le journal",
     "noMatchingEvents": "Aucun événement correspondant",

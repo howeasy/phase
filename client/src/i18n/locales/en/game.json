@@ -1089,6 +1089,7 @@
     "options": "Log options",
     "show": "Show",
     "filtered": "Filtered",
+    "times": "{{times}} times",
     "clearFilters": "Clear filters",
     "searchLabel": "Search game log",
     "noMatchingEvents": "No matching events",

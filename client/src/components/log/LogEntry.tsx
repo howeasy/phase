@@ -55,6 +55,8 @@ interface LogEntryProps {
   showArt?: boolean;
   /** The log's latest row, lit so the eye finds what just happened. */
   newest?: boolean;
+  /** How many identical rows this one stands for. */
+  count?: number;
   onInspectObjectSticky?: InspectLogCard;
 }
 
@@ -136,8 +138,10 @@ export const LogEntry = memo(function LogEntry({
   showCategoryLabel = false,
   showArt = true,
   newest = false,
+  count = 1,
   onInspectObjectSticky,
 }: LogEntryProps) {
+  const { t } = useTranslation("game");
   const presentation = logPresentation(entry);
   const seatOrder = useGameStore((s) => s.gameState?.seat_order);
   const boardNames = useMultiplayerStore((s) => s.playerNames);
@@ -170,6 +174,13 @@ export const LogEntry = memo(function LogEntry({
         ) : null}
         {entry.segments.map((segment, index) =>
           renderSegment(segment, index, seatOrder, boardNames, onInspectObjectSticky),
+        )}
+        {count > 1 && (
+          <>
+            {" "}
+            <span aria-hidden="true" data-log-count="" className="rounded bg-white/10 px-1.5 text-xs font-bold tabular-nums text-white">×{count}</span>
+            <span className="sr-only">{t("log.times", { times: count })}</span>
+          </>
         )}
       </span>
     </div>

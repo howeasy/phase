@@ -1033,6 +1033,7 @@
     "options": "Opciones del registro",
     "show": "Mostrar",
     "filtered": "Filtrado",
+    "times": "{{times}} veces",
     "clearFilters": "Borrar filtros",
     "searchLabel": "Buscar en el registro",
     "noMatchingEvents": "No hay eventos coincidentes",

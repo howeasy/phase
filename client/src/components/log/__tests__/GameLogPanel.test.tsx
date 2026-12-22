@@ -825,4 +825,60 @@ describe("GameLogPanel", () => {
     await user.type(screen.getByRole("searchbox"), "Older");
     expect(row("Older play")).not.toHaveAttribute("data-newest");
   });
+
+  const rowTexts = () => screen.getAllByRole("listitem").map((row) => row.textContent);
+  const damage = (seq: number, objectId: number, to: string): GameLogEntry => entry(seq, "", {
+    segments: [
+      { type: "CardName", value: { object_id: objectId, name: "Goblin" } },
+      { type: "Text", value: " deals " },
+      { type: "Number", value: 1 },
+      { type: "Text", value: ` damage to ${to}` },
+    ],
+  });
+  const tapped = (seq: number, objectId: number): GameLogEntry => entry(seq, "", {
+    segments: [
+      { type: "CardName", value: { object_id: objectId, name: "Goblin" } },
+      { type: "Text", value: " becomes tapped" },
+    ],
+  });
+
+  it("joins identical neighbouring rows in the Timeline and keeps every row in Details", async () => {
+    useGameStore.setState({ logHistory: [damage(0, 7, "Jace"), damage(1, 8, "Jace"), damage(2, 9, "Jace")] });
+    const user = userEvent.setup();
+    render(<GameLogPanel />);
+
+    expect(rowTexts()).toHaveLength(1);
+    expect(screen.getByRole("listitem")).toHaveTextContent("×3");
+    expect(screen.getByText("3 times")).toHaveClass("sr-only");
+    expect(screen.getByRole("listitem")).toHaveAttribute("data-newest");
+
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    await user.click(screen.getByRole("button", { name: "Details" }));
+    expect(rowTexts()).toHaveLength(3);
+  });
+
+  it("does not join different targets, different objects or rows with something between them", () => {
+    useGameStore.setState({
+      logHistory: [
+        damage(0, 7, "Jace"), damage(1, 8, "Sorin"),
+        tapped(2, 7), tapped(3, 8),
+        entry(4, "Draw"), entry(5, "Something else"), entry(6, "Draw"),
+        entry(7, "Gain", { turn: 1 }), entry(8, "Gain", { turn: 2 }),
+      ],
+    });
+    render(<GameLogPanel />);
+
+    expect(rowTexts()).toHaveLength(9);
+    expect(screen.queryByText(/×/)).not.toBeInTheDocument();
+  });
+
+  it("does not bring rows together that a search separates from what stood between them", async () => {
+    useGameStore.setState({ logHistory: [entry(0, "Draw"), entry(1, "Something else"), entry(2, "Draw")] });
+    const user = userEvent.setup();
+    render(<GameLogPanel />);
+
+    await user.click(screen.getByRole("button", { name: "Search game log" }));
+    await user.type(screen.getByRole("searchbox"), "Draw");
+    expect(rowTexts()).toHaveLength(2);
+  });
 });

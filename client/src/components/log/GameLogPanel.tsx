@@ -10,7 +10,9 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import {
   filterLogByView,
+  joinRows,
   logPresentation,
+  logRuns,
   timelineRowSeq,
   timelineRows,
   type LogView,
@@ -111,6 +113,12 @@ export function GameLogPanel() {
     () => new Set(rows.flatMap((row) => row.type === "divider" && row.divider.turnSegments ? [row.divider.turn] : [])),
     [rows],
   );
+  // Only the Timeline joins: Details and Diagnostics keep every row, as do Copy and Export.
+  const runs = useMemo(
+    () => (view === "timeline" ? logRuns(filterLogByView(logHistory, "timeline")) : null),
+    [logHistory, view],
+  );
+  const shownRows = useMemo(() => joinRows(rows, runs), [rows, runs]);
   const availableTurns = useMemo(() => uniqueTurns(logHistory), [logHistory]);
   const filterSignature = useMemo(
     () => JSON.stringify({
@@ -411,9 +419,10 @@ export function GameLogPanel() {
                   </div>
                 ) : (
                   <div role="list">
-                    {rows.map((row) => row.type === "entry" ? (
+                    {shownRows.map((row) => row.type === "entry" ? (
                       <LogEntry
-                        key={row.entry.seq}
+                        key={row.key}
+                        count={row.count}
                         entry={row.entry}
                         newest={row.entry.seq === newestSeq}
                         categoryLabel={t(CATEGORY_LABEL_KEYS[row.entry.category])}

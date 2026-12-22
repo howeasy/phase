@@ -1033,6 +1033,7 @@
     "options": "Opções do registro",
     "show": "Mostrar",
     "filtered": "Filtrado",
+    "times": "{{times}} vezes",
     "clearFilters": "Limpar filtros",
     "searchLabel": "Pesquisar no registro do jogo",
     "noMatchingEvents": "Nenhum evento correspondente",

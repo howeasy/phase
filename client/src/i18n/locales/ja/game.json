@@ -1089,6 +1089,7 @@
     "options": "ログのオプション",
     "show": "表示",
     "filtered": "絞り込み中",
+    "times": "{{times}}回",
     "clearFilters": "絞り込みを解除",
     "searchLabel": "対戦ログを検索",
     "noMatchingEvents": "一致する記録はありません",

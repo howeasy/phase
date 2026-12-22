@@ -2027,6 +2027,7 @@
     "options": "日志选项",
     "show": "显示",
     "filtered": "已筛选",
+    "times": "{{times}}次",
     "clearFilters": "清除筛选",
     "closeLog": "关闭游戏日志",
     "companionMovedToHand": "{{player}}将行侣 {{cardName}} 置于手牌",

@@ -76,6 +76,68 @@ export function filterLogByView(
   });
 }
 
+/** A card dealing damage: copies of one card doing the same thing are one story. */
+function sourceMayDiffer(entry: GameLogEntry): boolean {
+  const [source, verb] = entry.segments;
+  return source?.type === "CardName" && verb?.type === "Text" && verb.value.startsWith(" deals ");
+}
+
+function sameSentence(a: GameLogEntry, b: GameLogEntry): boolean {
+  if (
+    a.game_number !== b.game_number || a.turn !== b.turn || a.phase !== b.phase || a.category !== b.category
+    || a.segments.length !== b.segments.length
+    || logPresentation(a).boundary !== "None" || logPresentation(b).boundary !== "None"
+  ) {
+    return false;
+  }
+  return a.segments.every((segment, index) => {
+    const other = b.segments[index]!;
+    if (index === 0 && segment.type === "CardName" && other.type === "CardName" && sourceMayDiffer(a)) {
+      return segment.value.name === other.value.name;
+    }
+    return JSON.stringify(segment) === JSON.stringify(other);
+  });
+}
+
+/**
+ * Which run of identical rows each row belongs to, by the run's first `seq`.
+ * Rows join only when every word, number, player and object matches, so give it
+ * the whole Timeline: a search or filter must not bring strangers together.
+ */
+export function logRuns(entries: GameLogEntry[]): Map<number, number> {
+  const runs = new Map<number, number>();
+  let head: GameLogEntry | undefined;
+  for (const entry of entries) {
+    if (!head || !sameSentence(head, entry)) head = entry;
+    runs.set(entry.seq, head.seq);
+  }
+  return runs;
+}
+
+export type LogShownRow =
+  | { type: "divider"; divider: LogDivider }
+  /** `entry` is the newest of the joined rows; `key` stays as the run grows. */
+  | { type: "entry"; key: number; entry: GameLogEntry; count: number };
+
+export function joinRows(rows: LogTimelineRow[], runs: ReadonlyMap<number, number> | null): LogShownRow[] {
+  const shown: LogShownRow[] = [];
+  for (const row of rows) {
+    if (row.type === "divider") {
+      shown.push(row);
+      continue;
+    }
+    const key = runs?.get(row.entry.seq) ?? row.entry.seq;
+    const last = shown[shown.length - 1];
+    if (last?.type === "entry" && last.key === key) {
+      last.entry = row.entry;
+      last.count += 1;
+    } else {
+      shown.push({ type: "entry", key, entry: row.entry, count: 1 });
+    }
+  }
+  return shown;
+}
+
 /**
  * Replaces retained boundary entries with a divider before the next retained
  * content row. A pending turn and phase coalesce into one divider. Explicit

@@ -1033,6 +1033,7 @@
     "options": "Protokolloptionen",
     "show": "Anzeigen",
     "filtered": "Gefiltert",
+    "times": "{{times}}-mal",
     "clearFilters": "Filter löschen",
     "searchLabel": "Spielprotokoll durchsuchen",
     "noMatchingEvents": "Keine passenden Ereignisse",
