@@ -23,6 +23,7 @@
 # family=consumer  `apply_pending_post_replacement_effect(...)` or
 #                  `dispatch_pending_post_replacement_effect(...)` call
 #
+crates/engine/src/analysis/repetition_delta.rs	walk_post_replacement_drain	resolved	1
 crates/engine/src/game/combat_damage.rs	fire_batch_prevention_riders	install	1
 crates/engine/src/game/combat_damage.rs	fire_batch_prevention_riders	resolved	1
 crates/engine/src/game/effects/attach.rs	deliver_attach	consumer	1
@@ -45,7 +46,7 @@ crates/engine/src/game/engine_replacement.rs	settle_liminal_token_entry_replacem
 crates/engine/src/game/engine_replacement.rs	settle_outside_game_entry	consumer	1
 crates/engine/src/game/planechase.rs	planeswalk_through_replacements	consumer	1
 crates/engine/src/game/replacement.rs	apply_replacement_with	stash	2
-crates/engine/src/game/replacement.rs	apply_replacement_with	template	5
+crates/engine/src/game/replacement.rs	apply_replacement_with	template	6
 crates/engine/src/game/replacement.rs	captured_replacement_continuation	resolved	1
 crates/engine/src/game/replacement.rs	continue_replacement_impl	template	1
 crates/engine/src/game/replacement.rs	drain_combat_damage_continuation	consumer	1
