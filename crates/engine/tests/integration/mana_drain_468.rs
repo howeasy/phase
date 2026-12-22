@@ -13,9 +13,10 @@ use engine::database::card_db::CardDatabase;
 use engine::game::replay::{ReplayError, ReplayPlayer};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
-use engine::types::actions::GameAction;
+use engine::types::actions::{AlternativeCastDecision, GameAction};
 use engine::types::events::GameEvent;
-use engine::types::game_state::{GameState, PersistedGameState, WaitingFor};
+use engine::types::format::FormatConfig;
+use engine::types::game_state::{CastingVariant, GameState, PersistedGameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -668,4 +669,342 @@ fn overwhelming_intellect_draws_the_countered_creatures_mana_value() {
     let state = runner.state();
     assert_eq!(state.objects[&creature].zone, Zone::Graveyard, "countered");
     assert_eq!(state.players[0].hand.len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// The amount is the spell's mana value as it last was on the stack, for every
+// way that value can be lost when the card moves. Real card rows, P1 casting on
+// their own turn and P0 countering with the printed Mana Drain.
+// ---------------------------------------------------------------------------
+
+struct RealBoard {
+    scenario: GameScenario,
+    db: &'static CardDatabase,
+    drain: ObjectId,
+}
+
+fn real_board() -> Option<RealBoard> {
+    let db = shared_card_db()?;
+    let mut scenario = board(Phase::PreCombatMain);
+    let drain = scenario.add_real_card(P0, "Mana Drain", Zone::Hand, db);
+    for _ in 0..2 {
+        scenario.add_real_card(P0, "Island", Zone::Battlefield, db);
+    }
+    let mana = [
+        ManaType::White,
+        ManaType::Blue,
+        ManaType::Black,
+        ManaType::Red,
+        ManaType::Green,
+    ]
+    .into_iter()
+    .flat_map(|color| units(color, 8))
+    .collect();
+    scenario.with_mana_pool(P1, mana);
+    Some(RealBoard {
+        scenario,
+        db,
+        drain,
+    })
+}
+
+fn p1_turn(scenario: GameScenario) -> GameRunner {
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.active_player = P1;
+    state.priority_player = P1;
+    state.waiting_for = WaitingFor::Priority { player: P1 };
+    runner
+}
+
+/// P0 counters `spell` (shown on the stack as `face`) with Mana Drain; returns
+/// the {C} in P0's pool at P0's next main phase.
+fn drained(runner: &mut GameRunner, drain: ObjectId, spell: ObjectId, face: &str) -> usize {
+    assert_eq!(
+        runner.state().objects[&spell].name,
+        face,
+        "reach: stack face"
+    );
+    if matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1) {
+        pass(runner);
+    }
+    runner.cast(drain).target_object(spell).resolve();
+    assert!(
+        !runner.state().stack.iter().any(|entry| entry.id == spell),
+        "reach: countered"
+    );
+    assert!(
+        !runner.state().battlefield.iter().any(|id| *id == spell),
+        "reach: did not resolve"
+    );
+    assert_eq!(runner.state().delayed_triggers.len(), 1, "reach: installed");
+    advance_to_next_main(runner);
+    runner.advance_until_stack_empty();
+    colorless(runner)
+}
+
+#[test]
+fn disturbed_spell_pays_its_front_face_mana_value() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Lunarch Veteran", Zone::Graveyard, db);
+    let mut runner = p1_turn(scenario);
+    runner
+        .cast(spell)
+        .casting_variant(CastingVariant::Disturb)
+        .commit();
+    assert_eq!(drained(&mut runner, drain, spell, "Luminous Phantom"), 1);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Exile);
+}
+
+#[test]
+fn flashback_spell_exiled_on_counter_pays_its_mana_value() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Think Twice", Zone::Graveyard, db);
+    let mut runner = p1_turn(scenario);
+    runner.cast(spell).commit();
+    assert_eq!(drained(&mut runner, drain, spell, "Think Twice"), 2);
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Exile);
+}
+
+#[test]
+fn escaped_spell_pays_its_mana_value_not_its_escape_cost() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Cling to Dust", Zone::Graveyard, db);
+    let fuel: Vec<ObjectId> = (0..5)
+        .map(|_| scenario.add_real_card(P1, "Island", Zone::Graveyard, db))
+        .collect();
+    let target = scenario.add_real_card(P0, "Island", Zone::Graveyard, db);
+    let mut runner = p1_turn(scenario);
+    runner
+        .cast(spell)
+        .target_object(target)
+        .pay_cost_with(&fuel)
+        .commit();
+    assert_eq!(drained(&mut runner, drain, spell, "Cling to Dust"), 1);
+}
+
+#[test]
+fn foretold_spell_cast_from_exile_pays_its_mana_value() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Augury Raven", Zone::Hand, db);
+    for _ in 0..6 {
+        scenario.add_real_card(P1, "Island", Zone::Battlefield, db);
+    }
+    let mut runner = p1_turn(scenario);
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::Foretell {
+            object_id: spell,
+            card_id,
+        })
+        .expect("foretell");
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Exile, "reach");
+    let turn = runner.state().turn_number;
+    for _ in 0..150 {
+        let state = runner.state();
+        if state.turn_number > turn
+            && state.active_player == P1
+            && state.phase == Phase::PreCombatMain
+        {
+            break;
+        }
+        match state.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner
+                    .act(GameAction::DeclareAttackers {
+                        attacks: vec![],
+                        bands: vec![],
+                    })
+                    .expect("no attacks");
+            }
+            _ => pass(&mut runner),
+        }
+    }
+    runner.cast(spell).commit();
+    assert_eq!(drained(&mut runner, drain, spell, "Augury Raven"), 4);
+}
+
+#[test]
+fn countered_commander_pays_its_mana_value() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Isamaru, Hound of Konda", Zone::Command, db);
+    scenario.with_commander(spell);
+    let mut runner = p1_turn(scenario);
+    runner.state_mut().format_config = FormatConfig::commander();
+    runner.cast(spell).commit();
+    assert_eq!(
+        drained(&mut runner, drain, spell, "Isamaru, Hound of Konda"),
+        1
+    );
+}
+
+#[test]
+fn modal_back_face_pays_its_own_mana_value() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Esika, God of the Tree", Zone::Hand, db);
+    let mut runner = p1_turn(scenario);
+    runner.cast(spell).modal_back_face(true).commit();
+    assert_eq!(
+        drained(&mut runner, drain, spell, "The Prismatic Bridge"),
+        5
+    );
+}
+
+#[test]
+fn adventure_spell_pays_the_adventure_mana_value() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Bonecrusher Giant", Zone::Hand, db);
+    let mut runner = p1_turn(scenario);
+    runner
+        .cast(spell)
+        .adventure_face(false)
+        .target_player(P0)
+        .commit();
+    assert_eq!(drained(&mut runner, drain, spell, "Stomp"), 2);
+}
+
+#[test]
+fn split_half_pays_the_cast_half() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Fire", Zone::Hand, db);
+    let target = scenario.add_real_card(P0, "Island", Zone::Battlefield, db);
+    let mut runner = p1_turn(scenario);
+    runner
+        .cast(spell)
+        .modal_back_face(true)
+        .target_object(target)
+        .commit();
+    assert_eq!(drained(&mut runner, drain, spell, "Ice"), 2);
+}
+
+#[test]
+fn countered_copy_of_a_spell_pays_the_copied_mana_value() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let original = scenario.add_real_card(P1, "Think Twice", Zone::Hand, db);
+    let reverberate = scenario.add_real_card(P1, "Reverberate", Zone::Hand, db);
+    let mut runner = p1_turn(scenario);
+    runner.cast(original).commit();
+    runner.cast(reverberate).target_object(original).commit();
+    pass(&mut runner);
+    pass(&mut runner);
+    let copy = runner.state().stack.last().expect("the copy").id;
+    assert!(copy != original && copy != reverberate, "reach: a copy");
+    assert_eq!(drained(&mut runner, drain, copy, "Think Twice"), 2);
+}
+
+#[test]
+fn real_x_spell_pays_the_chosen_x() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Stroke of Genius", Zone::Hand, db);
+    let mut runner = p1_turn(scenario);
+    runner.cast(spell).x(3).target_player(P1).commit();
+    assert_eq!(drained(&mut runner, drain, spell, "Stroke of Genius"), 6);
+}
+
+#[test]
+fn face_down_spell_pays_nothing() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    let spell = scenario.add_real_card(P1, "Willbender", Zone::Hand, db);
+    let mut runner = p1_turn(scenario);
+    runner
+        .cast(spell)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .commit();
+    assert!(runner.state().objects[&spell].face_down, "reach: face down");
+    let face = runner.state().objects[&spell].name.clone();
+    assert_eq!(drained(&mut runner, drain, spell, &face), 0);
+}
+
+#[test]
+fn spell_with_no_mana_cost_pays_nothing() {
+    let Some(RealBoard {
+        mut scenario,
+        db,
+        drain,
+    }) = real_board()
+    else {
+        return;
+    };
+    scenario.add_real_card(P1, "Omniscience", Zone::Battlefield, db);
+    let spell = scenario.add_real_card(P1, "Ancestral Vision", Zone::Hand, db);
+    let mut runner = p1_turn(scenario);
+    runner.cast(spell).free_cast().target_player(P1).commit();
+    assert_eq!(drained(&mut runner, drain, spell, "Ancestral Vision"), 0);
 }

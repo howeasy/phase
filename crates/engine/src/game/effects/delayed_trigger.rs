@@ -2233,15 +2233,14 @@ fn snapshot_parent_dependent_quantities(
 /// create one are refused on playback, so note it before the snapshot erases the
 /// reference. Card data cannot hide this: it depends only on the amount's shape.
 fn record_spell_mana_payment(count: &QuantityExpr) {
-    snapshot_quantity_leaves(&mut count.clone(), &|qty| {
-        if matches!(
+    if count.any_ref(&mut |qty| {
+        matches!(
             qty,
             QuantityRef::ObjectManaValue { .. } | QuantityRef::ManaSpentToCast { .. }
-        ) {
-            crate::game::lifecycle::record_delayed_spell_mana_payment();
-        }
-        None
-    });
+        )
+    }) {
+        crate::game::lifecycle::record_delayed_spell_mana_payment();
+    }
 }
 
 /// Walks the delayed payload chain. `first_instruction_amount` is the creation-time amount

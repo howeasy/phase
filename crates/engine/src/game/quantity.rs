@@ -597,11 +597,22 @@ pub(crate) fn departed_mana_value(state: &GameState, pin: ObjectIncarnationRef) 
     if pin.is_current(state) {
         return None;
     }
-    state
+    let lki = state
         .lki_by_incarnation
         .get(&pin.object_id)?
-        .get(&pin.incarnation)
-        .map(|lki| lki.mana_value)
+        .get(&pin.incarnation)?;
+    // CR 202.3b + CR 712.8c: a nonmodal back face has its front face's mana
+    // value. The exit record holds the back face's own (absent) cost, so when
+    // the card now stores that very face behind its front, read the front.
+    let front = state.objects.get(&pin.object_id).filter(|obj| {
+        super::transform::stored_double_face(obj).is_some_and(|back| {
+            matches!(
+                back.layout_kind,
+                None | Some(crate::types::card::LayoutKind::Transform)
+            ) && back.name == lki.name
+        })
+    });
+    Some(front.map_or(lki.mana_value, |obj| obj.mana_cost.mana_value()))
 }
 
 /// CR 608.2h + CR 400.7: the characteristic view for one selected target
