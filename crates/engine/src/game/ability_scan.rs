@@ -1991,9 +1991,12 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc
         }
         Effect::SearchLibrary {
-            // Source zones, reveal flag and the destination split (zones + fixed
-            // count/tap selector) are leaf values.
+            // Source zones, their policy, reveal flag and the destination split
+            // (zones + fixed count/tap selector) are leaf values. The zone
+            // election a `ChooseSubset` policy raises is covered by the
+            // conservative base below.
             source_zones: _,
+            zone_policy: _,
             filter,
             count,
             reveal: _,

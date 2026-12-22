@@ -16,9 +16,9 @@ use crate::types::events::GameEvent;
 use crate::types::game_state::{
     ActionResult, BatchCompletion, CastOfferKind, ChangeZoneCountPolicy, ChosenDamageSource,
     ContinuationXAnnouncement, CopyChosenSelection, CostResume, GameState,
-    LibraryPlacementContinuation, ManaAmountComposition, OutsideGameChoiceSource, PayCostKind,
-    PayableResource, PendingContinuation, PendingPlayerScopeSacrificeCompletion, WaitingFor,
-    ZoneOpponentChooserPurpose,
+    LibraryPlacementContinuation, ManaAmountComposition, NamedChoicePurpose,
+    OutsideGameChoiceSource, PayCostKind, PayableResource, PendingContinuation,
+    PendingPlayerScopeSacrificeCompletion, WaitingFor, ZoneOpponentChooserPurpose,
 };
 use crate::types::identifiers::{ObjectId, TrackedSetId};
 use crate::types::resolved_commands::{
@@ -10363,6 +10363,35 @@ pub(super) fn handle_resolution_choice(
             resume_with_error_propagation(state, events)?;
             ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
         }
+        // CR 608.2d + CR 701.23a: the zones of an "and/or" search. Matched on the
+        // purpose ahead of every generic named-choice arm, so an incoherent
+        // election is rejected here and never recorded as a named choice.
+        (
+            WaitingFor::NamedChoice {
+                purpose: Some(NamedChoicePurpose::SearchZones),
+                player,
+                options,
+                source,
+                ..
+            },
+            GameAction::ChooseOption { choice },
+        ) => {
+            if !options.contains(&choice) {
+                return Err(EngineError::InvalidAction(format!(
+                    "'{choice}' is not one of the offered search zones"
+                )));
+            }
+            effects::search_library::settle_search_zone_election(
+                state,
+                player,
+                source.as_ref(),
+                &choice,
+            )
+            .map_err(|error| EngineError::InvalidAction(error.to_string()))?;
+            set_priority(state, player);
+            resume_with_error_propagation(state, events)?;
+            ResolutionChoiceOutcome::WaitingFor(state.waiting_for.clone())
+        }
         (
             WaitingFor::NamedChoice {
                 choice_type: ChoiceType::Player { .. },
@@ -16290,6 +16319,7 @@ mod tests {
                     selection_constraint: SearchSelectionConstraint::None,
                     split: None,
                     source_zones: vec![Zone::Library],
+                    zone_policy: Default::default(),
                 },
                 Vec::new(),
                 source,
@@ -16510,6 +16540,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Library],
+                zone_policy: Default::default(),
             },
             Vec::new(),
             ObjectId(90_099),
@@ -16947,6 +16978,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Library],
+                zone_policy: Default::default(),
             },
             Vec::new(),
             ObjectId(90_122),

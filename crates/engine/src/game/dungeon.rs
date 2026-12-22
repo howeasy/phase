@@ -1547,6 +1547,7 @@ fn search_basic_land(source_id: ObjectId, controller: PlayerId) -> ResolvedAbili
             selection_constraint: SearchSelectionConstraint::None,
             split: None,
             source_zones: vec![crate::types::zones::Zone::Library],
+            zone_policy: Default::default(),
         },
         source_id,
         controller,

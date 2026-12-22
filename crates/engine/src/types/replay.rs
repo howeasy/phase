@@ -52,7 +52,11 @@ use crate::game::deck_loading::{AcceptedLimitedRegistration, DeckList};
 /// that removes an open explore prompt's chooser while the game continues; or
 /// an explore whose counter waits on a replacement order choice (CR 616.1) (see
 /// `EXPLORE_COMPLETION_FORMAT_VERSION`).
-pub const REPLAY_FORMAT_VERSION: u32 = 12;
+/// Version 13 records the zones a player elects for an "and/or" search
+/// (CR 608.2d + CR 701.23a). Versions 2–12 searched every listed zone without
+/// asking, so `ReplayPlayer` rejects an older recording at the action that opens
+/// the election (see `SEARCH_ZONE_ELECTION_FORMAT_VERSION`).
+pub const REPLAY_FORMAT_VERSION: u32 = 13;
 
 /// First format version that records the named owner of a priority pass.
 pub const OWNED_PRIORITY_PASS_FORMAT_VERSION: u32 = 9;
@@ -63,6 +67,10 @@ pub const AUTO_PASS_EXPIRY_FORMAT_VERSION: u32 = 11;
 
 /// First format version with explore completion publication (CR 701.44b, CR 701.44c, CR 603.2g).
 pub const EXPLORE_COMPLETION_FORMAT_VERSION: u32 = 12;
+
+/// First format version that records the zones elected for an "and/or" search
+/// (CR 608.2d + CR 701.23a).
+pub const SEARCH_ZONE_ELECTION_FORMAT_VERSION: u32 = 13;
 
 pub const STICKER_SELECTION_FORMAT_VERSION: u32 = 6;
 

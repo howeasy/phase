@@ -15080,6 +15080,11 @@ fn the_five_doctors_unkicked_puts_the_doctors_into_the_hand() {
         .id();
     let mut runner = scenario.build();
     let mut events = runner.cast(spell).resolve().events().to_vec();
+    events.extend(crate::support::elect_search_zones(
+        &mut runner,
+        P0,
+        "Graveyard + Library",
+    ));
     let WaitingFor::SearchChoice { cards, .. } = runner.state().waiting_for.clone() else {
         panic!(
             "expected SearchChoice, got {:?}",

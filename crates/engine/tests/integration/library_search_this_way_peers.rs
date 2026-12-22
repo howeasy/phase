@@ -52,14 +52,15 @@ use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::{GameEvent, PlayerActionKind};
 use engine::types::game_state::{
-    PersistedGameState, PersistedRestoreFinalization, StackEntryKind, WaitingFor,
+    NamedChoicePurpose, PersistedGameState, PersistedRestoreFinalization, StackEntryKind,
+    WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
-use crate::support::shared_card_db;
+use crate::support::{elect_search_zones, shared_card_db};
 
 const SAGA_NAME: &str = "The Hunger Tide Rises";
 
@@ -172,6 +173,7 @@ fn drain_order_triggers(runner: &mut GameRunner) {
 fn resolve_chapter_iv_choices(
     runner: &mut GameRunner,
     sacrifice: &[ObjectId],
+    zones: &str,
     search_pick: ObjectId,
     events: &mut Vec<GameEvent>,
 ) -> bool {
@@ -220,6 +222,11 @@ fn resolve_chapter_iv_choices(
                     );
                 }
             }
+            // CR 608.2d: "your library and/or graveyard".
+            WaitingFor::NamedChoice {
+                purpose: Some(NamedChoicePurpose::SearchZones),
+                ..
+            } => events.extend(elect_search_zones(runner, P0, zones)),
             WaitingFor::SearchChoice {
                 player,
                 cards,
@@ -307,8 +314,17 @@ fn hunger_tide_case(found: Zone, muzzled: bool) -> (GameRunner, HungerOutcome, O
 
     trigger_chapter_iv_via_saga_lore_counter(&mut runner, saga_id);
     let mut events = Vec::new();
-    let search_offered =
-        resolve_chapter_iv_choices(&mut runner, &[fodder_a, fodder_b], finder, &mut events);
+    let zones = match found {
+        Zone::Graveyard => "Graveyard",
+        _ => "Library",
+    };
+    let search_offered = resolve_chapter_iv_choices(
+        &mut runner,
+        &[fodder_a, fodder_b],
+        zones,
+        finder,
+        &mut events,
+    );
     let completed = runner.state().stack.is_empty()
         && runner.state().resolution_stack.is_empty()
         && matches!(runner.state().waiting_for, WaitingFor::Priority { .. });
@@ -355,6 +371,81 @@ fn hunger_tide_chapter_iv_library_search_shuffles_once_after_a_search() {
         outcome.completed,
         "chapter IV resolves to an empty stack at priority: {outcome:?}"
     );
+}
+
+/// CR 608.2d + CR 701.24a: the library could be searched and is left out, so nothing shuffles.
+#[test]
+fn hunger_tide_chapter_iv_graveyard_election_does_not_shuffle() {
+    let (runner, outcome, finder) = hunger_tide_case(Zone::Graveyard, false);
+    assert!(outcome.search_offered && outcome.completed, "{outcome:?}");
+    assert_eq!(runner.state().objects[&finder].zone, Zone::Battlefield);
+    assert_eq!(
+        count_action(&outcome.events, PlayerActionKind::SearchedLibrary),
+        0
+    );
+    assert_eq!(
+        count_action(&outcome.events, PlayerActionKind::ShuffledLibrary),
+        0
+    );
+}
+
+/// CR 202.3e + CR 107.1c: with no creature sacrificed the cap is 0, which Hangarback Walker's printed {X}{X}
+/// meets in a library and Llanowar Elves' {G} does not. The count survives the election.
+#[test]
+fn hunger_tide_chapter_iv_without_sacrifices_finds_an_x_cost_creature() {
+    let db = shared_card_db().expect("integration card fixture");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let saga_id = scenario.add_real_card(P0, SAGA_NAME, Zone::Battlefield, db);
+    let walker = scenario.add_real_card(P0, "Hangarback Walker", Zone::Library, db);
+    let elves = scenario.add_real_card(P0, "Llanowar Elves", Zone::Library, db);
+    const COVER: [&str; 10] = ["Cover Card"; 10];
+    scenario.with_library_top(P0, &COVER);
+    scenario.with_library_top(P1, &COVER);
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&saga_id)
+        .unwrap()
+        .counters_mut(Reader::Outside)
+        .insert(CounterType::Lore, 3);
+    trigger_chapter_iv_via_saga_lore_counter(&mut runner, saga_id);
+
+    let mut events = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::EffectZoneChoice { min_count: 0, .. } => events.extend(
+                runner
+                    .act(GameAction::SelectCards { cards: vec![] })
+                    .expect("sacrificing no creature is allowed")
+                    .events,
+            ),
+            WaitingFor::NamedChoice { .. } => break,
+            _ => {
+                drain_order_triggers(&mut runner);
+                pass_priority_while_legal(&mut runner, &mut events);
+            }
+        }
+    }
+    events.extend(elect_search_zones(&mut runner, P0, "Library"));
+    let WaitingFor::SearchChoice { cards, .. } = runner.state().waiting_for.clone() else {
+        panic!("expected the search, got {:?}", runner.state().waiting_for);
+    };
+    assert_eq!(cards, [walker], "{elves:?} costs more than 0");
+    events.extend(
+        runner
+            .act(GameAction::SelectCards { cards })
+            .expect("the Walker is legal")
+            .events,
+    );
+    // CR 704.5f: a 0/0 dies at once; the event log holds its arrival.
+    assert!(events.iter().any(|event| matches!(
+        event,
+        GameEvent::ZoneChanged { object_id, from: Some(Zone::Library), to: Zone::Battlefield, .. }
+            if *object_id == walker
+    )));
+    assert_eq!(count_action(&events, PlayerActionKind::ShuffledLibrary), 1);
 }
 
 #[test]

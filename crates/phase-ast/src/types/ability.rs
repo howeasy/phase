@@ -1230,6 +1230,32 @@ pub enum ChooseFromZoneConstraint {
     },
 }
 
+/// CR 701.23a + CR 608.2d: Which of the zones a search lists are searched.
+///
+/// The connective printed in the zone list decides it. "Your library and
+/// graveyard" searches both. "Your library and/or graveyard" lets the searcher
+/// announce any nonempty combination of the listed zones while the effect is
+/// being applied, so a library that was not chosen is not searched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SearchZonePolicy {
+    /// Every listed zone is searched.
+    #[default]
+    AllListed,
+    /// The searcher chooses which of the listed zones to search.
+    ChooseSubset,
+}
+
+impl SearchZonePolicy {
+    /// True for the default, so only an elective search carries the field in
+    /// serialized card data.
+    pub fn is_all_listed(&self) -> bool {
+        match self {
+            SearchZonePolicy::AllListed => true,
+            SearchZonePolicy::ChooseSubset => false,
+        }
+    }
+}
+
 /// Selection constraint applied to multi-card library searches at the
 /// `WaitingFor::SearchChoice` step. Lives one abstraction up from `count` /
 /// `up_to` so the engine can reject illegal combinations and the AI can
@@ -27377,6 +27403,10 @@ pub enum Effect {
             skip_serializing_if = "is_default_search_zones"
         )]
         source_zones: Vec<Zone>,
+        /// CR 608.2d: Whether every zone in `source_zones` is searched, or the
+        /// searcher first chooses which of them to search ("and/or").
+        #[serde(default, skip_serializing_if = "SearchZonePolicy::is_all_listed")]
+        zone_policy: SearchZonePolicy,
         /// What cards can be found.
         filter: TargetFilter,
         /// How many cards to find (usually 1). `QuantityExpr` so the count can be

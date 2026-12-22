@@ -379,6 +379,8 @@ fn source_counter_rider_sacrifices_source_not_triggering_object() {
     // Reach-guard: the trigger body ran through the counter placement AND the
     // sacrifice gate — the "If you do" search prompt only surfaces after a
     // sacrifice was performed, so neither zone assertion below is vacuous.
+    // CR 608.2d: "your hand and/or library" first asks which zones to search.
+    crate::support::elect_search_zones(&mut runner, P0, "Library");
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::SearchChoice { .. }),
         "the post-sacrifice search prompt must surface, got {:?}",

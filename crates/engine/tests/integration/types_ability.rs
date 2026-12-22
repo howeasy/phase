@@ -3,8 +3,8 @@
 use engine::types::ability::{
     default_mana_production, CombineSource, ControllerRef, EachDamageRecipient, Effect,
     EffectScope, ExtraPhaseAnchor, ExtraPhaseRecipient, ManaTargetRole, PerPlayerScope,
-    PerpetualModification, PtValue, QuantityExpr, TapStateChange, TargetFilter, TypedFilter,
-    ZoneOwner,
+    PerpetualModification, PtValue, QuantityExpr, SearchZonePolicy, TapStateChange, TargetFilter,
+    TypedFilter, ZoneOwner,
 };
 use engine::types::phase::{PhaseGroup, TurnSegment};
 use engine::types::zones::Zone;
@@ -128,6 +128,32 @@ fn assert_constant_arm(mut effect: Effect, constant: &TargetFilter) {
 /// half, by pointer equality). A variant moved between one function's
 /// `Some` and `None` sides fails the structural half; an arm whose twin
 /// addresses another field fails the behavioural half on its sample.
+/// CR 701.23a + CR 608.2d: card data written before the zone election carries no
+/// policy and searches every listed zone; an elected policy survives a round trip.
+#[test]
+fn search_zone_policy_defaults_to_every_listed_zone() {
+    let search = |zone_policy| Effect::SearchLibrary {
+        source_zones: vec![Zone::Graveyard, Zone::Library],
+        zone_policy,
+        filter: TargetFilter::Any,
+        count: QuantityExpr::Fixed { value: 1 },
+        reveal: false,
+        target_player: None,
+        selection_constraint: Default::default(),
+        split: None,
+    };
+    let every_zone = search(SearchZonePolicy::AllListed);
+    let json = serde_json::to_value(&every_zone).unwrap();
+    assert!(json.get("source_zones").is_some(), "reach: {json}");
+    assert!(json.get("zone_policy").is_none(), "{json}");
+    assert_eq!(serde_json::from_value::<Effect>(json).unwrap(), every_zone);
+
+    let elective = search(SearchZonePolicy::ChooseSubset);
+    let json = serde_json::to_value(&elective).unwrap();
+    assert_eq!(json["zone_policy"], "ChooseSubset");
+    assert_eq!(serde_json::from_value::<Effect>(json).unwrap(), elective);
+}
+
 #[test]
 fn target_filter_mut_is_target_filters_twin() {
     // Routed through the repo's single comment-policy authority
@@ -276,6 +302,7 @@ fn target_filter_mut_is_target_filters_twin() {
     };
     let search_library = |target_player: Option<TargetFilter>| Effect::SearchLibrary {
         source_zones: vec![Zone::Library],
+        zone_policy: Default::default(),
         filter: creature(),
         count: fixed_one(),
         reveal: false,

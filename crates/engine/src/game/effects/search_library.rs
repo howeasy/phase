@@ -7,15 +7,15 @@ use crate::game::object_reads::Reader;
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::static_abilities::prohibition_scope_matches_player;
 use crate::types::ability::{
-    Effect, EffectError, EffectKind, LibraryPosition, ParentTargetMissingReason, QuantityExpr,
-    ResolvedAbility, SearchOrderingHint, SearchSelectionConstraint, SharedQuality,
-    SharedQualityRelation, SubAbilityLink, TargetFilter, TargetRef,
+    ChoiceType, Effect, EffectError, EffectKind, LibraryPosition, ParentTargetMissingReason,
+    QuantityExpr, ResolvedAbility, SearchOrderingHint, SearchSelectionConstraint, SearchZonePolicy,
+    SharedQuality, SharedQualityRelation, SubAbilityLink, TargetFilter, TargetRef,
 };
 use crate::types::card_type::is_land_subtype;
 use crate::types::events::{GameEvent, PlayerActionKind};
 use crate::types::game_state::{
     ActiveLibrarySearch, ActiveSearchDecisionAuthority, ActiveSearchDecisionControl, GameState,
-    WaitingFor,
+    NamedChoicePurpose, NamedChoiceSource, NamedChoiceSourceBinding, WaitingFor,
 };
 use crate::types::identifiers::ObjectIncarnationRef;
 use crate::types::player::PlayerId;
@@ -396,11 +396,25 @@ fn search_filter_has_stated_quality(filter: &TargetFilter) -> bool {
     }
 }
 
-// CR 701.23b: Hidden-zone searches with a stated quality can fail to find
-// some or all matching cards without converting the search filter into a
-// selection-time constraint.
-fn allows_hidden_zone_partial_find(filter: &TargetFilter, source_zones: &[Zone]) -> bool {
-    source_zones == [Zone::Library] && search_filter_has_stated_quality(filter)
+// CR 701.23b + CR 400.2: a search of a hidden zone for cards with a stated
+// quality can fail to find some or all of them, without converting the search
+// filter into a selection-time constraint. The permission covers the hidden
+// zone's cards only, so once a matching card lies in a searched public zone the
+// player must find one — any offered one, not necessarily that card.
+fn allows_hidden_zone_partial_find(
+    state: &GameState,
+    filter: &TargetFilter,
+    searched_zones: &[Zone],
+    candidates: &[ObjectIncarnationRef],
+) -> bool {
+    search_filter_has_stated_quality(filter)
+        && searched_zones.iter().any(|zone| !zone.is_public())
+        && !candidates.iter().any(|candidate| {
+            state
+                .objects
+                .get(&candidate.object_id)
+                .is_some_and(|object| object.zone.is_public())
+        })
 }
 
 #[derive(Clone)]
@@ -438,7 +452,9 @@ pub(crate) fn search_ordering_hint(
         SearchDisposition {
             selected_targets_bound: true,
             ordering: SearchOrderingHint::Unordered,
-            searched_library_owner: known_search_library_owner(ability),
+            searched_library_owner: search_reaches_library(state, ability)
+                .then(|| known_search_library_owner(ability))
+                .flatten(),
             selection_limit,
         },
     );
@@ -458,6 +474,25 @@ struct SearchDisposition {
     ordering: SearchOrderingHint,
     searched_library_owner: Option<PlayerId>,
     selection_limit: usize,
+}
+
+/// CR 101.2 + CR 701.23a: whether this search looks through a library at all —
+/// not when the searcher left it out of an elective zone list, nor when a
+/// "can't search libraries" effect removes it.
+fn search_reaches_library(state: &GameState, ability: &ResolvedAbility) -> bool {
+    let Effect::SearchLibrary {
+        target_player,
+        source_zones,
+        ..
+    } = &ability.effect
+    else {
+        return false;
+    };
+    search_participants(state, ability, target_player.as_ref(), source_zones).is_some_and(
+        |(_, _, library_prohibited)| {
+            searchable_zones(source_zones, library_prohibited).contains(&Zone::Library)
+        },
+    )
 }
 
 fn known_search_library_owner(ability: &ResolvedAbility) -> Option<PlayerId> {
@@ -690,6 +725,174 @@ fn search_participants(
     Some((searcher, searched_zone_owner, library_prohibited))
 }
 
+/// CR 101.2 + CR 609.3: the listed zones this search can look through. A
+/// prohibition on searching libraries removes the library and nothing else.
+fn searchable_zones(source_zones: &[Zone], library_prohibited: bool) -> Vec<Zone> {
+    source_zones
+        .iter()
+        .copied()
+        .filter(|zone| !(library_prohibited && *zone == Zone::Library))
+        .collect()
+}
+
+/// The public name of a zone in an election option.
+fn search_zone_label(zone: Zone) -> &'static str {
+    match zone {
+        Zone::Library => "Library",
+        Zone::Hand => "Hand",
+        Zone::Battlefield => "Battlefield",
+        Zone::Graveyard => "Graveyard",
+        Zone::Stack => "Stack",
+        Zone::Exile => "Exile",
+        Zone::Command => "Command",
+    }
+}
+
+/// CR 608.2d: every nonempty combination of `zones` with the option text that
+/// names it. This is the one mapping between a combination and its label: the
+/// prompt publishes it and the answer is decoded through it.
+///
+/// Contract for the AI: the full set is the last entry.
+fn zone_combinations(zones: &[Zone]) -> impl Iterator<Item = (String, Vec<Zone>)> + '_ {
+    (1usize..1 << zones.len()).map(move |mask| {
+        let chosen: Vec<Zone> = zones
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| mask & (1 << index) != 0)
+            .map(|(_, zone)| *zone)
+            .collect();
+        let label = chosen
+            .iter()
+            .map(|zone| search_zone_label(*zone))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        (label, chosen)
+    })
+}
+
+/// CR 608.2d + CR 701.23a: the prompt an "and/or" search opens before it looks
+/// anywhere: its searcher announces which of the listed zones to search.
+///
+/// `None` when nothing is chosen: the search names fixed zones, or at most one
+/// listed zone can be searched, which is then forced (CR 101.2). The options
+/// come from the listed zones and the prohibitions alone. What those zones
+/// contain is never read, so the prompt discloses nothing about them.
+pub(super) fn search_zone_election_prompt(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<WaitingFor> {
+    let Effect::SearchLibrary {
+        source_zones,
+        zone_policy: SearchZonePolicy::ChooseSubset,
+        target_player,
+        ..
+    } = &ability.effect
+    else {
+        return None;
+    };
+    let (searcher, _, library_prohibited) =
+        search_participants(state, ability, target_player.as_ref(), source_zones)?;
+    let zones = searchable_zones(source_zones, library_prohibited);
+    if zones.len() < 2 {
+        return None;
+    }
+    let options: Vec<String> = zone_combinations(&zones).map(|(label, _)| label).collect();
+    Some(WaitingFor::NamedChoice {
+        player: searcher,
+        purpose: Some(NamedChoicePurpose::SearchZones),
+        prior_quality_choices: Vec::new(),
+        substituted_quality: None,
+        decision_subject_id: None,
+        choice_type: ChoiceType::Labeled {
+            options: options.clone(),
+        },
+        options,
+        source: search_zone_election_source(state, ability),
+        persist_player: None,
+        free_entry: None,
+    })
+}
+
+/// CR 113.7a: the exact source the election is bound to. The source may already
+/// be gone — Gate to the Afterlife is sacrificed to pay for its own search — so
+/// the ability's latched context is preferred to the object.
+///
+/// CR 109.5: the binding names the ability's controller, not the controller of
+/// the object the source has since become. A source that has left no object and
+/// no latched context at all (a sacrificed token) leaves the prompt unbound; its
+/// owner is then the chooser alone, who is that same controller.
+fn search_zone_election_source(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<NamedChoiceSource> {
+    let mut context = ability.trigger_source.clone().or_else(|| {
+        state
+            .entering_or_live_object(ability.source_id)
+            .map(|source| crate::game::triggers::trigger_source_context_for_latch(state, source))
+    })?;
+    context.lki.controller = ability.controller;
+    Some(NamedChoiceSource::from_trigger_source(
+        context,
+        NamedChoiceSourceBinding::ResolutionContext,
+    ))
+}
+
+/// CR 608.2d + CR 701.23a: apply the searcher's announced zones to the parked
+/// search. Only that search's zone list changes: it becomes the elected
+/// combination and names fixed zones from then on, so resuming it searches
+/// exactly those zones and does not ask again.
+///
+/// Everything is validated before the state is touched. The caller has already
+/// checked `choice` against the options the prompt published.
+pub(crate) fn settle_search_zone_election(
+    state: &mut GameState,
+    player: PlayerId,
+    source: Option<&NamedChoiceSource>,
+    choice: &str,
+) -> Result<(), EffectError> {
+    let incoherent =
+        || EffectError::InvalidParam("no search is waiting for this zone choice".to_string());
+    let parked = &state
+        .active_ability_continuation()
+        .ok_or_else(incoherent)?
+        .chain;
+    let Effect::SearchLibrary {
+        source_zones,
+        zone_policy: SearchZonePolicy::ChooseSubset,
+        target_player,
+        ..
+    } = &parked.effect
+    else {
+        return Err(incoherent());
+    };
+    let bound_to_parked = source.is_none_or(|source| {
+        source.has_matching_context()
+            && source.binding == NamedChoiceSourceBinding::ResolutionContext
+            && source.prompt.identity.reference.object_id == parked.source_id
+            && source.prompt.controller == parked.controller
+    });
+    let asked_searcher = search_participants(state, parked, target_player.as_ref(), source_zones)
+        .is_some_and(|(searcher, _, _)| searcher == player);
+    if !bound_to_parked || !asked_searcher {
+        return Err(incoherent());
+    }
+    let elected = zone_combinations(source_zones)
+        .find_map(|(label, zones)| (label == choice).then_some(zones))
+        .ok_or_else(incoherent)?;
+    if let Some(Effect::SearchLibrary {
+        source_zones,
+        zone_policy,
+        ..
+    }) = state
+        .active_ability_continuation_frame_mut()
+        .map(|frame| &mut frame.pending.chain.effect)
+    {
+        *source_zones = elected;
+        *zone_policy = SearchZonePolicy::AllListed;
+    }
+    Ok(())
+}
+
 pub(super) fn optional_search_is_infeasible(state: &GameState, ability: &ResolvedAbility) -> bool {
     let Effect::SearchLibrary {
         target_player,
@@ -700,9 +903,7 @@ pub(super) fn optional_search_is_infeasible(state: &GameState, ability: &Resolve
         return false;
     };
     search_participants(state, ability, target_player.as_ref(), source_zones).is_none_or(
-        |(_, _, library_prohibited)| {
-            library_prohibited && source_zones.iter().all(|zone| *zone == Zone::Library)
-        },
+        |(_, _, library_prohibited)| searchable_zones(source_zones, library_prohibited).is_empty(),
     )
 }
 
@@ -724,6 +925,9 @@ pub(crate) fn prepare_effective_search(
                 selection_constraint,
                 split,
                 source_zones,
+                // CR 608.2d: `effects::resolve_chain_body` settles an election
+                // before the search is prepared; what is left is the zone list.
+                zone_policy: _,
             } => {
                 let (inner, up_to) = count.peel_up_to();
                 (
@@ -748,10 +952,7 @@ pub(crate) fn prepare_effective_search(
     else {
         return Ok(None);
     };
-    let effective_zones: Vec<_> = source_zones
-        .into_iter()
-        .filter(|zone| !(library_prohibited && *zone == Zone::Library))
-        .collect();
+    let effective_zones = searchable_zones(&source_zones, library_prohibited);
     if effective_zones.is_empty() {
         return Ok(None);
     }
@@ -797,7 +998,7 @@ pub(crate) fn prepare_effective_search(
         all_ids.extend(zone_ids);
     }
     let context = FilterContext::from_ability(ability);
-    let candidates = all_ids
+    let candidates: Vec<ObjectIncarnationRef> = all_ids
         .into_iter()
         .filter(|id| matches_target_filter_in_owner_zone(state, *id, &filter, &context))
         .filter_map(|id| {
@@ -836,6 +1037,8 @@ pub(crate) fn prepare_effective_search(
         cards: viewed_cards,
         audience: learned_audience,
     });
+    let allows_partial_find =
+        allows_hidden_zone_partial_find(state, &filter, &effective_zones, &candidates);
     Ok(Some(PreparedEffectiveSearch {
         searcher,
         effective_library_owner,
@@ -844,7 +1047,7 @@ pub(crate) fn prepare_effective_search(
         count,
         reveal,
         up_to,
-        allows_partial_find: allows_hidden_zone_partial_find(&filter, &effective_zones),
+        allows_partial_find,
         constraint,
         split,
         active_search,
@@ -1091,6 +1294,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -1109,6 +1313,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -1615,6 +1820,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: zones,
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -2036,6 +2242,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -2142,6 +2349,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Hand, Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -2221,6 +2429,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -2289,6 +2498,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -2473,6 +2683,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![TargetRef::Player(PlayerId(1))],
             ObjectId(105),
@@ -2759,6 +2970,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -2799,6 +3011,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -2902,6 +3115,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -3423,6 +3637,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -3469,6 +3684,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -3511,6 +3727,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(100),
@@ -3585,6 +3802,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9999),
@@ -3830,6 +4048,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9998),
@@ -3874,6 +4093,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9996),
@@ -3961,6 +4181,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![TargetRef::Object(destroyed)],
             ObjectId(9997),
@@ -4023,6 +4244,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![TargetRef::Object(destroyed)],
             ObjectId(9997),
@@ -4071,6 +4293,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![TargetRef::Player(PlayerId(1))],
             ObjectId(9996),
@@ -4115,6 +4338,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9995),
@@ -4166,6 +4390,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard],
+                zone_policy: Default::default(),
             },
             vec![TargetRef::Player(PlayerId(1))],
             ObjectId(9988),
@@ -4208,6 +4433,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Hand, Zone::Graveyard],
+                zone_policy: Default::default(),
             },
             vec![TargetRef::Player(PlayerId(1))],
             ObjectId(9989),
@@ -4292,6 +4518,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9990),
@@ -4367,6 +4594,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9991),
@@ -4412,6 +4640,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![TargetRef::Player(PlayerId(2))],
             ObjectId(9992),
@@ -4491,6 +4720,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![Zone::Graveyard, Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9993),
@@ -4546,6 +4776,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9994),
@@ -4611,6 +4842,7 @@ mod tests {
                 selection_constraint: SearchSelectionConstraint::None,
                 split: None,
                 source_zones: vec![crate::types::zones::Zone::Library],
+                zone_policy: Default::default(),
             },
             vec![],
             ObjectId(9995),

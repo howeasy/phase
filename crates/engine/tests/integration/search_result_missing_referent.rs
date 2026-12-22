@@ -8,7 +8,7 @@ use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
 use engine::types::counter::CounterType;
 use engine::types::events::{GameEvent, PlayerActionKind};
-use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, NamedChoicePurpose, WaitingFor};
 use engine::types::identifiers::{CardId, ObjectId, TrackedSetId};
 use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
@@ -1305,6 +1305,7 @@ fn dovins_dismissal_empty_search_leaves_the_returned_creature_on_the_library() {
         .cast(spell)
         .target_object(bear)
         .accept_optional()
+        .choose_option("Graveyard + Library")
         .resolve();
     assert!(
         outcome.events().iter().any(|e| matches!(
@@ -1389,6 +1390,17 @@ enum Pick {
 fn answer_searches(runner: &mut GameRunner, events: &mut Vec<GameEvent>, pick: Pick) {
     for _ in 0..12 {
         let action = match runner.state().waiting_for.clone() {
+            // CR 608.2d: search every zone the "and/or" offers.
+            WaitingFor::NamedChoice {
+                purpose: Some(NamedChoicePurpose::SearchZones),
+                options,
+                ..
+            } => {
+                assert_eq!(options, ["Graveyard", "Library", "Graveyard + Library"]);
+                GameAction::ChooseOption {
+                    choice: "Graveyard + Library".to_string(),
+                }
+            }
             WaitingFor::SearchChoice { cards, count, .. } => GameAction::SelectCards {
                 cards: match pick {
                     Pick::Found => cards.into_iter().take(count).collect(),
@@ -1933,4 +1945,85 @@ fn dovins_dismissal_found_search_keeps_the_returned_creature_on_the_library() {
     assert_complete(&runner);
     assert_eq!(runner.state().objects[&dovin].zone, Zone::Hand);
     assert_eq!(runner.state().players[1].library.iter().next(), Some(&bear));
+}
+
+/// CR 701.23b + CR 400.2: Verdant Crescendo names both zones and asks for neither. With Nissa, Nature's Artisan
+/// only in the library the second search may find nothing and still shuffles; with one in the graveyard a card
+/// must be found, and the copy in the library may be the one.
+#[test]
+fn verdant_crescendo_must_find_only_when_a_public_match_exists() {
+    for (graveyard_copy, pick_library) in [(false, false), (true, false), (true, true)] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let spell = scenario
+            .add_spell_to_hand_from_oracle(P0, "Verdant Crescendo", false, VERDANT)
+            .with_mana_cost(ManaCost::zero())
+            .id();
+        let land = scenario.add_basic_land(P0, ManaColor::Green);
+        let in_library = scenario
+            .add_creature(P0, "Nissa, Nature's Artisan", 1, 1)
+            .id();
+        let in_graveyard = graveyard_copy.then(|| {
+            scenario
+                .add_creature_to_graveyard(P0, "Nissa, Nature's Artisan", 1, 1)
+                .id()
+        });
+        let mut runner = scenario.build();
+        put_in_library(&mut runner, land);
+        put_in_library(&mut runner, in_library);
+
+        let mut events = runner.cast(spell).resolve().events().to_vec();
+        events.extend(
+            runner
+                .act(GameAction::SelectCards { cards: vec![land] })
+                .expect("the land is found")
+                .events,
+        );
+        assert_eq!(runner.state().objects[&land].zone, Zone::Battlefield);
+        assert!(runner.state().objects[&land].tapped);
+        let WaitingFor::SearchChoice {
+            player: P0,
+            cards,
+            count: 1,
+            ..
+        } = runner.state().waiting_for.clone()
+        else {
+            panic!("the second search opens: {:?}", runner.state().waiting_for);
+        };
+        assert_eq!(cards.len(), 1 + usize::from(graveyard_copy));
+        assert!(cards.contains(&in_library));
+
+        let empty = runner.act(GameAction::SelectCards { cards: vec![] });
+        assert_eq!(empty.is_err(), graveyard_copy);
+        let found = match (in_graveyard, pick_library) {
+            (None, _) => {
+                events.extend(empty.expect("nothing public matches").events);
+                None
+            }
+            (Some(_), true) => Some(in_library),
+            (Some(graveyard), false) => Some(graveyard),
+        };
+        if let Some(card) = found {
+            events.extend(
+                runner
+                    .act(GameAction::SelectCards { cards: vec![card] })
+                    .expect("any offered copy may be found")
+                    .events,
+            );
+        }
+        assert_complete(&runner);
+        for (card, home) in [
+            (Some(in_library), Zone::Library),
+            (in_graveyard, Zone::Graveyard),
+        ] {
+            let Some(card) = card else { continue };
+            let expected = if found == Some(card) {
+                Zone::Hand
+            } else {
+                home
+            };
+            assert_eq!(runner.state().objects[&card].zone, expected);
+        }
+        assert_eq!(shufflers(&events), vec![P0]);
+    }
 }

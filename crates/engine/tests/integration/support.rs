@@ -32,8 +32,9 @@ use engine::types::card::CardFace;
 use engine::types::counter::{CounterMatch, CounterType};
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    CastPaymentMode, GameState, NamedChoiceSource, NamedChoiceSourceBinding, PendingTriggerSummary,
-    PersistedGameState, PersistedRestoreError, PersistedRestoreFinalization, WaitingFor,
+    CastPaymentMode, GameState, NamedChoicePurpose, NamedChoiceSource, NamedChoiceSourceBinding,
+    PendingTriggerSummary, PersistedGameState, PersistedRestoreError, PersistedRestoreFinalization,
+    WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard};
@@ -740,6 +741,40 @@ pub fn pass_until_prompt(runner: &mut GameRunner) {
         "priority passing did not reach a prompt: {:?}",
         runner.state().waiting_for
     );
+}
+
+/// CR 608.2d + CR 701.23a: the zone combinations an open "and/or" search offers
+/// `searcher`, in published order.
+pub fn offered_search_zones(state: &GameState, searcher: PlayerId) -> Vec<String> {
+    match &state.waiting_for {
+        WaitingFor::NamedChoice {
+            player,
+            purpose: Some(NamedChoicePurpose::SearchZones),
+            options,
+            ..
+        } if *player == searcher => options.clone(),
+        other => panic!("{searcher:?} must be asked which zones to search, got {other:?}"),
+    }
+}
+
+/// Answer `searcher`'s open zone election with `zones` and return the answer's
+/// events. The election and `zones` must both really be on offer.
+pub fn elect_search_zones(
+    runner: &mut GameRunner,
+    searcher: PlayerId,
+    zones: &str,
+) -> Vec<GameEvent> {
+    let offered = offered_search_zones(runner.state(), searcher);
+    assert!(
+        offered.iter().any(|option| option == zones),
+        "{zones:?} must be offered, got {offered:?}"
+    );
+    runner
+        .act(GameAction::ChooseOption {
+            choice: zones.to_string(),
+        })
+        .expect("an offered zone election is accepted")
+        .events
 }
 
 /// The `ReplacementApplied` events `zabaz` emitted.
