@@ -81,6 +81,7 @@ pub(crate) fn epic_upkeep_trigger(epic: EpicEffectId, effect: &EpicEffect) -> De
     DelayedTrigger {
         condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::Upkeep,
+            or_phase: None,
             player: effect.controller,
             gate: crate::types::ability::TurnGate::None,
             // Already-concrete `player` (synthesized fresh each upkeep, never

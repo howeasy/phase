@@ -70,7 +70,7 @@ use crate::types::ability_visit::DefinitionNodeMut;
 use crate::types::counter::CounterType;
 use crate::types::game_state_kinds::{DistributionUnit, TargetSelectionConstraint};
 use crate::types::identifiers::TrackedSetId;
-use crate::types::phase::Phase;
+use crate::types::phase::{MainPhase, Phase};
 use crate::types::statics::{CostModifyMode, StaticMode};
 use crate::types::zones::{EtbTapState, Zone};
 
@@ -10118,6 +10118,7 @@ fn parse_player_next_step_suffix(
             kept,
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase,
+                or_phase: None,
                 player: crate::types::player::PlayerId(0),
                 gate,
                 binding,
@@ -10175,12 +10176,12 @@ pub(super) fn strip_temporal_suffix(text: &str) -> (&str, Option<DelayedTriggerC
                 phase: Phase::EndCombat,
             },
         ),
-        // CR 505.1: Precombat main phase of the controller. "Your" binds
-        // `player` to the ability's controller; resolved at resolve time.
+        // CR 505.1: the controller's next precombat or postcombat main phase.
         (
             " at the beginning of your next main phase",
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::PreCombatMain,
+                or_phase: Some(MainPhase::PostCombatMain),
                 player: crate::types::player::PlayerId(0),
                 gate: crate::types::ability::TurnGate::None,
                 binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -10335,6 +10336,7 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
             value(
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::Upkeep,
+                    or_phase: None,
                     player: crate::types::player::PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -10344,6 +10346,7 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
             value(
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::End,
+                    or_phase: None,
                     player: crate::types::player::PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -10361,6 +10364,7 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
             value(
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::End,
+                    or_phase: None,
                     player: crate::types::player::PlayerId(0),
                     gate: crate::types::ability::TurnGate::AfterCreationTurn,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -10392,18 +10396,18 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
             value(
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::End,
+                    or_phase: None,
                     player: crate::types::player::PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::ParentTargetOwner,
                 },
                 tag("at the beginning of that player's next end step, "),
             ),
-            // CR 505.1 + CR 603.7a: "your next main phase" → PreCombatMain.
-            // PlayerId(0) rewritten to ability.controller at resolve time
-            // in effects::delayed_trigger::resolve.
+            // CR 505.1 + CR 603.7a: the controller's next precombat or postcombat main phase.
             value(
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: Some(MainPhase::PostCombatMain),
                     player: crate::types::player::PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,

@@ -7838,6 +7838,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::Upkeep,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: engine::types::ability::TurnGate::None,
                     binding: DelayedTriggerPlayerBinding::Controller,
@@ -8105,6 +8106,7 @@ mod tests {
             &mut state,
             Some(DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::Upkeep,
+                or_phase: None,
                 player: PlayerId(0),
                 gate: engine::types::ability::TurnGate::None,
                 binding: DelayedTriggerPlayerBinding::Controller,

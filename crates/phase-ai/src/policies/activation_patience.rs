@@ -1024,10 +1024,8 @@ fn phase_opens_with_triggers(state: &GameState, player: PlayerId, phase: Phase) 
             .any(|delayed| match delayed.condition {
                 DelayedTriggerCondition::AtNextPhase { phase: at } => at == phase,
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
-                    phase: at,
-                    player: for_player,
-                    ..
-                } => at == phase && for_player == player,
+                    player: for_player, ..
+                } => for_player == player && delayed.condition.names_step(phase),
                 DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
                 | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
                 | DelayedTriggerCondition::WhenLeavesPlay { .. }
@@ -1234,5 +1232,72 @@ impl TacticalPolicy for ActivationPatiencePolicy {
             })
             .with_fact("phase", ctx.state.phase as i64),
         )
+    }
+}
+
+#[cfg(test)]
+mod phase_opening_tests {
+    use super::{
+        phase_opens_with_triggers, DelayedTriggerCondition, Effect, GameState, ObjectId, Phase,
+        PlayerId,
+    };
+    use engine::types::ability::{QuantityExpr, ResolvedAbility, TargetFilter};
+    use engine::types::game_state::DelayedTrigger;
+    use engine::types::phase::MainPhase;
+
+    #[test]
+    fn either_main_delayed_trigger_is_visible_in_postcombat_main() {
+        let mut state = GameState::new_two_player(1);
+        let player = PlayerId(0);
+        let source = ObjectId(2);
+        let trigger = |phase, or_phase| {
+            DelayedTrigger::new(
+                DelayedTriggerCondition::AtNextPhaseForPlayer {
+                    phase,
+                    or_phase,
+                    player,
+                    gate: Default::default(),
+                    binding: Default::default(),
+                },
+                Box::new(ResolvedAbility::new(
+                    Effect::Draw {
+                        target: TargetFilter::Controller,
+                        count: QuantityExpr::Fixed { value: 1 },
+                    },
+                    vec![],
+                    source,
+                    player,
+                )),
+                player,
+                source,
+                true,
+            )
+        };
+        state.delayed_triggers.push(trigger(
+            Phase::PreCombatMain,
+            Some(MainPhase::PostCombatMain),
+        ));
+        assert!(phase_opens_with_triggers(
+            &state,
+            player,
+            Phase::PreCombatMain
+        ));
+        assert!(phase_opens_with_triggers(
+            &state,
+            player,
+            Phase::PostCombatMain
+        ));
+        assert!(!phase_opens_with_triggers(
+            &state,
+            PlayerId(1),
+            Phase::PostCombatMain
+        ));
+
+        state.delayed_triggers[0] = trigger(Phase::Upkeep, None);
+        assert!(!phase_opens_with_triggers(
+            &state,
+            player,
+            Phase::PostCombatMain
+        ));
     }
 }

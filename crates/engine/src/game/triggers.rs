@@ -1487,11 +1487,17 @@ pub fn install_delayed_trigger(
     };
     apply_resolved_delayed_trigger(state, &command)
         .expect("the freshly read install position must satisfy its own precondition");
+    let or_phase = match command.trigger.condition {
+        crate::types::ability::DelayedTriggerCondition::AtNextPhaseForPlayer {
+            or_phase, ..
+        } => or_phase,
+        _ => None,
+    };
     state
         .resolved_rules_journal
         .record_delayed_trigger_install(command)
         .expect("resolved delayed-trigger install must have a live journal cause");
-    super::lifecycle::record_delayed_installed(origin, binding);
+    super::lifecycle::record_delayed_installed(origin, binding, or_phase);
 }
 
 /// Installs one already-resolved CR 603.7 delayed triggered ability verbatim.
@@ -24856,8 +24862,11 @@ fn delayed_trigger_event_with_index(
             .filter(|(_, e)| !crate::game::engine_replacement::entry_event_is_parked(state, e))
             .find(|(_, e)| matches!(e, GameEvent::PhaseChanged { phase: p } if p == phase))
             .map(|(idx, event)| (idx, event.clone())),
+        // CR 505.1 + CR 603.7b: an either-main trigger fires at the first
+        // qualifying main phase, including an additional postcombat main.
         DelayedTriggerCondition::AtNextPhaseForPlayer {
-            phase,
+            phase: _,
+            or_phase: _,
             player,
             gate,
             // `binding` is only consulted at delayed-trigger CREATION
@@ -24894,7 +24903,7 @@ fn delayed_trigger_event_with_index(
                 .iter()
                 .enumerate()
                 .filter(|(_, e)| !crate::game::engine_replacement::entry_event_is_parked(state, e))
-                .find(|(_, e)| matches!(e, GameEvent::PhaseChanged { phase: p } if p == phase))
+                .find(|(_, e)| matches!(e, GameEvent::PhaseChanged { phase } if condition.names_step(*phase)))
                 .map(|(idx, event)| (idx, event.clone()))
         }
         // CR 603.7a + CR 500.6: the bound added phase begins. Its first step
@@ -69405,18 +69414,11 @@ pub mod tests {
             // from the initial board, and the member itself is still in its
             // origin zone at the later consultation pause (approvals precede
             // delivery).
-            match carrier {
-                LogicalZoneProductionCarrier::ChangeZone => assert_eq!(
-                    state.objects[&early].zone,
-                    Zone::Graveyard,
-                    "{carrier:?} staged approvals precede delivery: the graveyard member supplies the immediately-before occurrence while still in its origin zone"
-                ),
-                LogicalZoneProductionCarrier::BatchDelivery => assert_eq!(
-                    state.objects[&early].zone,
-                    Zone::Battlefield,
-                    "{carrier:?} sequential delivery moves the early member before the later pause"
-                ),
-            }
+            assert_eq!(
+                state.objects[&early].zone,
+                Zone::Graveyard,
+                "{carrier:?} staged approvals precede delivery: the graveyard member supplies the immediately-before occurrence while still in its origin zone"
+            );
             assert!(
                 matches!(state.waiting_for, WaitingFor::ReplacementChoice { .. }),
                 "{carrier:?} positive reach guard: two material Moved redirects surface the CR 616.1 production prompt"

@@ -28,7 +28,7 @@ use super::mana::{
     AbilityActivationScope, CouldProduceMeasure, ManaColor, ManaCost, ManaType, SpellCostCriterion,
     SpellProperty, ZoneSpend,
 };
-use super::phase::{Phase, PhaseGroup, TurnSegment};
+use super::phase::{MainPhase, Phase, PhaseGroup, TurnSegment};
 use super::player::{PlayerCounterKind, PlayerId};
 use super::replacements::ReplacementEvent;
 use super::statics::{
@@ -6942,6 +6942,10 @@ pub enum DelayedTriggerCondition {
     /// `PlayerId` at delayed-trigger creation per `binding`.
     AtNextPhaseForPlayer {
         phase: Phase,
+        /// CR 505.1: an alternate main phase that also satisfies this
+        /// condition. The first qualifying phase fires the trigger.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        or_phase: Option<MainPhase>,
         player: PlayerId,
         /// CR 513.2: turn-floor gate for "on your next turn" skip-current
         /// semantics. `None` (default) = fire at the nearest matching phase.
@@ -7077,6 +7081,26 @@ pub enum DelayedTriggerCondition {
 }
 
 impl DelayedTriggerCondition {
+    /// Whether this condition names a step, independently of its player, gate,
+    /// or any particular added phase or turn it must observe.
+    pub fn names_step(&self, step: Phase) -> bool {
+        match self {
+            Self::AtNextPhaseForPlayer {
+                phase, or_phase, ..
+            } => *phase == step || or_phase.map(Phase::from) == Some(step),
+            Self::AtNextPhase { phase }
+            | Self::AtBeginningOfAddedPhase { phase, .. }
+            | Self::AtBeginningOfGrantedTurn { phase, .. } => *phase == step,
+            Self::WhenLeavesPlay { .. }
+            | Self::WhenDies { .. }
+            | Self::WhenLeavesPlayFiltered { .. }
+            | Self::WhenEntersBattlefield { .. }
+            | Self::WhenDiesOrExiled { .. }
+            | Self::WhenNextEvent { .. }
+            | Self::WheneverEvent { .. } => false,
+        }
+    }
+
     /// Phase-delayed triggers capture the creating event's subject because the
     /// phase change supplies none. Event-based triggers, including `WhenNextEvent`,
     /// resolve `TriggeringSource` from the event that fires them.
@@ -27895,8 +27919,8 @@ pub enum Effect {
     /// no per-target inference of `damage_target_filter`.
     AddTargetReplacement {
         replacement: Box<ReplacementDefinition>,
-        #[serde(default = "default_target_filter_any")]
-        target: TargetFilter,
+        #[serde(default = "default_replacement_recipient")]
+        target: ReplacementRecipient,
     },
     /// Apply a game-level restriction (e.g., disable damage prevention per CR 615.12).
     AddRestriction {
@@ -32941,6 +32965,84 @@ pub enum GrantedAbilityScope {
 
 pub fn default_target_filter_any() -> TargetFilter {
     TargetFilter::Any
+}
+
+fn default_replacement_recipient() -> ReplacementRecipient {
+    TargetFilter::Any.into()
+}
+
+/// CR 614.1a: whom the installed replacement affects. An instruction's
+/// actual damage deliveries are not a target filter (CR 115.10a).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "ReplacementRecipientWire")]
+pub enum ReplacementRecipient {
+    Filter(TargetFilter),
+    /// CR 608.2c + CR 614.9 + CR 615.6: objects actually dealt positive damage
+    /// by the immediately preceding instruction, after redirection and prevention.
+    PriorDamageRecipients,
+}
+
+// Keep the legacy `target` value unwrapped for card exports and saved states.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReplacementRecipientWire {
+    Prior(DamageRecipientTag),
+    Filter(TargetFilter),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type")]
+enum DamageRecipientTag {
+    PriorDamageRecipients,
+}
+
+impl From<ReplacementRecipientWire> for ReplacementRecipient {
+    fn from(wire: ReplacementRecipientWire) -> Self {
+        match wire {
+            ReplacementRecipientWire::Prior(DamageRecipientTag::PriorDamageRecipients) => {
+                Self::PriorDamageRecipients
+            }
+            ReplacementRecipientWire::Filter(filter) => Self::Filter(filter),
+        }
+    }
+}
+
+impl Serialize for ReplacementRecipient {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Filter(filter) => filter.serialize(serializer),
+            Self::PriorDamageRecipients => {
+                DamageRecipientTag::PriorDamageRecipients.serialize(serializer)
+            }
+        }
+    }
+}
+
+impl From<TargetFilter> for ReplacementRecipient {
+    fn from(filter: TargetFilter) -> Self {
+        Self::Filter(filter)
+    }
+}
+
+impl ReplacementRecipient {
+    pub fn filter(&self) -> Option<&TargetFilter> {
+        match self {
+            Self::Filter(filter) => Some(filter),
+            Self::PriorDamageRecipients => None,
+        }
+    }
+}
+
+impl Effect {
+    pub fn reads_prior_damage_recipients(&self) -> bool {
+        matches!(
+            self,
+            Self::AddTargetReplacement {
+                target: ReplacementRecipient::PriorDamageRecipients,
+                ..
+            }
+        )
+    }
 }
 
 /// Default number of random nonland cards a Heist looks at (Arena reminder: 3).
@@ -59887,6 +59989,7 @@ mod delayed_trigger_lifetime_tests {
             DelayedTriggerCondition::AtNextPhase { phase: Phase::End },
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::End,
+                or_phase: None,
                 player: PlayerId(0),
                 gate: TurnGate::None,
                 binding: DelayedTriggerPlayerBinding::Controller,

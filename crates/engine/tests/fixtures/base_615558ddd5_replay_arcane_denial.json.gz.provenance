@@ -1,0 +1,17 @@
+Replay format 12 recording for #468 (seed 1, 20 Islands plus 20 of one spell per
+seat, built from the committed card fixture). P0 counters P1's Sol Ring with
+Arcane Denial, whose delayed triggers are not "your next main phase" ones; action
+seq 54 installs them. 101 actions.
+
+Writer commit: 615558ddd537ebaab52a8aba134f141c13729f95
+Test-only writer source SHA-256: ae75bc5907f199a8b38f68ca3bfbbd4cd96d4aac8dd303159bb518ec2df2389a
+Writer JSON SHA-256: b524143bc788c4923e35bdaead3139530a8515ce9bb9dc4aaeee4a87d572ff3d
+Fixture SHA-256: 7a1342c8469e08617e188b695d3664d5c13c7486ed43380ffc4162536633336b
+
+Written in a detached worktree of the unchanged predecessor by the temporary
+example mana_drain_468_main_writer:
+
+  cargo run --locked -p phase-engine --features test-support,bracket-corpus --example mana_drain_468_main_writer -- replay "Arcane Denial" OUTPUT
+
+The writer worktree was removed, and the original JSON was compressed verbatim
+with gzip -9 -n.

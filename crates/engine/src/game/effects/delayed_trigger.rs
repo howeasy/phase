@@ -2184,6 +2184,7 @@ fn snapshot_parent_dependent_quantities(
                 | ManaProduction::ChosenColor { count, .. },
             ..
         } => {
+            record_spell_mana_payment(count);
             snapshot_quantity_expr(count, state, ability, first_instruction_amount);
         }
         Effect::DealDamage { amount, .. }
@@ -2225,6 +2226,20 @@ fn snapshot_parent_dependent_quantities(
             snapshot_quantity_expr(count, state, ability, first_instruction_amount);
         }
         _ => {}
+    }
+}
+
+/// A delayed "that much mana" payment sized from a spell. Older recordings that
+/// create one are refused on playback, so note it before the snapshot erases the
+/// reference. Card data cannot hide this: it depends only on the amount's shape.
+fn record_spell_mana_payment(count: &QuantityExpr) {
+    if count.any_ref(&mut |qty| {
+        matches!(
+            qty,
+            QuantityRef::ObjectManaValue { .. } | QuantityRef::ManaSpentToCast { .. }
+        )
+    }) {
+        crate::game::lifecycle::record_delayed_spell_mana_payment();
     }
 }
 
@@ -2315,8 +2330,8 @@ pub(super) fn snapshot_quantity_leaves(
 
 /// Resolve a single snapshottable QuantityRef leaf to a concrete value,
 /// or return None if the ref is not snapshottable (caller leaves it
-/// unchanged). Reads the parent ability's `targets[0]` for the spell
-/// reference.
+/// unchanged). Reads the parent ability's first object target occurrence for
+/// the spell reference.
 fn snapshot_quantity_ref(
     qty: &QuantityRef,
     state: &GameState,
@@ -2412,10 +2427,15 @@ fn snapshot_quantity_ref(
                 .map(|obj| obj.spell_mana_value() as i32);
         }
     }
-    let target_object_id = ability.targets.iter().find_map(|t| match t {
-        TargetRef::Object(id) => Some(*id),
-        _ => None,
-    })?;
+    let (target_index, target_object_id) =
+        ability
+            .targets
+            .iter()
+            .enumerate()
+            .find_map(|(index, target)| match target {
+                TargetRef::Object(id) => Some((index, *id)),
+                _ => None,
+            })?;
     match qty {
         // CR 608.2c + CR 608.2k: All four target-bound object-scope variants
         // (`CostPaidObject` cost/trigger referent, `Target` first-target slot,
@@ -2423,10 +2443,9 @@ fn snapshot_quantity_ref(
         // instruction-order referents) bake to the parent's first object target
         // at snapshot time. `Demonstrative` carries the bare-anaphoric
         // possessives ("that spell's mana value", Mana Drain class) that
-        // `classify_possessive_referent` routes off `CostPaidObject`; snapshot
-        // baking must preserve the prior behavior — read the parent target's
-        // mana value now and freeze it as `Fixed` — or the delayed trigger
-        // fires later with an empty context and produces 0.
+        // `classify_possessive_referent` routes off `CostPaidObject`. Freeze the
+        // chosen occurrence's mana value now: the delayed trigger fires later
+        // without the creating resolution's target context.
         QuantityRef::ObjectManaValue {
             scope: ObjectScope::CostPaidObject,
         }
@@ -2439,7 +2458,15 @@ fn snapshot_quantity_ref(
         | QuantityRef::ObjectManaValue {
             scope: ObjectScope::Demonstrative,
         } => {
-            // Read live state first, LKI as fallback, 0 if neither.
+            // CR 608.2h + CR 400.7: after a counter the card is a new object;
+            // take last known information for the occurrence chosen at announcement.
+            if let Some(value) = ability
+                .target_pin_at(target_index)
+                .and_then(|pin| crate::game::quantity::departed_mana_value(state, pin))
+            {
+                return Some(value as i32);
+            }
+            // Without an exact departure record, retain the live-first read.
             // CR 202.3e: include cost_x_paid for on-stack spells.
             let value = state
                 .objects
@@ -3576,6 +3603,7 @@ mod tests {
             .uses_creation_time_provenance());
         assert!(DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::End,
+            or_phase: None,
             player: PlayerId(0),
             gate: Default::default(),
             binding: Default::default(),
@@ -6085,6 +6113,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6104,6 +6133,7 @@ mod tests {
             state.delayed_triggers[0].condition,
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::PreCombatMain,
+                or_phase: None,
                 player: PlayerId(1),
                 gate: crate::types::ability::TurnGate::None,
                 binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6202,6 +6232,7 @@ mod tests {
             let ability = delayed_return(
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::Upkeep,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: TurnGate::None,
                     binding,
@@ -6466,6 +6497,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::End,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::ChosenPlayer {
@@ -6520,6 +6552,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::End,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: TurnGate::AfterCreationTurn,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6539,6 +6572,7 @@ mod tests {
             state.delayed_triggers[0].condition,
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::End,
+                or_phase: None,
                 player: PlayerId(0),
                 gate: TurnGate::After(5),
                 binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6563,6 +6597,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::End,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6619,6 +6654,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::End,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6693,6 +6729,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6803,6 +6840,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6862,6 +6900,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6915,6 +6954,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -6975,6 +7015,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -7024,6 +7065,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -7081,6 +7123,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -7133,6 +7176,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -7195,6 +7239,7 @@ mod tests {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
+                    or_phase: None,
                     player: PlayerId(0),
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
@@ -7802,6 +7847,7 @@ mod tests {
         assert!(!condition_names_referent_zone_change(
             &C::AtNextPhaseForPlayer {
                 phase: Phase::Upkeep,
+                or_phase: None,
                 player: PlayerId(0),
                 gate: Default::default(),
                 binding: Default::default(),

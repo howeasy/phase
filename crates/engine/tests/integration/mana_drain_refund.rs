@@ -1,12 +1,9 @@
-//! End-to-end integration test for Mana Drain's delayed-trigger refund.
-//!
-//! Verifies the full chain: parse → counter → snapshot → advance phase →
-//! fire → mana in pool. Pre-fix, Mana Drain's "At the beginning of your
-//! next main phase, add {C} equal to that spell's mana value" parsed as
+//! Card-data shape and resolver-level tests for Mana Drain's delayed-trigger
+//! refund. Pre-fix, Mana Drain's "At the beginning of your next main phase, add
+//! {C} equal to that spell's mana value" parsed as
 //! `Effect::Unimplemented { name: "at" }` and the refund silently no-opped.
-//! Post-fix, the prefix-position parser arm + snapshot walker combine to
-//! refund colorless mana equal to the countered spell's mana value at the
-//! controller's next PreCombatMain.
+//! The cast pipeline and the turn-based firing are covered in
+//! `mana_drain_468.rs`.
 
 use engine::game::effects::{counter, delayed_trigger, resolve_ability_chain};
 use engine::game::zones::create_object;
@@ -17,7 +14,7 @@ use engine::types::ability::{
 use engine::types::game_state::{CastingVariant, GameState, StackEntry, StackEntryKind};
 use engine::types::identifiers::{CardId, ObjectId};
 use engine::types::mana::{ManaCost, ManaType};
-use engine::types::phase::Phase;
+use engine::types::phase::{MainPhase, Phase};
 use engine::types::zones::Zone;
 use engine::types::PlayerId;
 
@@ -35,7 +32,7 @@ fn mana_colorless_effect(count: QuantityExpr) -> Effect {
 }
 
 /// Asserts that Mana Drain's primary effect is `Counter` and its
-/// sub-ability is a `CreateDelayedTrigger` at PreCombatMain whose inner
+/// sub-ability is a `CreateDelayedTrigger` at either main phase whose inner
 /// effect is `Mana { Colorless { count: ObjectManaValue{CostPaidObject} } }`.
 /// This is a stricter version of the parser-only `mana_drain_full_parse_tree`
 /// test — it loads the live card-data.json (which the engine actually consumes
@@ -101,10 +98,11 @@ fn mana_drain_card_data_has_counter_plus_delayed_trigger() {
             condition,
             DelayedTriggerCondition::AtNextPhaseForPlayer {
                 phase: Phase::PreCombatMain,
+                or_phase: Some(MainPhase::PostCombatMain),
                 ..
             }
         ),
-        "expected AtNextPhaseForPlayer(PreCombatMain), got {condition:?}"
+        "expected either main phase, got {condition:?}"
     );
 
     let Effect::Mana { produced, .. } = delayed_inner.effect.as_ref() else {
@@ -127,12 +125,11 @@ fn mana_drain_card_data_has_counter_plus_delayed_trigger() {
     );
 }
 
-/// End-to-end: counter a 3-cmc target spell, run Mana Drain's full
-/// resolution chain (Counter + CreateDelayedTrigger + snapshot walker),
-/// verify the delayed trigger holds Fixed{3}, then assert the controller
-/// gains 3 colorless mana when the delayed trigger fires at next main
-/// phase. This proves the parse→resolve→counter→snapshot→fire chain
-/// without depending on the casting pipeline.
+/// Resolver-level: call the counter and delayed-trigger resolvers on a
+/// hand-built ability and verify the trigger holds Fixed{3}. The trigger is then
+/// popped and resolved directly, so this covers neither parsing, casting nor the
+/// phase-based firing, and its fixed-cost target gives the same value with or
+/// without the last-known-information read.
 #[test]
 fn mana_drain_refunds_colorless_equal_to_countered_spells_mana_value() {
     let mut state = GameState::new_two_player(42);
@@ -175,6 +172,7 @@ fn mana_drain_refunds_colorless_equal_to_countered_spells_mana_value() {
     let create_delayed_effect = Effect::CreateDelayedTrigger {
         condition: DelayedTriggerCondition::AtNextPhaseForPlayer {
             phase: Phase::PreCombatMain,
+            or_phase: Some(MainPhase::PostCombatMain),
             // Placeholder — delayed_trigger::resolve rewrites this to ability.controller.
             player: PlayerId(0),
             gate: engine::types::ability::TurnGate::None,

@@ -45,6 +45,24 @@ pub enum Phase {
     Cleanup,
 }
 
+/// CR 505.1: a main phase, excluding every other phase and step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MainPhase {
+    /// CR 505.1a: the first main phase of the turn.
+    PreCombatMain,
+    /// CR 505.1a: any later main phase, including an additional main phase.
+    PostCombatMain,
+}
+
+impl From<MainPhase> for Phase {
+    fn from(phase: MainPhase) -> Self {
+        match phase {
+            MainPhase::PreCombatMain => Self::PreCombatMain,
+            MainPhase::PostCombatMain => Self::PostCombatMain,
+        }
+    }
+}
+
 /// CR 103.1 + CR 101.4: The direction turns and APNAP ordering proceed around
 /// the table. `Normal` is the game's default turn order, which "begins with the
 /// starting player and proceeds clockwise" (CR 103.1). `Reversed` flips turn

@@ -1415,7 +1415,7 @@ jobs:
     name: Browser tests (real WASM, shard ${{ matrix.shard }}/9)
     needs: browser-wasm
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 45 }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

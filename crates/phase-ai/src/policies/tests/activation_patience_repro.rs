@@ -472,6 +472,7 @@ fn delayed_trigger(condition: DelayedTriggerCondition) -> DelayedTrigger {
 fn at_next_phase_for(phase: Phase, player: PlayerId) -> DelayedTriggerCondition {
     DelayedTriggerCondition::AtNextPhaseForPlayer {
         phase,
+        or_phase: None,
         player,
         gate: Default::default(),
         binding: Default::default(),
