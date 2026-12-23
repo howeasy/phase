@@ -1,10 +1,10 @@
 use engine::analysis::resource::loop_states_equal_modulo_resources;
 use engine::game::casting::activated_ability_definitions;
-use engine::game::deck_loading::create_object_from_card_face;
 use engine::game::derived_views::derive_filtered_views;
 use engine::game::effects::attach::attach_to_player;
 use engine::game::game_object::ObjectIncarnationRefExt;
 use engine::game::log::resolve_log_entries;
+use engine::game::mana_abilities::is_mana_ability;
 use engine::game::object_reads::Reader;
 use engine::game::replay::ReplayPlayer;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
@@ -21,8 +21,8 @@ use engine::types::counter::CounterType;
 use engine::types::display_only::{rules_projection, DisplayOnly};
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    CastPaymentMode, GameState, PendingCounterPostAction, PersistedGameState, StackEntryKind,
-    StackResolutionEntryFence, TrustedGameStateEnvelope, WaitingFor,
+    CastPaymentMode, GameState, ManaChoice, PendingCounterPostAction, PersistedGameState,
+    StackEntryKind, StackResolutionEntryFence, TrustedGameStateEnvelope, WaitingFor,
 };
 use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use engine::types::log::LogSegment;
@@ -31,6 +31,7 @@ use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::proposed_event::ProposedEvent;
 use engine::types::replay::{ReplayHeader, ReplayLog};
+use engine::types::resolved_commands::{ResolvedRulesCommand, ResolvedTokenBody};
 use engine::types::token_spec::TokenCreationOrigin;
 use engine::types::zones::Zone;
 use serde_json::{json, Value};
@@ -499,32 +500,62 @@ fn delayed_tokens_publish_only_the_same_turn_departure() {
     }
 }
 
-#[test]
-fn revealed_opening_hand_origin_stays_private_in_hand_or_after_brainstorm() {
+/// Both players' real opening hands from ten-card libraries, with P1 on the play. The first
+/// shuffle that deals P0 the Chancellor, Gemstone Caverns and Brainstorm is used.
+fn opening_hand_with_chancellor() -> (GameRunner, [ObjectId; 3]) {
     let db = shared_card_db().expect("integration card fixture");
-    let mut scenario = GameScenario::new();
-    let chancellor = scenario
-        .add_creature_to_library_top(P0, "Chancellor of the Forge", 5, 5)
-        .with_subtypes(vec!["Phyrexian", "Giant"])
-        .from_oracle_text_with_keywords(
-            &[],
-            "You may reveal this card from your opening hand. If you do, at the beginning of the first upkeep, create a 1/1 red Phyrexian Goblin creature token with haste.\nWhen this creature enters, create X 1/1 red Phyrexian Goblin creature tokens with haste, where X is the number of creatures you control.",
-        )
-        .id();
-    let brainstorm = scenario.add_real_card(P0, "Brainstorm", Zone::Library, db);
-    scenario.add_real_card(P0, "Jinnie Fay, Jetmir's Second", Zone::Battlefield, db);
-    let mut runner = scenario.build();
-    let forest = db.get_face_by_name("Forest").unwrap();
-    for player in [P0, P1] {
-        while runner.state().library_of(player).len() < 7 {
-            create_object_from_card_face(runner.state_mut(), forest, player);
+    for seed in 0..256 {
+        let mut scenario = GameScenario::new_n_player(2, seed);
+        let chancellor = scenario
+            .add_creature_to_library_top(P0, "Chancellor of the Forge", 5, 5)
+            .with_subtypes(vec!["Phyrexian", "Giant"])
+            .from_oracle_text_with_keywords(
+                &[],
+                "You may reveal this card from your opening hand. If you do, at the beginning of the first upkeep, create a 1/1 red Phyrexian Goblin creature token with haste.\nWhen this creature enters, create X 1/1 red Phyrexian Goblin creature tokens with haste, where X is the number of creatures you control.",
+            )
+            .id();
+        let caverns = scenario.add_real_card(P0, "Gemstone Caverns", Zone::Library, db);
+        let brainstorm = scenario.add_real_card(P0, "Brainstorm", Zone::Library, db);
+        for (player, forests) in [(P0, 7), (P1, 10)] {
+            for _ in 0..forests {
+                scenario.add_real_card(player, "Forest", Zone::Library, db);
+            }
+        }
+        let mut runner = scenario.build();
+        let state = runner.state_mut();
+        state.waiting_for = start_game_with_starting_player(state, P1).waiting_for;
+        let wanted = [chancellor, caverns, brainstorm];
+        if wanted
+            .iter()
+            .all(|id| runner.state().objects[id].zone == Zone::Hand)
+        {
+            return (runner, wanted);
         }
     }
-    let state = runner.state_mut();
-    state.waiting_for = start_game_with_starting_player(state, P0).waiting_for;
-    for _ in 0..4 {
-        create_object_from_card_face(runner.state_mut(), forest, P0);
-    }
+    panic!("no shuffle dealt the three cards");
+}
+
+fn last_token_command_origin(state: &GameState) -> TokenCreationOrigin {
+    state
+        .resolved_rules_journal
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry.command.as_ref()? {
+            ResolvedRulesCommand::TokenCreation(command) => match &command.body {
+                ResolvedTokenBody::Spec { spec, .. } => Some(*spec.creation_origin.get()),
+                ResolvedTokenBody::Copy { .. } => None,
+            },
+            _ => None,
+        })
+        .next_back()
+        .expect("the token's creation is journaled")
+}
+
+/// CR 103.6 + CR 400.2: the Chancellor's card is still in a hidden zone when its token is made.
+/// The engine knows that card, and the event leaves it out.
+#[test]
+fn revealed_opening_hand_origin_stays_private_in_hand_or_after_brainstorm() {
+    let (mut runner, [chancellor, caverns, brainstorm]) = opening_hand_with_chancellor();
     for _ in 0..2 {
         let WaitingFor::MulliganDecision { pending, .. } = &runner.state().waiting_for else {
             panic!("expected opening hands to be kept");
@@ -539,16 +570,31 @@ fn revealed_opening_hand_origin_stays_private_in_hand_or_after_brainstorm() {
         )
         .unwrap();
     }
-    assert!(matches!(
-        runner.state().waiting_for,
-        WaitingFor::OptionalEffectChoice { source_id, .. } if source_id == chancellor
-    ));
-    runner
-        .act(GameAction::DecideOptionalEffect { accept: true })
-        .unwrap();
+    // Reveal the Chancellor, and begin with Gemstone Caverns by exiling a Forest.
+    let mut accepted = Vec::new();
+    for _ in 0..3 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { source_id, .. } => {
+                accepted.push(*source_id);
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::EffectZoneChoice { cards, .. } => GameAction::SelectCards {
+                cards: vec![*cards
+                    .iter()
+                    .find(|id| runner.state().objects[id].name == "Forest")
+                    .expect("a Forest to exile")],
+            },
+            other => panic!("unexpected prompt before the game begins: {other:?}"),
+        };
+        runner.act(action).unwrap();
+    }
+    accepted.sort();
+    assert_eq!(accepted, [chancellor, caverns]);
+    assert_eq!(runner.state().objects[&caverns].zone, Zone::Battlefield);
     if runner.state().phase != Phase::Upkeep {
         runner.advance_to_upkeep();
     }
+    assert_eq!(runner.state().active_player, P1);
     let entry = runner
         .state()
         .stack
@@ -562,7 +608,30 @@ fn revealed_opening_hand_origin_stays_private_in_hand_or_after_brainstorm() {
     for move_to_library in [false, true] {
         let mut runner = GameRunner::from_state(checkpoint.clone());
         if move_to_library {
-            fund(&mut runner, P0, ManaType::Blue, 1);
+            // P1 has priority first in their own upkeep.
+            runner.act(GameAction::PassPriority).unwrap();
+            assert_eq!(
+                runner.state().waiting_for,
+                WaitingFor::Priority { player: P0 }
+            );
+            let ability_index = runner.state().objects[&caverns]
+                .abilities
+                .iter()
+                .position(|ability| is_mana_ability(ability))
+                .expect("Gemstone Caverns' mana ability");
+            runner
+                .act(GameAction::ActivateAbility {
+                    source_id: caverns,
+                    ability_index,
+                    payment_mode: CastPaymentMode::Auto,
+                })
+                .unwrap();
+            runner
+                .act(GameAction::ChooseManaColor {
+                    choice: ManaChoice::SingleColor(ManaType::Blue),
+                    count: 1,
+                })
+                .unwrap();
             commit_spell(&mut runner, brainstorm, None);
             pass_top(&mut runner);
             let WaitingFor::EffectZoneChoice { cards, .. } = &runner.state().waiting_for else {
@@ -579,14 +648,16 @@ fn revealed_opening_hand_origin_stays_private_in_hand_or_after_brainstorm() {
             assert_ne!(pin(&runner, chancellor), hand);
         }
         assert_eq!(top(&runner), stack);
-        assert!(token_events(&pass_top(&mut runner)).is_empty());
-        assert_parked_origin(&runner, stack, hand);
-        assert_creation(
-            only_creation(&decline_jinnie(&mut runner)),
-            chancellor,
-            Some(stack),
-            None,
+        let events = pass_top(&mut runner);
+        assert_eq!(
+            last_token_command_origin(runner.state()),
+            TokenCreationOrigin {
+                stack_entry: Some(stack),
+                source_incarnation: Some(hand),
+            },
+            "reach: the engine knows the card in hand"
         );
+        assert_creation(only_creation(&events), chancellor, Some(stack), None);
     }
 }
 

@@ -424,11 +424,17 @@ pub(crate) fn token_source_occurrence_is_public(
 
 #[cfg(test)]
 mod token_origin_visibility_tests {
+    //! One condition of `token_source_occurrence_is_public` at a time. Where a test edits a
+    //! departure row by hand, it stands for an older save or a row the engine doesn't write.
+
     use super::*;
+    use crate::game::elimination::eliminate_player;
     use crate::game::game_object::{PhaseOutCause, PhaseStatus};
     use crate::game::merge::{merge_object_onto, MergeSide};
     use crate::game::phasing::phase_out_object;
     use crate::game::zones::{create_object, move_to_zone, record_and_emit_entry_from_no_zone};
+    use crate::types::events::LossReason;
+    use crate::types::format::FormatConfig;
 
     fn source_in_zone(state: &mut GameState, zone: Zone) -> ObjectIncarnationRef {
         let id = create_object(state, CardId(0), PlayerId(0), "Origin".into(), zone);
@@ -482,12 +488,17 @@ mod token_origin_visibility_tests {
 
     #[test]
     fn exile_storage_does_not_make_a_departed_owners_card_public() {
-        let mut state = GameState::new_two_player(42);
+        let mut state = GameState::new(FormatConfig::free_for_all(), 3, 42);
         let pin = source_in_zone(&mut state, Zone::Exile);
         assert!(token_source_occurrence_is_public(&state, pin));
 
-        state.players[0].is_eliminated = true;
-        assert!(state.exile.contains(&pin.object_id));
+        eliminate_player(
+            &mut state,
+            PlayerId(0),
+            LossReason::Conceded,
+            &mut Vec::new(),
+        );
+        assert!(state.exile.contains(&pin.object_id) && pin.is_current(&state));
         assert!(!token_source_occurrence_is_public(&state, pin));
     }
 
@@ -7772,7 +7783,8 @@ mod tests {
     /// Charter Decision 7: every per-viewer projection resets every internal
     /// creation-origin carrier unconditionally for all viewers, and the
     /// filtered JSON contains no `creation_origin`; authoritative state and
-    /// trusted full-state serialization keep the values.
+    /// trusted full-state serialization keep the values. The state fills every
+    /// carrier at once by hand; it is not a position from play.
     #[test]
     fn creation_origin_is_reset_in_every_viewer_projection() {
         use crate::types::display_only::DisplayOnly;

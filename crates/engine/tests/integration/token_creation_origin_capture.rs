@@ -20,14 +20,14 @@ use engine::game::visibility::{
 use engine::types::ability::{
     AbilityCost, CopyTargetPurpose, Effect, PrintedClause, PrintedProducer, PtValue, TargetRef,
 };
-use engine::types::actions::{GameAction, ReplacementAutoChoice};
+use engine::types::actions::{AlternativeCastDecision, GameAction, ReplacementAutoChoice};
 use engine::types::card::CardFace;
 use engine::types::card_type::{CardType, CoreType};
 use engine::types::counter::CounterType;
 use engine::types::display_only::DisplayOnly;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{
-    CastPaymentMode, DistributionScope, DistributionUnit, GameState, PayCostKind,
+    CastPaymentMode, CastingVariant, DistributionScope, DistributionUnit, GameState, PayCostKind,
     PendingTriggerOrder, PersistedGameState, ReplacementAutoChoiceId,
     ReplacementAutoChoiceIdentity, ReplacementChoiceKind, TrustedGameStateEnvelope, WaitingFor,
     ZoneOpponentChooserPurpose,
@@ -2897,7 +2897,8 @@ fn parked_trigger_resume_creation_origin_is_retained_only_by_trusted_serializati
         stack_entry: Some(ObjectId(41)),
         source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(42), 3)),
     };
-    // The viewer's typed WaitingFor reset does not visit this suspended prompt.
+    // Put together by hand to cover this field; it is not a position from play. The viewer's
+    // typed WaitingFor reset does not visit this suspended prompt.
     runner.state_mut().pending_trigger_order = Some(PendingTriggerOrder {
         groups: Vec::new(),
         resume_after_ordering: Some(Box::new(WaitingFor::PopulateChoice {
@@ -4792,8 +4793,10 @@ fn a_pile_that_makes_tokens_does_not_name_the_hidden_card_underneath() {
     let coat = scenario.add_real_card(P0, "Cryptic Coat", Zone::Hand, db);
     let cubwarden = {
         let mut card = scenario.add_creature_to_hand_from_oracle(P0, "Cubwarden", 3, 5, CUBWARDEN);
-        // Out of reach, so the spell can only be cast for its mutate cost.
-        card.with_mana_cost(ManaCost::generic(9));
+        card.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 3,
+        });
         card.id()
     };
     give_mana(&mut scenario, 2, &[ManaType::Blue]);
@@ -4819,6 +4822,8 @@ fn a_pile_that_makes_tokens_does_not_name_the_hidden_card_underneath() {
     }
     let mut events = runner
         .cast(cubwarden)
+        .alternative_cast(AlternativeCastDecision::Alternative)
+        .casting_variant(CastingVariant::Mutate)
         .target_object(hidden)
         .commit()
         .events()
