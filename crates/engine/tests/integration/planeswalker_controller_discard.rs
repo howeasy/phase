@@ -186,6 +186,11 @@ fn blightning_case(at_walker: bool) {
     discard_first(&mut runner, victim, victims_hand, 2);
     let state = runner.state();
     assert_settled(state);
+    // The same numbers after the resume: the damage was applied once.
+    for (seat, player) in [P0, P1, P2].into_iter().enumerate() {
+        assert_eq!(life(state, player), before[seat] + damage[seat]);
+    }
+    assert_eq!(loyalty(state, walker), if at_walker { 7 } else { 10 });
     assert_eq!(zone(state, spell), Zone::Graveyard);
     assert_all_in(state, &mine, Zone::Hand);
     assert_all_in(state, untouched, Zone::Hand);
@@ -239,6 +244,14 @@ fn rakdos_case(at_walker: bool, x: u32) {
     discard_first(&mut runner, victim, victims_hand, x as usize);
     let state = runner.state();
     assert_settled(state);
+    // The same numbers after the resume: the damage was applied once.
+    if at_walker {
+        assert_eq!(loyalty(state, walker), 10 - x);
+        assert_eq!(life(state, P1), before);
+    } else {
+        assert_eq!(loyalty(state, walker), 10);
+        assert_eq!(life(state, P1), before - x as i32);
+    }
     assert_eq!(zone(state, spell), Zone::Graveyard);
     assert_all_in(state, &mine, Zone::Hand);
     assert_all_in(state, untouched, Zone::Hand);
@@ -431,6 +444,8 @@ fn a_controller_change_in_response_moves_the_discard() {
     discard_first(&mut board.runner, P1, &board.owners, 2);
     let state = board.runner.state();
     assert_settled(state);
+    // The same numbers after the resume: the damage was applied once.
+    assert_eq!(loyalty(state, board.walker), 7);
     assert_all_in(state, &board.mine, Zone::Hand);
     assert_all_in(state, &board.theirs, Zone::Hand);
 }
@@ -469,6 +484,8 @@ fn prevented_damage_still_makes_the_controller_discard() {
     discard_first(&mut board.runner, P2, &board.theirs, 2);
     let state = board.runner.state();
     assert_settled(state);
+    // The same numbers after the resume: the damage was applied once.
+    assert_eq!(loyalty(state, board.walker), 10);
     assert_all_in(state, &board.mine, Zone::Hand);
     assert_all_in(state, &board.owners, Zone::Hand);
 }
@@ -508,6 +525,9 @@ fn redirected_damage_does_not_move_the_discard() {
     discard_first(&mut board.runner, P2, &board.theirs, 2);
     let state = board.runner.state();
     assert_settled(state);
+    // The same numbers after the resume: the damage was applied once.
+    assert_eq!(life(state, P0), before - 2);
+    assert_eq!(loyalty(state, board.walker), 9);
     assert_all_in(state, &board.mine, Zone::Hand);
     assert_all_in(state, &board.owners, Zone::Hand);
 }
@@ -611,6 +631,8 @@ fn two_headed_giant_a_teammates_planeswalker_makes_the_teammate_discard() {
     discard_first(&mut runner, P1, &teammates_hand, 2);
     let state = runner.state();
     assert_settled(state);
+    // The same numbers after the resume: the damage was applied once.
+    assert_eq!(loyalty(state, walker), 8);
     assert_all_in(state, &mine, Zone::Hand);
     for held in &others {
         assert_all_in(state, held, Zone::Hand);
