@@ -480,10 +480,11 @@ fn nabber_destroyed_before_or_after_resolution_keeps_the_stated_duration() {
     }
 }
 
-/// Two Nabbers, resolved in APNAP order (CR 603.3b): the later one holds the
-/// artifact until its own duration ends, then the earlier one's still applies.
+/// Two Nabbers' triggers go on the stack in APNAP order (CR 603.3b) and resolve
+/// last in, first out (CR 608.1): the one resolving later holds the artifact
+/// until its own duration ends, then the other's still applies.
 #[test]
-fn two_nabbers_take_in_turn_order_and_expire_in_turn_order() {
+fn two_nabbers_take_one_after_the_other_and_each_expires_on_its_own() {
     let (mut runner, (first, second, ring)) = table(&[P0, P1, P2], |s| {
         (
             add(s, P0, NABBER, Zone::Battlefield),
@@ -908,6 +909,7 @@ fn price_of_glory_spares_a_land_that_left_and_returned() {
     pass_to(&mut runner, P1);
     tap_land(&mut runner, P1, mountain);
     assert_eq!(triggers_of(&runner, price), 1, "TRIGGER");
+    pass_to(&mut runner, P1);
     respond(&mut runner, flicker, &[mountain, ring]);
     resolve_one_trigger(&mut runner, price);
     assert_eq!(zone(&runner, mountain), Zone::Battlefield);

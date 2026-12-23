@@ -5708,12 +5708,12 @@ mod tests {
 
     /// P1 taps Crystal Vein for {C}{C}, sacrificing it, beside P0's `observer`.
     fn sacrificed_vein_recording(observer: Option<&str>) -> ExploreRecording {
-        vein_recording(observer, |_, _| {})
+        vein_recording(observer.as_slice(), |_, _| {})
     }
 
     /// The same, after `prepare` has edited the board and the Vein.
     fn vein_recording(
-        observer: Option<&str>,
+        observers: &[&str],
         prepare: impl FnOnce(&mut GameState, ObjectId),
     ) -> ExploreRecording {
         use crate::game::scenario::{P0, P1};
@@ -5723,7 +5723,7 @@ mod tests {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let vein = scenario.add_real_card(P1, "Crystal Vein", Zone::Battlefield, db);
-        if let Some(name) = observer {
+        for name in observers {
             scenario.add_real_card(P0, name, Zone::Battlefield, db);
         }
         let mut initial = scenario.build().state().clone();
@@ -5775,10 +5775,23 @@ mod tests {
     fn an_older_recording_with_a_follow_on_watcher_is_refused() {
         use crate::types::card_type::Supertype;
 
-        let recording = vein_recording(Some("Winter's Night"), |state, vein| {
+        // Rimefeather Owl makes the Vein snow through its ice counter.
+        let observers = ["Winter's Night", "Rimefeather Owl"];
+        let recording = vein_recording(&observers, |state, vein| {
             let object = state.objects.get_mut(&vein).unwrap();
-            object.base_card_types.supertypes.push(Supertype::Snow);
-            object.card_types.supertypes.push(Supertype::Snow);
+            object.counters.insert(
+                crate::types::counter::CounterType::Generic("ice".to_string()),
+                1,
+            );
+            crate::game::layers::mark_layers_full(state);
+            crate::game::layers::flush_layers(state);
+            assert!(
+                state.objects[&vein]
+                    .card_types
+                    .supertypes
+                    .contains(&Supertype::Snow),
+                "SETUP: the Owl makes the Vein snow"
+            );
         });
         assert_eq!(
             recording.live.players[1].mana_pool.units().count(),
