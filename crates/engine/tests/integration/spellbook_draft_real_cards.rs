@@ -3343,9 +3343,9 @@ fn sculpting_steel_legacy_spellbook_refuses_copied_draft_without_saved_face() {
 }
 
 /// A save written by the released v0.148.0: Sculpting Steel entered as Key to the Archive, Planar
-/// Incision returned it as another Key, and both draft triggers wait on the stack. Saves of
-/// resolution versions 28 and 29 have the same shape: the load goes by the missing list, not by
-/// the version.
+/// Incision returned it as another Key, and both draft triggers wait on the stack without a
+/// stored list. The test also marks this same file as versions 28 and 29: the load goes by the
+/// missing list, not by the version.
 #[test]
 fn a_v0_148_0_save_with_two_waiting_key_triggers_drafts_then_discards_twice() {
     for version in [26, 28, 29] {
