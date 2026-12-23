@@ -3381,22 +3381,14 @@ impl SessionManager {
         }
     }
 
-    /// Erase the disconnect records of `session`'s seats that no absent player
-    /// holds. A record is kept by seat, so one left by a guest whose seat the
-    /// host cleared or renumbered would time whoever sits there next. Called
-    /// after every change of a seat's occupant.
-    pub fn drop_stale_absences(&mut self, session: &GameSession) {
-        for (game_code, seat) in self.reconnect.absent_seats() {
-            let index = usize::from(seat.0);
-            let held_by_an_absent_player = session
-                .player_tokens
-                .get(index)
-                .is_some_and(|token| !token.is_empty())
-                && !session.connected[index];
-            if game_code == session.game_code && !held_by_an_absent_player {
-                self.reconnect.consume(&game_code, seat);
-            }
-        }
+    /// Move the disconnect records of `session`'s seats with their players after
+    /// a seat edit. `tokens_before` are the seats' tokens before it. A record is
+    /// kept by seat, so one left behind would time whoever sits there next; the
+    /// record of a player the edit put out is erased.
+    pub fn move_absences(&mut self, session: &GameSession, tokens_before: &[String]) {
+        self.reconnect.reseat(&session.game_code, |seat| {
+            session.player_for_token(tokens_before.get(usize::from(seat.0))?)
+        });
     }
 
     /// Drop a game from the registry and erase everything the registry indexes
@@ -12418,6 +12410,57 @@ mod tests {
                 deck: choice,
             }
         );
+    }
+
+    /// The absent guests at seats 2 and 3 keep their own deadlines when seat 1
+    /// goes, and the connected guest who moves into seat 3 inherits none.
+    #[test]
+    fn a_seat_edit_moves_each_absence_with_its_player() {
+        let mut mgr = SessionManager::new();
+        let (code, _) = mgr
+            .create_game_n_players(
+                make_deck(),
+                None,
+                "Host".to_string(),
+                None,
+                5,
+                MatchConfig::default(),
+                None,
+            )
+            .expect("a room of five");
+        for _ in 1..5 {
+            join_game(&mut mgr, &code, make_deck(), None).expect("joins");
+        }
+        let now = std::time::Instant::now();
+        let left = |seconds| now - std::time::Duration::from_secs(seconds);
+        mgr.record_disconnect(&code, PlayerId(1), left(10));
+        mgr.record_disconnect(&code, PlayerId(2), left(60));
+        mgr.record_disconnect(&code, PlayerId(3), left(30));
+        let left_at = |mgr: &SessionManager, seat| {
+            mgr.reconnect
+                .absence(&code, PlayerId(seat))
+                .map(|absence| absence.left_at)
+        };
+        let tokens_before = mgr.try_session(&code).unwrap().player_tokens.clone();
+        let db = Arc::new(engine::database::CardDatabase::default());
+        run_seat_mutation(&mut mgr, &code, &db, SeatMutation::Remove { seat_index: 1 });
+        let handle = mgr.session(&code).expect("session");
+        let mut edited = handle.try_lock_owned().expect("free");
+        mgr.move_absences(&edited, &tokens_before);
+        assert_eq!(left_at(&mgr, 1), Some(left(60)));
+        assert_eq!(left_at(&mgr, 2), Some(left(30)));
+        assert_eq!(left_at(&mgr, 3), None);
+
+        // An edit that moves nobody moves no record.
+        let tokens_before = edited.player_tokens.clone();
+        mgr.move_absences(&edited, &tokens_before);
+        assert_eq!(left_at(&mgr, 1), Some(left(60)));
+
+        // A player who is put out takes the record along.
+        edited.player_tokens[1].clear();
+        mgr.move_absences(&edited, &tokens_before);
+        assert_eq!(left_at(&mgr, 1), None);
+        assert_eq!(left_at(&mgr, 2), Some(left(30)));
     }
 
     /// A Horde ruleset admitted at three seats, where two survivors share a pool

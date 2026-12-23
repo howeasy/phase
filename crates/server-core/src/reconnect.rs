@@ -211,6 +211,24 @@ impl ReconnectManager {
         }
     }
 
+    /// Move `game_code`'s records to the seats `new_seat` gives for their old
+    /// ones, each with its own times and settlement. A record it gives none for
+    /// is erased.
+    pub fn reseat(&mut self, game_code: &str, new_seat: impl Fn(PlayerId) -> Option<PlayerId>) {
+        let records: Vec<_> = self
+            .disconnected
+            .extract_if(|_, info| info.game_code == game_code)
+            .map(|(_, info)| info)
+            .collect();
+        for mut info in records {
+            if let Some(player) = new_seat(info.player_id) {
+                info.player_id = player;
+                self.disconnected
+                    .insert(format!("{}:{}", game_code, player.0), info);
+            }
+        }
+    }
+
     /// Erase one seat's record.
     pub fn consume(&mut self, game_code: &str, player: PlayerId) {
         self.disconnected

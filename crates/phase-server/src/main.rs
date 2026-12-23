@@ -712,8 +712,14 @@ async fn depart_lapsed_seats(
     tournament_hosting: SharedTournamentHosting,
     draft: DraftSettlement,
 ) -> Option<LapseEndsGame> {
+    use futures_util::FutureExt as _;
+
     let lock_start = Instant::now();
     let session = table.clone().lock_owned().await;
+    // Before the registry, so a game this task has no say in is let go at once.
+    if !session.departs_lapsed_seats() {
+        return None;
+    }
     let due = {
         let mgr = state.lock().await;
         if !session_is_current(&mgr, &game_code, &table) {
@@ -725,7 +731,7 @@ async fn depart_lapsed_seats(
         return None;
     }
     let mut lapse = LapseEndsGame {
-        table,
+        table: table.clone(),
         due,
         revision: session.state_revision,
     };
@@ -788,7 +794,7 @@ async fn depart_lapsed_seats(
     let publisher = game_executor::StateUpdatePublisher::capture(
         &connections,
         Some(&game_spectators),
-        full_key,
+        full_key.clone(),
         player_count,
         Vec::new(),
         Vec::new(),
@@ -804,8 +810,10 @@ async fn depart_lapsed_seats(
         publisher.notify_players(notice);
     }
     // Only the seats that conceded: a client leaves the game on a
-    // `Conceded` naming itself.
-    let after_human = takeback_after
+    // `Conceded` naming itself. The table then waits for them no longer, which
+    // it is told here, under the hold that has them leave: this departure's own
+    // save is next in line for the table. The next tick settles their records.
+    let after_human: Vec<_> = takeback_after
         .into_iter()
         .chain(
             departure
@@ -813,10 +821,21 @@ async fn depart_lapsed_seats(
                 .iter()
                 .map(|&player| ServerMessage::Conceded { player }),
         )
+        .chain(
+            departure
+                .departed
+                .iter()
+                .filter(|&&player| may_announce_return(&session, player))
+                .map(|&player| ServerMessage::OpponentReconnected {
+                    full_key: Some(full_key.clone()),
+                    player: Some(player),
+                }),
+        )
         .collect();
+    let notices = after_human.clone();
     // No socket asked for this, so what it would be answered is logged.
     let (tx, mut rx) = socket_mailbox::channel();
-    finish_full_ai_continuation(
+    let finished = std::panic::AssertUnwindSafe(finish_full_ai_continuation(
         session,
         ai,
         result,
@@ -840,15 +859,27 @@ async fn depart_lapsed_seats(
         &lobby_subscribers,
         &draft.matches.db,
         &draft.matches.combos,
-    )
+    ))
+    .catch_unwind()
     .await;
+    if finished.is_err() {
+        // The seats are out, so no later tick acts on them, and nobody at the
+        // table submitted anything a panic could be answered to.
+        error!(game = %game_code, "publishing a lapsed departure panicked; showing the table its board");
+        show_current_board(
+            executor,
+            &connections,
+            &game_spectators,
+            table.lock_owned().await,
+            full_key,
+            notices,
+        )
+        .await;
+    }
     drop(tx);
     while let Some(envelope) = rx.recv_envelope().await {
         error!(game = %game_code, answer = ?envelope.message, "lapsed departure failed");
     }
-    // The table need not wait for the next tick to hear that it waits for the
-    // departed seats no longer. A table that is busy again hears it there.
-    stand_down_out_seats(&state, &connections).await;
     // A departure can resolve a spell into a contest, which only this task
     // times.
     ensure_contest_driver(
@@ -3129,11 +3160,10 @@ async fn join_game_seat(
         .await;
     let player_token = joined?;
     let game_code = session.game_code.clone();
-    {
-        let mut registry = state.lock().await;
-        registry.index_token(player_token.clone(), &game_code);
-        registry.drop_stale_absences(&session);
-    }
+    state
+        .lock()
+        .await
+        .index_token(player_token.clone(), &game_code);
     Ok((session, player_token))
 }
 
@@ -22189,6 +22219,53 @@ async fn broadcast_takeback_approved(
     publisher.finish(executor).await;
 }
 
+/// Sends the table and its watchers the board as it stands, then `notices` to
+/// the players: what is left to do where the publication of a transition the
+/// game already took has died.
+async fn show_current_board(
+    executor: &game_executor::GameExecutor,
+    connections: &SharedConnections,
+    game_spectators: &SharedGameSpectators,
+    session: OwnedMutexGuard<GameSession>,
+    full_key: server_core::FullSessionKey,
+    notices: Vec<ServerMessage>,
+) {
+    let mut publisher = game_executor::StateUpdatePublisher::capture(
+        connections,
+        Some(game_spectators),
+        full_key,
+        session.player_count,
+        session.state.eliminated_players.clone(),
+        session.rewind_options(),
+    )
+    .await;
+    let (session, publisher) = executor
+        .with_session(session, move |session| {
+            let revision = session.advance_state_revision();
+            let (state, legal_actions, _auto_pass, spell_costs, by_object) =
+                session.current_broadcast_snapshot();
+            publisher.publish(&game_executor::StateUpdateSource {
+                revision,
+                state: &state,
+                events: std::borrow::Cow::Borrowed(&[]),
+                log_entries: &[],
+                saying: false,
+                decision: Some(game_executor::DecisionInputs {
+                    legal_actions: &legal_actions,
+                    spell_costs: &spell_costs,
+                    by_object: &by_object,
+                }),
+            });
+            for notice in notices {
+                publisher.notify_players(notice);
+            }
+            publisher
+        })
+        .await;
+    publisher.finish(executor).await;
+    drop(session);
+}
+
 /// The wire notice for a resolved takeback vote.
 fn takeback_resolved_message(
     resolution: TakebackResolution,
@@ -27318,6 +27395,7 @@ async fn handle_client_message(
                 let ai_deck_manifest = context.ai_deck_manifest.clone();
                 let persistence = game_db.clone();
                 let persistence_executor = context.game_executor.clone();
+                let tokens_before = session.player_tokens.clone();
                 let (session, result) = context
                     .game_executor
                     .with_session(session, move |session| {
@@ -27434,7 +27512,7 @@ async fn handle_client_message(
                 {
                     let mut registry = state.lock().await;
                     registry.unindex_tokens(&invalidated_tokens);
-                    registry.drop_stale_absences(&session);
+                    registry.move_absences(&session, &tokens_before);
                 }
                 (
                     session,
@@ -62916,6 +62994,36 @@ mod eliminated_seat_grace_tests {
             .collect();
         assert_eq!(eliminated, [PlayerId(1), PlayerId(2)]);
         assert!(t.eliminated(1).await && t.eliminated(2).await);
+        t.server.abort();
+    }
+
+    /// The AI is to act once the seat is out, and its first step panics.
+    #[tokio::test]
+    async fn a_panic_after_a_departure_leaves_the_table_informed() {
+        let mut t = table(4, 2, None).await;
+        t.priority_for(1).await;
+        t.close(1).await;
+        t.lapse(1).await;
+        t.saved().await;
+        t.drain(0).await;
+        let mut settlement = test_settlement(&t.app);
+        settlement.matches.executor = settlement
+            .matches
+            .executor
+            .clone()
+            .with_ai_step_hook(|_| panic!("injected"));
+        t.sweep_with(&settlement).await;
+        t.decided().await;
+        assert!(t.eliminated(1).await, "reach guard: the seat left");
+        let sent = t.drain(0).await;
+        assert_eq!(departures_sent(&sent), [None, Some(1)]);
+        assert!(says_it_is_back(&sent), "the table waits no longer");
+        let shown = sent.iter().find_map(|message| match message {
+            ServerMessage::StateUpdate { state, .. } => Some(state),
+            _ => None,
+        });
+        assert!(shown.expect("a board").players[1].is_eliminated);
+        assert!(t.running().await);
         t.server.abort();
     }
 
