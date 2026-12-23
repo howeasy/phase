@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use crate::game::engine::EngineError;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{Effect, EventOutcomes, ResolvedAbility, TargetFilter, TargetRef};
+use crate::types::actions::GameAction;
 use crate::types::counter::CounterType;
 use crate::types::events::{GameEvent, LossReason};
 use crate::types::game_state::{
@@ -800,6 +801,44 @@ pub(crate) fn living_loss_departure_seats(
                 .filter(move |&seat| players::is_alive(state, seat));
             std::iter::once(root).chain(teammates)
         })
+}
+
+/// CR 104.3a: a copy of `state` in which each seat of `departing`, in order, has
+/// conceded, passing over seats already out; `None` when a concession is refused
+/// or the game ends. `state` itself is not touched.
+pub fn concede_on_copy(state: &GameState, departing: &[PlayerId]) -> Option<GameState> {
+    let mut copy = state.clone();
+    for &seat in departing {
+        if !players::is_alive(&copy, seat) {
+            continue;
+        }
+        let concession = GameAction::Concede { player_id: seat };
+        super::engine::apply(&mut copy, seat, concession).ok()?;
+    }
+    (!matches!(copy.waiting_for, WaitingFor::GameOver { .. })).then_some(copy)
+}
+
+/// CR 102.2 + CR 102.3 + CR 800.4a: the players still in the game once every
+/// seat of `departing` has conceded on a copy ([`concede_on_copy`], which also
+/// runs the state-based actions each departure leads to), when two of them are
+/// opponents; `None` otherwise.
+pub fn remaining_opposing_players(
+    state: &GameState,
+    departing: &[PlayerId],
+) -> Option<Vec<PlayerId>> {
+    let after = concede_on_copy(state, departing)?;
+    let remaining: Vec<PlayerId> = after
+        .players
+        .iter()
+        .filter(|player| !player.is_eliminated)
+        .map(|player| player.id)
+        .collect();
+    // Being teammates is transitive, so one player's opponents tell.
+    let first = *remaining.first()?;
+    remaining
+        .iter()
+        .any(|&other| players::is_opponent(&after, first, other))
+        .then_some(remaining)
 }
 
 pub(crate) fn eliminate_players(
