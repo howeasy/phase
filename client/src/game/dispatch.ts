@@ -64,6 +64,7 @@ import { claimEngine, currentEngineClaim, isEngineRecovering, recoverIfStateLost
 import { isCardGestureHeld, useUiStore } from "../stores/uiStore";
 import { recordStackResolutions } from "../utils/stackThroughput";
 import { applySpellPaymentPreference } from "./castPaymentMode";
+import { isHostDialogPrompt } from "../viewmodel/dialogPrompts";
 import { currentPass, currentPassTurn, needsBoundPass } from "../viewmodel/passAdmission";
 
 /** Localized, upper-cased turn-banner headline. The whole template goes
@@ -727,17 +728,30 @@ async function processAction(
   pass?: PassBinding,
   observer?: OutcomeObserver,
 ): Promise<DispatchOutcome> {
+  // The prompt this dispatch marked answered, if it did.
+  let marked: WaitingFor | undefined;
   try {
     return await runAction(
       action, actor, generation, session, proposal, proposalOutcome, automated,
-      selection, retry, queuedPosition, pass, observer,
+      selection, retry, queuedPosition, pass, observer, (prompt) => { marked = prompt; },
     );
   } catch (error) {
     observer?.(isDispatchContextCurrent(generation, session)
       ? { status: "refused", error }
       : { status: "superseded", cause: lostContextCause() });
     throw error;
+  } finally {
+    // No new board arrived, so the prompt still stands: its dialog comes back.
+    const ui = useUiStore.getState();
+    if (marked && ui.answeredPrompt === marked && marked === useGameStore.getState().waitingFor) ui.setAnsweredPrompt(null);
   }
+}
+
+/** True when `next` asks nobody a choice, so the answered prompt's dialog has no
+ *  successor to stay up for. Another seat's prompt does not count: this player
+ *  may still be the one answering it (a controlled turn, a delegated vote). */
+function handsOver(next: WaitingFor): boolean {
+  return next.type === "Priority" || next.type === "GameOver";
 }
 
 async function runAction(
@@ -753,6 +767,7 @@ async function runAction(
   queuedPosition: string | undefined,
   pass: PassBinding | undefined,
   observer: OutcomeObserver | undefined,
+  onMarked?: (prompt: WaitingFor) => void,
 ): Promise<DispatchOutcome> {
   // One terminal outcome per dispatch: the first one decided is recorded and is
   // what every later `decide` returns, so a boundary that lands after the store
@@ -783,6 +798,7 @@ async function runAction(
   // 1. Capture snapshot before WASM call
   const snapshot = useAnimationStore.getState().captureSnapshot();
   currentSnapshot = snapshot;
+  const prompt = useGameStore.getState().waitingFor;
 
   // 2. Save undo history if applicable. Five conditions must hold:
   //    a) Action is unrevealed-information (UNDOABLE_ACTIONS).
@@ -1116,6 +1132,13 @@ async function runAction(
   const { timed, reports } = splitTrailingReports(steps);
   const clears = targetsIllegalClearCount();
   if (timed.length > 0) {
+    // The engine has taken the answer: the dialog need not sit over the animations.
+    // Not for an old reply, whose events belong to an earlier board.
+    if (prompt && isHostDialogPrompt(prompt, gameState.objects) && !result.stale && actor === getPlayerId()
+      && waitingForActorMatches(prompt, gameState, actor) && handsOver(newState.waiting_for)) {
+      useUiStore.getState().setAnsweredPrompt(prompt);
+      onMarked?.(prompt);
+    }
     await director.play({
       steps: timed, snapshotSeq: snapshotResult.seq, state: newState,
       legalActionsByObject: snapshotResult.legalResult.legalActionsByObject,
