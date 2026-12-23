@@ -119,3 +119,82 @@ fn ai_opponent_auto_tap_is_taken_by_nabber() {
          nabber={nabber:?} artifact={ring:?} control_effects={effects:?}"
     );
 }
+
+/// Sol Ring is the only mana source and Mind Stone the only card in hand. Next to a
+/// plain 3/2 the AI casts it. Next to an opposing Nabber the same cast would hand
+/// over the Ring, which Mind Stone is not worth, so the AI passes.
+#[test]
+fn ai_leaves_sol_ring_untapped_when_the_spell_is_not_worth_losing_it() {
+    let db = CardDatabase::from_integration_fixture_cached().expect("integration card fixture");
+    for opposing_nabber in [false, true] {
+        let mut scenario = GameScenario::new_n_player(3, 42);
+        scenario.at_phase(Phase::PreCombatMain);
+        for seat in [P0, P1, engine::types::player::PlayerId(2)] {
+            scenario.with_library_top(seat, &["Filler"; 12]);
+        }
+        if opposing_nabber {
+            scenario.add_real_card(P0, "Treasure Nabber", Zone::Battlefield, &db);
+        } else {
+            scenario.add_creature(P0, "Vanilla", 3, 2);
+        }
+        let ring = scenario.add_real_card(P1, "Sol Ring", Zone::Battlefield, &db);
+        let stone = scenario.add_real_card(P1, "Mind Stone", Zone::Hand, &db);
+        let mut runner = scenario.build();
+        {
+            let state = runner.state_mut();
+            state.active_player = P1;
+            state.priority_player = P1;
+            state.waiting_for = WaitingFor::Priority { player: P1 };
+        }
+        let legal = engine::ai_support::legal_actions(runner.state());
+        assert!(
+            legal.iter().any(|action| matches!(
+                action,
+                engine::types::actions::GameAction::CastSpell { object_id, .. }
+                    if *object_id == stone
+            )),
+            "SETUP: casting Mind Stone must be offered (nabber={opposing_nabber}): {legal:?}"
+        );
+
+        let ai_players = HashSet::from([P1]);
+        let configs = HashMap::from([(
+            P1,
+            create_config_for_players(AiDifficulty::VeryHard, Platform::Native, 3)
+                .into_measurement(42),
+        )]);
+        let session = AiSession::arc_from_game(runner.state());
+        let mut rng = SmallRng::seed_from_u64(42);
+        let actions: Vec<_> = run_ai_actions_bounded(
+            runner.state_mut(),
+            &ai_players,
+            &configs,
+            &mut rng,
+            &session,
+            1,
+        )
+        .into_iter()
+        .map(|result| result.action)
+        .collect();
+
+        let ring_now = &runner.state().objects[&ring];
+        if opposing_nabber {
+            assert_eq!(
+                actions,
+                vec![engine::types::actions::GameAction::PassPriority],
+                "the AI must pass rather than lose Sol Ring"
+            );
+            assert!(!ring_now.tapped, "Sol Ring must stay untapped");
+            assert_eq!(ring_now.controller, P1);
+        } else {
+            assert!(
+                matches!(
+                    actions.as_slice(),
+                    [engine::types::actions::GameAction::CastSpell { object_id, .. }]
+                        if *object_id == stone
+                ),
+                "CONTROL: without Nabber the AI casts Mind Stone: {actions:?}"
+            );
+            assert!(ring_now.tapped, "CONTROL: the cast taps Sol Ring");
+        }
+    }
+}
