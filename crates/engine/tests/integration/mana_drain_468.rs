@@ -489,31 +489,36 @@ fn mana_sculpt_refunds_mana_spent_at_next_main_only_with_a_wizard() {
 /// targeting Stroke of Genius cast with X=3. The stored ability keeps main's
 /// timing (precombat main only, so next turn's); the amount is now the departed
 /// spell's mana value, 6. Main paid 3 from the same save (measured by the
-/// writer).
+/// writer). The save declares version 27; it is also loaded restamped as 28,
+/// the later single-phase version, whose shape for this state is the same.
 #[test]
 fn main_written_drain_on_the_stack_keeps_old_timing_and_pays_the_mana_value() {
     let envelope: serde_json::Value = gunzip_json(include_bytes!(
         "../fixtures/base_615558ddd5_mana_drain_on_stack.json.gz"
     ));
     assert_eq!(envelope["state"]["resolution_state_version"], 27);
-    let state = serde_json::from_value::<PersistedGameState>(envelope)
-        .expect("the predecessor's persisted resolution wire is admitted")
-        .into_game_state()
-        .expect("restore the predecessor save");
-    let mut restored = GameRunner::from_state(state);
-    assert_eq!(restored.state().stack.len(), 2);
-    assert!(restored.state().delayed_triggers.is_empty());
-    restored.advance_until_stack_empty();
-    assert_priority_and_empty_stack(&restored);
-    assert_eq!(restored.state().delayed_triggers.len(), 1);
-    assert_eq!(
-        sample_main_phases(&mut restored),
-        vec![
-            (0, Phase::PostCombatMain, 0),
-            (2, Phase::PreCombatMain, 6),
-            (2, Phase::PostCombatMain, 0),
-        ]
-    );
+    for version in [27, 28] {
+        let mut envelope = envelope.clone();
+        envelope["state"]["resolution_state_version"] = version.into();
+        let state = serde_json::from_value::<PersistedGameState>(envelope)
+            .expect("the predecessor's persisted resolution wire is admitted")
+            .into_game_state()
+            .expect("restore the predecessor save");
+        let mut restored = GameRunner::from_state(state);
+        assert_eq!(restored.state().stack.len(), 2);
+        assert!(restored.state().delayed_triggers.is_empty());
+        restored.advance_until_stack_empty();
+        assert_priority_and_empty_stack(&restored);
+        assert_eq!(restored.state().delayed_triggers.len(), 1);
+        assert_eq!(
+            sample_main_phases(&mut restored),
+            vec![
+                (0, Phase::PostCombatMain, 0),
+                (2, Phase::PreCombatMain, 6),
+                (2, Phase::PostCombatMain, 0),
+            ]
+        );
+    }
 }
 
 fn gunzip_json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> T {
