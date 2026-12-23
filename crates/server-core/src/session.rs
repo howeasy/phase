@@ -40,6 +40,7 @@ use engine::types::mana::ManaCost;
 use engine::types::match_config::MatchConfig;
 use engine::types::match_config::MatchForfeitCause;
 use engine::types::match_config::MatchPhase;
+use engine::types::match_config::MatchType;
 use engine::types::player::PlayerId;
 use lobby_broker::protocol::code_in_use_message;
 use phase_ai::config::{AiConfig, AiDifficulty, Platform};
@@ -147,6 +148,19 @@ pub struct HandledAction {
     pub result: ActionResult,
     pub takeback: Option<TakebackResolution>,
     pub action: GameAction,
+}
+
+/// What one batch of lapsed seats leaving did ([`GameSession::leave_lapsed_seats`]).
+#[derive(Debug, Default)]
+pub struct LapsedDeparture {
+    /// The seats whose own concession was applied, in order.
+    pub departed: Vec<PlayerId>,
+    /// The whole batch as one transition; `None` when nothing was applied.
+    pub applied: Option<RevisionedActionResult>,
+    /// How the batch ended an open takeback vote, and whose concession did.
+    pub takeback: Option<(TakebackResolution, PlayerId)>,
+    /// The concession that was refused, which ended the batch.
+    pub refusal: Option<SessionActionError>,
 }
 
 /// The atomic decision fields derived from one authoritative state.
@@ -667,6 +681,8 @@ pub struct GameSession {
     /// - phase-server's authoritative-state export, through
     ///   [`GameSession::hosting`], reached only through a registered session,
     ///   which `restore_session` has already stamped.
+    /// - [`GameSession::departs_lapsed_seats`], which phase-server's grace
+    ///   sweep and abandon route ask of registered sessions only.
     ///
     /// None of them runs during the lobby re-registration window in which a
     /// restored session still holds the `from_persisted` placeholder
@@ -2548,6 +2564,71 @@ impl GameSession {
             ),
             takeback,
         )
+    }
+
+    /// Whether a seat whose reconnect grace lapses leaves this game, which goes
+    /// on without them: a started, shared-host game of three or more seats in
+    /// a single-game match. Any other game ends on a lapse.
+    pub fn departs_lapsed_seats(&self) -> bool {
+        self.game_started
+            && self.hosting == HostingMode::Shared
+            && self.player_count > 2
+            && self.state.match_config.match_type == MatchType::Bo1
+    }
+
+    /// CR 104.3a + CR 800.4a: each seat of `seats`, in order, leaves by its own
+    /// concession, until the game is over or one is refused. A seat already
+    /// out is passed over. The batch is one state revision.
+    pub fn leave_lapsed_seats(&mut self, seats: &[PlayerId]) -> LapsedDeparture {
+        let mut departure = LapsedDeparture::default();
+        let mut merged: Option<ActionResult> = None;
+        for &seat in seats {
+            if matches!(self.state.waiting_for, WaitingFor::GameOver { .. }) {
+                break;
+            }
+            if self
+                .state
+                .players
+                .get(usize::from(seat.0))
+                .is_none_or(|player| player.is_eliminated)
+            {
+                continue;
+            }
+            let token = self
+                .player_tokens
+                .get(usize::from(seat.0))
+                .cloned()
+                .unwrap_or_default();
+            match self.handle_action_with_card_db_outcome(
+                &token,
+                GameAction::Concede { player_id: seat },
+                None,
+            ) {
+                Ok(HandledAction {
+                    mut result,
+                    takeback,
+                    ..
+                }) => {
+                    departure.departed.push(seat);
+                    if departure.takeback.is_none() {
+                        departure.takeback = takeback.map(|resolution| (resolution, seat));
+                    }
+                    if let Some((_, mut events, _, mut log_entries, ..)) = merged.take() {
+                        events.append(&mut result.1);
+                        log_entries.append(&mut result.3);
+                        result.1 = events;
+                        result.3 = log_entries;
+                    }
+                    merged = Some(result);
+                }
+                Err(refusal) => {
+                    departure.refusal = Some(refusal);
+                    break;
+                }
+            }
+        }
+        departure.applied = merged.map(|result| (self.advance_state_revision(), result));
+        departure
     }
 
     /// Whether `player` is out of a game that goes on without them: eliminated
