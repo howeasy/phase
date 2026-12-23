@@ -3356,8 +3356,11 @@ mod tests {
 
     fn assert_coin_replay_boundary(initial: &GameState, live: &GameState, mut log: ReplayLog) {
         let settlement_index = log.actions.last().unwrap().seq;
-        let mut current = player_from(initial, log.clone());
-        assert_eq!(current.seek(current.len()).unwrap(), live);
+        for version in [FACE_ONLY_COIN_FORMAT_VERSION, REPLAY_FORMAT_VERSION] {
+            log.format_version = Some(version);
+            let mut current = player_from(initial, log.clone());
+            assert_eq!(current.seek(current.len()).unwrap(), live, "{version}");
+        }
         log.format_version = Some(FACE_ONLY_COIN_FORMAT_VERSION - 1);
         let mut old = player_from(initial, log);
         assert!(!old.seek(settlement_index).unwrap().stack.is_empty());

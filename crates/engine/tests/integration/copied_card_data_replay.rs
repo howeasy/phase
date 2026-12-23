@@ -2,7 +2,7 @@
 //!
 //! In v0.148.0 a copied ability used the spellbook and "To solve" condition of the permanent that
 //! had it. Sculpting Steel as Key to the Archive drafted nothing, and Copy Enchantment as Case of
-//! the Crimson Pulse was never solved. Format 13 changes both, so an older recording has to keep
+//! the Crimson Pulse was never solved. Format 14 changes both, so an older recording has to keep
 //! the lookup it was made with. A printed Key and a printed Case are the controls.
 //!
 //! How the recordings were made, with the generator and its output, is in
@@ -104,12 +104,19 @@ fn released_recordings_of_copies_end_as_they_were_played() {
         ),
         ("copied Case", COPIED_CASE, COPIED_CASE_END),
     ] {
-        assert_eq!(replayed(recording, 12).as_deref(), Ok(end), "{name}");
+        // Format 13 came before this lookup.
+        for version in [12, 13] {
+            assert_eq!(
+                replayed(recording, version).as_deref(),
+                Ok(end),
+                "{name}, {version}"
+            );
+        }
         // Reach: under today's rules the same actions give another game, or don't fit at all.
         assert_ne!(
-            replayed(recording, 13).as_deref(),
+            replayed(recording, 14).as_deref(),
             Ok(end),
-            "{name} as format 13"
+            "{name} as format 14"
         );
     }
 }
@@ -121,7 +128,7 @@ fn released_recordings_of_printed_cards_end_as_they_were_played() {
         ("printed Key", PRINTED_KEY, PRINTED_KEY_END),
         ("printed Case", PRINTED_CASE, PRINTED_CASE_END),
     ] {
-        for version in [12, 13] {
+        for version in [12, 13, 14] {
             assert_eq!(
                 replayed(recording, version).as_deref(),
                 Ok(end),

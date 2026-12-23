@@ -37950,7 +37950,7 @@ pub enum CopiedCardData {
     #[default]
     BroughtByAbility,
     /// Those of the permanent that has the ability, as games were played before replay format
-    /// version 13.
+    /// version 14.
     HeldByPermanent,
 }
 
