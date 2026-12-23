@@ -11,6 +11,7 @@ use engine::types::ability::{
     AbilityDefinition, ControllerRef, Effect, TargetFilter, TargetRef, TypedFilter,
 };
 use engine::types::actions::GameAction;
+use engine::types::confirmed_misparse::ConfirmedMisparses;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::format::FormatConfig;
@@ -904,4 +905,13 @@ fn a_bare_that_player_keeps_its_reading() {
             assert_eq!(*discard, TargetFilter::ParentTargetOwner, "{name}");
         }
     }
+}
+
+/// The parse is right now, so the census no longer marks Bolas as misparsed.
+#[test]
+fn bolas_census_row_is_released() {
+    assert_eq!(
+        ConfirmedMisparses::committed().class_of("nicol bolas, planeswalker"),
+        None
+    );
 }
