@@ -49,7 +49,7 @@
 //! `Effect`, `QuantityRef`, `QuantityExpr`, `AbilityCondition`, `TargetFilter`,
 //! `ObjectScope`, `TriggerCondition`, `TriggerDefinition`, `DelayedTriggerCondition`,
 //! `Duration` (its `ForAsLongAs` `StaticCondition`), `StaticCondition`, `PlayerFilter`,
-//! `ReplacementCondition`, the target-count and target-set specs (`MultiTargetSpec`,
+//! `ReplacementCondition`, `ReplacementRecipient`, the target-count and target-set specs (`MultiTargetSpec`,
 //! `TargetSelectionConstraint`), the loop and modal headers (`RepeatContinuation`,
 //! `ModalChoice`), and the player scope selectors (`PlayerScope`, `ControllerRef`,
 //! `CountScope`). The `ResolvedAbility` and `ModalChoice` fields are destructured
@@ -109,12 +109,13 @@ use crate::types::ability::{
     NameStickerSet, ObjectScope, ParsedCondition, PendingEntersModifications,
     PerpetualGrantModification, PerpetualModification, PlayerFilter, PlayerScope, PtValue,
     QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ReplacementCondition,
-    ResolutionCastCleanup, ResolutionCastSuccessAction, ResolvedAbility, SearchSelectionConstraint,
-    SolveCondition, SpellCastingOption, SpellStackToGraveyardReplacement, StaticCondition,
-    TargetFilter, TokenAttackDestination, TrackedAnaphorSource, TriggerCondition,
-    TriggerConstraint, TriggerDefinition, TriggerLimitSpend, TurnWindow, TypedFilter,
-    UnlessPayModifier, UnlessPayScaling, UntilCondition, VoteSubject, ZoneChangeClause,
-    ZoneChangeOccurrence, ZoneChoiceCandidateSource, ZoneOwner,
+    ReplacementRecipient, ResolutionCastCleanup, ResolutionCastSuccessAction, ResolvedAbility,
+    SearchSelectionConstraint, SolveCondition, SpellCastingOption,
+    SpellStackToGraveyardReplacement, StaticCondition, TargetFilter, TokenAttackDestination,
+    TrackedAnaphorSource, TriggerCondition, TriggerConstraint, TriggerDefinition,
+    TriggerLimitSpend, TurnWindow, TypedFilter, UnlessPayModifier, UnlessPayScaling,
+    UntilCondition, VoteSubject, ZoneChangeClause, ZoneChangeOccurrence, ZoneChoiceCandidateSource,
+    ZoneOwner,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackRelationReading, CoAttackerScope};
@@ -2266,7 +2267,13 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             replacement,
             target,
         } => Axes::CONSERVATIVE
-            .or(scan_target_filter(target, target_ctx, mode))
+            .or(match target {
+                ReplacementRecipient::Filter(filter) => {
+                    scan_target_filter(filter, target_ctx, mode)
+                }
+                // A prior instruction result, not a filter or triggering-event read.
+                ReplacementRecipient::PriorDamageRecipients => Axes::NONE,
+            })
             .or(replacement_definition_axes(
                 replacement,
                 None,
@@ -2498,7 +2505,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             flipper,
         } => {
             let flips = match flips {
-                CoinFlipRun::Exactly { count } => scan_quantity_expr(count, mode),
+                CoinFlipRun::Exactly { count, .. } => scan_quantity_expr(count, mode),
                 CoinFlipRun::UntilLoss => Axes::NONE,
             };
             [win_effect, lose_effect].into_iter().flatten().fold(
@@ -10461,6 +10468,7 @@ fn scan_copiable_values(values: &CopiableValues, mode: ScanMode) -> Axes<'_> {
         replacement_definitions,
         static_definitions,
         prepare_face,
+        solve_condition,
     } = values;
     let mut acc = Axes::NONE;
     for keyword in keywords {
@@ -10489,6 +10497,9 @@ fn scan_copiable_values(values: &CopiableValues, mode: ScanMode) -> Axes<'_> {
     }
     if let Some(face) = prepare_face {
         acc = acc.or(scan_back_face_data(face, mode));
+    }
+    if let Some(condition) = solve_condition {
+        acc = acc.or(scan_solve_condition(condition, mode));
     }
     acc
 }
@@ -10860,6 +10871,7 @@ fn scan_token_spec(spec: &TokenSpec, mode: ScanMode) -> Axes<'_> {
         attach_to: _,
         blocking_attacker: _,
         blocking_attacker_incarnation: _,
+        copied_face: _,
         blocking_choice: _,
     } = spec;
     let TokenCharacteristics {
@@ -18682,6 +18694,7 @@ mod comparator_query_tests {
             static_definitions: std::sync::Arc::new(vec![]),
             room_halves: None,
             prepare_face: None,
+            solve_condition: None,
             name_origin: CopiedNameOrigin::Source,
         }
     }
@@ -20175,6 +20188,7 @@ mod comparator_query_tests {
                 attach_to: TokenHostRequest::NotRequested,
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                copied_face: None,
                 blocking_choice: Default::default(),
             }
         };

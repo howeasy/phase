@@ -1278,6 +1278,7 @@ fn build_token_spec(
         source_id: ability.source_id,
         controller: ability.controller,
         attach_to,
+        copied_face: crate::game::token_presets::token_face(state, ability).cloned(),
     }
 }
 
@@ -2004,8 +2005,12 @@ fn apply_create_token_batch(
 
     for index in 0..final_count {
         let ch = &spec.characteristics;
-        let token_image_ref =
-            crate::game::token_presets::find_exact_token_ref(state, spec.source_id, ch);
+        let token_image_ref = crate::game::token_presets::find_exact_token_ref(
+            state,
+            spec.source_id,
+            spec.copied_face.as_ref(),
+            ch,
+        );
         let obj_id = zones::create_object(
             state,
             CardId(0),
@@ -4974,6 +4979,7 @@ pub(crate) fn copy_probe_spec_for(
         attach_to: TokenHostRequest::NotRequested,
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
+        copied_face: None,
         blocking_choice: Default::default(),
     }
 }
@@ -6622,7 +6628,12 @@ pub(crate) fn token_spec_copiable_values(state: &GameState, spec: &TokenSpec) ->
         ch.display_name.clone(),
         Zone::Battlefield,
     );
-    let image_ref = crate::game::token_presets::find_exact_token_ref(state, spec.source_id, ch);
+    let image_ref = crate::game::token_presets::find_exact_token_ref(
+        state,
+        spec.source_id,
+        spec.copied_face.as_ref(),
+        ch,
+    );
     materialize_token_spec_body(&mut object, spec, image_ref, state.turn_number, 0, false);
     inject_resolved_token_abilities_into(&mut object);
     crate::game::printed_cards::intrinsic_copiable_values(&object)
@@ -7252,6 +7263,7 @@ mod tests {
             source_id: source,
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
         let event = ProposedEvent::CreateToken {
             redirected_to: None,
@@ -9326,6 +9338,7 @@ mod tests {
             source_id: ObjectId(3),
             controller: PlayerId(0),
             attach_to: TokenHostRequest::NotRequested,
+            copied_face: None,
         };
         let mut object = GameObject::new(
             ObjectId(7),
@@ -9737,6 +9750,7 @@ mod tests {
             source_id: source,
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
         let event = ProposedEvent::CreateToken {
             redirected_to: None,
@@ -9947,6 +9961,7 @@ mod tests {
             source_id: source,
             controller: PlayerId(0),
             attach_to: TokenHostRequest::NotRequested,
+            copied_face: None,
         };
         let event = ProposedEvent::CreateToken {
             redirected_to: None,
@@ -10033,6 +10048,7 @@ mod tests {
             source_id: source,
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
         let event = ProposedEvent::CreateToken {
             redirected_to: None,
@@ -10109,6 +10125,7 @@ mod tests {
             source_id: source,
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
         let event = ProposedEvent::CreateToken {
             redirected_to: None,
@@ -10194,6 +10211,7 @@ mod tests {
             source_id: source,
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
         let event = ProposedEvent::CreateToken {
             redirected_to: None,
@@ -10398,6 +10416,7 @@ mod tests {
             source_id: source,
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
         let event = ProposedEvent::CreateToken {
             redirected_to: None,
@@ -10966,6 +10985,7 @@ mod tests {
             source_id: ObjectId(100),
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
 
         let event = ProposedEvent::CreateToken {
@@ -11085,6 +11105,7 @@ mod tests {
             source_id: ObjectId(100),
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
 
         let event = ProposedEvent::CreateToken {
@@ -11148,6 +11169,7 @@ mod tests {
             source_id: ObjectId(100),
             controller: PlayerId(0),
             attach_to: host,
+            copied_face: None,
         };
         ProposedEvent::CreateToken {
             redirected_to: None,
@@ -11305,6 +11327,7 @@ mod tests {
             source_id: ObjectId(101),
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
 
         let event = ProposedEvent::CreateToken {
@@ -11387,6 +11410,7 @@ mod tests {
             source_id: ObjectId(102),
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
 
         let event = ProposedEvent::CreateToken {
@@ -11448,6 +11472,7 @@ mod tests {
             source_id: ObjectId(100),
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            copied_face: None,
         };
 
         let event = ProposedEvent::CreateToken {

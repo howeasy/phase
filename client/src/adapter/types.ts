@@ -2171,7 +2171,7 @@ export interface GameObject {
   has_mana_ability?: boolean;
   mana_ability_index?: number;
   is_suspected?: boolean;
-  case_state?: { is_solved: boolean; solve_condition: unknown } | null;
+  case_state?: { is_solved: boolean; solve_condition?: unknown } | null;
   chosen_attributes?: ChosenAttribute[];
   class_level?: number;
   devotion?: number;
@@ -5500,6 +5500,8 @@ export interface DerivedViews {
    * crash. Mirrors `engine::game::derived_views::DerivedViews::teammates`.
    */
   teammates?: Record<number, PlayerId[]>;
+  /** Engine-projected winning side, including departed teammates. Omitted before a result and on draws. */
+  game_winners?: PlayerId[];
 }
 
 /** Mirrors `engine::types::game_state::CombatDamageSplit`. */
@@ -6974,6 +6976,11 @@ export type AiProposalSubmission =
 export type UndoOutcome = { status: "restored" } | { status: "gameEnded" };
 
 export interface EngineAdapter {
+  /**
+   * True when this seat's own accepted replies also reach the remote-update
+   * listener (a native engine sidecar), which then presents them.
+   */
+  readonly presentsOwnReplies?: boolean;
   initialize(): Promise<void>;
   initializeGame(
     deckData?: unknown,
