@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { type GameLogEntry, type LogCategory, type ObjectId } from "../../adapter/types.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
-import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
+import { useIsLogSheet } from "./useIsLogSheet.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -98,7 +98,7 @@ export function GameLogPanel() {
   const gameSessionGeneration = useGameStore((s) => s.gameSessionGeneration);
   const hasGame = useGameStore((s) => s.gameState !== null);
   const isMobile = useIsMobile();
-  const isPhone = useIsPhoneScreen();
+  const isPhone = useIsLogSheet();
   // On a phone the sheet covers where prompts and targets are, so it gives way
   // whenever this player has one to answer. Ordinary priority is not one.
   const canAct = useCanActForWaitingState();

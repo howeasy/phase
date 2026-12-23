@@ -65,7 +65,6 @@ import { useIsMobile } from "../hooks/useIsMobile.ts";
 import { useIsSlimBar } from "../hooks/useIsSlimBar.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useIsCompactHeight } from "../hooks/useIsCompactHeight.ts";
-import { useIsPhoneScreen } from "../hooks/useIsPhoneScreen.ts";
 import { useDockRoom, useReachesRow } from "../hooks/useDockRoom.ts";
 import { useMeasuredChild } from "../hooks/useMeasuredChild.ts";
 import { useStripRoom } from "../hooks/useStripRoom.ts";
@@ -119,6 +118,7 @@ import { ReportCardNudge } from "../components/help/ReportCardNudge.tsx";
 import { SandboxToolsNudge } from "../components/help/SandboxToolsNudge.tsx";
 import { HelpSheet } from "../components/help/HelpSheet.tsx";
 import { GameLogPanel } from "../components/log/GameLogPanel.tsx";
+import { useIsLogSheet } from "../components/log/useIsLogSheet.ts";
 import { ChooseXValueUI } from "../components/mana/ChooseXValueUI.tsx";
 import { AssistPaymentUI } from "../components/mana/AssistPaymentUI.tsx";
 import { ManaPaymentUI, ManaSourceSelectionUI } from "../components/mana/ManaPaymentUI.tsx";
@@ -1187,7 +1187,7 @@ function GamePageContent({
   // upright included). Phones, either way up, keep the stacked HUD in the board.
   const slimBar = useIsSlimBar();
   const isCompactHeight = useIsCompactHeight();
-  const isPhoneScreen = useIsPhoneScreen();
+  const isLogSheet = useIsLogSheet();
   // The query the rail strip's CSS reads (`max-lg:landscape`), so the copy that shows is the one with the tick.
   const railStripShown = useMediaQuery("(width < 64rem) and (orientation: landscape)");
   const cardCarried = useUiStore((s) => s.isDragging || s.cardCarrySettleOwners.size > 0);
@@ -1964,7 +1964,7 @@ function GamePageContent({
           "--player-piles-widget-scale": `${playerPilesScale}`,
           // The desktop game log docks beside the board (`lg:w-80`), so the
           // fan's budget gives up its width too.
-          "--game-log-width": logPanelOpen && !isPhoneScreen ? "20rem" : "0px",
+          "--game-log-width": logPanelOpen && !isLogSheet ? "20rem" : "0px",
         }),
   } as CSSProperties & Record<`--${string}`, string>;
   const playerZoneRailStyle: ZoneRailStyle = isMobile
@@ -2077,7 +2077,7 @@ function GamePageContent({
       <div
         ref={containerRef}
         // A phone's log is a sheet over the board: nothing makes room for it.
-        data-log-open={logPanelOpen && !isPhoneScreen ? "" : undefined}
+        data-log-open={logPanelOpen && !isLogSheet ? "" : undefined}
         // Where focus lands when an ability chooser closes and the control that
         // opened it is gone (a drawer or viewer that closed as it opened it).
         data-focus-fallback=""

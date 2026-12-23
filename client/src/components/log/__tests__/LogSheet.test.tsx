@@ -24,11 +24,26 @@ function openSheet() {
 const isOpen = () => useUiStore.getState().logPanelOpen;
 const shade = () => document.querySelector<HTMLElement>("[data-log-sheet-shade]")!;
 
+// jsdom has no layout: answer the one query the sheet asks from the set width.
+function answerStackedQuery() {
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => ({
+    matches: query === "(width < 64rem)" && window.innerWidth < 1024,
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }));
+}
+
 describe("the game log sheet on a phone", () => {
   const width = window.innerWidth;
 
   beforeEach(() => {
     setViewportWidth(390);
+    answerStackedQuery();
     useGameStore.getState().reset();
     useGameStore.setState({ logHistory: [] });
     ask(buildPriorityWaitingFor());
@@ -42,6 +57,18 @@ describe("the game log sheet on a phone", () => {
     setViewportWidth(width);
     useGameStore.getState().reset();
     useUiStore.setState({ logPanelOpen: false, pendingAbilityChoice: null });
+  });
+
+  it("keeps the side panel in a wide window, however short", () => {
+    const height = window.innerHeight;
+    setViewportWidth(1440);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 490 });
+
+    openSheet();
+
+    expect(screen.getByRole("region", { name: "Game log panel" })).not.toBeNull();
+    expect(document.querySelector("[data-log-sheet]")).toBeNull();
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
   });
 
   it("lies over the board and closes on a tap outside it", () => {
