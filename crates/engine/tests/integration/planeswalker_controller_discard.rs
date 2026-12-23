@@ -4,6 +4,7 @@
 //! P2, so its controller is neither the caster nor its owner.
 
 use engine::game::object_reads::Reader;
+use engine::game::players::teammates;
 use engine::game::scenario::{CastCommit, GameRunner, GameScenario, P0, P1};
 use engine::parser::oracle::parse_oracle_text;
 use engine::types::ability::{
@@ -11,6 +12,7 @@ use engine::types::ability::{
 };
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
+use engine::types::events::GameEvent;
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{CastPaymentMode, GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -76,7 +78,24 @@ fn rakdos_return(scenario: &mut GameScenario) -> ObjectId {
 }
 
 fn loyalty(state: &GameState, walker: ObjectId) -> u32 {
-    state.objects[&walker].counters(Reader::Outside)[&CounterType::Loyalty]
+    state.objects[&walker]
+        .counters(Reader::Outside)
+        .get(&CounterType::Loyalty)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Reach guard: the planeswalker is borrowed, so its owner and controller differ.
+fn assert_borrowed(state: &GameState, walker: ObjectId) {
+    let object = &state.objects[&walker];
+    assert_eq!((object.owner, object.controller), (P1, P2));
+}
+
+/// Reach guard: `response` has resolved and `spell` still waits on the stack.
+fn assert_response_resolved(state: &GameState, response: ObjectId, spell: ObjectId) {
+    assert_eq!(zone(state, response), Zone::Graveyard);
+    let waiting: Vec<ObjectId> = state.stack.iter().map(|entry| entry.source_id).collect();
+    assert_eq!(waiting, [spell]);
 }
 
 fn life(state: &GameState, player: PlayerId) -> i32 {
@@ -137,6 +156,7 @@ fn blightning_case(at_walker: bool) {
     let owners = hand(&mut scenario, P1, 4);
     let theirs = hand(&mut scenario, P2, 4);
     let mut runner = scenario.build();
+    assert_borrowed(runner.state(), walker);
     let before = [P0, P1, P2].map(|player| life(runner.state(), player));
 
     let cast = runner.cast(spell);
@@ -152,17 +172,22 @@ fn blightning_case(at_walker: bool) {
     } else {
         (P1, &owners, &theirs)
     };
+    // Reach guard: the spell resolved and dealt its damage to the declared target.
+    let damage = if at_walker { [0, 0, 0] } else { [0, -3, 0] };
+    for (seat, player) in [P0, P1, P2].into_iter().enumerate() {
+        assert_eq!(life(runner.state(), player), before[seat] + damage[seat]);
+    }
+    assert_eq!(
+        loyalty(runner.state(), walker),
+        if at_walker { 7 } else { 10 }
+    );
+
     discard_first(&mut runner, victim, victims_hand, 2);
     let state = runner.state();
     assert_settled(state);
     assert_eq!(zone(state, spell), Zone::Graveyard);
     assert_all_in(state, &mine, Zone::Hand);
     assert_all_in(state, untouched, Zone::Hand);
-    let damage = if at_walker { [0, 0, 0] } else { [0, -3, 0] };
-    for (seat, player) in [P0, P1, P2].into_iter().enumerate() {
-        assert_eq!(life(state, player), before[seat] + damage[seat]);
-    }
-    assert_eq!(loyalty(state, walker), if at_walker { 7 } else { 10 });
 }
 
 #[test]
@@ -185,6 +210,7 @@ fn rakdos_case(at_walker: bool, x: u32) {
     let owners = hand(&mut scenario, P1, 5);
     let theirs = hand(&mut scenario, P2, 5);
     let mut runner = scenario.build();
+    assert_borrowed(runner.state(), walker);
     let before = life(runner.state(), P1);
 
     let cast = runner.cast(spell).x(x);
@@ -200,19 +226,21 @@ fn rakdos_case(at_walker: bool, x: u32) {
     } else {
         (P1, &owners, &theirs)
     };
+    // Reach guard: the spell resolved and dealt X to the declared target.
+    if at_walker {
+        assert_eq!(loyalty(runner.state(), walker), 10 - x);
+        assert_eq!(life(runner.state(), P1), before);
+    } else {
+        assert_eq!(loyalty(runner.state(), walker), 10);
+        assert_eq!(life(runner.state(), P1), before - x as i32);
+    }
+
     discard_first(&mut runner, victim, victims_hand, x as usize);
     let state = runner.state();
     assert_settled(state);
     assert_eq!(zone(state, spell), Zone::Graveyard);
     assert_all_in(state, &mine, Zone::Hand);
     assert_all_in(state, untouched, Zone::Hand);
-    if at_walker {
-        assert_eq!(loyalty(state, walker), 10 - x);
-        assert_eq!(life(state, P1), before);
-    } else {
-        assert_eq!(loyalty(state, walker), 10);
-        assert_eq!(life(state, P1), before - x as i32);
-    }
 }
 
 #[test]
@@ -245,6 +273,7 @@ fn bolas_case(at_walker: bool, walker_loyalty: u32) {
     let my_hand = hand(&mut scenario, P0, 2);
     let their_hand = hand(&mut scenario, bystander, 2);
     let mut runner = scenario.build();
+    assert_borrowed(runner.state(), walker);
     let before = life(runner.state(), victim);
 
     let activation = runner.activate(bolas, 2);
@@ -259,6 +288,12 @@ fn bolas_case(at_walker: bool, walker_loyalty: u32) {
     assert_eq!(loyalty(state, bolas), 1);
     // CR 704.3: a planeswalker at 0 loyalty is still there while the ability resolves.
     assert_eq!(zone(state, walker), Zone::Battlefield);
+    // Reach guard: the damage hit the declared target before anything is asked.
+    if at_walker {
+        assert_eq!(loyalty(state, walker), walker_loyalty.saturating_sub(7));
+    } else {
+        assert_eq!(life(state, victim), before - 7);
+    }
 
     // CR 608.2c: the discard comes first, then (CR 701.21a) the sacrifice of
     // permanents the same player controls.
@@ -349,11 +384,21 @@ fn response_board(holder: PlayerId, name: &str, oracle: &str) -> Board {
     let mine = hand(&mut scenario, P0, 2);
     let owners = hand(&mut scenario, P1, 4);
     let theirs = hand(&mut scenario, P2, 4);
-    let response = scenario
-        .add_spell_to_hand_from_oracle(holder, name, true, oracle)
-        .id();
+    // A leading keyword line is only read as a keyword when it is named.
+    let response = if oracle == WORD_OF_SEIZING {
+        scenario
+            .add_spell_to_hand(holder, name, true)
+            .from_oracle_text_with_keywords(&["Split second"], oracle)
+            .id()
+    } else {
+        scenario
+            .add_spell_to_hand_from_oracle(holder, name, true, oracle)
+            .id()
+    };
+    let runner = scenario.build();
+    assert_borrowed(runner.state(), walker);
     Board {
-        runner: scenario.build(),
+        runner,
         spell,
         response,
         walker,
@@ -377,13 +422,14 @@ fn a_controller_change_in_response_moves_the_discard() {
         .target_object(board.walker)
         .commit();
     resolve_response(&mut cast, board.response);
+    assert_response_resolved(cast.state(), board.response, board.spell);
     assert_eq!(cast.state().objects[&board.walker].controller, P1);
     cast.resolve();
 
+    assert_eq!(loyalty(board.runner.state(), board.walker), 7);
     discard_first(&mut board.runner, P1, &board.owners, 2);
     let state = board.runner.state();
     assert_settled(state);
-    assert_eq!(loyalty(state, board.walker), 7);
     assert_all_in(state, &board.mine, Zone::Hand);
     assert_all_in(state, &board.theirs, Zone::Hand);
 }
@@ -402,12 +448,26 @@ fn prevented_damage_still_makes_the_controller_discard() {
         .target_object(board.walker)
         .commit();
     resolve_response(&mut cast, board.response);
-    cast.resolve();
+    assert_response_resolved(cast.state(), board.response, board.spell);
+    let outcome = cast.resolve();
 
+    // Reach guard: the damage was prevented, not merely absent.
+    assert!(
+        outcome.events().iter().any(|event| matches!(
+            event,
+            GameEvent::DamagePrevented {
+                target: TargetRef::Object(id),
+                amount: 3,
+                ..
+            } if *id == board.walker
+        )),
+        "{:?}",
+        outcome.events()
+    );
+    assert_eq!(loyalty(board.runner.state(), board.walker), 10);
     discard_first(&mut board.runner, P2, &board.theirs, 2);
     let state = board.runner.state();
     assert_settled(state);
-    assert_eq!(loyalty(state, board.walker), 10);
     assert_all_in(state, &board.mine, Zone::Hand);
     assert_all_in(state, &board.owners, Zone::Hand);
 }
@@ -438,13 +498,15 @@ fn redirected_damage_does_not_move_the_discard() {
         source: board.spell,
     })
     .expect("Blightning is the chosen source");
+    assert_response_resolved(cast.state(), board.response, board.spell);
     cast.resolve();
 
+    // Reach guard: two damage moved to P0 and one stayed on the planeswalker.
+    assert_eq!(life(board.runner.state(), P0), before - 2);
+    assert_eq!(loyalty(board.runner.state(), board.walker), 9);
     discard_first(&mut board.runner, P2, &board.theirs, 2);
     let state = board.runner.state();
     assert_settled(state);
-    assert_eq!(life(state, P0), before - 2);
-    assert_eq!(loyalty(state, board.walker), 9);
     assert_all_in(state, &board.mine, Zone::Hand);
     assert_all_in(state, &board.owners, Zone::Hand);
 }
@@ -462,9 +524,18 @@ fn a_planeswalker_leaving_in_response_means_nobody_discards() {
         .target_object(board.walker)
         .commit();
     resolve_response(&mut cast, board.response);
+    assert_response_resolved(cast.state(), board.response, board.spell);
     assert_eq!(zone(cast.state(), board.walker), Zone::Graveyard);
-    cast.resolve();
+    let outcome = cast.resolve();
 
+    assert!(
+        !outcome
+            .events()
+            .iter()
+            .any(|event| matches!(event, GameEvent::DamageDealt { .. })),
+        "{:?}",
+        outcome.events()
+    );
     let state = board.runner.state();
     assert_settled(state);
     assert_eq!(zone(state, board.spell), Zone::Graveyard);
@@ -484,6 +555,7 @@ fn two_headed_giant_rakdos_return_is_not_offered_the_teammate() {
     let mut scenario = two_headed_giant();
     let spell = rakdos_return(&mut scenario);
     let mut runner = scenario.build();
+    assert_eq!(teammates(runner.state(), P0), [P1]);
     let card_id = runner.state().objects[&spell].card_id;
     runner
         .act(GameAction::CastSpell {
@@ -508,6 +580,14 @@ fn two_headed_giant_rakdos_return_is_not_offered_the_teammate() {
     assert!(legal.contains(&TargetRef::Player(P2)), "{legal:?}");
     assert!(legal.contains(&TargetRef::Player(P3)), "{legal:?}");
     assert!(!legal.contains(&TargetRef::Player(P1)), "{legal:?}");
+
+    let choose = |player| GameAction::ChooseTarget {
+        target: Some(TargetRef::Player(player)),
+    };
+    runner
+        .act(choose(P1))
+        .expect_err("the teammate is rejected");
+    runner.act(choose(P2)).expect("an opponent is accepted");
 }
 
 #[test]
@@ -518,16 +598,18 @@ fn two_headed_giant_a_teammates_planeswalker_makes_the_teammate_discard() {
         .add_planeswalker_from_oracle(P1, "Chandra Nalaar", "Chandra", 10, "")
         .id();
     let mine = hand(&mut scenario, P0, 2);
-    let teammates = hand(&mut scenario, P1, 4);
+    let teammates_hand = hand(&mut scenario, P1, 4);
     let others = [hand(&mut scenario, P2, 2), hand(&mut scenario, P3, 2)];
     let mut runner = scenario.build();
+    assert_eq!(teammates(runner.state(), P0), [P1]);
+    assert_eq!(runner.state().objects[&walker].controller, P1);
 
     runner.cast(spell).x(2).target_object(walker).resolve();
 
-    discard_first(&mut runner, P1, &teammates, 2);
+    assert_eq!(loyalty(runner.state(), walker), 8);
+    discard_first(&mut runner, P1, &teammates_hand, 2);
     let state = runner.state();
     assert_settled(state);
-    assert_eq!(loyalty(state, walker), 8);
     assert_all_in(state, &mine, Zone::Hand);
     for held in &others {
         assert_all_in(state, held, Zone::Hand);
@@ -554,6 +636,7 @@ fn assert_fixture_matches(parsed: &[AbilityDefinition]) {
     let raw = engine::database::integration_fixture::json().expect("the fixture loads");
     let cards: serde_json::Value = serde_json::from_str(&raw).expect("the fixture is JSON");
     let card = &cards["nicol bolas, planeswalker"];
+    assert!(card.is_object(), "the fixture holds Bolas");
     assert!(card["metadata"]["confirmed_misparse"].is_null());
     let mut node = &card["abilities"][2];
     for definition in parsed {
