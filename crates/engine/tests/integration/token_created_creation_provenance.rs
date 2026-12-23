@@ -26,7 +26,7 @@ use engine::types::game_state::{
 };
 use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use engine::types::log::LogSegment;
-use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::mana::{parse_mtgjson_mana_cost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::proposed_event::ProposedEvent;
@@ -508,6 +508,7 @@ fn opening_hand_with_chancellor() -> (GameRunner, [ObjectId; 3]) {
         let mut scenario = GameScenario::new_n_player(2, seed);
         let chancellor = scenario
             .add_creature_to_library_top(P0, "Chancellor of the Forge", 5, 5)
+            .with_mana_cost(parse_mtgjson_mana_cost("{4}{R}{R}{R}"))
             .with_subtypes(vec!["Phyrexian", "Giant"])
             .from_oracle_text_with_keywords(
                 &[],
@@ -552,9 +553,10 @@ fn last_token_command_origin(state: &GameState) -> TokenCreationOrigin {
 }
 
 /// CR 103.6 + CR 400.2: the Chancellor's card is still in a hidden zone when its token is made.
-/// The engine knows that card, and the event leaves it out.
+/// The engine knows which occurrence made it, and the event leaves that out for everyone.
+/// `source_id` still carries the card's bare object id, as it did before these fields.
 #[test]
-fn revealed_opening_hand_origin_stays_private_in_hand_or_after_brainstorm() {
+fn revealed_opening_hand_occurrence_is_withheld_in_hand_or_after_brainstorm() {
     let (mut runner, [chancellor, caverns, brainstorm]) = opening_hand_with_chancellor();
     for _ in 0..2 {
         let WaitingFor::MulliganDecision { pending, .. } = &runner.state().waiting_for else {
@@ -617,7 +619,7 @@ fn revealed_opening_hand_origin_stays_private_in_hand_or_after_brainstorm() {
             let ability_index = runner.state().objects[&caverns]
                 .abilities
                 .iter()
-                .position(|ability| is_mana_ability(ability))
+                .position(is_mana_ability)
                 .expect("Gemstone Caverns' mana ability");
             runner
                 .act(GameAction::ActivateAbility {
@@ -907,6 +909,7 @@ fn nonliminal_copy_with_seeded_counters_attributes_creation_to_grist_not_the_don
     let grist = scenario.add_real_card(P0, "Grist, Voracious Larva", Zone::Battlefield, db);
     let watchdog = scenario.add_real_card(P0, "Faithful Watchdog", Zone::Graveyard, db);
     let mut runner = scenario.build();
+    // Starting board: Grist turned over some turns ago and has been activated since.
     transform_permanent(runner.state_mut(), grist, &mut Vec::new()).unwrap();
     let object = runner.state_mut().objects.get_mut(&grist).unwrap();
     object

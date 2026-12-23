@@ -1,6 +1,5 @@
-//! Phase 1: internal token-creation origin capture and propagation, observed at
-//! production pauses. No public `TokenCreated` field is asserted here (those
-//! land in Phase 2/3).
+//! Token-creation origin capture and propagation, mostly observed at production
+//! pauses, and for some cards on the `TokenCreated` events themselves.
 
 use engine::game::casting::activated_ability_definitions;
 use engine::game::combat::AttackTarget;
@@ -527,6 +526,7 @@ fn grist_minus_six_copy_proposal_keeps_entry_and_donor_distinct() {
     add_jinnie_fay(&mut scenario, P0);
     let mut runner = scenario.build();
     runner.state_mut().all_creature_types = db.creature_type_vocabulary().to_vec();
+    // Starting board: Grist turned over some turns ago and has been activated since.
     transform_permanent(runner.state_mut(), grist, &mut Vec::new())
         .expect("transform Grist to its planeswalker face");
     {
@@ -646,6 +646,7 @@ fn grist_minus_six_copy_proposal_keeps_entry_and_donor_distinct() {
     empty.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON);
     let mut runner = empty.build();
     runner.state_mut().all_creature_types = db.creature_type_vocabulary().to_vec();
+    // Starting board: Grist turned over some turns ago and has been activated since.
     transform_permanent(runner.state_mut(), empty_grist, &mut Vec::new())
         .expect("transform Grist to its planeswalker face");
     {
@@ -4881,6 +4882,8 @@ fn a_pile_that_makes_tokens_does_not_name_the_hidden_card_underneath() {
         ),
     ] {
         assert_eq!(state.objects[&hidden].name, "Cubwarden", "{viewer:?}");
+        let projected = serde_json::to_string(&state).unwrap();
+        assert!(!projected.contains(HIDDEN), "{viewer:?}: {projected}");
         let sent = filter_events_for_viewer(&events, runner.state(), viewer);
         let sent = serde_json::to_string(&sent).unwrap();
         assert!(!sent.contains(HIDDEN), "{viewer:?}: {sent}");
@@ -4894,6 +4897,7 @@ fn a_pile_that_makes_tokens_does_not_name_the_hidden_card_underneath() {
 fn a_death_trigger_names_the_permanent_that_died() {
     assert_death_trigger_maker(
         "Doomed Traveler",
+        (1, 1),
         "When this creature dies, create a 1/1 white Spirit creature token with flying.",
         "Spirit",
         false,
@@ -4904,6 +4908,7 @@ fn a_death_trigger_names_the_permanent_that_died() {
 fn a_delayed_trigger_from_a_death_names_the_permanent_that_died() {
     assert_death_trigger_maker(
         "Rukh Egg",
+        (0, 3),
         "When this creature dies, create a 4/4 red Bird creature token with flying at the beginning of the next end step.",
         "Bird",
         true,
@@ -5075,14 +5080,20 @@ fn a_blinked_exploiter_names_the_permanent_that_saw_the_exploit() {
     assert_eq!(named, Some(new));
 }
 
-fn assert_death_trigger_maker(name: &str, oracle: &str, token: &str, delayed: bool) {
+fn assert_death_trigger_maker(
+    name: &str,
+    (power, toughness): (i32, i32),
+    oracle: &str,
+    token: &str,
+    delayed: bool,
+) {
     let db = shared_card_db().expect("integration card fixture");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PostCombatMain);
     scenario.with_library_top(P0, &["Forest", "Forest"]);
     scenario.with_library_top(P1, &["Forest", "Forest"]);
     let traveler = scenario
-        .add_creature_from_oracle(P0, name, 1, 1, oracle)
+        .add_creature_from_oracle(P0, name, power, toughness, oracle)
         .id();
     let murder = scenario.add_real_card(P0, "Murder", Zone::Hand, db);
     give_mana(&mut scenario, 1, &[ManaType::Black; 2]);

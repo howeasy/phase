@@ -1,6 +1,9 @@
 Frozen recordings (replay format version 12), written by main before TokenCreated named a token's
 maker. Never regenerate them with a newer engine.
 
+The decks repeat their few cards beyond the format's copy limit, so that the needed cards are drawn.
+The play itself follows the rules.
+
 Generating commit: acab004004a17bc2b0d220a2ab1668b11c598606 (phase-rs/phase main)
 Writer: ReplayLog::push_action after every action that apply() accepted, serialized with
   serde_json::to_string. Public actions only; the start state is reconstruct_initial_state of the
