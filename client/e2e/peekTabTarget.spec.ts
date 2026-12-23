@@ -521,6 +521,36 @@ const withGesture = (scene: Scene, names = ["Touch and Go"]): Scene => {
 const gotcha = withGesture(named4);
 const launcherOf = (page: Page) => page.getByRole("button", { name: "Open Un-actions menu", exact: true });
 
+// The phone log sheet shuts itself when a prompt arrives. A player who opens it
+// again during that prompt keeps it, however they open it.
+test.describe("phone log sheet reopened during a prompt", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test("stays open by mouse, touch and keyboard", async ({ page }) => {
+    await load(page, aura);
+    await page.getByLabel(PEEK).tap();
+    const log = page.getByRole("region", { name: "Game log panel", exact: true });
+    const menu = page.getByRole("button", { name: "Game menu", exact: true });
+    const entry = page.getByRole("button", { name: "Open Game Log", exact: true });
+    const ways = {
+      mouse: async (target: Locator) => target.click(),
+      touch: async (target: Locator) => target.tap(),
+      keyboard: async (target: Locator) => { await target.focus(); await page.keyboard.press("Enter"); },
+    };
+    for (const [name, activate] of Object.entries(ways)) {
+      await test.step(name, async () => {
+        await activate(menu);
+        await activate(entry);
+        await expect(log).toBeVisible();
+        // Nothing may close it again: this waits to show that nothing happens.
+        await page.waitForTimeout(700);
+        await expect(log).toBeVisible();
+        await log.getByRole("button", { name: "Close game log" }).click();
+        await expect(log).toHaveCount(0);
+      });
+    }
+  });
+});
+
 test.describe("short Un-actions menu above the log", () => {
   test.use({ viewport: { width: 568, height: 320 }, hasTouch: true });
   test("all four gestures are reachable while the dialog is aside", async ({ page }) => {

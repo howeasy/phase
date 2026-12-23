@@ -137,17 +137,27 @@ describe("the game log sheet on a phone", () => {
     expect(isOpen()).toBe(false);
   });
 
-  it("gives way to a prompt for this player and stays shut until it is answered", () => {
+  it("gives way to each new prompt for this player, and stays once reopened", () => {
+    const attack = (player: number, attackers: number[]) =>
+      ({ type: "DeclareAttackers", data: { player, valid_attacker_ids: attackers, valid_attack_targets: [] } }) as unknown as WaitingFor;
+    const reopen = () => act(() => useUiStore.setState({ logPanelOpen: true }));
     openSheet();
 
-    ask({ type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [], valid_attack_targets: [] } } as unknown as WaitingFor);
+    ask(attack(0, []));
     expect(isOpen()).toBe(false);
     expect(usePreferencesStore.getState().logPanelLastChoice).toBe("open");
 
-    act(() => useUiStore.setState({ logPanelOpen: true }));
+    reopen();
+    expect(isOpen()).toBe(true);
+    // The same prompt sent again, as after a resync, leaves it open.
+    ask(attack(0, []));
+    expect(isOpen()).toBe(true);
+
+    ask(attack(0, [1]));
     expect(isOpen()).toBe(false);
 
-    ask(buildPriorityWaitingFor());
+    reopen();
+    fireEvent.click(shade());
     expect(isOpen()).toBe(false);
   });
 

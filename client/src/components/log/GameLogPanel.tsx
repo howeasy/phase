@@ -100,11 +100,14 @@ export function GameLogPanel() {
   const isMobile = useIsMobile();
   const isPhone = useIsLogSheet();
   // On a phone the sheet covers where prompts and targets are, so it gives way
-  // whenever this player has one to answer. Ordinary priority is not one.
+  // when this player gets one to answer. Ordinary priority is not one. The prompt
+  // is compared by content, so a resent copy of it doesn't count as a new one.
   const canAct = useCanActForWaitingState();
-  const prompted = useGameStore((s) => s.waitingFor != null && s.waitingFor.type !== "Priority" && s.waitingFor.type !== "GameOver");
+  const prompt = useGameStore((s) => s.waitingFor != null && s.waitingFor.type !== "Priority" && s.waitingFor.type !== "GameOver"
+    ? JSON.stringify(s.waitingFor)
+    : null);
   const choosingAbility = useUiStore((s) => s.pendingAbilityChoice != null);
-  const sheetBlocked = isPhone && ((canAct && prompted) || choosingAbility);
+  const sheetPrompt = !isPhone ? null : choosingAbility ? "ability choice" : canAct ? prompt : null;
 
   const [view, setView] = useState<LogView>("timeline");
   const [searchQuery, setSearchQuery] = useState("");
@@ -210,10 +213,11 @@ export function GameLogPanel() {
     if (isGameOver) setLogPanelOpen(true);
   }, [isGameOver, setLogPanelOpen]);
 
-  // Before the prompt takes focus, and without touching the remembered choice.
+  // Once for each new prompt, before it takes focus and without touching the
+  // remembered choice: a player who opens the sheet again keeps it.
   useLayoutEffect(() => {
-    if (sheetBlocked && isOpen) setLogPanelOpen(false);
-  }, [isOpen, sheetBlocked, setLogPanelOpen]);
+    if (sheetPrompt != null) setLogPanelOpen(false);
+  }, [sheetPrompt, setLogPanelOpen]);
 
   // The sheet comes back where the reader left it, or at the newest row.
   useLayoutEffect(() => {
