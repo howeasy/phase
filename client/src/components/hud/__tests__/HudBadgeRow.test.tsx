@@ -17,37 +17,40 @@ import {
 
 // jsdom lays nothing out: every badge is 24px wide, 2px from the next one, in a row `room` px wide.
 let room = 0;
-const original = {
-  rect: Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect")!,
-  offsetWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!,
-  clientWidth: Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth")!,
-};
+const restores: (() => void)[] = [];
+/** Replaces a prototype property for one test, restoring it even where the prototype had none of its own. */
+function stub(prototype: object, name: string, descriptor: PropertyDescriptor) {
+  const before = Object.getOwnPropertyDescriptor(prototype, name);
+  Object.defineProperty(prototype, name, { configurable: true, ...descriptor });
+  restores.push(() => {
+    if (before) Object.defineProperty(prototype, name, before);
+    else Reflect.deleteProperty(prototype, name);
+  });
+}
 
 beforeEach(() => {
   room = 1000;
   const isRow = (element: Element) => element.hasAttribute("data-hud-badges");
-  Element.prototype.getBoundingClientRect = function sized(this: Element) {
-    const badge = this.getAttribute("data-hud-badge");
-    const left = badge === null ? 0 : Number(badge) * 26;
-    const width = badge === null ? (isRow(this) ? room : 0) : 24;
-    return { x: left, y: 0, left, top: 0, right: left + width, bottom: 0, width, height: 0, toJSON: () => ({}) } as DOMRect;
-  };
-  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
-    configurable: true,
+  stub(HTMLElement.prototype, "getBoundingClientRect", {
+    value: function sized(this: HTMLElement) {
+      const badge = this.getAttribute("data-hud-badge");
+      const left = badge === null ? 0 : Number(badge) * 26;
+      const width = badge === null ? (isRow(this) ? room : 0) : 24;
+      return { x: left, y: 0, left, top: 0, right: left + width, bottom: 0, width, height: 0, toJSON: () => ({}) } as DOMRect;
+    },
+  });
+  stub(HTMLElement.prototype, "offsetWidth", {
     get(this: HTMLElement) { return this.hasAttribute("data-hud-badge") ? 24 : 0; },
   });
-  Object.defineProperty(Element.prototype, "clientWidth", {
-    configurable: true,
-    get(this: Element) { return isRow(this) ? room : 0; },
+  stub(HTMLElement.prototype, "clientWidth", {
+    get(this: HTMLElement) { return isRow(this) ? room : 0; },
   });
   useGameStore.setState({ gameState: buildGameState() });
 });
 
 afterEach(() => {
   cleanup();
-  Object.defineProperty(Element.prototype, "getBoundingClientRect", original.rect);
-  Object.defineProperty(HTMLElement.prototype, "offsetWidth", original.offsetWidth);
-  Object.defineProperty(Element.prototype, "clientWidth", original.clientWidth);
+  while (restores.length) restores.pop()!();
   useGameStore.setState(useGameStore.getInitialState(), true);
 });
 
