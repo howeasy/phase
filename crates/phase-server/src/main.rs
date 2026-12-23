@@ -852,7 +852,7 @@ async fn depart_lapsed_seats(
         // table submitted anything a panic could be answered to.
         error!(game = %game_code, "publishing a lapsed departure panicked; showing the table its board");
         let session = table.clone().lock_owned().await;
-        let goes_on = session_is_current(&state.lock().await, &game_code, &table)
+        let goes_on = session_is_current(&*state.lock().await, &game_code, &table)
             && !matches!(
                 session.state.waiting_for,
                 engine::types::game_state::WaitingFor::GameOver { .. }
