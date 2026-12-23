@@ -3589,6 +3589,7 @@ pub(super) fn match_counter_added(
         count,
         actor,
         instruction_lead: _,
+        battlefield_incarnation: _,
     } = event
     {
         if !valid_card_matches(trigger, state, *object_id, source_context) {
@@ -15661,6 +15662,7 @@ mod tests {
             count: 1,
             actor: PlayerId(0),
             instruction_lead: None,
+            battlefield_incarnation: Default::default(),
         };
 
         // Trigger for chapter 1 (threshold=1) should fire: 0 < 1 <= 1
@@ -15731,6 +15733,7 @@ mod tests {
             count: 3,
             actor: PlayerId(0),
             instruction_lead: None,
+            battlefield_incarnation: Default::default(),
         };
         assert!(
             match_counter_added(
@@ -15780,6 +15783,7 @@ mod tests {
             count: 3,
             actor: PlayerId(0),
             instruction_lead: None,
+            battlefield_incarnation: Default::default(),
         };
         assert!(
             match_counter_added(
@@ -15807,6 +15811,7 @@ mod tests {
             count: 2,
             actor: PlayerId(0),
             instruction_lead: None,
+            battlefield_incarnation: Default::default(),
         };
         let p1p1_trigger = TriggerDefinition::new(TriggerMode::CounterAdded)
             .valid_card(TargetFilter::SelfRef)
@@ -15847,6 +15852,7 @@ mod tests {
             count: 2, // Added 2 at once
             actor: PlayerId(0),
             instruction_lead: None,
+            battlefield_incarnation: Default::default(),
         };
 
         // Both chapter 1 (threshold=1) and chapter 2 (threshold=2) should fire
@@ -15919,6 +15925,7 @@ mod tests {
             count: 1,
             actor: PlayerId(0),
             instruction_lead: None,
+            battlefield_incarnation: Default::default(),
         };
 
         let trigger = TriggerDefinition::new(TriggerMode::CounterAdded)
@@ -15961,6 +15968,7 @@ mod tests {
             count: 1,
             actor: PlayerId(0),
             instruction_lead: None,
+            battlefield_incarnation: Default::default(),
         };
 
         // Filter with no threshold fires on any addition of the matching type
