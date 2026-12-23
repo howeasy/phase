@@ -98,7 +98,10 @@ use nom::Parser;
 use std::collections::{HashMap, HashSet};
 
 use super::oracle_nom::bridge::nom_on_lower;
-use super::oracle_nom::condition::{parse_it_is, parse_reflexive_conditional_connector};
+use super::oracle_nom::condition::{
+    parse_it_is, parse_player_or_planeswalker_controller_referent,
+    parse_reflexive_conditional_connector,
+};
 use super::oracle_nom::enters_under::{parse_control_clause, ControlClausePossessor};
 use super::oracle_nom::error::OracleResult;
 use super::oracle_nom::filter as nom_filter;
@@ -31911,12 +31914,19 @@ fn has_anaphoric_reference(lower: &str) -> bool {
 /// CR 608.2c: "that player" / "the player" after an earlier explicit player
 /// target binds to that chosen player, not to the triggering-event player and
 /// not to the controller of an object target.
+///
+/// CR 109.4: the "that player" that opens "that player or that planeswalker's
+/// controller" is not such a reference. The compound names the controller of the
+/// damaged target, which for a planeswalker is not a declared player.
 fn has_player_anaphoric_reference(lower: &str) -> bool {
     nom_primitives::scan_at_word_boundaries(lower, |input| {
-        alt((
-            tag::<_, _, OracleError<'_>>("that player"),
-            tag("the player"),
-        ))
+        preceded(
+            not(parse_player_or_planeswalker_controller_referent),
+            alt((
+                tag::<_, _, OracleError<'_>>("that player"),
+                tag("the player"),
+            )),
+        )
         .parse(input)
     })
     .is_some()

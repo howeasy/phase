@@ -1600,7 +1600,6 @@ per-player target announcement.
 - Naga Fleshcrafter
 - Nantuko Slicer
 - Neutralize the Guards
-- Nicol Bolas, Planeswalker
 - Nightmare Sower
 - Nihiloor
 - Nissa's Judgment
