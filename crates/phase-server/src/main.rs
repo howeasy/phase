@@ -846,6 +846,9 @@ async fn depart_lapsed_seats(
     while let Some(envelope) = rx.recv_envelope().await {
         error!(game = %game_code, answer = ?envelope.message, "lapsed departure failed");
     }
+    // The table need not wait for the next tick to hear that it waits for the
+    // departed seats no longer. A table that is busy again hears it there.
+    stand_down_out_seats(&state, &connections).await;
     // A departure can resolve a spell into a contest, which only this task
     // times.
     ensure_contest_driver(
@@ -3126,10 +3129,11 @@ async fn join_game_seat(
         .await;
     let player_token = joined?;
     let game_code = session.game_code.clone();
-    state
-        .lock()
-        .await
-        .index_token(player_token.clone(), &game_code);
+    {
+        let mut registry = state.lock().await;
+        registry.index_token(player_token.clone(), &game_code);
+        registry.drop_stale_absences(&session);
+    }
     Ok((session, player_token))
 }
 
@@ -27427,7 +27431,11 @@ async fn handle_client_message(
                         return;
                     }
                 };
-                state.lock().await.unindex_tokens(&invalidated_tokens);
+                {
+                    let mut registry = state.lock().await;
+                    registry.unindex_tokens(&invalidated_tokens);
+                    registry.drop_stale_absences(&session);
+                }
                 (
                     session,
                     slot_info,
@@ -61559,22 +61567,17 @@ mod eliminated_seat_grace_tests {
         table_on(server, seats, ai, format_config, match_config).await
     }
 
-    /// [`match_table`] on a running server.
-    async fn table_on(
-        (url, server, dir, app): (
-            String,
-            tokio::task::JoinHandle<()>,
-            tempfile::TempDir,
-            AppState,
-        ),
+    /// The host's socket on a new room, its code and its Full key.
+    async fn open_room(
+        url: &str,
         seats: u8,
         ai: u8,
         format_config: Option<FormatConfig>,
         match_config: MatchConfig,
-    ) -> Table {
+    ) -> (Ws, String, server_core::FullSessionKey) {
         let mut host = within(
             "a socket",
-            game_submission_tests::connect_and_hello(url.clone()),
+            game_submission_tests::connect_and_hello(url.to_string()),
         )
         .await;
         send_test_message(
@@ -61607,47 +61610,85 @@ mod eliminated_seat_grace_tests {
             false,
         )
         .await;
-        let (code, full_key) = loop {
+        loop {
             match recv_server_message(&mut host).await {
                 ServerMessage::GameCreated {
                     game_code,
                     full_key,
                     ..
-                } => break (game_code, full_key.expect("Full key")),
+                } => return (host, game_code, full_key.expect("Full key")),
                 ServerMessage::Error { message, .. } => panic!("create: {message}"),
                 _ => {}
             }
-        };
+        }
+    }
+
+    /// A guest's socket, seated in the first open seat of `code`.
+    async fn seat_guest(url: &str, code: &str, name: &str) -> Ws {
+        let mut guest = within(
+            "a socket",
+            game_submission_tests::connect_and_hello(url.to_string()),
+        )
+        .await;
+        send_test_message(
+            &mut guest,
+            &ClientMessage::JoinGameWithPassword {
+                game_code: code.to_string(),
+                deck: DeckData::default(),
+                display_name: name.to_string(),
+                password: None,
+                reservation_token: None,
+            },
+            false,
+        )
+        .await;
+        loop {
+            match recv_server_message(&mut guest).await {
+                ServerMessage::SessionAttached { .. } | ServerMessage::GameStarted { .. } => {
+                    return guest
+                }
+                ServerMessage::Error { message, .. } => panic!("join: {message}"),
+                _ => {}
+            }
+        }
+    }
+
+    /// [`match_table`] on a running server.
+    async fn table_on(
+        server: (
+            String,
+            tokio::task::JoinHandle<()>,
+            tempfile::TempDir,
+            AppState,
+        ),
+        seats: u8,
+        ai: u8,
+        format_config: Option<FormatConfig>,
+        match_config: MatchConfig,
+    ) -> Table {
+        let (host, code, full_key) =
+            open_room(&server.0, seats, ai, format_config, match_config).await;
         let mut sockets = vec![Some(host)];
         for seat in 1..seats - ai {
-            let mut guest = within(
-                "a socket",
-                game_submission_tests::connect_and_hello(url.clone()),
-            )
-            .await;
-            send_test_message(
-                &mut guest,
-                &ClientMessage::JoinGameWithPassword {
-                    game_code: code.clone(),
-                    deck: DeckData::default(),
-                    display_name: format!("Guest {seat}"),
-                    password: None,
-                    reservation_token: None,
-                },
-                false,
-            )
-            .await;
-            loop {
-                match recv_server_message(&mut guest).await {
-                    ServerMessage::SessionAttached { .. } | ServerMessage::GameStarted { .. } => {
-                        break
-                    }
-                    ServerMessage::Error { message, .. } => panic!("join: {message}"),
-                    _ => {}
-                }
-            }
-            sockets.push(Some(guest));
+            sockets.push(Some(
+                seat_guest(&server.0, &code, &format!("Guest {seat}")).await,
+            ));
         }
+        started_table(server, sockets, code, full_key).await
+    }
+
+    /// The table of a full room, once its game has started.
+    async fn started_table(
+        (url, server, dir, app): (
+            String,
+            tokio::task::JoinHandle<()>,
+            tempfile::TempDir,
+            AppState,
+        ),
+        sockets: Vec<Option<Ws>>,
+        code: String,
+        full_key: server_core::FullSessionKey,
+    ) -> Table {
         let reconnects = lock_session(&app.sessions, &code)
             .await
             .expect("session")
@@ -63003,6 +63044,68 @@ mod eliminated_seat_grace_tests {
         }
     }
 
+    /// A guest drops out before the start, the host gives the seat to someone
+    /// else, and the first guest's grace runs out during the game: the player
+    /// now in that seat never left.
+    #[tokio::test]
+    async fn a_seat_given_to_another_guest_owes_no_earlier_absence() {
+        let server = spawn_full_mode_server().await;
+        let app = server.3.clone();
+        let (mut host, code, full_key) = open_room(&server.0, 3, 0, None, Default::default()).await;
+        let absent = || async {
+            app.sessions
+                .lock()
+                .await
+                .reconnect
+                .is_disconnected(&code, PlayerId(1))
+        };
+        drop(seat_guest(&server.0, &code, "First").await);
+        within("the first guest's absence", async {
+            while !absent().await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        app.sessions.lock().await.reconnect.record_disconnect(
+            &code,
+            PlayerId(1),
+            Duration::from_secs(120),
+            Instant::now() - Duration::from_secs(200),
+        );
+        send_test_message(
+            &mut host,
+            &ClientMessage::SeatMutate {
+                mutation: seat_reducer::types::SeatMutation::SetKind {
+                    seat_index: 1,
+                    kind: seat_reducer::types::SeatKind::WaitingHuman,
+                    expected_kind: None,
+                },
+            },
+            false,
+        )
+        .await;
+        within("the cleared seat", async {
+            while !lock_session(&app.sessions, &code)
+                .await
+                .expect("session")
+                .player_tokens[1]
+                .is_empty()
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        let second = seat_guest(&server.0, &code, "Second").await;
+        let third = seat_guest(&server.0, &code, "Third").await;
+        let sockets = vec![Some(host), Some(second), Some(third)];
+        let t = started_table(server, sockets, code.clone(), full_key).await;
+        t.sweep().await;
+        t.sweep().await;
+        assert!(!t.eliminated(1).await, "a player who never left stays in");
+        assert!(!absent().await);
+        t.server.abort();
+    }
+
     #[tokio::test]
     async fn the_table_stops_waiting_after_a_departure() {
         for another_away in [false, true] {
@@ -63015,8 +63118,6 @@ mod eliminated_seat_grace_tests {
             t.lapse(2).await;
             t.sweep().await;
             assert!(t.eliminated(2).await);
-            assert!(!says_it_is_back(&t.drain(0).await));
-            t.sweep().await;
             assert_eq!(
                 says_it_is_back(&t.drain(0).await),
                 !another_away,

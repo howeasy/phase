@@ -3381,6 +3381,24 @@ impl SessionManager {
         }
     }
 
+    /// Erase the disconnect records of `session`'s seats that no absent player
+    /// holds. A record is kept by seat, so one left by a guest whose seat the
+    /// host cleared or renumbered would time whoever sits there next. Called
+    /// after every change of a seat's occupant.
+    pub fn drop_stale_absences(&mut self, session: &GameSession) {
+        for (game_code, seat) in self.reconnect.absent_seats() {
+            let index = usize::from(seat.0);
+            let held_by_an_absent_player = session
+                .player_tokens
+                .get(index)
+                .is_some_and(|token| !token.is_empty())
+                && !session.connected[index];
+            if game_code == session.game_code && !held_by_an_absent_player {
+                self.reconnect.consume(&game_code, seat);
+            }
+        }
+    }
+
     /// Drop a game from the registry and erase everything the registry indexes
     /// under its code. Destructive and unconditional: the returned `bool` is
     /// "the map had an entry", the only question the map can answer exactly.
