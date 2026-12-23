@@ -6161,6 +6161,7 @@ mod tests {
             (
                 crate::types::ability::CoinFlipRun::Exactly {
                     count: QuantityExpr::Fixed { value: 2 },
+                    call: Default::default(),
                 },
                 "flips_win",
                 "flips_lose",

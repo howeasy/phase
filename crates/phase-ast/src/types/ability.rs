@@ -46264,13 +46264,38 @@ impl CoinFlipResult {
     }
 }
 
+/// CR 705.2: Whether the flipper calls the coin or the instruction reads its face.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoinFlipCall {
+    #[default]
+    Called,
+    FaceOnly,
+}
+
+impl CoinFlipCall {
+    pub fn is_called(&self) -> bool {
+        *self == Self::Called
+    }
+}
+
+/// CR 705.1: The side that lands face up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CoinFace {
+    Heads,
+    Tails,
+}
+
 /// CR 705.1 + CR 705.2: how many coins one flip instruction flips, and when the run stops.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum CoinFlipRun {
     /// CR 705.1: flip exactly `count` coins. "Flip a coin" is `Fixed 1`; "flip five coins" and
     /// "flip X coins" bind their count. CR 608.2h: `count` is resolved once, when the run starts.
-    Exactly { count: QuantityExpr },
+    Exactly {
+        count: QuantityExpr,
+        #[serde(default, skip_serializing_if = "CoinFlipCall::is_called")]
+        call: CoinFlipCall,
+    },
     /// CR 705.2: flip until the flipper loses a flip.
     UntilLoss,
 }
@@ -46280,6 +46305,7 @@ impl CoinFlipRun {
     pub fn single() -> Self {
         CoinFlipRun::Exactly {
             count: QuantityExpr::Fixed { value: 1 },
+            call: CoinFlipCall::Called,
         }
     }
 
@@ -46291,7 +46317,8 @@ impl CoinFlipRun {
         matches!(
             self,
             CoinFlipRun::Exactly {
-                count: QuantityExpr::Fixed { value: 1 }
+                count: QuantityExpr::Fixed { value: 1 },
+                ..
             }
         )
     }
@@ -46299,7 +46326,7 @@ impl CoinFlipRun {
     /// The flip count of an `Exactly` run; `UntilLoss` has no count.
     pub fn count_expr(&self) -> Option<&QuantityExpr> {
         match self {
-            CoinFlipRun::Exactly { count } => Some(count),
+            CoinFlipRun::Exactly { count, .. } => Some(count),
             CoinFlipRun::UntilLoss => None,
         }
     }
@@ -46307,7 +46334,7 @@ impl CoinFlipRun {
     /// Mutable form of [`CoinFlipRun::count_expr`].
     pub fn count_expr_mut(&mut self) -> Option<&mut QuantityExpr> {
         match self {
-            CoinFlipRun::Exactly { count } => Some(count),
+            CoinFlipRun::Exactly { count, .. } => Some(count),
             CoinFlipRun::UntilLoss => None,
         }
     }
@@ -60366,6 +60393,7 @@ mod created_referent_classification_tests {
             Effect::FlipCoins {
                 flips: CoinFlipRun::Exactly {
                     count: QuantityExpr::Fixed { value: 2 },
+                    call: CoinFlipCall::Called,
                 },
                 win_effect: Some(boxed()),
                 lose_effect: None,

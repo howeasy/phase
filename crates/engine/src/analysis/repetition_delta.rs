@@ -6527,6 +6527,7 @@ impl AdvanceOperands for GameEvent {
             | Self::CoinFlipped {
                 player_id: _,
                 won: _,
+                reading: _,
             }
             | Self::RoomEntered {
                 player_id: _,
