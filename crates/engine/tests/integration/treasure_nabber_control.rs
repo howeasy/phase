@@ -895,6 +895,7 @@ fn price_of_glory_moves_nothing_for_a_sacrificed_land() {
     assert_eq!(zone(&runner, price), Zone::Battlefield);
 }
 
+// Holds without the tapped-source rule in `event_referent_is_findable` too: `destroyed_targets` drops the stale pin.
 #[test]
 fn price_of_glory_spares_a_land_that_left_and_returned() {
     let (mut runner, (price, mountain, ring, flicker)) = table(&[P0, P1, P2], |s| {
@@ -910,7 +911,13 @@ fn price_of_glory_spares_a_land_that_left_and_returned() {
     tap_land(&mut runner, P1, mountain);
     assert_eq!(triggers_of(&runner, price), 1, "TRIGGER");
     pass_to(&mut runner, P1);
+    let before = incarnation(&runner, mountain);
     respond(&mut runner, flicker, &[mountain, ring]);
+    assert_ne!(
+        incarnation(&runner, mountain),
+        before,
+        "SETUP: a new object"
+    );
     resolve_one_trigger(&mut runner, price);
     assert_eq!(zone(&runner, mountain), Zone::Battlefield);
 }
