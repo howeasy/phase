@@ -15,6 +15,10 @@ use phase_ai::config::{create_config_for_players, AiDifficulty, Platform};
 use phase_ai::session::AiSession;
 use rand::{rngs::SmallRng, SeedableRng};
 
+/// The spell has to be worth more to the AI than the artifact it loses: with only
+/// Sol Ring and a Mind Stone to cast it rightly passes, because the search sees
+/// Nabber take the Ring. Wurmcoil Engine needs the Ring here (four Mountains) and
+/// is worth it. Measurement mode keeps the wall clock out of the choice.
 #[test]
 fn ai_opponent_auto_tap_is_taken_by_nabber() {
     let db = CardDatabase::from_integration_fixture_cached().expect("integration card fixture");
@@ -25,7 +29,10 @@ fn ai_opponent_auto_tap_is_taken_by_nabber() {
     }
     let nabber = scenario.add_real_card(P0, "Treasure Nabber", Zone::Battlefield, &db);
     let ring = scenario.add_real_card(P1, "Sol Ring", Zone::Battlefield, &db);
-    scenario.add_real_card(P1, "Mind Stone", Zone::Hand, &db);
+    for _ in 0..4 {
+        scenario.add_real_card(P1, "Mountain", Zone::Battlefield, &db);
+    }
+    scenario.add_real_card(P1, "Wurmcoil Engine", Zone::Hand, &db);
     let mut runner = scenario.build();
     {
         let state = runner.state_mut();
@@ -37,7 +44,7 @@ fn ai_opponent_auto_tap_is_taken_by_nabber() {
     let ai_players = HashSet::from([P1]);
     let configs = HashMap::from([(
         P1,
-        create_config_for_players(AiDifficulty::VeryHard, Platform::Native, 3),
+        create_config_for_players(AiDifficulty::VeryHard, Platform::Native, 3).into_measurement(42),
     )]);
     let session = AiSession::arc_from_game(runner.state());
     let mut rng = SmallRng::seed_from_u64(42);
