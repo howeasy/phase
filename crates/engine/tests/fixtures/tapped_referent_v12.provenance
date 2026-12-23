@@ -1,0 +1,297 @@
+Compatibility fixtures written by main before replay format 13.
+
+Writer: main at 615558ddd537ebaab52a8aba134f141c13729f95 (replay format 12), a clean worktree plus only the
+generator below, saved as crates/engine/tests/zz_generate.rs. Card data: that commit's own card-data export,
+sha256 0a476dea472aab90165c3b11e6eaf2a8340d98a34ce600a36a7574260c75d639.
+
+Command (2026-12-22):
+  cargo test --locked -p phase-engine --test zz_generate -- --nocapture
+
+Output:
+GEN cauldron_vein: seed 0, actions 191, tapped 77, live Hand (expected Hand), replayed Ok(Hand)
+GEN cauldron_mountain: seed 0, actions 191, tapped 77, live Hand (expected Hand), replayed Ok(Hand)
+GEN save: cauldron 9 mountain 10
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.41s
+
+The generator:
+
+//! THROWAWAY generator, run on the base build only; never committed to the PR
+//! branch. Writes the compatibility fixtures with the base writer.
+
+use std::sync::Arc;
+
+use engine::database::{CardDatabase, ComboTable};
+use engine::game::deck_loading::{DeckList, PlayerDeckList};
+use engine::game::engine::apply;
+use engine::game::replay::{reconstruct_initial_state, ReplayPlayer};
+use engine::game::scenario::{GameScenario, P0, P1};
+use engine::game::scenario_db::GameScenarioDbExt;
+use engine::types::actions::{GameAction, MulliganChoice};
+use engine::types::format::FormatConfig;
+use engine::types::game_state::{
+    CastPaymentMode, GameState, PersistedGameState, WaitingFor,
+};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::replay::{ReplayHeader, ReplayLog};
+use engine::types::zones::Zone;
+
+const OUT: &str = "/storage/projects/parser-m0/nabber-467/gen";
+/// Main's card export at the base commit.
+const CARDS: &str = "/storage/projects/parser-m0/nabber-467/base-card-data.json";
+
+fn deck(entries: &[(&str, usize)]) -> PlayerDeckList {
+    PlayerDeckList {
+        main_deck: entries
+            .iter()
+            .flat_map(|(name, n)| std::iter::repeat_n(name.to_string(), *n))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+struct Rec {
+    live: GameState,
+    log: ReplayLog,
+}
+
+impl Rec {
+    fn try_act(&mut self, actor: PlayerId, action: GameAction) -> bool {
+        let mut next = self.live.clone();
+        match apply(&mut next, actor, action.clone()) {
+            Ok(result) => {
+                self.live = next;
+                self.log
+                    .push_action_with_events(actor, action, &result.events);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+    fn hand(&self, seat: PlayerId, name: &str) -> Option<ObjectId> {
+        self.live.players[seat.0 as usize]
+            .hand
+            .iter()
+            .copied()
+            .find(|id| self.live.objects[id].name == name)
+    }
+    fn untapped(&self, seat: PlayerId, name: &str) -> Option<ObjectId> {
+        self.live.battlefield.iter().copied().find(|id| {
+            let object = &self.live.objects[id];
+            object.name == name && object.controller == seat && !object.tapped
+        })
+    }
+}
+
+/// P0 casts Storm Cauldron; P1 then taps `land` once, with `ability_index` when
+/// it is Crystal Vein's sacrifice ability, and the trigger resolves.
+fn record(
+    db: &Arc<CardDatabase>,
+    seed: u64,
+    land: &'static str,
+    ability_index: usize,
+) -> Option<(Rec, ObjectId)> {
+    let combos = ComboTable::default();
+    let header = ReplayHeader {
+        accepted_registrations: None,
+        format_config: FormatConfig::standard(),
+        match_config: Default::default(),
+        player_count: 2,
+        first_player: Some(0),
+        seed,
+        deck_data: Some(DeckList {
+            player: deck(&[("Mountain", 36), ("Storm Cauldron", 24)]),
+            opponent: deck(&[(land, 60)]),
+            ..Default::default()
+        }),
+    };
+    let live = reconstruct_initial_state(&header, Some(db), &combos).expect("start");
+    let mut rec = Rec {
+        live,
+        log: ReplayLog::new(header),
+    };
+    let mut tapped: Option<ObjectId> = None;
+    for _ in 0..600 {
+        if rec.live.turn_number > 16 {
+            return None;
+        }
+        match rec.live.waiting_for.clone() {
+            WaitingFor::MulliganDecision { pending, .. } => {
+                assert!(rec.try_act(
+                    pending[0].player,
+                    GameAction::MulliganDecision {
+                        choice: MulliganChoice::Keep,
+                    },
+                ));
+                continue;
+            }
+            WaitingFor::DeclareAttackers { player, .. } => {
+                assert!(rec.try_act(
+                    player,
+                    GameAction::DeclareAttackers {
+                        attacks: vec![],
+                        bands: vec![],
+                    },
+                ));
+                continue;
+            }
+            WaitingFor::DiscardToHandSize {
+                player,
+                count,
+                cards,
+            } => {
+                let cards: Vec<_> = cards.into_iter().take(count).collect();
+                assert!(rec.try_act(player, GameAction::SelectCards { cards }));
+                continue;
+            }
+            WaitingFor::Priority { .. } => {}
+            other => panic!("unexpected prompt {other:?}"),
+        }
+        let WaitingFor::Priority { player } = rec.live.waiting_for else {
+            unreachable!()
+        };
+        if tapped.is_some() && rec.live.stack.is_empty() {
+            return Some((rec, tapped.unwrap()));
+        }
+        let main = rec.live.active_player == player
+            && rec.live.stack.is_empty()
+            && rec.live.phase == Phase::PreCombatMain;
+        let cauldron_out = rec
+            .live
+            .battlefield
+            .iter()
+            .any(|id| rec.live.objects[id].name == "Storm Cauldron");
+        if main && !(player == P1 && cauldron_out && tapped.is_none()) {
+            let name = if player == P0 { "Mountain" } else { land };
+            if let Some(id) = rec.hand(player, name) {
+                let card_id = rec.live.objects[&id].card_id;
+                if rec.try_act(
+                    player,
+                    GameAction::PlayLand {
+                        object_id: id,
+                        card_id,
+                    },
+                ) {
+                    continue;
+                }
+            }
+            if player == P0 && !cauldron_out {
+                if let Some(id) = rec.hand(P0, "Storm Cauldron") {
+                    let card_id = rec.live.objects[&id].card_id;
+                    if rec.try_act(
+                        P0,
+                        GameAction::CastSpell {
+                            object_id: id,
+                            card_id,
+                            targets: vec![],
+                            payment_mode: CastPaymentMode::Auto,
+                        },
+                    ) {
+                        continue;
+                    }
+                }
+            }
+        }
+        if player == P1 && cauldron_out && tapped.is_none() && rec.live.stack.is_empty() {
+            if let Some(source) = rec.untapped(P1, land) {
+                assert!(rec.try_act(
+                    P1,
+                    GameAction::ActivateAbility {
+                        source_id: source,
+                        ability_index,
+                        payment_mode: CastPaymentMode::Auto,
+                    },
+                ));
+                assert_eq!(rec.live.stack.len(), 1, "the Cauldron trigger");
+                tapped = Some(source);
+                continue;
+            }
+        }
+        assert!(rec.try_act(player, GameAction::PassPriority));
+    }
+    None
+}
+
+#[test]
+fn zz_generate_compatibility_fixtures() {
+    let db = Arc::new(CardDatabase::from_export(std::path::Path::new(CARDS)).expect("card export"));
+    let combos = ComboTable::default();
+    std::fs::create_dir_all(OUT).unwrap();
+
+    for (file, land, ability_index, ends_in) in [
+        ("cauldron_vein", "Crystal Vein", 1, Zone::Hand),
+        ("cauldron_mountain", "Mountain", 0, Zone::Hand),
+    ] {
+        let (seed, rec, tapped) = (0..200u64)
+            .find_map(|seed| {
+                record(&db, seed, land, ability_index).map(|(rec, id)| (seed, rec, id))
+            })
+            .expect("a seed reaches the tap");
+        let json = serde_json::to_string(&rec.log).unwrap();
+        std::fs::write(format!("{OUT}/{file}.json"), &json).unwrap();
+        let mut player =
+            ReplayPlayer::load(serde_json::from_str(&json).unwrap(), Some(&db), &combos)
+                .expect("loads");
+        let end = player.len();
+        let replayed = player
+            .seek(end)
+            .map(|state| state.objects[&tapped].zone)
+            .map_err(|error| error.to_string());
+        println!(
+            "GEN {file}: seed {seed}, actions {end}, tapped {}, live {:?} (expected {ends_in:?}), replayed {replayed:?}",
+            tapped.0, rec.live.objects[&tapped].zone
+        );
+    }
+
+    // A waiting Cauldron trigger whose land has already left and returned.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for seat in [P0, P1] {
+        scenario.with_library_top(seat, &["Filler"; 4]);
+    }
+    let cauldron = scenario.add_real_card(P0, "Storm Cauldron", Zone::Battlefield, &db);
+    let mountain = scenario.add_real_card(P1, "Mountain", Zone::Battlefield, &db);
+    let ring = scenario.add_real_card(P1, "Sol Ring", Zone::Battlefield, &db);
+    let flicker = scenario.add_real_card(P1, "Ghostly Flicker", Zone::Hand, &db);
+    scenario.with_mana_pool(
+        P1,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: mountain,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("tap");
+    assert_eq!(runner.state().stack.len(), 1);
+    runner
+        .cast(flicker)
+        .target_objects(&[mountain, ring])
+        .commit();
+    runner.resolve_top();
+    assert_eq!(runner.state().stack.len(), 1, "only the trigger waits");
+    assert_eq!(runner.state().stack[0].source_id, cauldron);
+    assert_eq!(runner.state().objects[&mountain].zone, Zone::Battlefield);
+    let saved =
+        serde_json::to_string(&PersistedGameState::capture(runner.state().clone())).unwrap();
+    println!("GEN save: cauldron {} mountain {}", cauldron.0, mountain.0);
+    std::fs::write(format!("{OUT}/cauldron_blinked_save.json"), saved).unwrap();
+    runner.resolve_top();
+    assert_eq!(
+        runner.state().objects[&mountain].zone,
+        Zone::Battlefield,
+        "the base writer leaves the blinked land"
+    );
+}

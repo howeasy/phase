@@ -52,7 +52,11 @@ use crate::game::deck_loading::{AcceptedLimitedRegistration, DeckList};
 /// that removes an open explore prompt's chooser while the game continues; or
 /// an explore whose counter waits on a replacement order choice (CR 616.1) (see
 /// `EXPLORE_COMPLETION_FORMAT_VERSION`).
-pub const REPLAY_FORMAT_VERSION: u32 = 12;
+/// Version 13 acts on a permanent tapped for mana only while it is still on the
+/// battlefield. Versions 2–12 could follow it to where it went (Storm Cauldron
+/// returned a land sacrificed for its mana), so `ReplayPlayer` rejects an older
+/// recording that taps such a source while an ability watches for it.
+pub const REPLAY_FORMAT_VERSION: u32 = 13;
 
 /// First format version that records the named owner of a priority pass.
 pub const OWNED_PRIORITY_PASS_FORMAT_VERSION: u32 = 9;
@@ -63,6 +67,10 @@ pub const AUTO_PASS_EXPIRY_FORMAT_VERSION: u32 = 11;
 
 /// First format version with explore completion publication (CR 701.44b, CR 701.44c, CR 603.2g).
 pub const EXPLORE_COMPLETION_FORMAT_VERSION: u32 = 12;
+
+/// The first format whose tap-for-mana triggers leave a departed source where
+/// it is (CR 106.12a, CR 400.7).
+pub const TAPPED_REFERENT_FORMAT_VERSION: u32 = 13;
 
 pub const STICKER_SELECTION_FORMAT_VERSION: u32 = 6;
 

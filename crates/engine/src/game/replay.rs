@@ -21,7 +21,7 @@ use crate::types::events::{EventObjectSnapshot, GameEvent};
 use crate::types::game_state::{
     GameState, PendingCounterPostAction, PriorityPassingMode, WaitingFor,
 };
-use crate::types::identifiers::{ObjectIncarnationRef, LEGACY_INCARNATION};
+use crate::types::identifiers::{ObjectId, ObjectIncarnationRef, LEGACY_INCARNATION};
 use crate::types::player::PlayerId;
 use crate::types::proposed_event::ProposedEvent;
 use crate::types::replacements::ReplacementEvent;
@@ -30,6 +30,7 @@ use crate::types::replay::{
     COMBAT_DAMAGE_WINDOW_FORMAT_VERSION, EXACT_TEAM_DEAL_VERSION,
     EXPLORE_COMPLETION_FORMAT_VERSION, OWNED_PRIORITY_PASS_FORMAT_VERSION, REPLAY_FORMAT_VERSION,
     STICKER_SELECTION_FORMAT_VERSION, SUPPLEMENTARY_DECK_RESTART_FORMAT_VERSION,
+    TAPPED_REFERENT_FORMAT_VERSION,
 };
 use crate::types::resolution::ResolutionFrame;
 use crate::types::triggers::{TriggerEventKey, TriggerMode};
@@ -411,6 +412,8 @@ impl ReplayPlayer {
                 .then(|| state.waiting_for.acting_player())
                 .flatten();
             let explore_before = ExploreStepContext::capture(self.log.format_version, &state);
+            let watched_before = predates_tapped_referent(self.log.format_version)
+                && watches_tapped_permanent(&state, &[]);
             let applied = match recorded.kind {
                 RecordedActionKind::Submitted => {
                     apply(&mut state, recorded.actor, recorded.action.clone())
@@ -471,6 +474,13 @@ impl ReplayPlayer {
                 &applied.events,
                 recorded,
             )?;
+            reject_pre_tapped_referent_recording(
+                self.log.format_version,
+                watched_before,
+                &state,
+                &applied.events,
+                recorded.seq,
+            )?;
             let after_action_count = start_idx + offset as u32 + 1;
             for boundary in self
                 .log
@@ -495,6 +505,8 @@ impl ReplayPlayer {
                     });
                 }
                 let boundary_before = ExploreStepContext::capture(self.log.format_version, &state);
+                let watched_before = predates_tapped_referent(self.log.format_version)
+                    && watches_tapped_permanent(&state, &[]);
                 let fast_forward = resolve_all_ready_prefix(&mut state, boundary.requester)
                     .map_err(|error| ReplayError::Desync {
                         index: recorded.seq,
@@ -505,6 +517,13 @@ impl ReplayPlayer {
                     &state,
                     &fast_forward.events,
                     recorded,
+                )?;
+                reject_pre_tapped_referent_recording(
+                    self.log.format_version,
+                    watched_before,
+                    &state,
+                    &fast_forward.events,
+                    recorded.seq,
                 )?;
             }
         }
@@ -582,6 +601,99 @@ fn reject_pre_expiry_begin_game_concession(
         });
     }
     Ok(())
+}
+
+/// CR 106.12a + CR 400.7: a recording made before
+/// `TAPPED_REFERENT_FORMAT_VERSION` let a tap-for-mana trigger act on a source
+/// that had already left the battlefield. The step is rejected when it tapped
+/// such a source while an ability naming the tapped permanent was watching,
+/// before the action (`watched_before`) or after it. Over-inclusive on purpose:
+/// it does not ask whether that ability could trigger.
+fn reject_pre_tapped_referent_recording(
+    format_version: Option<u32>,
+    watched_before: bool,
+    state: &GameState,
+    events: &[GameEvent],
+    index: u32,
+) -> Result<(), ReplayError> {
+    if !predates_tapped_referent(format_version) {
+        return Ok(());
+    }
+    let departed = events.iter().any(|event| {
+        let GameEvent::TappedForMana { source_id, .. } = event else {
+            return false;
+        };
+        !state
+            .objects
+            .get(source_id)
+            .is_some_and(|object| object.zone == Zone::Battlefield)
+            || left_the_battlefield(events).any(|id| id == *source_id)
+    });
+    if departed && (watched_before || watches_tapped_permanent(state, events)) {
+        return Err(ReplayError::Desync {
+            index,
+            message: format!(
+                "recording predates replay format version {TAPPED_REFERENT_FORMAT_VERSION}: a \
+                 permanent left the battlefield as it was tapped for mana, and an ability that \
+                 acts on the tapped permanent no longer follows it (CR 400.7)"
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn predates_tapped_referent(format_version: Option<u32>) -> bool {
+    format_version.is_some_and(|version| version < TAPPED_REFERENT_FORMAT_VERSION)
+}
+
+fn left_the_battlefield(events: &[GameEvent]) -> impl Iterator<Item = ObjectId> + '_ {
+    events.iter().filter_map(|event| match event {
+        GameEvent::ZoneChanged {
+            object_id,
+            from: Some(Zone::Battlefield),
+            ..
+        } => Some(*object_id),
+        _ => None,
+    })
+}
+
+/// Whether a tap-for-mana ability naming the tapped permanent is in play: on any
+/// permanent (phased out ones too), on an object in the command zone (emblems),
+/// on a permanent `events` moved off the battlefield, or as a delayed trigger.
+fn watches_tapped_permanent(state: &GameState, events: &[GameEvent]) -> bool {
+    let left: Vec<ObjectId> = left_the_battlefield(events).collect();
+    let on_objects = state
+        .objects
+        .values()
+        .filter(|object| {
+            matches!(object.zone, Zone::Battlefield | Zone::Command) || left.contains(&object.id)
+        })
+        .flat_map(|object| object.trigger_definitions.as_slice())
+        .any(|entry| {
+            entry.definition.mode == TriggerMode::TapsForMana
+                && names_tapped_permanent(&entry.definition)
+        });
+    on_objects
+        || state.delayed_triggers.iter().any(|delayed| {
+            serde_json::to_string(delayed).map_or(true, |text| text.contains("TapsForMana"))
+                && names_tapped_permanent(delayed)
+        })
+}
+
+/// Whether any part of a tap-for-mana ability (its effects and their follow-ons,
+/// conditions, costs) refers to the permanent that was tapped. The serialized
+/// form is searched, so no nesting is skipped; one that cannot be serialized
+/// counts as referring to it.
+fn names_tapped_permanent(ability: &impl serde::Serialize) -> bool {
+    fn mentions(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(text) => text == "TriggeringSource" || text == "ParentTarget",
+            serde_json::Value::Array(items) => items.iter().any(mentions),
+            serde_json::Value::Object(map) => map.values().any(mentions),
+            _ => false,
+        }
+    }
+    serde_json::to_value(ability).map_or(true, |value| mentions(&value))
 }
 
 /// Which explore trigger observers are on the battlefield. Ordered, so that
@@ -5592,5 +5704,156 @@ mod tests {
         for recording in &recordings {
             recording.assert_replays(EXPLORE_COMPLETION_FORMAT_VERSION);
         }
+    }
+
+    /// P1 taps Crystal Vein for {C}{C}, sacrificing it, beside P0's `observer`.
+    fn sacrificed_vein_recording(observer: Option<&str>) -> ExploreRecording {
+        vein_recording(observer.as_slice(), |_, _| {})
+    }
+
+    /// The same, after `prepare` has edited the board and the Vein.
+    fn vein_recording(
+        observers: &[&str],
+        prepare: impl FnOnce(&mut GameState, ObjectId),
+    ) -> ExploreRecording {
+        use crate::game::scenario::{P0, P1};
+        use crate::game::scenario_db::GameScenarioDbExt;
+
+        let db = shared_card_db();
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let vein = scenario.add_real_card(P1, "Crystal Vein", Zone::Battlefield, db);
+        for name in observers {
+            scenario.add_real_card(P0, name, Zone::Battlefield, db);
+        }
+        let mut initial = scenario.build().state().clone();
+        initial.active_player = P1;
+        initial.priority_player = P1;
+        initial.waiting_for = WaitingFor::Priority { player: P1 };
+        prepare(&mut initial, vein);
+
+        let mut recording = ExploreRecording::new(initial);
+        recording.record(
+            P1,
+            GameAction::ActivateAbility {
+                source_id: vein,
+                ability_index: 1,
+                payment_mode: CastPaymentMode::Auto,
+            },
+        );
+        assert_eq!(
+            recording.live.objects[&vein].zone,
+            Zone::Graveyard,
+            "SETUP: sacrificed"
+        );
+        recording
+    }
+
+    /// CR 400.7: the older engine let Storm Cauldron return the sacrificed
+    /// land, so a recording that reaches that trigger is refused by name.
+    #[test]
+    fn an_older_recording_with_a_watched_sacrificed_land_is_refused() {
+        let recording = sacrificed_vein_recording(Some("Storm Cauldron"));
+        let error = recording
+            .player(TAPPED_REFERENT_FORMAT_VERSION - 1)
+            .seek(recording.len())
+            .expect_err("the older recording is refused");
+        assert!(
+            matches!(
+                error,
+                ReplayError::Desync { index: 0, ref message }
+                    if message.contains("replay format version 13")
+            ),
+            "{error:?}"
+        );
+        recording.assert_replays(REPLAY_FORMAT_VERSION);
+    }
+
+    /// Winter's Night names the land only in a follow-on instruction ("That land
+    /// doesn't untap"), after its mana effect. With a snow Vein it triggers.
+    #[test]
+    fn an_older_recording_with_a_follow_on_watcher_is_refused() {
+        use crate::types::card_type::Supertype;
+
+        // Rimefeather Owl makes the Vein snow through its ice counter.
+        let observers = ["Winter's Night", "Rimefeather Owl"];
+        let recording = vein_recording(&observers, |state, vein| {
+            let object = state.objects.get_mut(&vein).unwrap();
+            object
+                .counters_mut(crate::game::object_reads::Reader::Outside)
+                .insert(
+                    crate::types::counter::CounterType::Generic("ice".to_string()),
+                    1,
+                );
+            crate::game::layers::mark_layers_full(state);
+            crate::game::layers::flush_layers(state);
+            assert!(
+                state.objects[&vein]
+                    .card_types
+                    .supertypes
+                    .contains(&Supertype::Snow),
+                "SETUP: the Owl makes the Vein snow"
+            );
+        });
+        assert_eq!(
+            recording.live.players[1].mana_pool.units().count(),
+            3,
+            "REACH: {{C}}{{C}} from the Vein and one more from Winter's Night"
+        );
+        let error = recording
+            .player(TAPPED_REFERENT_FORMAT_VERSION - 1)
+            .seek(recording.len())
+            .expect_err("the older recording is refused");
+        assert!(
+            matches!(
+                error,
+                ReplayError::Desync { ref message, .. }
+                    if message.contains("replay format version 13")
+            ),
+            "{error:?}"
+        );
+    }
+
+    /// The watcher counts when it was in play before the action or is still a
+    /// permanent after it, phased out included. The scan is read directly on a
+    /// recorded step whose end state is then edited.
+    #[test]
+    fn a_watcher_that_phased_out_or_vanished_during_the_step_still_counts() {
+        let recording = sacrificed_vein_recording(Some("Storm Cauldron"));
+        let step = &recording.steps[0];
+        let cauldron = *step
+            .after
+            .objects
+            .iter()
+            .find(|(_, object)| object.name == "Storm Cauldron")
+            .expect("SETUP: the Cauldron")
+            .0;
+        let older = Some(TAPPED_REFERENT_FORMAT_VERSION - 1);
+        let refused = |before: bool, after: &GameState| {
+            reject_pre_tapped_referent_recording(older, before, after, &step.events, 0).is_err()
+        };
+        let watched_before = watches_tapped_permanent(&step.before, &[]);
+        assert!(watched_before, "SETUP: watching before the action");
+
+        let mut phased = step.after.clone();
+        crate::game::phasing::phase_out_object(
+            &mut phased,
+            cauldron,
+            crate::game::game_object::PhaseOutCause::Directly,
+            &mut Vec::new(),
+        );
+        assert!(!phased.objects[&cauldron].is_phased_in(), "SETUP");
+        assert!(refused(false, &phased), "a phased-out watcher counts");
+
+        let mut gone = step.after.clone();
+        gone.objects.remove(&cauldron);
+        assert!(!refused(false, &gone), "REACH: nothing else is watching");
+        assert!(refused(watched_before, &gone), "watching before counts");
+    }
+
+    /// Without a watching ability the same tap replays in an older recording.
+    #[test]
+    fn an_older_recording_with_an_unwatched_sacrificed_land_still_replays() {
+        sacrificed_vein_recording(None).assert_replays(TAPPED_REFERENT_FORMAT_VERSION - 1);
     }
 }
