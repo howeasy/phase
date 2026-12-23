@@ -3343,9 +3343,17 @@ fn sculpting_steel_legacy_spellbook_refuses_copied_draft_without_saved_face() {
 }
 
 /// A save written by the released v0.148.0: Sculpting Steel entered as Key to the Archive, Planar
-/// Incision returned it as another Key, and both draft triggers wait on the stack.
+/// Incision returned it as another Key, and both draft triggers wait on the stack. Saves of
+/// resolution versions 28 and 29 have the same shape: the load goes by the missing list, not by
+/// the version.
 #[test]
 fn a_v0_148_0_save_with_two_waiting_key_triggers_drafts_then_discards_twice() {
+    for version in [26, 28, 29] {
+        two_waiting_key_triggers_draft_then_discard_twice(version);
+    }
+}
+
+fn two_waiting_key_triggers_draft_then_discard_twice(version: u64) {
     use std::io::Read;
 
     let db = std::sync::Arc::new(CardDatabase::from_integration_fixture_cached().unwrap());
@@ -3357,11 +3365,14 @@ fn a_v0_148_0_save_with_two_waiting_key_triggers_drafts_then_discards_twice() {
     )
     .read_to_string(&mut save)
     .unwrap();
-    let mut restored =
-        try_restore_spellbook_game(serde_json::from_str(&save).unwrap(), &db, |state| {
-            engine::game::install_card_db(state, std::sync::Arc::clone(&db));
-        })
-        .unwrap();
+    let mut save: Value = serde_json::from_str(&save).unwrap();
+    let written = &mut save["state"]["resolution_state_version"];
+    assert_eq!(*written, 26);
+    *written = version.into();
+    let mut restored = try_restore_spellbook_game(save, &db, |state| {
+        engine::game::install_card_db(state, std::sync::Arc::clone(&db));
+    })
+    .unwrap();
     let steel = restored.state().stack[0].source_id;
     assert_eq!(restored.state().objects[&steel].base_name, STEEL);
     assert_eq!(restored.state().stack.len(), 2);
