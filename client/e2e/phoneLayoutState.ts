@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { type GameState, type PersistedGameState, persistedGameStateView } from "../src/adapter/types";
+import { FORMAT_REGISTRY } from "../src/data/formatRegistry";
 
 function readJson(path: string): Record<string, unknown> {
   const value: unknown = JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -97,7 +98,9 @@ function buildState(seats: number) {
     handIds, libraryIds,
     state: {
       ...nativeDefaults,
-      format_config: seats > 2 ? { ...(nativeDefaults.format_config as object), format: "FreeForAll", starting_life: 40, min_players: 2, max_players: seats, team_based: false } : nativeDefaults.format_config,
+      // Free-for-All seats six at most; a bigger table is a Commander Draft pod, which the engine seats to eight.
+      format_config: seats > 6 ? FORMAT_REGISTRY.find((entry) => entry.format === "CommanderDraft")!.default_config
+        : seats > 2 ? { ...(nativeDefaults.format_config as object), format: "FreeForAll", starting_life: 40, min_players: 2, max_players: seats, team_based: false } : nativeDefaults.format_config,
       rng_seed: 1, turn_number: 3, active_player: 0, phase: "PreCombatMain",
       players: Array.from({ length: seats }, (_, id) => ({
         ...nativePlayerDefaults, id, life: seats > 2 ? 40 : 20, library: id === 0 ? libraryIds : [], hand: id === 0 ? handIds : [], graveyard: [],
