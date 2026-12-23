@@ -314,6 +314,14 @@ for (const { width, height } of PHONES) {
         for (const seat of badged) {
           const { wrong, badges, height } = await seatBadges(page, seat, seats < 8);
           expect(wrong, `seat ${seat}`).toEqual([]);
+          // A split header's name is either wide enough to read or not there at all, never a sliver.
+          if (layout === "split") {
+            const sliver = await page.getByTestId(`opponent-seat-header-${seat}`).locator("[data-seat-name]").evaluate((name) => {
+              const box = name.getBoundingClientRect();
+              return box.top < name.parentElement!.getBoundingClientRect().bottom - 1 && box.width < 2 * parseFloat(getComputedStyle(name).fontSize);
+            });
+            expect(sliver, `seat ${seat}'s name`).toBe(false);
+          }
           if (load === "one") {
             expect(badges).toEqual(["Monarch"]);
             continue;

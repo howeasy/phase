@@ -267,13 +267,19 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         <div className={`flex min-w-0 shrink items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
           <div className="flex min-w-0 flex-col items-stretch">
           <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
-          <span
-            className={`min-w-0 truncate text-center font-bold uppercase tracking-[0.16em] ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}
-            title={label}
-            style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
-          >
-            {label}
-          </span>
+          {/* A name with too little room for a few letters wraps under the empty first item and is clipped,
+              instead of showing a sliver of its first letter. */}
+          <div className={`flex h-[1lh] min-w-0 flex-wrap overflow-hidden ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}>
+            <span aria-hidden className="h-full w-0" />
+            <span
+              data-seat-name=""
+              className="min-w-[2.25em] flex-1 truncate text-center font-bold uppercase tracking-[0.16em]"
+              title={label}
+              style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
+            >
+              {label}
+            </span>
+          </div>
           {isTeammate ? (
             <span className="shrink-0 rounded-sm border border-emerald-300/50 bg-emerald-400/15 px-1 py-px text-[8px] font-black uppercase tracking-[0.14em] text-emerald-200">
               {t("opponentHud.ally")}
