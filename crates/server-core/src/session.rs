@@ -3384,11 +3384,22 @@ impl SessionManager {
     /// Move the disconnect records of `session`'s seats with their players after
     /// a seat edit. `tokens_before` are the seats' tokens before it. A record is
     /// kept by seat, so one left behind would time whoever sits there next; the
-    /// record of a player the edit put out is erased.
-    pub fn move_absences(&mut self, session: &GameSession, tokens_before: &[String]) {
-        self.reconnect.reseat(&session.game_code, |seat| {
+    /// record of a player the edit put out is erased. Returns such a player's old
+    /// seat where that leaves the game with nobody to wait for.
+    pub fn move_absences(
+        &mut self,
+        session: &GameSession,
+        tokens_before: &[String],
+    ) -> Option<PlayerId> {
+        let erased = self.reconnect.reseat(&session.game_code, |seat| {
             session.player_for_token(tokens_before.get(usize::from(seat.0))?)
         });
+        let nobody_absent = self
+            .reconnect
+            .absent_seats()
+            .iter()
+            .all(|(game_code, _)| *game_code != session.game_code);
+        erased.first().copied().filter(|_| nobody_absent)
     }
 
     /// Drop a game from the registry and erase everything the registry indexes
@@ -12412,8 +12423,9 @@ mod tests {
         );
     }
 
-    /// The absent guests at seats 2 and 3 keep their own deadlines when seat 1
-    /// goes, and the connected guest who moves into seat 3 inherits none.
+    /// The absent guests at seats 2 and 3 keep their own deadlines when seat 1 is
+    /// cleared and removed, and the connected guest who moves into seat 3 inherits
+    /// none.
     #[test]
     fn a_seat_edit_moves_each_absence_with_its_player() {
         let mut mgr = SessionManager::new();
@@ -12441,12 +12453,27 @@ mod tests {
                 .absence(&code, PlayerId(seat))
                 .map(|absence| absence.left_at)
         };
-        let tokens_before = mgr.try_session(&code).unwrap().player_tokens.clone();
         let db = Arc::new(engine::database::CardDatabase::default());
-        run_seat_mutation(&mut mgr, &code, &db, SeatMutation::Remove { seat_index: 1 });
+        for mutation in [
+            SeatMutation::SetKind {
+                seat_index: 1,
+                expected_kind: None,
+                kind: SeatKind::WaitingHuman,
+            },
+            SeatMutation::Remove { seat_index: 1 },
+        ] {
+            let tokens_before = mgr.try_session(&code).unwrap().player_tokens.clone();
+            run_seat_mutation(&mut mgr, &code, &db, mutation);
+            let handle = mgr.session(&code).expect("session");
+            let edited = handle.try_lock_owned().expect("free");
+            assert_eq!(
+                mgr.move_absences(&edited, &tokens_before),
+                None,
+                "the other two are still awaited"
+            );
+        }
         let handle = mgr.session(&code).expect("session");
         let mut edited = handle.try_lock_owned().expect("free");
-        mgr.move_absences(&edited, &tokens_before);
         assert_eq!(left_at(&mgr, 1), Some(left(60)));
         assert_eq!(left_at(&mgr, 2), Some(left(30)));
         assert_eq!(left_at(&mgr, 3), None);
@@ -12461,6 +12488,12 @@ mod tests {
         mgr.move_absences(&edited, &tokens_before);
         assert_eq!(left_at(&mgr, 1), None);
         assert_eq!(left_at(&mgr, 2), Some(left(30)));
+        edited.player_tokens[2].clear();
+        assert_eq!(
+            mgr.move_absences(&edited, &tokens_before),
+            Some(PlayerId(2)),
+            "the last one awaited is put out"
+        );
     }
 
     /// A Horde ruleset admitted at three seats, where two survivors share a pool

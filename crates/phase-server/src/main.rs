@@ -813,26 +813,11 @@ async fn depart_lapsed_seats(
     // `Conceded` naming itself. The table then waits for them no longer, which
     // it is told here, under the hold that has them leave: this departure's own
     // save is next in line for the table. The next tick settles their records.
-    let after_human: Vec<_> = takeback_after
+    let after_human = takeback_after
+        .clone()
         .into_iter()
-        .chain(
-            departure
-                .departed
-                .iter()
-                .map(|&player| ServerMessage::Conceded { player }),
-        )
-        .chain(
-            departure
-                .departed
-                .iter()
-                .filter(|&&player| may_announce_return(&session, player))
-                .map(|&player| ServerMessage::OpponentReconnected {
-                    full_key: Some(full_key.clone()),
-                    player: Some(player),
-                }),
-        )
+        .chain(departure_notices(&session, &departure.departed, &full_key))
         .collect();
-    let notices = after_human.clone();
     // No socket asked for this, so what it would be answered is logged.
     let (tx, mut rx) = socket_mailbox::channel();
     let finished = std::panic::AssertUnwindSafe(finish_full_ai_continuation(
@@ -866,15 +851,29 @@ async fn depart_lapsed_seats(
         // The seats are out, so no later tick acts on them, and nobody at the
         // table submitted anything a panic could be answered to.
         error!(game = %game_code, "publishing a lapsed departure panicked; showing the table its board");
-        show_current_board(
-            executor,
-            &connections,
-            &game_spectators,
-            table.lock_owned().await,
-            full_key,
-            notices,
-        )
-        .await;
+        let session = table.clone().lock_owned().await;
+        let goes_on = session_is_current(&state.lock().await, &game_code, &table)
+            && !matches!(
+                session.state.waiting_for,
+                engine::types::game_state::WaitingFor::GameOver { .. }
+            );
+        if goes_on {
+            // Read afresh: others may have come first since the panic.
+            let notices = takeback_after
+                .into_iter()
+                .chain(departure_notices(&session, &departure.departed, &full_key))
+                .collect();
+            show_current_board(
+                executor,
+                &connections,
+                &game_spectators,
+                &game_db,
+                session,
+                full_key,
+                notices,
+            )
+            .await;
+        }
     }
     drop(tx);
     while let Some(envelope) = rx.recv_envelope().await {
@@ -899,6 +898,29 @@ async fn depart_lapsed_seats(
     )
     .await;
     verdict
+}
+
+/// What a table is told of the `departed` seats that are out of `session`: that
+/// each conceded, and, where nobody else is away, that it waits no longer.
+fn departure_notices(
+    session: &GameSession,
+    departed: &[PlayerId],
+    full_key: &server_core::FullSessionKey,
+) -> Vec<ServerMessage> {
+    let out: Vec<_> = departed
+        .iter()
+        .copied()
+        .filter(|&seat| session.is_out_of_running_game(seat))
+        .collect();
+    let conceded = out.iter().map(|&player| ServerMessage::Conceded { player });
+    let back = out
+        .iter()
+        .filter(|&&seat| may_announce_return(session, seat))
+        .map(|&seat| ServerMessage::OpponentReconnected {
+            full_key: Some(full_key.clone()),
+            player: Some(seat),
+        });
+    conceded.chain(back).collect()
 }
 
 /// The first half of the ending of one Full grace sweep tick: observe the
@@ -22226,10 +22248,13 @@ async fn show_current_board(
     executor: &game_executor::GameExecutor,
     connections: &SharedConnections,
     game_spectators: &SharedGameSpectators,
+    game_db: &SharedGameDb,
     session: OwnedMutexGuard<GameSession>,
     full_key: server_core::FullSessionKey,
     notices: Vec<ServerMessage>,
 ) {
+    let persistence = game_db.clone();
+    let persistence_executor = executor.clone();
     let mut publisher = game_executor::StateUpdatePublisher::capture(
         connections,
         Some(game_spectators),
@@ -22242,6 +22267,7 @@ async fn show_current_board(
     let (session, publisher) = executor
         .with_session(session, move |session| {
             let revision = session.advance_state_revision();
+            persist_full_session_async(&persistence_executor, &persistence, session);
             let (state, legal_actions, _auto_pass, spell_costs, by_object) =
                 session.current_broadcast_snapshot();
             publisher.publish(&game_executor::StateUpdateSource {
@@ -27509,10 +27535,22 @@ async fn handle_client_message(
                         return;
                     }
                 };
-                {
+                let no_longer_awaited = {
                     let mut registry = state.lock().await;
                     registry.unindex_tokens(&invalidated_tokens);
-                    registry.move_absences(&session, &tokens_before);
+                    registry.move_absences(&session, &tokens_before)
+                };
+                // The absent guest will not return to clear the room's wait.
+                if let Some(seat) = no_longer_awaited {
+                    let message = ServerMessage::OpponentReconnected {
+                        full_key: session.full_runtime.as_ref().map(|r| r.key.clone()),
+                        player: Some(seat),
+                    };
+                    if let Some(players) = connections.lock().await.get(&game_code) {
+                        for sender in players.values() {
+                            let _ = sender.send(message.clone());
+                        }
+                    }
                 }
                 (
                     session,
@@ -63000,29 +63038,36 @@ mod eliminated_seat_grace_tests {
     /// The AI is to act once the seat is out, and its first step panics.
     #[tokio::test]
     async fn a_panic_after_a_departure_leaves_the_table_informed() {
-        let mut t = table(4, 2, None).await;
-        t.priority_for(1).await;
-        t.close(1).await;
-        t.lapse(1).await;
+        let mut t = table(4, 1, None).await;
+        t.priority_for(2).await;
+        t.close(2).await;
+        t.lapse(2).await;
         t.saved().await;
         t.drain(0).await;
+        let panics = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = panics.clone();
         let mut settlement = test_settlement(&t.app);
-        settlement.matches.executor = settlement
-            .matches
-            .executor
-            .clone()
-            .with_ai_step_hook(|_| panic!("injected"));
+        // One slot, so one the panic kept would stop everything after it.
+        settlement.matches.executor = game_executor::GameExecutor::new(std::num::NonZeroUsize::MIN)
+            .with_ai_step_hook(move |_| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                panic!("injected")
+            });
         t.sweep_with(&settlement).await;
         t.decided().await;
-        assert!(t.eliminated(1).await, "reach guard: the seat left");
+        assert_eq!(panics.load(Ordering::Relaxed), 1, "reach guard");
+        assert!(t.eliminated(2).await, "reach guard: the seat left");
         let sent = t.drain(0).await;
-        assert_eq!(departures_sent(&sent), [None, Some(1)]);
+        assert_eq!(departures_sent(&sent), [None, Some(2)]);
         assert!(says_it_is_back(&sent), "the table waits no longer");
         let shown = sent.iter().find_map(|message| match message {
             ServerMessage::StateUpdate { state, .. } => Some(state),
             _ => None,
         });
-        assert!(shown.expect("a board").players[1].is_eliminated);
+        assert!(shown.expect("a board").players[2].is_eliminated);
+        within("the slot", settlement.matches.executor.run(|| ())).await;
+        // The game takes the next submission, and goes on after it.
+        t.concede(1).await;
         assert!(t.running().await);
         t.server.abort();
     }
@@ -63201,6 +63246,13 @@ mod eliminated_seat_grace_tests {
             {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
+        })
+        .await;
+        within("the end of the host's wait", async {
+            while !matches!(
+                recv_server_message(&mut host).await,
+                ServerMessage::OpponentReconnected { .. }
+            ) {}
         })
         .await;
         let second = seat_guest(&server.0, &code, "Second").await;
