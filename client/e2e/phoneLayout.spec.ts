@@ -459,12 +459,23 @@ for (const { width, height } of PHONES) {
       }).toEqual([kept]);
     });
 
-    test("the game-over screen keeps its title and all three buttons on screen", async ({ page }) => {
+    test("the game-over screen keeps a duel's one line of life on screen", async ({ page }) => {
       await openScene(page, "gameover", 2);
+      await expectOnScreen(page, page.getByText(/^You:\s*20/), "lives");
+    });
+
+    test("the game-over screen keeps its title, every player's life and all three buttons on screen", async ({ page }) => {
+      await openScene(page, "gameover", 4);
       await expectOnScreen(page, page.getByRole("heading", { name: "VICTORY" }), "title");
+      const lives = page.locator(".game-over-summary li");
+      await expect(lives).toHaveText([/^You:\s*40$/, /^[^:]+:\s*40$/, /^[^:]+:\s*40$/, /^[^:]+:\s*40$/]);
+      for (let i = 0; i < 4; i++) await expectOnScreen(page, lives.nth(i), `life ${i}`);
       for (const name of ["Return to Menu", "Rematch", "View Board"]) {
         await expectOnScreen(page, page.getByRole("button", { name, exact: true }), name);
       }
+      const saveLog = page.getByRole("button", { name: "Save Log", exact: true });
+      await saveLog.scrollIntoViewIfNeeded();
+      await expectOnScreen(page, saveLog, "Save Log");
     });
 
     test("the mode picker shows its footer and at least two modes without scrolling", async ({ page }) => {
