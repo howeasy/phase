@@ -5779,10 +5779,12 @@ mod tests {
         let observers = ["Winter's Night", "Rimefeather Owl"];
         let recording = vein_recording(&observers, |state, vein| {
             let object = state.objects.get_mut(&vein).unwrap();
-            object.counters.insert(
-                crate::types::counter::CounterType::Generic("ice".to_string()),
-                1,
-            );
+            object
+                .counters_mut(crate::game::object_reads::Reader::Outside)
+                .insert(
+                    crate::types::counter::CounterType::Generic("ice".to_string()),
+                    1,
+                );
             crate::game::layers::mark_layers_full(state);
             crate::game::layers::flush_layers(state);
             assert!(
