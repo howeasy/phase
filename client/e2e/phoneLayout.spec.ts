@@ -212,6 +212,17 @@ async function seatBadges(page: Page, seat: number, withLife = true) {
   }, withLife);
 }
 
+/** The badges of an opponent tab that lie over its portrait tile. */
+function badgesOverTile(page: Page, seat: number) {
+  return page.locator(`[data-player-hud="${seat}"]`).filter({ visible: true }).first().evaluate((tab) => {
+    const tile = tab.querySelector("[data-opponent-tab-tile]")!.getBoundingClientRect();
+    return Array.from(tab.querySelectorAll('[role="img"], [role="button"][aria-label^="More badges"]')).filter((badge) => {
+      const box = badge.getBoundingClientRect();
+      return box.width > 0 && box.left < tile.right - 0.5 && box.right > tile.left + 0.5 && box.top < tile.bottom - 0.5 && box.bottom > tile.top + 0.5;
+    }).map((badge) => badge.getAttribute("aria-label"));
+  });
+}
+
 /** How far a split header's badges reach below it, where the seat's hand is drawn over them. */
 function badgesBelowHeader(page: Page, seat: number) {
   return page.getByTestId(`opponent-seat-header-${seat}`).evaluate((header) => {
@@ -350,6 +361,7 @@ for (const { width, height } of PHONES) {
             expect(await nameUnderNextUp(page, seat), `seat ${seat}'s name`).toBe(false);
             expect(await badgesBelowHeader(page, seat), `seat ${seat}'s badges`).toBeLessThanOrEqual(0.5);
           }
+          if (place === "the opponent tabs") expect(await badgesOverTile(page, seat), `seat ${seat}'s portrait`).toEqual([]);
           if (load === "one") {
             expect(badges).toEqual(["Monarch"]);
             continue;

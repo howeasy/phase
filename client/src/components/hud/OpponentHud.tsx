@@ -948,8 +948,9 @@ function OpponentTab({
           badges={badges}
           className="flex shrink-0 items-center gap-1"
           // A tab has no room beside its life total for a badge and "+N", and no height for a second row. The
-          // badges then sit on the tab's lower edge, as its Aura badge does, so the tab keeps its size.
-          refitClassName={`absolute left-1 z-10 flex items-center justify-center gap-0.5 ${auraIds.length > 0 ? "right-6" : "right-1"} ${compact ? "-bottom-2" : "-bottom-3"}`}
+          // badges then sit on the tab's lower edge, as its Aura badge does, so the tab keeps its size. They
+          // start right of the portrait tile (its padding plus its width), never over it.
+          refitClassName={`absolute ${compact ? "left-8" : "left-[2.375rem] @min-[11rem]:left-[2.875rem]"} z-10 flex items-center justify-center gap-0.5 ${auraIds.length > 0 ? "right-6" : "right-1"} ${compact ? "-bottom-2" : "-bottom-3"}`}
           scale={0.75}
           ownRow
           touch={badgeTouch}
@@ -1219,6 +1220,7 @@ function OpponentAvatar({
       label={label}
       seatColor={seatColor}
       title={label}
+      data-opponent-tab-tile=""
       className={tileClassName}
       style={tileStyle}
       onAvatarError={avatar.advanceFailedSource}
