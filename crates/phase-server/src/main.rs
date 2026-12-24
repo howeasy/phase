@@ -692,10 +692,16 @@ impl DepartureLedger {
     }
 }
 
+/// How long before a departure task queues for its table a deadline must have
+/// passed for the seat to leave. A return is judged by when its frame was read,
+/// but holds nothing until it queues for the table; this is its time to get there.
+const RETURN_HEAD_START: Duration = Duration::from_secs(2);
+
 /// One table's departure task. It waits for the table as a concession does,
-/// reads who has lapsed afresh, and has those seats concede, in one job under that
-/// one hold, if the game goes on without them; the result is published or
-/// committed as one batch. Returns the verdict that the lapse ends the game
+/// reads afresh who had lapsed [`RETURN_HEAD_START`] before it began to wait, so
+/// that a return read in time is ahead of it, and has those seats concede, in one
+/// job under that one hold, if the game goes on without them; the result is
+/// published or committed as one batch. Returns the verdict that the lapse ends the game
 /// instead, or `None` where there is nothing to decide or the seats left. What
 /// it is about to try is left in `tried`, for a task that dies of it.
 #[allow(clippy::too_many_arguments)]
@@ -725,7 +731,8 @@ async fn depart_lapsed_seats(
         if !session_is_current(&mgr, &game_code, &table) {
             return None;
         }
-        lapsed_seats(&mgr.reconnect, &session, Instant::now())
+        let as_of = lock_start.checked_sub(RETURN_HEAD_START)?;
+        lapsed_seats(&mgr.reconnect, &session, as_of)
     };
     if !seats_may_leave(&session, &due) {
         return None;
@@ -63522,6 +63529,80 @@ mod eliminated_seat_grace_tests {
             assert!(t.running().await);
             t.server.abort();
         }
+    }
+
+    /// Seat 2's deadline passes while the task for seat 1 and seat 2's own
+    /// return, read in time, both wait for a busy table.
+    #[tokio::test]
+    async fn a_return_waiting_behind_the_departure_task_keeps_the_seat() {
+        let mut t = table(4, 0, None).await;
+        t.close(1).await;
+        t.close(2).await;
+        t.lapse(1).await;
+        t.saved().await;
+        let held = lock_session(&t.app.sessions, &t.code)
+            .await
+            .expect("session");
+        t.sweep_with(&test_settlement(&t.app)).await;
+        assert!(t.deciding().await, "reach guard: a task waits for the game");
+        t.left(2, 115).await;
+        let mut socket = within(
+            "a socket",
+            game_submission_tests::connect_and_hello(t.url.clone()),
+        )
+        .await;
+        send_test_message(&mut socket, &t.reconnects[2], false).await;
+        assert!(!t.lapsed(2).await, "reach guard: sent in time");
+        within("the deadline", async {
+            while !t.lapsed(2).await {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        drop(held);
+        t.decided().await;
+        within("the return", async {
+            while t.has_timer(2).await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert!(t.eliminated(1).await, "reach guard: the task acted");
+        assert!(!t.eliminated(2).await, "the return was in time");
+        t.server.abort();
+    }
+
+    /// The task gets the table before a return that was read in time but has yet
+    /// to queue for it.
+    #[tokio::test]
+    async fn a_return_read_just_before_the_deadline_beats_the_departure() {
+        let mut t = table(4, 0, None).await;
+        t.close(1).await;
+        t.saved().await;
+        t.left(1, 121).await;
+        assert!(t.lapsed(1).await, "reach guard");
+        t.sweep().await;
+        assert!(!t.eliminated(1).await, "a return may be on its way");
+        let mut session = lock_session(&t.app.sessions, &t.code)
+            .await
+            .expect("session");
+        admit_seat_return_while_session_locked(
+            &t.app.sessions,
+            &mut session,
+            PlayerId(1),
+            Instant::now() - Duration::from_millis(2500),
+        )
+        .await
+        .expect("a timely return");
+        drop(session);
+        t.sweep().await;
+        assert!(t.running().await && !t.eliminated(1).await);
+
+        t.close(2).await;
+        t.left(2, 123).await;
+        t.sweep().await;
+        assert!(t.eliminated(2).await, "nobody came back in time");
+        t.server.abort();
     }
 
     /// While one table's trial runs, another on the same server plays on and has
