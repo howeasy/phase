@@ -1810,10 +1810,9 @@ async function openLog(page: Page) {
   return log;
 }
 
-// With the log open the board is the top half of a short screen, and a grouped pile's count sits in
-// its outer column.
+// On a short screen a grouped pile's count sits in the board's outer column.
 for (const [width, height, side] of [[812, 375, 0], [812, 375, 44], [568, 320, 0], [568, 254, 0]] as const) {
-  test.describe(`coarse ${width}x${height} land pile under a moved-aside dialog, game log open, side inset ${side}`, () => {
+  test.describe(`coarse ${width}x${height} land pile under a moved-aside dialog, after the game log, side inset ${side}`, () => {
     test.use({ viewport: { width, height }, hasTouch: true });
 
     test("a touch on the pile's count expands it, and the dialog stays moved aside", async ({ page, context }) => {
@@ -1828,6 +1827,11 @@ for (const [width, height, side] of [[812, 375, 0], [812, 375, 44], [568, 320, 0
       expect(tab.tall, "and that height").toBeGreaterThanOrEqual(43);
       expect(tab.stolen, "its added area covers no control").toEqual([]);
       expect((await beneath(page)).controls, "no control lies under it").toEqual([]);
+      // On a phone the log is a sheet over the viewer's own cards, so it is closed before the pile is touched.
+      const log = page.getByRole("region", { name: "Game log panel", exact: true });
+      await log.getByRole("button", { name: "Close game log", exact: true }).tap();
+      await expect(log).toHaveCount(0);
+      await page.waitForTimeout(700);
       const count = (await page.getByRole("button", { name: "Expand Mountain group", exact: true }).boundingBox())!;
       await page.touchscreen.tap(count.x + count.width / 2, count.y + count.height / 2);
       await expect(page.getByRole("button", { name: "Collapse Mountain group", exact: true }), "the pile expands").toBeVisible();
