@@ -405,6 +405,7 @@ mod token_art_descriptor;
 mod token_card_tracked_set_consumers;
 mod token_created_creation_provenance;
 mod token_creation_origin_capture;
+mod token_equip_replay_released_writer;
 mod token_head_keeps_printed_name;
 mod token_maker_recordings;
 mod token_storm_scaling_gate;
