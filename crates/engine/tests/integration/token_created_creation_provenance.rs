@@ -422,6 +422,46 @@ fn departing_face_up_stays_public_even_when_the_successor_is_in_hand() {
 }
 
 #[test]
+fn returned_maker_reaches_every_viewer_alike() {
+    let (board, morph, rosie, bounce) = gond_board();
+    let checkpoint = board.state().clone();
+    for face_up in [false, true] {
+        let mut runner = GameRunner::from_state(checkpoint.clone());
+        if face_up {
+            turn_up(&mut runner, morph);
+        }
+        let source = pin(&runner, morph);
+        let stack = activate_token(&mut runner, morph);
+        runner.act(GameAction::PassPriority).unwrap();
+        commit_spell(&mut runner, bounce, Some(morph));
+        assert!(token_events(&pass_top(&mut runner)).is_empty());
+        assert_eq!(runner.state().objects[&morph].zone, Zone::Hand);
+        assert!(token_events(&pass_top(&mut runner)).is_empty());
+        let events = decline_jinnie(&mut runner);
+
+        // Only a maker that was face up when it left has its occurrence published.
+        let expected = face_up.then_some(source);
+        assert_creation(only_creation(&events), morph, Some(stack), expected);
+        let after = runner.state();
+        for (viewer, view) in [
+            (P0, filter_state_for_viewer(after, P0)),
+            (P1, filter_state_for_viewer(after, P1)),
+            (PlayerId(255), filter_state_for_unseated_viewer(after)),
+        ] {
+            let projected = filter_events_for_viewer(&events, after, viewer);
+            assert_creation(only_creation(&projected), morph, Some(stack), expected);
+            let prompt = rosie_prompt_event(&view, rosie);
+            if viewer == P0 {
+                assert!(prompt.is_some(), "the trigger controller retains its event");
+            }
+            if let Some(event) = prompt {
+                assert_creation(event, morph, Some(stack), expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn delayed_tokens_publish_only_the_same_turn_departure() {
     let db = shared_card_db().expect("integration card fixture");
     for extra_upkeep in [false, true] {
