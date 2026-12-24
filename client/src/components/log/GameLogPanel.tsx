@@ -10,6 +10,7 @@ import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { isOpenlyNamed } from "../../viewmodel/cardProps.ts";
 import {
   filterLogByView,
   joinRows,
@@ -379,8 +380,12 @@ export function GameLogPanel() {
   }, []);
 
   const inspectLogCardSticky = useCallback(
-    (objectId: ObjectId, fallbackCardName: string, pointerType?: string) => {
-      inspectObjectSticky(objectId, 0, "cursor", fallbackCardName, undefined, undefined, pointerType);
+    (objectId: ObjectId, cardName: string, pointerType?: string) => {
+      // The entry names a card at one moment. If its object is hidden or another card by now, the name opens the card it names.
+      const object = useGameStore.getState().gameState?.objects[objectId];
+      // An entry about a face-down card names nothing, so it opens the object itself.
+      const target = !object || !cardName || isOpenlyNamed(object, cardName) ? objectId : cardName;
+      inspectObjectSticky(target, cardName || undefined, "cursor", cardName || undefined, undefined, undefined, pointerType);
     },
     [inspectObjectSticky],
   );
@@ -441,7 +446,7 @@ export function GameLogPanel() {
           // plus the top safe inset can push the fallback into the log. Reserve
           // its lane through scrolling. Keep header padding unchanged because it
           // measures the space available without the tab.
-          className={`[body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[--restore-end:calc(max(64px,3rem_+_2px)_+_48px_+_env(safe-area-inset-left,0px))] [body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[&>div:not([data-log-header])]:pl-[var(--restore-end)]! relative flex ${isPhone ? "h-full" : "h-[min(50dvh,28rem)] min-[640px]:max-lg:portrait:h-[min(30dvh,28rem)] lg:h-full lg:w-80 lg:border-l lg:border-t-0"} w-full shrink-0 flex-col border-t border-gray-700 ${isPhone ? "bg-gray-900" : "bg-gray-900/95"} pb-[env(safe-area-inset-bottom)] shadow-2xl max-lg:overflow-y-auto max-lg:[container:game-log/size] max-lg:[--spacing:4px] max-lg:[--text-sm:min(0.875rem,18px)]`}
+          className={`[body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:[--restore-end:calc(max(64px,3rem_+_2px)_+_48px_+_env(safe-area-inset-left,0px))] relative flex ${isPhone ? "h-full" : "h-[min(50dvh,28rem)] min-[640px]:max-lg:portrait:h-[min(30dvh,28rem)] lg:h-full lg:w-80 lg:border-l lg:border-t-0"} w-full shrink-0 flex-col border-t border-gray-700 ${isPhone ? "bg-gray-900" : "bg-gray-900/95"} pb-[env(safe-area-inset-bottom)] shadow-2xl max-lg:overflow-y-auto max-lg:[container:game-log/size] max-lg:[--spacing:4px] max-lg:[--text-sm:min(0.875rem,18px)]`}
         >
           {isPhone && (
             <div data-log-sheet-grip="" aria-hidden="true" className="flex shrink-0 touch-none justify-center pt-2 [@container_game-log_(height<260px)]:pt-1">
@@ -496,7 +501,7 @@ export function GameLogPanel() {
           </div>
 
           {/* Keeps the jump pill at the foot of the panel while the body scrolls. */}
-          <div className="relative flex min-h-0 flex-1 flex-col max-lg:min-h-[min(100%,53px)]">
+          <div className="[body:has([data-connection-banner]):has([data-restore-beside-menu])_&]:pl-[var(--restore-end)]! relative flex min-h-0 flex-1 flex-col max-lg:min-h-[min(100%,53px)]">
             {/* Position both scrollports so absolutely positioned screen-reader
                 labels can't extend the panel past the list when jumping.
                 Reserve one 37px event plus 8px on each side. */}
