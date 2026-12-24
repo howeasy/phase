@@ -953,8 +953,8 @@ function OpponentTab({
           scale={0.75}
           ownRow
           touch={badgeTouch}
-          // Up and down only: the next tab is a few px to the side.
-          moreClassName="phone-hit touch-phone:before:!inset-x-0"
+          // Downward only: the life total is just above the chip and the next tab a few px to the side.
+          moreClassName="phone-hit touch-phone:before:!inset-x-0 touch-phone:before:!top-0 touch-phone:before:!bottom-[min(0px,calc(100%_-_44px))]"
         />
       ) : null}
       {isOnline && <ConnectionDotInline disconnected={isDisconnected} />}
