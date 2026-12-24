@@ -378,6 +378,17 @@ for (const { width, height } of PHONES) {
       });
     }
 
+    test("a cursed opponent's tab keeps its badges off the portrait, and an out player's tab draws none", async ({ page }) => {
+      const state = withBadges(sceneState("board", 8), [1, 2, 3], "many");
+      const out = (state.players as Array<{ id: number; is_eliminated?: boolean }>).find((player) => player.id === 3)!;
+      out.is_eliminated = true;
+      const derived = (state.derived ?? {}) as Record<string, unknown>;
+      await openSave(page, JSON.stringify({ ...state, eliminated_players: [3], derived: { ...derived, auras_attached_to_player: { "2": [100] } } }), "auto");
+      await settled(page);
+      for (const seat of [1, 2]) expect(await badgesOverTile(page, seat), `seat ${seat}'s portrait`).toEqual([]);
+      await expect(page.locator('[data-player-hud="3"]').filter({ visible: true }).first().locator("[data-hud-badges]")).toHaveCount(0);
+    });
+
     test("+N on a split header opens the badges behind it, each with its explanation", async ({ page }) => {
       await openSave(page, JSON.stringify(withBadges(sceneState("board", 8), [2], "many")), "split");
       const header = page.getByTestId("opponent-seat-header-2");
