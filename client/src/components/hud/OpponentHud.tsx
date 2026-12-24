@@ -1211,7 +1211,7 @@ function OpponentAvatar({
   };
 
   if (!activeSrc) {
-    return <div className={tileClassName} style={tileStyle} title={label}>{inner}</div>;
+    return <div data-opponent-tab-tile="" className={tileClassName} style={tileStyle} title={label}>{inner}</div>;
   }
 
   return (
