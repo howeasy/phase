@@ -48,6 +48,7 @@ use super::counter::{CounterMatch, CounterType};
 use super::display_only::{
     reported_rules_projection, DisplayOnly, OmittedDisplayData, ReportedRulesProjection,
 };
+use super::events::PreventedHit;
 use super::events::{
     DamageResultSource, EventAttachmentSnapshot, EventCombatSnapshot, EventObjectHistorySnapshot,
     EventObjectRelationSnapshot, EventObjectSnapshot, GameEvent, PlayerActionKind, Targeter,
@@ -33250,13 +33251,90 @@ pub struct PendingLifelinkGain {
 /// `PreventedDamageEntry` is the serialized `Vec` form once the batch is parked or drained.
 pub type CombatPreventionTally = HashMap<(AppliedReplacementKey, TargetRef), PreventedDamage>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreventedDamage {
     pub amount: i32,
     pub damage_source: Option<ObjectId>,
     /// CR 615.5 + CR 615.7: the first debit in a redirect consult binds the resolved
     /// follow-up for the whole application, including any forced remainder.
     pub runtime_execute: Option<ReplacementContinuationId>,
+    /// Display only: each source's share, empty when unknown.
+    pub hits: DisplayOnly<im::Vector<PreventedHit>>,
+    /// Display only: combat damage or not, `None` when unknown or mixed.
+    pub is_combat: DisplayOnly<Option<bool>>,
+}
+
+/// Adds one source's share to a breakdown, clamped like the tally's own `i32` amount.
+fn add_prevented_hit(hits: &mut im::Vector<PreventedHit>, hit: PreventedHit) {
+    match hits.iter().position(|h| h.source_id == hit.source_id) {
+        Some(at) => {
+            hits[at].amount = hits[at]
+                .amount
+                .saturating_add(hit.amount)
+                .min(i32::MAX as u32);
+        }
+        None => hits.push_back(hit),
+    }
+}
+
+/// The display breakdown of several prevention rows taken together. Rows that
+/// prevented nothing say nothing. One row without a breakdown (saved by an older
+/// build) leaves the whole unknown, so a partial list is never shown.
+pub(crate) fn combine_prevented_display<'a>(
+    rows: impl Iterator<
+        Item = (
+            i32,
+            &'a DisplayOnly<im::Vector<PreventedHit>>,
+            &'a DisplayOnly<Option<bool>>,
+        ),
+    >,
+) -> (
+    DisplayOnly<im::Vector<PreventedHit>>,
+    DisplayOnly<Option<bool>>,
+) {
+    let mut hits = im::Vector::<PreventedHit>::new();
+    let mut unknown = false;
+    let mut kind: Option<Option<bool>> = None;
+    for (amount, row_hits, row_kind) in rows {
+        if amount <= 0 {
+            continue;
+        }
+        let row_kind = *row_kind.get();
+        kind = Some(match kind {
+            Some(previous) if previous != row_kind => None,
+            _ => row_kind,
+        });
+        unknown |= row_hits.is_empty();
+        for hit in row_hits.get() {
+            add_prevented_hit(&mut hits, *hit);
+        }
+    }
+    if unknown {
+        hits.clear();
+    }
+    (DisplayOnly::new(hits), DisplayOnly::new(kind.flatten()))
+}
+
+/// The breakdown left once `paid`, the part whose rider was already paid for, is
+/// taken off the same shield and recipient's total. A `paid` with no breakdown is
+/// an older build's row, so what is left is unknown. It is never a
+/// zero, removal-only row: those belong to shield counters, whose rows hold no
+/// rider and so are never split.
+pub(crate) fn prevented_hits_less(
+    total: &DisplayOnly<im::Vector<PreventedHit>>,
+    paid: &DisplayOnly<im::Vector<PreventedHit>>,
+) -> DisplayOnly<im::Vector<PreventedHit>> {
+    if paid.is_empty() {
+        return DisplayOnly::default();
+    }
+    let mut left = total.get().clone();
+    for hit in paid.get() {
+        if let Some(at) = left.iter().position(|h| h.source_id == hit.source_id) {
+            left[at].amount = left[at].amount.saturating_sub(hit.amount);
+        }
+    }
+    left.retain(|hit| hit.amount > 0);
+    DisplayOnly::new(left)
 }
 
 impl PreventedDamage {
@@ -33266,7 +33344,21 @@ impl PreventedDamage {
         if self.amount == 0 {
             *self = other;
         } else if other.amount != 0 {
-            self.amount = self.amount.saturating_add(other.amount);
+            let total = self.amount.checked_add(other.amount);
+            // The same rule as `combine_prevented_display`, added in place: a Fog over a
+            // wide attack merges once per attacker. A clamped total no longer equals the
+            // sum of the shares.
+            if total.is_none() || self.hits.is_empty() || other.hits.is_empty() {
+                self.hits = DisplayOnly::default();
+            } else {
+                for hit in other.hits.get() {
+                    add_prevented_hit(self.hits.get_mut(), *hit);
+                }
+            }
+            if self.is_combat.get() != other.is_combat.get() {
+                self.is_combat = DisplayOnly::default();
+            }
+            self.amount = total.unwrap_or(i32::MAX);
             self.runtime_execute = self.runtime_execute.or(other.runtime_execute);
             if self.damage_source != other.damage_source {
                 self.damage_source = None;
@@ -33305,6 +33397,18 @@ pub struct PreventedDamageEntry {
     /// Older saves lack this field because finite riders ran inline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_execute: Option<ReplacementContinuationId>,
+    /// Display only: see [`PreventedDamage::hits`].
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::display_only::DisplayOnly::is_empty"
+    )]
+    pub hits: DisplayOnly<im::Vector<PreventedHit>>,
+    /// Display only: see [`PreventedDamage::is_combat`].
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::display_only::DisplayOnly::is_none"
+    )]
+    pub is_combat: DisplayOnly<Option<bool>>,
 }
 
 /// CR 510.2 + CR 616.1: one combat-damage assignment still owed after a
@@ -66139,6 +66243,8 @@ mod tests {
                 amount: 2,
                 damage_source: None,
                 runtime_execute: None,
+                hits: PreventedHit::alone(ObjectId(77), 2),
+                is_combat: DisplayOnly::new(Some(true)),
             }],
             unpreventable_damage_riders: Vec::new(),
             sub_step: CombatDamageSubStep::Regular,
@@ -66216,11 +66322,23 @@ mod tests {
                 amount: 2,
                 damage_source: None,
                 runtime_execute: None,
+                hits: Default::default(),
+                is_combat: Default::default(),
             }],
             "the prevention tally round-trips as a Vec — an enum key is not a JSON map key — \
              and CR 120.3's recipient round-trips WITH it, so a parked batch resumes naming \
              the player the damage was headed at rather than re-deriving one at drain time"
         );
+        // Display-only values always compare equal, so read them.
+        let shown = &parked.prevention_tally[0];
+        assert_eq!(
+            shown.hits.get().iter().copied().collect::<Vec<_>>(),
+            vec![PreventedHit {
+                source_id: ObjectId(77),
+                amount: 2,
+            }]
+        );
+        assert_eq!(*shown.is_combat.get(), Some(true));
     }
 
     /// MED-4 populated old-save fixture: a parked batch whose tally uses
@@ -92925,5 +93043,95 @@ mod legacy_modular_trigger_restore_tests {
         let once = tree.clone();
         migrate_legacy_modular_trigger_origins(&mut tree);
         assert_eq!(tree, once);
+    }
+}
+
+#[cfg(test)]
+mod prevented_display_tests {
+    use super::*;
+
+    type Row = (
+        i32,
+        DisplayOnly<im::Vector<PreventedHit>>,
+        DisplayOnly<Option<bool>>,
+    );
+
+    fn row(amount: i32, hits: &[(u64, u32)], is_combat: Option<bool>) -> Row {
+        let hits = hits
+            .iter()
+            .map(|&(source, amount)| PreventedHit {
+                source_id: ObjectId(source),
+                amount,
+            })
+            .collect();
+        (amount, DisplayOnly::new(hits), DisplayOnly::new(is_combat))
+    }
+
+    fn combined(rows: &[Row]) -> (Vec<(u64, u32)>, Option<bool>) {
+        let (hits, is_combat) = combine_prevented_display(rows.iter().map(|(a, h, c)| (*a, h, c)));
+        (
+            hits.get()
+                .iter()
+                .map(|hit| (hit.source_id.0, hit.amount))
+                .collect(),
+            *is_combat.get(),
+        )
+    }
+
+    /// CR 615.13: rows for one recipient add up per source; a removal-only row
+    /// says nothing; a row without a breakdown, or a different kind, leaves
+    /// that part unknown.
+    #[test]
+    fn rows_add_up_per_source_or_leave_the_breakdown_unknown() {
+        let yes = Some(true);
+        assert_eq!(
+            combined(&[
+                row(3, &[(1, 1), (2, 2)], yes),
+                row(1, &[(2, 1)], yes),
+                row(0, &[], None),
+            ]),
+            (vec![(1, 1), (2, 3)], yes)
+        );
+        assert_eq!(
+            combined(&[row(1, &[(1, 1)], yes), row(2, &[], yes)]),
+            (vec![], yes)
+        );
+        assert_eq!(
+            combined(&[row(1, &[(1, 1)], yes), row(1, &[(2, 1)], Some(false))]),
+            (vec![(1, 1), (2, 1)], None)
+        );
+    }
+
+    /// CR 615.5 + CR 615.13: what was already paid for comes off the remaining row.
+    #[test]
+    fn an_already_reported_prefix_comes_off_the_breakdown() {
+        let total = row(5, &[(1, 2), (2, 3)], Some(true)).1;
+        let paid = row(3, &[(1, 2), (2, 1)], Some(true)).1;
+        let left = prevented_hits_less(&total, &paid);
+        assert_eq!(
+            left.get()
+                .iter()
+                .map(|h| (h.source_id.0, h.amount))
+                .collect::<Vec<_>>(),
+            vec![(2, 2)]
+        );
+        assert!(prevented_hits_less(&total, &DisplayOnly::default()).is_empty());
+    }
+
+    /// Shares never disagree with the amount beside them: a clamped total has none.
+    #[test]
+    fn a_clamped_total_leaves_the_breakdown_unknown() {
+        let share = |source, amount| PreventedDamage {
+            amount,
+            damage_source: None,
+            runtime_execute: None,
+            hits: PreventedHit::alone(ObjectId(source), amount as u32),
+            is_combat: DisplayOnly::new(Some(true)),
+        };
+        let mut total = share(1, i32::MAX - 1);
+        total.merge(share(2, 1));
+        assert_eq!((total.amount, total.hits.get().len()), (i32::MAX, 2));
+        total.merge(share(3, 1));
+        assert_eq!((total.amount, total.hits.get().len()), (i32::MAX, 0));
     }
 }

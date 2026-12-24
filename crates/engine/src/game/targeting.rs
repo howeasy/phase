@@ -12520,6 +12520,8 @@ mod counter_event_amount_tests {
                 source_id: ObjectId(10),
                 target: TargetRef::Player(PlayerId(1)),
                 amount: W,
+                hits: Default::default(),
+                is_combat: Default::default(),
             },
             added(W),
             removed(W),
