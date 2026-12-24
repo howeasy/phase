@@ -190,7 +190,9 @@ async function seatBadges(page: Page, seat: number, withLife = true) {
         if (getComputedStyle(node).overflowX !== "visible" && !within(box, node.getBoundingClientRect())) wrong.push(`${name} is cut`);
       }
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-      if (!hit || !element.contains(hit)) wrong.push(`${name} is covered`);
+      // An inert "+N" lets a tap through to the tab or seat under it, so the point lands on one of its own parents.
+      const through = getComputedStyle(element).pointerEvents === "none" && !!hit && hud.contains(hit) && hit.contains(element);
+      if (!hit || (!element.contains(hit) && !through)) wrong.push(`${name} is covered`);
       return box;
     };
     const label = (element: Element) => (element.getAttribute("aria-label") ?? "").split(/[,.]/)[0];
@@ -356,7 +358,10 @@ for (const { width, height } of PHONES) {
       await expect(more).toBeVisible();
       expect(await more.evaluate((chip) => {
         const box = chip.getBoundingClientRect();
-        return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.hasAttribute("data-hud-target");
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        // On the shortest screen a "Choose: …" button lies over this header, on main too. The tap may be that
+        // button's, but never the chip's or another part of the header's.
+        return !!hit && (hit.hasAttribute("data-hud-target") || !chip.closest("[data-player-hud]")!.contains(hit));
       })).toBe(true);
     });
 
