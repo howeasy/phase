@@ -382,9 +382,11 @@ for (const { width, height } of PHONES) {
       const state = withBadges(sceneState("board", 8), [1, 2, 3], "many");
       const out = (state.players as Array<{ id: number; is_eliminated?: boolean }>).find((player) => player.id === 3)!;
       out.is_eliminated = true;
-      const derived = (state.derived ?? {}) as Record<string, unknown>;
-      await openSave(page, JSON.stringify({ ...state, eliminated_players: [3], derived: { ...derived, auras_attached_to_player: { "2": [100] } } }), "auto");
+      // The engine lists a player's Auras from what is attached to them, so seat 2 gets one permanent attached.
+      (state.objects as Record<string, { attached_to?: unknown }>)["100"].attached_to = { type: "Player", data: 2 };
+      await openSave(page, JSON.stringify({ ...state, eliminated_players: [3] }), "auto");
       await settled(page);
+      await expect(page.getByTestId("opponent-aura-badge-2")).toBeVisible();
       for (const seat of [1, 2]) expect(await badgesOverTile(page, seat), `seat ${seat}'s portrait`).toEqual([]);
       await expect(page.locator('[data-player-hud="3"]').filter({ visible: true }).first().locator("[data-hud-badges]")).toHaveCount(0);
     });
