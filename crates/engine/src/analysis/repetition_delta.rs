@@ -61,9 +61,9 @@ use crate::types::game_state::{
 use crate::types::game_state::{
     CostResume, DamageOption, DamageRow, DistributionScope, ExploreCompletion, GameRng, GameState,
     InsertedPhaseResume, ManaAbilityResume, ManaChoiceContext, MayTriggerAutoChoiceKey,
-    PendingCast, PendingCounterPostAction, PendingManaAbility, PendingTriggerSummary,
-    ReplacementCandidateSummary, ResolvingTriggerContext, TargetSelectionProgress,
-    TargetSelectionSlot, WaitingFor,
+    ParentTargetOccurrences, PendingCast, PendingCounterPostAction, PendingManaAbility,
+    PendingTriggerSummary, ReplacementCandidateSummary, ResolvingTriggerContext,
+    TargetSelectionProgress, TargetSelectionSlot, WaitingFor,
 };
 use crate::types::identifiers::{
     DelayedInstallIdentity, DelayedTriggerOrigin, ObjectId, ObjectIdentityBinding,
@@ -77,8 +77,8 @@ use crate::types::object_map::ObjectMap;
 use crate::types::player::{Player, PlayerCounterKind, PlayerId};
 use crate::types::replacements::ReplacementEvent;
 use crate::types::resolution::{
-    CapturedDeclarationPayload, OptionalEffectFrame, ParkedOpponentMayPoll, PendingDieRoll,
-    PendingProliferateActions, ResolutionFrame,
+    CapturedDeclarationPayload, FlipBranchContext, OptionalEffectFrame, ParkedOpponentMayPoll,
+    PendingCoinFlip, PendingDieRoll, PendingProliferateActions, ResolutionFrame,
 };
 use crate::types::resolved_commands::{
     CastStamp, DrawnResult, ManaPaymentRecipient, ObjectProvenanceEdit, PoolUnitEdit,
@@ -3932,6 +3932,8 @@ impl AdvanceOperands for ResolutionFrame {
             // CR 706.3b + CR 608.2h: a parked roll keeps its source and the resolving trigger's
             // context, which name the repetition's objects.
             Self::DieRoll(frame) => frame.operands(f),
+            // CR 608.2c + CR 608.2h: so does a coin-flip run parked beneath one of its branches.
+            Self::CoinFlip(frame) => frame.operands(f),
             Self::Proliferate(frame) => frame.operands(f),
             Self::CounterAdditions(queue) => {
                 if let Some(completion) = &mut queue.completion {
@@ -4011,14 +4013,6 @@ impl AdvanceOperands for ResolutionFrame {
             Self::PerCategoryZoneChoice(frame) => {
                 walk_ability_creation_origins(&mut frame.pending.ability, f);
             }
-            Self::CoinFlip(frame) => {
-                if let Some(win) = frame.win_effect.as_deref_mut() {
-                    walk_ability_creation_origins(win, f);
-                }
-                if let Some(lose) = frame.lose_effect.as_deref_mut() {
-                    walk_ability_creation_origins(lose, f);
-                }
-            }
             Self::LifeTotalAssignment(frame) => {
                 if let Some(completion) = frame.completion.as_mut() {
                     for action in &mut completion.post_actions {
@@ -4097,6 +4091,45 @@ impl AdvanceOperands for PendingDieRoll {
         local_target_pins.operands(f);
         keyed_target_incarnations.operands(f);
         chain_tracked_set_id.operands(f);
+    }
+}
+
+impl AdvanceOperands for PendingCoinFlip {
+    fn operands(&mut self, f: &mut impl FnMut(Operand<'_>)) {
+        let Self {
+            source_id,
+            controller: _,
+            flipper: _,
+            win_effect,
+            lose_effect,
+            // Coin results and flip counts.
+            kind: _,
+            chain_root_targets,
+            branch_context,
+            trigger_context,
+        } = self;
+        source_id.operands(f);
+        for branch in [win_effect, lose_effect].into_iter().flatten() {
+            ability_operands(branch, false, f);
+        }
+        chain_root_targets.operands(f);
+        branch_context.operands(f);
+        trigger_context.operands(f);
+    }
+}
+
+impl AdvanceOperands for FlipBranchContext {
+    fn operands(&mut self, f: &mut impl FnMut(Operand<'_>)) {
+        let Self {
+            chosen_players: _,
+            parent_occurrences,
+            forwarded_result_context,
+            parent_target_missing_reason: _,
+        } = self;
+        let ParentTargetOccurrences { targets, pins } = parent_occurrences;
+        targets.operands(f);
+        pins.operands(f);
+        forwarded_result_context.operands(f);
     }
 }
 
