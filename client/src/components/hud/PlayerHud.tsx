@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
+import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
@@ -136,7 +137,7 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   const stormCount = useGameStore((s) => s.gameState?.derived?.storm_count ?? 0);
   const hasAuras = useGameStore((s) => (s.gameState?.derived?.auras_attached_to_player?.[String(playerId)]?.length ?? 0) > 0);
   const waitingFor = useGameStore((s) => s.waitingFor);
-  const dispatch = useGameStore((s) => s.dispatch);
+  const dispatch = useGameDispatch();
   const isMobile = useIsMobile();
   // The query the stacked row's CSS reads (`lg:flex`), so its tick shows only where the row does.
   const stackedRowShown = useMediaQuery("(width >= 64rem)");
