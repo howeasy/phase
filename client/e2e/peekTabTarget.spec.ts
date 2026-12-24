@@ -534,7 +534,14 @@ test.describe("phone log sheet reopened during a prompt", () => {
     const ways = {
       mouse: async (target: Locator) => target.click(),
       touch: async (target: Locator) => target.tap(),
-      keyboard: async (target: Locator) => { await target.focus(); await page.keyboard.press("Enter"); },
+      keyboard: async (target: Locator) => {
+        await expect(target).toBeVisible();
+        for (let press = 0; press < 80 && !await target.evaluate((el) => el === document.activeElement); press++) {
+          await page.keyboard.press("Tab");
+        }
+        await expect(target, "Tab reaches it").toBeFocused();
+        await page.keyboard.press("Enter");
+      },
     };
     for (const [name, activate] of Object.entries(ways)) {
       await test.step(name, async () => {
@@ -1788,6 +1795,9 @@ async function chooseView(page: Page, log: Locator, name: string) {
   await expect(logMenu(page)).toHaveCount(0);
 }
 
+// The count beside the search field. A phone shows no "Filtered" row while search alone narrows the list.
+const matchCount = (log: Locator) => log.locator("#game-log-search + span");
+
 async function openLog(page: Page) {
   const log = page.getByRole("region", { name: "Game log panel", exact: true });
   // A scene that casts at desktop width arrives with the log already open.
@@ -1860,7 +1870,7 @@ test.describe("log filter space", () => {
     const log = await openLog(page);
     await log.getByRole("button", { name: "Search game log", exact: true }).tap();
     await log.locator("#game-log-search").fill("Mountain");
-    await expect(log.getByText("Filtered", { exact: true })).toBeAttached();
+    await expect(matchCount(log), "the search applied").toHaveText(earlier.length === 1 ? "1 entry" : `${earlier.length} entries`);
     const play = log.locator("[data-category]").filter({ hasText: /plays Mountain/ });
     await expect(play).toHaveCount(earlier.length);
     const cdp = await page.context().newCDPSession(page);
@@ -2007,7 +2017,8 @@ test.describe("log filter space", () => {
     await expect(entry).toBeVisible();
     await log.getByRole("button", { name: "Search game log", exact: true }).tap();
     await log.locator("#game-log-search").fill("Mountain");
-    await expect(log.getByText("Filtered", { exact: true })).toBeAttached();
+    await expect(matchCount(log), "the search applied").toHaveText("1 entry");
+    await expect(log.locator("[data-category]").filter({ hasNotText: "Mountain" })).toHaveCount(0);
     if (width !== 375) await entry.scrollIntoViewIfNeeded({ timeout: 4_000 });
     await expect(entry).toBeInViewport({ ratio: 0.9, timeout: 3_000 });
     // Intersection alone cannot see a dialog painted over the result.

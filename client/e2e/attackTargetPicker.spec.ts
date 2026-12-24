@@ -548,10 +548,15 @@ for (const height of [375, 240]) {
     await menu.click();
     await page.getByRole("button", { name: "Open Game Log", exact: true }).click();
     await page.setViewportSize({ width: 812, height });
+    // At phone size the log is a sheet, which gives way to the pending prompt. Open it again.
+    const log = page.getByRole("region", { name: "Game log panel", exact: true });
+    await expect(log).toHaveCount(0);
+    await menu.click();
+    await page.getByRole("button", { name: "Open Game Log", exact: true }).click();
+    await expect(log).toBeVisible();
     await sockets[0]!.close();
     await expect(page.getByRole("button", { name: "Return to Menu", exact: true })).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(700);
-    const log = page.getByRole("region", { name: "Game log panel", exact: true });
     await expect(log, "the log is still open").toBeVisible();
     const restore = page.getByLabel("Restore dialog");
     const tab = (await restore.boundingBox())!;
