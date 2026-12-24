@@ -12,6 +12,7 @@ use crate::types::ability::{
 #[cfg(test)]
 use crate::types::ability::{EffectScope, TapStateChange};
 use crate::types::counter::CounterType;
+use crate::types::display_only::DisplayOnly;
 use crate::types::events::{GameEvent, ManaTapState, PlayerActionKind};
 use crate::types::game_state::{
     CounterCostRootSubtree, DeferredLifeCostResume, DrainStatus, GameState, ParkedEntry,
@@ -29,6 +30,7 @@ use crate::types::proposed_event::{
 };
 use crate::types::replacements::ReplacementEvent;
 use crate::types::resolution::ChildStackDepth;
+use crate::types::token_spec::TokenCreationOrigin;
 use crate::types::zones::Zone;
 
 use super::ability_utils::build_resolved_from_def_with_targets;
@@ -4952,6 +4954,8 @@ fn handle_entry_copy_choice(
             controller: player,
             donor,
             double_faced: None,
+            // The entering card is not a token, so nothing made one.
+            creation_origin: Default::default(),
         };
         if let ProposedEvent::ZoneChange {
             enter_as_copy,
@@ -6115,6 +6119,7 @@ fn apply_copy_target_choice(
                 controller: player,
                 donor: Some(ObjectIncarnationRef::from_object(target)),
                 double_faced: None,
+                creation_origin: Default::default(),
             };
             let Some(crate::types::game_state::PendingLiminalEntryResume::OutsideGameCard {
                 mut event,
@@ -9249,6 +9254,7 @@ fn copy_effect_for_source(state: &GameState, source_id: ObjectId) -> Option<&Abi
 pub(super) struct ContinuationSubjects {
     pub affected: Option<ObjectId>,
     pub controller: Option<PlayerId>,
+    creation_origin: DisplayOnly<TokenCreationOrigin>,
 }
 
 impl ContinuationSubjects {
@@ -9259,6 +9265,7 @@ impl ContinuationSubjects {
         Self {
             affected,
             controller: None,
+            creation_origin: Default::default(),
         }
     }
 }
@@ -9282,6 +9289,7 @@ pub(super) fn apply_post_replacement_effect(
     let ContinuationSubjects {
         affected: object_id,
         controller: replacement_controller,
+        creation_origin,
     } = subjects;
     // Dual objects→liminal lookup (same as source identity): also yields the
     // entering object's cast-payment stamp for copy MV ceilings.
@@ -9370,6 +9378,9 @@ pub(super) fn apply_post_replacement_effect(
                 .collect::<Vec<_>>();
             let mut resolved =
                 build_resolved_from_def_with_targets(real_work, source_id, controller, targets);
+            if !creation_origin.get().is_empty() {
+                resolved.inherit_creation_origin(creation_origin);
+            }
             if let Some(scoped) = distinct_scoped_player {
                 resolved.set_scoped_player_recursive(scoped);
             }
@@ -9477,6 +9488,9 @@ pub(super) fn apply_post_replacement_effect(
     };
     let mut resolved =
         build_resolved_from_def_with_targets(effect_def, source_id, controller, targets);
+    if !creation_origin.get().is_empty() {
+        resolved.inherit_creation_origin(creation_origin);
+    }
     // CR 400.7d + CR 608.2k: an enters-with replacement printed on the entering
     // permanent may read what was paid to cast the spell that became it
     // ("…with X +1/+1 counters on it, where X is the discarded card's mana
@@ -9783,17 +9797,18 @@ pub(crate) fn dispatch_pending_post_replacement_effect(
     // effect still reads when the damage can't be prevented), bound when the replacement applied
     // (`replacement::replaced_event_amount`), or when it was queued behind an earlier rider. Each
     // "that many" reads its bound amount, not whatever other work stamped since.
-    let scope = state
+    let resident = state
         .active_post_replacement_drains()
-        .and_then(crate::types::game_state::PostReplacementDrainStack::resident)
-        .map(|drain| crate::types::game_state::ReplacementActionScope {
-            amount: drain
-                .event_amount
-                .map(crate::game::arithmetic::u32_to_i32_saturating),
-            damage_offered: drain
-                .damage_offered
-                .map(crate::game::arithmetic::u32_to_i32_saturating),
-        })?;
+        .and_then(PostReplacementDrainStack::resident)?;
+    let creation_origin = resident.creation_origin;
+    let scope = crate::types::game_state::ReplacementActionScope {
+        amount: resident
+            .event_amount
+            .map(crate::game::arithmetic::u32_to_i32_saturating),
+        damage_offered: resident
+            .damage_offered
+            .map(crate::game::arithmetic::u32_to_i32_saturating),
+    };
     // CR 614.12a + CR 603.6d: the entrant's delivery already holds its entry
     // when a pause came before this as-enters roll; read before the dispatch
     // takes the continuation.
@@ -9859,6 +9874,7 @@ pub(crate) fn dispatch_pending_post_replacement_effect(
                 ContinuationSubjects {
                     affected: source,
                     controller: replacement_controller,
+                    creation_origin,
                 },
                 spell_resolution,
                 event.as_ref(),
@@ -12662,6 +12678,7 @@ mod tests {
             source_id: ObjectId(1),
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            creation_origin: Default::default(),
             copied_face: None,
         };
 
@@ -12800,6 +12817,7 @@ mod tests {
             source_id: replacement_source,
             controller: PlayerId(0),
             attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+            creation_origin: Default::default(),
             copied_face: None,
         };
         let battlefield_before = state.battlefield.clone();
@@ -12970,6 +12988,7 @@ mod tests {
                 source_id: replacement_source,
                 controller: PlayerId(0),
                 attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
+                creation_origin: Default::default(),
                 copied_face: None,
             }),
             copy: None,
@@ -15042,6 +15061,7 @@ mod tests {
                 donor: None,
                 // Single-faced fixture values: no other face to carry.
                 double_faced: None,
+                creation_origin: Default::default(),
             }),
             enter_tapped: EtbTapState::Unspecified,
             enter_with_counters: Vec::new(),
@@ -15492,6 +15512,7 @@ mod tests {
             replacement_applied: Default::default(),
             remaining_players: Vec::new(),
             trigger_context: None,
+            creation_origin: Default::default(),
         };
         state.priority_player = PlayerId(0);
         assert!(

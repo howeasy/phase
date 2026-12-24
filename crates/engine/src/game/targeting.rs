@@ -6808,6 +6808,7 @@ mod tests {
         state.install_post_replacement_drain(
             PostReplacementDrain {
                 status: DrainStatus::Dispatching,
+                creation_origin: Default::default(),
                 source: None,
                 applied: HashSet::new(),
                 event_source: Some(c0),
@@ -6859,6 +6860,7 @@ mod tests {
         state.install_post_replacement_drain(
             PostReplacementDrain {
                 status: DrainStatus::Dispatching,
+                creation_origin: Default::default(),
                 source: None,
                 applied: HashSet::new(),
                 event_target: Some(TargetRef::Object(c1)),

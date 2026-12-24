@@ -156,6 +156,7 @@ fn make_grant_ability(controller: PlayerId, source: ObjectId) -> ResolvedAbility
         scoped_player: None,
         target_chooser: None,
         source_id: source,
+        creation_origin: Default::default(),
         cast_occurrence: None,
         cycling_occurrence: None,
         source_incarnation: None,

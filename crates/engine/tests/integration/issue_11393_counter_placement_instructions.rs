@@ -1094,6 +1094,8 @@ fn only_alien_created_by(events: &[GameEvent], invasion: ObjectId) -> ObjectId {
                 object_id,
                 name,
                 source_id,
+                stack_entry: _,
+                source_incarnation: _,
             } if *source_id == invasion && name == "Alien" => Some(*object_id),
             _ => None,
         })

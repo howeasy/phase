@@ -1779,10 +1779,15 @@ fn old_saves_and_restored_key() {
         cast(&mut r, id);
         let raw: Value = serde_json::from_str(raw).unwrap();
         admitted(&r, id, power);
-        assert_eq!(
-            raw["waiting_for"],
-            checkpoint(r.state())["state"]["waiting_for"]
-        );
+        // The fixtures are saves from before a spell recorded how to name a
+        // token's maker, so they lack that one key.
+        let mut fresh = checkpoint(r.state())["state"]["waiting_for"].clone();
+        assert!(fresh["data"]["pending_cast"]["ability"]["context"]
+            .as_object_mut()
+            .unwrap()
+            .remove("stack_creation_source")
+            .is_some());
+        assert_eq!(raw["waiting_for"], fresh);
         assert!(!raw.to_string().contains("choice_presentation"));
         let rebind = |saved| {
             let mut twin = restore(saved);

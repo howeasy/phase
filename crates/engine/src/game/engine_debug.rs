@@ -718,6 +718,7 @@ pub fn apply_debug_action(
                 attach_to: crate::types::proposed_event::TokenHostRequest::NotRequested,
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 copied_face: None,
                 blocking_choice: Default::default(),
             };
@@ -1291,6 +1292,7 @@ fn route_debug_token_to_battlefield(
         // The debug sandbox stages one printed face as a token; no copy effect creates
         // it (CR 707.8a).
         double_faced: None,
+        creation_origin: Default::default(),
     };
     let mut token = super::game_object::GameObject::new(
         object_id,

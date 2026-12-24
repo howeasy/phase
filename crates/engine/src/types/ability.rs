@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::card::PrintedCardRef;
 use super::card_type::CoreType;
 use super::counter::CounterType;
+use super::display_only::DisplayOnly;
 use super::events::ManaTapState;
 use super::game_state::{
     CastOccurrence, CyclingOccurrence, LKISnapshot, ManaSpentSourceSnapshot, MayTriggerOrigin,
@@ -24,6 +25,7 @@ use super::mana::{ManaColor, ManaCost, ManaType};
 use super::phase::Phase;
 use super::player::PlayerId;
 use super::proposed_event::{AppliedReplacementKey, ReplacementId};
+use super::token_spec::TokenCreationOrigin;
 use super::zones::Zone;
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::object_data::DisplayIdentity;
@@ -2457,10 +2459,39 @@ pub struct GrantedActivationPaymentSnapshot {
     pub mana_color_constraint: crate::types::mana::ActivationManaColorConstraint,
 }
 
+/// Where a triggered stack entry gets its display-only token maker.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StackCreationSource {
+    #[default]
+    AbilitySource,
+    /// The maker is what `creation_origin` recorded, and unknown if it recorded none.
+    CapturedMaker,
+}
+
+/// A save from before this was recorded can't tell an ordinary trigger from one
+/// whose source is an object it only affected, so its maker stays unknown.
+fn unrecorded_stack_creation_source() -> DisplayOnly<StackCreationSource> {
+    DisplayOnly::new(StackCreationSource::CapturedMaker)
+}
+
+/// `CapturedMaker` is what a missing key reads as, so it is not written.
+fn omit_stack_creation_source(source: &DisplayOnly<StackCreationSource>) -> bool {
+    crate::types::token_spec::creation_origins_are_hidden()
+        || *source.get() == StackCreationSource::CapturedMaker
+}
+
 /// Casting-time facts that flow with a spell from casting through resolution.
 /// Conditions in the sub_ability chain are evaluated against this context.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SpellContext {
+    /// A materialized reflexive uses the maker already captured by the
+    /// creating instruction. Even an absent maker must not be inferred from
+    /// the reflexive's rules source, which can be an affected object.
+    #[serde(
+        default = "unrecorded_stack_creation_source",
+        skip_serializing_if = "omit_stack_creation_source"
+    )]
+    pub stack_creation_source: DisplayOnly<StackCreationSource>,
     /// CR 602.2a + CR 609.4b: The activated instance's payment context, captured before costs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted_activation_mana_spending: Option<Box<GrantedActivationPaymentSnapshot>>,
@@ -4321,6 +4352,16 @@ pub struct ResolvedAbility {
     pub optional: bool,
     #[serde(default, skip_serializing_if = "omit_printed_clause")]
     pub printed_clause: PrintedClauseBinding,
+    /// CR 111.1 + CR 608.2c: presentation-only provenance of this resolving
+    /// instruction — the exact popped stack entry (CR 405.2) and the creator
+    /// occurrence (CR 400.7 + CR 608.2h) — propagated to the tokens it creates.
+    /// Carried only in `DisplayOnly`, so equality and the rules projection
+    /// ignore it; reset in every per-viewer filtered projection.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::types::token_spec::creation_origin_is_empty"
+    )]
+    pub creation_origin: DisplayOnly<TokenCreationOrigin>,
     /// CR 608.2d + CR 614.17b: set when this instruction's optional counter
     /// placement was accepted; its recipient must be able to receive the
     /// counters. Kept on the node so later instructions do not inherit it.
@@ -4761,6 +4802,11 @@ impl<'de> Deserialize<'de> for ResolvedAbility {
 ///
 /// Under `RenderingStrict` it compares every field its derived `Debug` renders: the raw pins,
 /// the legacy pin carrier, `announced_usage_key` and whole `cost_paid_objects` records.
+/// `creation_origin` is excluded beside `printed_clause`: it is a
+/// `DisplayOnly<TokenCreationOrigin>` whose `Debug` is the constant
+/// `"DisplayOnly(..)"` and whose `PartialEq` is always true, so excluding it
+/// is RenderingStrict-safe and keeps presentation provenance out of gameplay
+/// equality (charter Decision 6).
 impl PartialEq for ResolvedAbility {
     fn eq(&self, other: &Self) -> bool {
         let strict = crate::types::mana::rendering_strict();
@@ -4808,6 +4854,7 @@ impl PartialEq for ResolvedAbility {
             optional_targeting: a_optional_targeting,
             optional: a_optional,
             printed_clause: _,
+            creation_origin: _,
             accepted_counter_placement: a_accepted_counter_placement,
             optional_player: a_optional_player,
             optional_for: a_optional_for,
@@ -4897,6 +4944,7 @@ impl PartialEq for ResolvedAbility {
             optional_targeting: b_optional_targeting,
             optional: b_optional,
             printed_clause: _,
+            creation_origin: _,
             accepted_counter_placement: b_accepted_counter_placement,
             optional_player: b_optional_player,
             optional_for: b_optional_for,
@@ -5579,6 +5627,7 @@ impl ResolvedAbility {
             optional_targeting: false,
             optional: false,
             printed_clause: Default::default(),
+            creation_origin: Default::default(),
             accepted_counter_placement: None,
             optional_player: None,
             optional_for: None,
@@ -5732,6 +5781,145 @@ impl ResolvedAbility {
         self.printed_clause = Default::default();
         for (_, child) in self.child_links_mut() {
             child.clear_printed_clauses();
+        }
+    }
+
+    /// CR 111.1 + CR 405.2 + CR 608.2c: stamp this ability chain with the exact
+    /// popped stack entry that is resolving it, and with each node's own
+    /// effect-source occurrence (CR 400.7 + CR 608.2h). Called once at the
+    /// resolution entry seam (`stack::resolve_top`) after the entry is popped
+    /// and before it is installed as the resolution carrier; never inferred
+    /// from `state.resolving_stack_entry` or `current_ability`.
+    pub(crate) fn stamp_creation_origin(
+        &mut self,
+        stack_entry: ObjectId,
+        state: &crate::types::game_state::GameState,
+    ) {
+        self.stamp_stack_creation_origin(stack_entry, None, state);
+    }
+
+    pub(crate) fn stamp_activation_creation_origin(
+        &mut self,
+        stack_entry: ObjectId,
+        activation_source: ObjectId,
+        state: &crate::types::game_state::GameState,
+    ) {
+        self.stamp_stack_creation_origin(stack_entry, Some(activation_source), state);
+    }
+
+    fn stamp_stack_creation_origin(
+        &mut self,
+        stack_entry: ObjectId,
+        activation_source: Option<ObjectId>,
+        state: &crate::types::game_state::GameState,
+    ) {
+        // CR 113.7 + CR 602.2a: an activation names the object that was
+        // announced, not the new occurrence created by a self-moving cost.
+        let source_incarnation = if activation_source == Some(self.source_id) {
+            self.announced_source_incarnation
+                .map(|incarnation| ObjectIncarnationRef::of(self.source_id, incarnation))
+        } else if let Some(source) = &self.trigger_source {
+            // CR 113.7a + CR 603.10a: the source is the object that triggered,
+            // not the card it became, even when "return it" finds that card.
+            let source = source.identity.reference;
+            (source.object_id == self.source_id).then_some(source)
+        } else {
+            self.effect_source_ref(state)
+        };
+        self.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(stack_entry),
+            source_incarnation,
+        });
+        for (_, child) in self.child_links_mut() {
+            child.stamp_stack_creation_origin(stack_entry, activation_source, state);
+        }
+    }
+
+    pub(crate) fn stamp_trigger_creation_origin(
+        &mut self,
+        stack_entry: ObjectId,
+        state: &crate::types::game_state::GameState,
+    ) {
+        match self.context.stack_creation_source.get() {
+            StackCreationSource::AbilitySource => self.stamp_creation_origin(stack_entry, state),
+            StackCreationSource::CapturedMaker => {
+                self.set_creation_origin_recursive(TokenCreationOrigin {
+                    stack_entry: Some(stack_entry),
+                    source_incarnation: self.creation_origin.get().source_incarnation,
+                });
+            }
+        }
+    }
+
+    /// CR 614.6: the detached substitute runs on its own, without the
+    /// installer's stack entry. An unknown occurrence stays unknown.
+    pub(crate) fn capture_detached_creation_origin(
+        &mut self,
+        source_incarnation: Option<ObjectIncarnationRef>,
+    ) {
+        self.set_creation_origin_recursive(TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation,
+        });
+    }
+
+    /// Fix the maker of the tokens this trigger makes, or that it is unknown.
+    /// Its rules source can follow a moved card (CR 603.7d + CR 603.7e).
+    pub(crate) fn capture_token_maker(&mut self, maker: Option<ObjectIncarnationRef>) {
+        self.context.stack_creation_source = DisplayOnly::new(StackCreationSource::CapturedMaker);
+        self.capture_detached_creation_origin(maker);
+    }
+
+    fn set_creation_origin_recursive(&mut self, origin: TokenCreationOrigin) {
+        self.creation_origin = DisplayOnly::new(origin);
+        for (_, child) in self.child_links_mut() {
+            child.set_creation_origin_recursive(origin);
+        }
+    }
+
+    /// Detach an already-captured chain from its stack entry, retaining each
+    /// node's own source occurrence.
+    pub(crate) fn detach_creation_origin_recursive(&mut self) {
+        self.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation: self.creation_origin.get().source_incarnation,
+        });
+        for (_, child) in self.child_links_mut() {
+            child.detach_creation_origin_recursive();
+        }
+    }
+
+    /// CR 111.1 + CR 608.2c: inherit the parent instruction's creation origin
+    /// into a freshly built child ability chain (no-clobber). Synthetic token
+    /// instructions constructed during a parent's resolution (Investigate,
+    /// Gift, Populate, Myriad, Encore, blocking copies, vote/choice/die-roll
+    /// branch builds) call this so their tokens carry the parent's origin.
+    pub(crate) fn inherit_creation_origin_from(&mut self, parent: &ResolvedAbility) {
+        self.inherit_creation_origin(parent.creation_origin);
+    }
+
+    /// CR 111.1 + CR 608.2c: fill an uncaptured creation origin and recurse
+    /// through the chain. A nonempty origin wins.
+    pub(crate) fn inherit_creation_origin(&mut self, origin: DisplayOnly<TokenCreationOrigin>) {
+        if self.creation_origin.get().is_empty() {
+            self.creation_origin = origin;
+        }
+        for (_, child) in self.child_links_mut() {
+            child.inherit_creation_origin(origin);
+        }
+    }
+
+    pub(crate) fn clear_creation_origin(&mut self) {
+        self.creation_origin = DisplayOnly::default();
+        self.context.stack_creation_source = DisplayOnly::default();
+    }
+
+    /// Clears this node's creation origin and every child's. Used for viewer
+    /// copies and by-value replacement preference identities.
+    pub(crate) fn clear_creation_origin_recursive(&mut self) {
+        self.clear_creation_origin();
+        for (_, child) in self.child_links_mut() {
+            child.clear_creation_origin_recursive();
         }
     }
 
@@ -7909,6 +8097,25 @@ mod tests {
     use crate::types::events::GameEvent;
     use crate::types::game_state::{DelayedTrigger, GameState, ZoneChangeRecord};
     use crate::types::zones::{EtbTapState, Zone};
+
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin is outside
+    /// gameplay equality; a non-origin difference still compares unequal.
+    #[test]
+    fn creation_origin_is_ignored_by_resolved_ability_equality() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let plain = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        let mut stamped = plain.clone();
+        stamped.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(9)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(1), 2)),
+        });
+        assert_eq!(plain, stamped);
+        let mut different = stamped.clone();
+        different.controller = PlayerId(1);
+        assert_ne!(plain, different);
+    }
 
     /// CR 400.7: the legacy bare source and target ids decode with
     /// `LEGACY_INCARNATION`. The pinned shape round-trips unchanged.

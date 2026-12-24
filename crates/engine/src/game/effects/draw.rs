@@ -492,6 +492,7 @@ fn prompt_up_to_draw_count(
             // into the branch so the answered draw cannot re-invoke a
             // replacement this instruction has already consumed.
             replacement_applied: ability.replacement_applied.clone(),
+            creation_origin: ability.creation_origin,
             players: vec![drawing_player],
         },
     );

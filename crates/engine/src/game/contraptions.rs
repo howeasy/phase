@@ -252,6 +252,7 @@ pub(crate) fn continue_assemble_batch(
             // CR 608.2 (run boon-blockers-20261010): synthetic sprocket
             // branches carry no trigger-event context — None is a no-op.
             trigger_context: None,
+            creation_origin: Default::default(),
         },
     );
 }
@@ -425,6 +426,7 @@ fn prompt_reassemble_sprocket_choice(
             // CR 608.2 (run boon-blockers-20261010): synthetic sprocket
             // branches carry no trigger-event context — None is a no-op.
             trigger_context: None,
+            creation_origin: ability.creation_origin,
         },
     );
     Ok(())

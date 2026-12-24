@@ -227,6 +227,7 @@ fn create_army_token(
         controller: ability.controller,
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
+        creation_origin: ability.creation_origin,
         copied_face: None,
         blocking_choice: Default::default(),
     };
@@ -413,6 +414,7 @@ mod tests {
                 TokenSpec {
                     blocking_attacker: None,
                     blocking_attacker_incarnation: None,
+                    creation_origin: Default::default(),
                     blocking_choice: Default::default(),
                     characteristics: TokenCharacteristics {
                         display_name: "Squirrel".to_string(),

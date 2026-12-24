@@ -770,6 +770,8 @@ pub fn resolve(
             // a live SOURCE — the same independence, applied here to the parent's referent).
             crate::game::effects::bind_detached_continuation_to_parent(state, ability, &mut rider);
             combine_simultaneous_counter_placement(&mut rider);
+            // CR 615.5: the rider runs with the later damage event, not on the installer's stack entry.
+            rider.detach_creation_origin_recursive();
             // CR 615.5: install once, before any hosting branch, so every hosted clone of the
             // shield names the same continuation; a path that hosts nothing leaves the entry
             // unnamed.

@@ -15,7 +15,7 @@ pub fn resolve(
     // CR 111.10f: A Clue token is a colorless Clue artifact token with
     // "{2}, Sacrifice this artifact: Draw a card."
     // Build a synthetic Token effect and resolve through the standard token pipeline.
-    let clue_ability = ResolvedAbility::new(
+    let mut clue_ability = ResolvedAbility::new(
         crate::types::ability::Effect::Token {
             name: "Clue".to_string(),
             power: PtValue::Fixed(0),
@@ -39,6 +39,9 @@ pub fn resolve(
         ability.source_id,
         ability.controller,
     );
+    // CR 111.1 + CR 608.2c: the synthetic Clue instruction inherits the
+    // investigating ability's creation origin.
+    clue_ability.inherit_creation_origin_from(ability);
     super::token::resolve(state, &clue_ability, events)?;
 
     // CR 608.2c + CR 109.5: Record the investigating player so downstream

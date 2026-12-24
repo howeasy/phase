@@ -204,7 +204,7 @@ fn create_gift_token(
     token: GiftToken,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let creation = ResolvedAbility::new(
+    let mut creation = ResolvedAbility::new(
         Effect::Token {
             enters_blocking: None,
             name: token.name.to_string(),
@@ -228,6 +228,9 @@ fn create_gift_token(
         ability.source_id,
         recipient,
     );
+    // CR 111.1 + CR 608.2c: the synthetic gift token instruction inherits the
+    // gift-granting ability's creation origin.
+    creation.inherit_creation_origin_from(ability);
     super::token::resolve(state, &creation, events)
 }
 

@@ -53,6 +53,7 @@ pub fn resolve(
                 player: ability.controller,
                 source_id: ability.source_id,
                 valid_tokens,
+                creation_origin: ability.creation_origin,
             });
         }
     }
@@ -69,7 +70,7 @@ pub fn create_token_copy(
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
     // CR 707.2: Build a synthetic CopyTokenOf ability targeting the selected token.
-    let copy_ability = ResolvedAbility::new(
+    let mut copy_ability = ResolvedAbility::new(
         Effect::CopyTokenOf {
             target: TargetFilter::Any,
             // CR 707.2: Populate puts the copy under the populating player's
@@ -87,6 +88,9 @@ pub fn create_token_copy(
         ability.source_id,
         ability.controller,
     );
+    // CR 111.1 + CR 608.2c: the synthetic populate copy instruction inherits
+    // the populating ability's creation origin.
+    copy_ability.inherit_creation_origin_from(ability);
     super::token_copy::resolve(state, &copy_ability, events)?;
 
     events.push(GameEvent::EffectResolved {

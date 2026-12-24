@@ -53697,11 +53697,15 @@ pub mod tests {
                 object_id: tok1,
                 name: "Spirit".to_string(),
                 source_id: ObjectId(0),
+                stack_entry: Default::default(),
+                source_incarnation: Default::default(),
             },
             GameEvent::TokenCreated {
                 object_id: tok2,
                 name: "Spirit".to_string(),
                 source_id: ObjectId(0),
+                stack_entry: Default::default(),
+                source_incarnation: Default::default(),
             },
         ];
 
@@ -53868,6 +53872,8 @@ pub mod tests {
             object_id: tok,
             name: "Treasure".to_string(),
             source_id: ObjectId(0),
+            stack_entry: Default::default(),
+            source_incarnation: Default::default(),
         }];
 
         process_triggers(&mut state, &events);
@@ -53903,6 +53909,8 @@ pub mod tests {
             object_id: tok,
             name: "Zombie".to_string(),
             source_id: ObjectId(0),
+            stack_entry: Default::default(),
+            source_incarnation: Default::default(),
         }];
 
         process_triggers(&mut state, &events);

@@ -53,7 +53,11 @@ pub fn resolve(
     let proposed = ProposedEvent::CreateToken {
         redirected_to: None,
         owner: controller,
-        spec: Box::new(jace_token_spec(controller, source_id)),
+        spec: Box::new(jace_token_spec(
+            controller,
+            source_id,
+            ability.creation_origin,
+        )),
         copy: None,
         enter_tapped: EtbTapState::Unspecified,
         count: 1,
@@ -101,7 +105,13 @@ pub fn resolve(
 /// CR 701.71a: the blue Jace planeswalker token with 0 loyalty. Its two
 /// loyalty abilities come from the predefined subtype-keyed registry when the
 /// token enters (`predefined_token_abilities("Jace")`).
-fn jace_token_spec(controller: PlayerId, source_id: ObjectId) -> TokenSpec {
+fn jace_token_spec(
+    controller: PlayerId,
+    source_id: ObjectId,
+    creation_origin: crate::types::display_only::DisplayOnly<
+        crate::types::token_spec::TokenCreationOrigin,
+    >,
+) -> TokenSpec {
     TokenSpec {
         characteristics: TokenCharacteristics {
             display_name: "Jace".to_string(),
@@ -126,6 +136,7 @@ fn jace_token_spec(controller: PlayerId, source_id: ObjectId) -> TokenSpec {
         controller,
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
+        creation_origin,
         copied_face: None,
         blocking_choice: Default::default(),
     }

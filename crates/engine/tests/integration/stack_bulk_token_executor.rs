@@ -26,7 +26,7 @@ use engine::types::game_state::{
     StackResolutionBudget, StackResolutionEntryFence, StackResolutionPolicy,
     StackResolutionSession, WaitingFor,
 };
-use engine::types::identifiers::ObjectId;
+use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -339,7 +339,40 @@ fn insect_run_resolves_in_one_bulk_boundary() {
     for n in [RUN, 40] {
         let s0 = landfall_board(0, |s| scutes(s, n));
         assert_eq!(s0.stack.len(), n, "reach guard: {n} Scute triggers");
+        let expected: Vec<_> = s0
+            .stack
+            .iter()
+            .rev()
+            .map(|entry| {
+                let source = &s0.objects[&entry.source_id];
+                serde_json::json!([
+                    entry.id,
+                    ObjectIncarnationRef::of(source.id, source.incarnation)
+                ])
+            })
+            .collect();
         let (bulk, reference) = parity("A1", s0);
+        for drive in [&bulk, &reference] {
+            let origins: Vec<_> = drive
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    GameEvent::TokenCreated { name, .. } if name == "Insect" => {
+                        let wire = serde_json::to_value(event).unwrap();
+                        let data = &wire["data"];
+                        Some(serde_json::json!([
+                            data["stack_entry"],
+                            data["source_incarnation"]
+                        ]))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                origins, expected,
+                "every member retains its own source and entry"
+            );
+        }
         assert_eq!(tokens_named(&reference.state, "Insect"), n);
         assert_eq!(bulk.counters.bulk_entries, n as u64);
         assert_eq!(bulk.counters.batched_entries, n as u64);

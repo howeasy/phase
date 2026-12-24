@@ -75,8 +75,11 @@ pub fn resolve(
             extra_keywords: vec![],
             additional_modifications: vec![],
         };
-        let copy_ability =
+        let mut copy_ability =
             ResolvedAbility::new(copy_effect, vec![], ability.source_id, ability.controller);
+        // CR 111.1 + CR 608.2c: the synthetic blocking-copy instruction inherits
+        // the creating ability's origin.
+        copy_ability.inherit_creation_origin_from(ability);
         // CR 509.4 + CR 614.1a + CR 614.6: pin the attacker each copy enters
         // blocking. The pin rides the copy spec through the replacement
         // pipeline, so a creation that pauses on an optional replacement still

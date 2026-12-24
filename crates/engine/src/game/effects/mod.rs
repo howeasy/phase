@@ -43,10 +43,10 @@ use crate::types::ability::{
     PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis, PropertyAggregate, PtValue,
     QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatContinuation, ResolvedAbility,
     RevealUntilDisposition, SacrificeCost, SacrificeRequirement, SearchSelectionConstraint,
-    SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext, StaticDefinition,
-    SubAbilityLink, TapStateChange, TargetChoiceTiming, TargetDamageSourceBinding, TargetFilter,
-    TargetReadOrigin, TargetRef, ThisWayCause, TrackedAnaphorSource, TypedFilter,
-    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
+    SharedQuality, SharedQualityRelation, SiblingCondition, SpellContext, StackCreationSource,
+    StaticDefinition, SubAbilityLink, TapStateChange, TargetChoiceTiming,
+    TargetDamageSourceBinding, TargetFilter, TargetReadOrigin, TargetRef, ThisWayCause,
+    TrackedAnaphorSource, TypedFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneRef,
 };
 #[cfg(test)]
 use crate::types::ability::{AttackSubject, CombatHistoryScope};
@@ -6345,6 +6345,9 @@ fn build_reflexive_pending_trigger(
         }),
         "build_reflexive_pending_trigger requires a WhenYouDo, QuantityCheck, or QuantityQuality gate"
     );
+    // Its rules source can be an object the creating instruction affected, so
+    // the token maker is the one that instruction recorded, even when absent.
+    ability.context.stack_creation_source = DisplayOnly::new(StackCreationSource::CapturedMaker);
     consume_reflexive_creation_gate(&mut ability);
     // CR 603.12 + CR 106.12b: a reflexive triggered ability is a separate
     // ability, not the mana ability whose resolution created it, so it is not
@@ -6867,6 +6870,8 @@ fn try_materialize_reflexive_trigger_inner(
     // CR 603.12 + CR 608.2c: a reflexive triggered ability is its own resolution, so
     // the creating chain's "this way" player actions are not its own.
     reflexive_clone.context.performed_actions_this_way.clear();
+    reflexive_clone.context.stack_creation_source =
+        DisplayOnly::new(StackCreationSource::CapturedMaker);
     let trigger_description = reflexive_clone
         .description
         .clone()
@@ -7399,7 +7404,9 @@ fn bind_parent_chain_context(
     let child_table_quality_choice_seat = child.context.table_quality_choice_seat;
     let child_table_quality_choice_team =
         std::mem::take(&mut child.context.table_quality_choice_team);
+    let child_stack_creation_source = child.context.stack_creation_source;
     child.context = parent.context.clone();
+    child.context.stack_creation_source = child_stack_creation_source;
     child.context.table_quality_choice_team = child_table_quality_choice_team;
     child.context.table_quality_choice_seat = child_table_quality_choice_seat;
     child.context.revealed_cards_by_player = child_revealed_cards_by_player;
@@ -7550,6 +7557,10 @@ fn bind_parent_chain_context(
     // its pin to an otherwise empty Explore child (no-op for every other
     // child shape; see the predicate inside).
     carry_departed_event_explorer_pin(child, parent, state);
+    // CR 111.1 + CR 608.2c: a chained child instruction created by this
+    // resolution inherits the parent's captured creation origin (no-clobber),
+    // so tokens it creates name the exact resolving instruction.
+    child.inherit_creation_origin_from(parent);
 }
 
 /// CR 701.44c: carry a departed event-subject explorer pin from a resolving
@@ -11985,6 +11996,7 @@ fn instruction_outlives_declined_gate(
         optional_for,
         optional,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _, // resolution-only acceptance
         unless_pay,
         modal,
@@ -17152,7 +17164,8 @@ fn fan_out_head_is_allowlisted(head: &ResolvedAbility) -> bool {
         mode_abilities: _,
         // ---- inert for a seat: bound `_` with a one-line justification ----
         printed_clause: _,
-        accepted_counter_placement: _,   // resolution-only acceptance
+        creation_origin: _, // presentation-only D6 provenance, reset in filtered projections
+        accepted_counter_placement: _, // resolution-only acceptance
         optional_player: _, // selects the optional actor; `optional` records the choice
         sibling_condition: _, // replication marker for `condition`, evaluates nothing itself
         instruction_join: _, // CR 608.2c instruction-identity marker, read only by the instruction scope
@@ -51648,6 +51661,53 @@ mod tests {
         assert_eq!(ability.targets, [TargetRef::Object(target)]);
     }
 
+    /// Both cards are made up, to park the move by hand. Head of the Hunt ("exile it
+    /// instead. When you do, create a 2/2 green Wolf creature token.") is the nearest.
+    #[test]
+    fn forwarded_move_reflexive_keeps_the_instruction_maker() {
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        state.set_waiting_for(WaitingFor::Priority {
+            player: PlayerId(0),
+        });
+        let source = reflexive_test_creature(&mut state, PlayerId(0), "Maker");
+        let moved = reflexive_test_creature(&mut state, PlayerId(1), "Moved card");
+        let maker = ObjectIncarnationRef::from_object(&state.objects[&source]);
+        let def = crate::parser::oracle_effect::parse_effect_chain(
+            "Create a 1/1 white Soldier creature token.",
+            AbilityKind::Spell,
+        );
+        let mut child = build_resolved_from_def(&def, source, PlayerId(0))
+            .condition(AbilityCondition::WhenYouDo);
+        child.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(99)),
+            source_incarnation: Some(maker),
+        });
+
+        state.park_ability_continuation(PendingContinuation::new(Box::new(child), &state));
+        let result = ForwardedResultContext::from_object_ids(&state, &[moved]);
+        bind_active_continuation_to_moved_objects(&mut state, source, &[], result);
+        let mut events = Vec::new();
+        drain_pending_continuation(&mut state, &mut events);
+        let _ = crate::game::triggers::drain_deferred_trigger_queue(&mut state, &mut events);
+
+        let trigger = state
+            .stack
+            .back()
+            .expect("the rebound reflexive is on the stack");
+        assert_eq!(trigger.ability().unwrap().source_id, moved);
+        let reflexive_entry = trigger.id;
+        assert_eq!(crate::game::stack::resolve_top(&mut state, &mut events), 1);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            GameEvent::TokenCreated { source_id, stack_entry, source_incarnation, .. }
+                if *source_id == moved
+                    && *stack_entry.get() == Some(reflexive_entry)
+                    && *source_incarnation.get() == Some(maker)
+        )));
+    }
+
     #[test]
     fn reflexive_constructor_preserves_unassigned_distribution_metadata() {
         let mut state = GameState::new_two_player(42);
@@ -71670,6 +71730,64 @@ mod tests {
         assert_eq!(child.context.duration_events, latched);
     }
 
+    /// CR 111.1 + CR 608.2c: the parent→child handoff inherits a non-empty
+    /// creation origin (no-clobber), recursing into nested children; a child
+    /// that already carries its own origin keeps it.
+    #[test]
+    fn parent_chain_handoff_inherits_creation_origin_without_clobbering() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        let mut parent = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(11)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(1),
+                2,
+            )),
+        };
+        parent.creation_origin = DisplayOnly::new(origin);
+        parent.context.chain_root_targets = vec![TargetRef::Player(PlayerId(1))];
+
+        // (a) A fresh empty child inherits the parent origin.
+        let mut child = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        let mut nested = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        nested.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(99)),
+            source_incarnation: None,
+        });
+        child.sub_ability = Some(Box::new(nested));
+        apply_parent_chain_context(&mut child, &parent, None, &mut state);
+        assert_eq!(
+            child.context.chain_root_targets, parent.context.chain_root_targets,
+            "reach-guard: the hand-off ran and carried the parent's chain facts"
+        );
+        assert_eq!(child.creation_origin.get(), &origin);
+        assert_eq!(
+            child
+                .sub_ability
+                .as_deref()
+                .unwrap()
+                .creation_origin
+                .get()
+                .stack_entry,
+            Some(ObjectId(99)),
+            "an explicit child origin is not clobbered"
+        );
+
+        // (b) Nested empty children inherit too.
+        let mut fresh = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        let fresh_nested = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(1), PlayerId(0));
+        fresh.sub_ability = Some(Box::new(fresh_nested));
+        apply_parent_chain_context(&mut fresh, &parent, None, &mut state);
+        assert_eq!(fresh.creation_origin.get(), &origin);
+        assert_eq!(
+            fresh.sub_ability.as_deref().unwrap().creation_origin.get(),
+            &origin
+        );
+    }
+
     // SHAPE supplement to the public Chaos Warp cast regression: retain the
     // revealed-card consumer, but not an independent instruction, in this scope.
     #[test]
@@ -84647,6 +84765,7 @@ mod entry_observation_settlement_tests {
             replacement_applied: HashSet::new(),
             remaining_players: Vec::new(),
             trigger_context: None,
+            creation_origin: Default::default(),
         };
         let mut state = GameState::new_two_player(3);
         state
@@ -84741,6 +84860,7 @@ mod entry_observation_settlement_tests {
                     keyed_target_incarnations: Vec::new(),
                     declared_player: None,
                     chain_tracked_set_id: None,
+                    creation_origin: Default::default(),
                 })));
             state
         };

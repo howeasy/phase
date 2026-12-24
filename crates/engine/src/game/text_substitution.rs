@@ -294,6 +294,7 @@ fn rewrite_resolved_ability(
         optional_targeting: _,
         optional: _,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _,
         optional_for: _,
         target_choice_timing: _,

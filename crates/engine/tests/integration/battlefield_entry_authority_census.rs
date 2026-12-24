@@ -49,8 +49,8 @@
 //!   additions is a destructuring CONSUMER (`let … else`, `if let`, match arms in
 //!   `types/game_state.rs` x4, `game/triggers.rs` x2, `trigger_matchers.rs`, `trigger_index.rs`,
 //!   `filter.rs`, `derived_views.rs`, `visibility.rs`, `merge_tests.rs`) — zero are constructions.
-//!   The asymmetry is empirical, not structural: `TokenCreated`'s three fields are never all bound
-//!   by a consumer (the widest elides one, `{ object_id, source_id, .. }`), while `ZoneChanged`'s
+//!   The asymmetry is empirical, not structural: `TokenCreated`'s five fields are never all bound
+//!   behind it (the widest names two, `{ object_id, source_id, .. }`), while `ZoneChanged`'s
 //!   four are routinely all bound because consumers need every one of them. So the mirror-image
 //!   ceiling is fail-CLOSED in direction but not in magnitude — it would replace the pin with a
 //!   12-file consumer list that churns on every unrelated edit, which is the exact outcome arm
@@ -133,30 +133,32 @@
 //!
 //! THE CONSTRUCTION PREDICATE IS DIFFERENT HERE, AND THAT DIFFERENCE IS THE POINT. `ZoneChanged`
 //! keys on an explicit `record:` initializer, so it cannot see a construction written entirely in
-//! field-init shorthand — that is ceiling 2 above. The token emitter IS written entirely in
-//! shorthand (`{ object_id, name, source_id }`), so reusing that predicate would have made this
-//! anchor blind to the one site it exists to pin. [`is_token_construction`] therefore keys on
+//! field-init shorthand — that is ceiling 2 above. The token emitter writes `object_id`, `name` and
+//! `source_id` in shorthand and has no `record:` field, so reusing that predicate would have made
+//! this anchor blind to the one site it exists to pin. [`is_token_construction`] therefore keys on
 //! FIELD COMPLETENESS, which is Rust's own rule rather than a spelling: a struct-variant
 //! EXPRESSION must initialise every field (enum variants admit no `..base` functional update),
-//! while a PATTERN may elide any of them with `..`. Naming all three of
+//! while a PATTERN may elide any of them with `..`. Naming all five of
 //! [`TOKEN_CREATED_FIELDS`] therefore counts every construction with NO false negatives.
 //!
 //! Its one ceiling is the mirror image and is fail-CLOSED: an EXHAUSTIVE pattern that binds all
-//! three fields (`GameEvent::TokenCreated { object_id, name, source_id }`) is textually identical
-//! to a construction and would be counted, ADDING an unexpected hit to the exact multiset below.
-//! MEASURED: no such pattern exists in `engine/src` today — every consumer elides at least one
-//! field, the widest being `effects/destroy.rs`'s `{ object_id, source_id, .. }`.
+//! five fields (`GameEvent::TokenCreated { object_id, name, source_id, stack_entry,
+//! source_incarnation }`) is textually identical to a construction and would be counted, ADDING an
+//! unexpected hit to the exact multiset below.
+//! MEASURED: no such pattern exists behind this anchor in `engine/src` today — every consumer
+//! elides fields, the widest being `effects/destroy.rs`'s `{ object_id, source_id, .. }`.
 //!
 //! The other ceilings carry over verbatim, for the same reasons and in the same direction:
 //!
 //! * A construction assembled through a helper taking the fields as parameters, or built by a
 //!   macro, is invisible. Neither exists today: the only non-`GameEvent::`-prefixed
-//!   `TokenCreated {` occurrence in `engine/src` is the enum declaration in `types/events.rs`.
+//!   `TokenCreated {` occurrences in `engine/src` are the enum declaration in `types/events.rs`
+//!   and `analysis/repetition_delta.rs`'s exhaustive `Self::TokenCreated` pattern.
 //! * `cfg_test_scoped_lines`'s two scope ceilings are fail-CLOSED here for exactly the reason
 //!   they are above — a mis-scoped test hit can only ADD an unexpected file to the per-file
 //!   production multiset and FAIL, never let a real clone through.
 //! * COMPLETENESS ACROSS CRATES, MEASURED: `GameEvent::TokenCreated` occurs in no crate outside
-//!   `crates/engine/`. The four occurrences under `crates/engine/tests/**` are acceptance-row
+//!   `crates/engine/`. The occurrences under `crates/engine/tests/**` are acceptance-row
 //!   consumers of this surface, not members of it, and that tree is deliberately not walked.
 //!
 //! RESIDUAL, STATED RATHER THAN IMPLIED: the function-scope conjunct pins only the `token.rs`
@@ -262,7 +264,7 @@ fn anchor() -> String {
 /// The second bare anchor, assembled at runtime for the same self-counting reason.
 ///
 /// Deliberately BARE for the same reason as [`anchor`]: any field qualifier is evadable by
-/// spelling, and the emitter writes all three of its fields in shorthand anyway.
+/// spelling, and the emitter writes its three identifying fields in shorthand anyway.
 fn token_anchor() -> String {
     format!("{}::{} {{", "GameEvent", "TokenCreated")
 }
@@ -543,16 +545,22 @@ fn is_construction(body: &str) -> bool {
     body.contains("record:")
 }
 
-/// The three fields `GameEvent::TokenCreated` declares (`types/events.rs`).
-const TOKEN_CREATED_FIELDS: [&str; 3] = ["object_id", "name", "source_id"];
+/// The five fields `GameEvent::TokenCreated` declares (`types/events.rs`).
+const TOKEN_CREATED_FIELDS: [&str; 5] = [
+    "object_id",
+    "name",
+    "source_id",
+    "stack_entry",
+    "source_incarnation",
+];
 
 /// Is `body` a `TokenCreated` struct EXPRESSION (a writer) rather than a destructuring PATTERN?
 ///
-/// Keys on FIELD COMPLETENESS, not on a spelling, because the emitter writes every field in
-/// shorthand and [`is_construction`]'s `record:` discriminator would score it zero. Rust requires
+/// Keys on FIELD COMPLETENESS, not on a spelling, because the emitter mixes shorthand with explicit
+/// values and [`is_construction`]'s `record:` discriminator would score it zero. Rust requires
 /// an enum struct-variant expression to initialise every field and admits no `..base` functional
-/// update, so "names all three" has no false negatives; the mirror-image ceiling (an exhaustive
-/// pattern binding all three) is fail-CLOSED and is stated in the module header.
+/// update, so "names all five" has no false negatives; the mirror-image ceiling (an exhaustive
+/// pattern binding all five) is fail-CLOSED and is stated in the module header.
 ///
 /// Field names are taken as the text before the first `:` of each `,`/brace/newline-delimited
 /// segment, which reads `object_id: PROBE_ID` and bare `object_id` identically.
@@ -1089,7 +1097,7 @@ fn every_token_created_construction_lives_in_the_single_emitter() {
 
     assert_eq!(
         (production.len(), test_scoped.len()),
-        (1, 11),
+        (1, 13),
         "the `TokenCreated` construction surface moved. Expected one production construction — \
          `token::push_committed_token_entry_events`, the SINGLE emitter every one of its eight \
          callers inherits its `record.is_some()` gate from. \
@@ -1098,7 +1106,7 @@ fn every_token_created_construction_lives_in_the_single_emitter() {
          it, which makes `trigger_matchers::match_token_created` skip its CR 111.2 controller \
          filter and fire for a controller it should have rejected. Route it through \
          `token::push_committed_token_entry_events` instead. A REMOVED hit means the emitter moved. \
-         The 11 test-scoped constructions include `analysis/sim.rs`, \
+         The 13 test-scoped constructions are `types/events.rs` x2, `analysis/sim.rs`, \
          `game/log.rs` x2, `game/triggers.rs` x4, and `game/effects/destroy.rs` x4. \
          Production hits = {production:#?}"
     );
@@ -1411,26 +1419,53 @@ fn score(src: &str) -> (usize, usize) {
     )
 }
 
-/// The emitter's own shape, VERBATIM: a construction written entirely in field-init shorthand.
+/// A construction written entirely in field-init shorthand.
 ///
 /// This is the arm that justifies a second predicate at all. `is_construction`'s `record:`
 /// discriminator — the one the `ZoneChanged` anchor uses — scores this `(0, 0)`, so reusing it
-/// would have made the token anchor blind to the single site it exists to pin.
+/// would have made the token anchor blind to a creation event written this way.
 fn token_form_shorthand_construction() -> String {
     let needle = token_anchor();
-    format!("events.push({needle}\n    object_id,\n    name,\n    source_id,\n}});")
-}
-
-/// An explicit-value shape: the same three fields with explicit values, and a COMMENT inside
-/// the literal (comments there must not knock a field off the completeness check).
-fn token_form_explicit_construction() -> String {
-    let needle = token_anchor();
     format!(
-        "let tc = {needle}\n    object_id: PROBE_ID,\n    name: spec.display_name.clone(),\n    // the creating source is irrelevant here\n    source_id: PROBE_ID,\n}};"
+        "events.push({needle}\n    object_id,\n    name,\n    source_id,\n    stack_entry,\n    source_incarnation,\n}});"
     )
 }
 
-/// The emitter's shorthand shape carrying an ordinary prose comment whose brace is UNBALANCED.
+/// The emitter's own mixed shape: shorthand for the identifying fields and explicit wrappers for
+/// the origin fields. A comment inside the literal must not hide a field from the census.
+fn token_form_mixed_construction() -> String {
+    let needle = token_anchor();
+    format!(
+        "events.push({needle}\n    object_id,\n    name,\n    // the creating source is irrelevant here\n    source_id,\n    stack_entry: DisplayOnly::new(creation_origin.stack_entry),\n    source_incarnation: DisplayOnly::new(source_incarnation),\n}});"
+    )
+}
+
+/// An explicit-value shape: every field is given a value.
+fn token_form_explicit_construction() -> String {
+    let needle = token_anchor();
+    format!(
+        "let tc = {needle}\n    object_id: PROBE_ID,\n    name: spec.display_name.clone(),\n    source_id: PROBE_ID,\n    stack_entry: Some(PROBE_ID),\n    source_incarnation: None,\n}};"
+    )
+}
+
+/// A literal that leaves `omitted` out. Rust would refuse it, so only the predicate sees it.
+fn token_form_missing_field(omitted: &str) -> String {
+    let needle = token_anchor();
+    let fields: String = [
+        "object_id",
+        "name",
+        "source_id",
+        "stack_entry",
+        "source_incarnation",
+    ]
+    .iter()
+    .filter(|field| **field != omitted)
+    .map(|field| format!("    {field},\n"))
+    .collect();
+    format!("events.push({needle}\n{fields}}});")
+}
+
+/// The shorthand shape carrying an ordinary prose comment whose brace is UNBALANCED.
 ///
 /// This is arm 4(ii)'s claim ("an interleaved comment line must not hide a field") pushed to the
 /// case that actually broke it: arm 4(ii)'s comment has no braces at all, so it never exercised
@@ -1438,14 +1473,14 @@ fn token_form_explicit_construction() -> String {
 fn token_form_comment_brace_construction() -> String {
     let needle = token_anchor();
     format!(
-        "events.push({needle}\n    object_id,\n    // set by the copy tail, see the match arm ending in }}\n    name,\n    source_id,\n}});"
+        "events.push({needle}\n    object_id,\n    // set by the copy tail, see the match arm ending in }}\n    name,\n    source_id,\n    stack_entry,\n    source_incarnation,\n}});"
     )
 }
 
 /// The NEGATIVE control: the four consumer PATTERN shapes that actually occur in `engine/src`.
 ///
 /// `trigger_matchers.rs`, `log.rs`, `destroy.rs`, `engine_debug.rs` and a dozen others are full of
-/// these — 26 of the anchor's 38 occurrences are patterns. Counting them would turn the pinned
+/// these — most of the anchor's occurrences are patterns. Counting them would turn the pinned
 /// multiset into churn that moves on every unrelated consumer edit.
 fn token_patterns() -> String {
     let needle = token_anchor();
@@ -1468,38 +1503,38 @@ fn token_score(src: &str) -> (usize, usize) {
 
 /// ARM 4 — the `TokenCreated` anchor's anti-vacuity set.
 ///
-/// The `(2, 10)` pin above is only a measurement if the same instrument resolves differently on
-/// different inputs. These three arms prove it can score non-zero, that it separates production
+/// The `(1, 12)` pin above is only a measurement if the same instrument resolves differently on
+/// different inputs. These arms prove it can score non-zero, that it separates production
 /// from `#[cfg(test)]` scope, and that it refuses consumers.
 #[test]
 fn the_token_created_resolver_keys_on_cfg_scope_and_on_field_completeness() {
-    // (i) POSITIVE CONTROL + SCOPE DISCRIMINATION, on the emitter's real shorthand shape.
+    // (i) POSITIVE CONTROL + SCOPE DISCRIMINATION, on the all-shorthand shape.
     assert_eq!(
         token_score(&at_both_scopes(&token_form_shorthand_construction())),
         (1, 1),
-        "arm 4(i): the emitter writes all three fields in SHORTHAND. It must be seen once at \
+        "arm 4(i): a construction may write all five fields in SHORTHAND. It must be seen once at \
          production scope and once inside a `#[cfg(test)] pub(crate) mod tests {{`. The \
          `ZoneChanged` anchor's `record:`-keyed `is_construction` scores this (0, 0), which is \
          exactly why `is_token_construction` keys on field completeness instead"
     );
 
-    // (ii) The explicit-value shape, with a comment inside the literal.
+    // (ii) The emitter's real mixed shape, with a comment inside the literal.
     assert_eq!(
-        token_score(&at_both_scopes(&token_form_explicit_construction())),
+        token_score(&at_both_scopes(&token_form_mixed_construction())),
         (1, 1),
-        "arm 4(ii): an explicit-value construction must score the \
+        "arm 4(ii): the emitter's mix of shorthand and explicit values must score the \
          same as the shorthand one, and an interleaved comment line must not hide a field from the \
          completeness check"
     );
 
     // (iii) NEGATIVE CONTROL: the consumer patterns. This is the arm that keeps the pin from
-    //       swallowing the 26 match sites and becoming churn.
+    //       swallowing the match sites and becoming churn.
     assert_eq!(
         token_score(&at_both_scopes(&token_patterns())),
         (0, 0),
         "arm 4(iii): a destructuring PATTERN elides at least one field with `..`, so \
-         `is_token_construction` rejects it. Counting these would add 26 consumer sites across 15 \
-         files to the multiset"
+         `is_token_construction` rejects it. Counting these would add every consumer site to the \
+         multiset"
     );
 
     // (iv) The same shape with an UNBALANCED brace in that comment. This is (ii)'s claim taken to
@@ -1514,6 +1549,29 @@ fn the_token_created_resolver_keys_on_cfg_scope_and_on_field_completeness() {
          `is_token_construction` returns false — the emitter itself would go uncounted, which is \
          fail-OPEN"
     );
+
+    // (v) Every field given a value.
+    assert_eq!(
+        token_score(&at_both_scopes(&token_form_explicit_construction())),
+        (1, 1),
+        "arm 4(v): an all-explicit construction must score the same as the shorthand one"
+    );
+
+    // (vi) NEGATIVE CONTROL for the field list itself: dropping any one field from
+    //      `TOKEN_CREATED_FIELDS` makes that field's case score (1, 1).
+    for omitted in [
+        "object_id",
+        "name",
+        "source_id",
+        "stack_entry",
+        "source_incarnation",
+    ] {
+        assert_eq!(
+            token_score(&at_both_scopes(&token_form_missing_field(omitted))),
+            (0, 0),
+            "arm 4(vi): a literal without `{omitted}` must not count as a construction"
+        );
+    }
 }
 
 /// The exact shape of the round 10 defect: a single-id publish written NEXT TO the guarded one.

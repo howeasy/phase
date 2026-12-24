@@ -1156,6 +1156,8 @@ fn rite_of_replication_creates_a_polukranos_token_with_six_counters() {
                 object_id,
                 source_id,
                 name,
+                stack_entry: _,
+                source_incarnation: _,
             } if *source_id == rite => {
                 assert_eq!(name, POLUKRANOS_NAME);
                 Some(*object_id)

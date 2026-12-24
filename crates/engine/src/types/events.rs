@@ -2169,6 +2169,16 @@ pub enum GameEvent {
         /// tokens the resolving spell itself made, distinct from tokens a
         /// replacement effect produced during the same resolution.
         source_id: ObjectId,
+        /// CR 608.1 + CR 608.2c: the exact resolving stack entry whose
+        /// instruction created this token, when known (`None` for off-stack
+        /// creation). Presentation-only; omitted from JSON when absent.
+        #[serde(default, skip_serializing_if = "DisplayOnly::is_none")]
+        stack_entry: DisplayOnly<Option<ObjectId>>,
+        /// The exact creator occurrence, present only if it was face up in a
+        /// public zone when the token was made, or left one face up this turn.
+        /// Presentation-only and the same for every viewer; omitted when absent.
+        #[serde(default, skip_serializing_if = "DisplayOnly::is_none")]
+        source_incarnation: DisplayOnly<Option<ObjectIncarnationRef>>,
     },
     /// Digital-only: A card was conjured from outside the game into a zone.
     ObjectConjured {
@@ -4006,6 +4016,84 @@ mod tests {
             ],
         };
         assert_eq!(classify(&nested), Unsupported);
+    }
+
+    /// A creation event written before the origin fields existed decodes with
+    /// both absent.
+    #[test]
+    fn legacy_token_created_json_decodes_with_absent_origin_fields() {
+        let decoded: GameEvent = serde_json::from_value(serde_json::json!({
+            "type": "TokenCreated",
+            "data": { "object_id": 7, "name": "Zombie", "source_id": 3 },
+        }))
+        .expect("a keyless TokenCreated decodes");
+        let GameEvent::TokenCreated {
+            stack_entry,
+            source_incarnation,
+            ..
+        } = &decoded
+        else {
+            panic!("expected TokenCreated");
+        };
+        assert_eq!(*stack_entry.get(), None);
+        assert_eq!(*source_incarnation.get(), None);
+        assert_eq!(
+            decoded,
+            GameEvent::TokenCreated {
+                object_id: ObjectId(7),
+                name: "Zombie".into(),
+                source_id: ObjectId(3),
+                stack_entry: DisplayOnly::default(),
+                source_incarnation: DisplayOnly::default(),
+            }
+        );
+    }
+
+    #[test]
+    fn token_created_preserves_wire_shape_with_and_without_origin() {
+        let mut event = GameEvent::TokenCreated {
+            object_id: ObjectId(7),
+            name: "Zombie".into(),
+            source_id: ObjectId(3),
+            stack_entry: DisplayOnly::default(),
+            source_incarnation: DisplayOnly::default(),
+        };
+        assert_eq!(
+            serde_json::to_string(&event).unwrap(),
+            r#"{"type":"TokenCreated","data":{"object_id":7,"name":"Zombie","source_id":3}}"#
+        );
+
+        let GameEvent::TokenCreated {
+            stack_entry,
+            source_incarnation,
+            ..
+        } = &mut event
+        else {
+            unreachable!();
+        };
+        let expected_pin = ObjectIncarnationRef::of(ObjectId(3), 2);
+        *stack_entry = DisplayOnly::new(Some(ObjectId(12)));
+        *source_incarnation = DisplayOnly::new(Some(expected_pin));
+
+        let json = serde_json::to_string(&event).unwrap();
+        assert_eq!(
+            json,
+            concat!(
+                r#"{"type":"TokenCreated","data":{"object_id":7,"name":"Zombie","source_id":3,"#,
+                r#""stack_entry":12,"source_incarnation":{"object_id":3,"incarnation":2}}}"#
+            )
+        );
+        let decoded: GameEvent = serde_json::from_str(&json).unwrap();
+        let GameEvent::TokenCreated {
+            stack_entry,
+            source_incarnation,
+            ..
+        } = decoded
+        else {
+            panic!("expected TokenCreated");
+        };
+        assert_eq!(stack_entry.into_inner(), Some(ObjectId(12)));
+        assert_eq!(source_incarnation.into_inner(), Some(expected_pin));
     }
 }
 

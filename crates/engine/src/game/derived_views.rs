@@ -71,7 +71,7 @@ use crate::types::game_state::{
     AutoMayChoice, CastingVariant, CombatDamageSplit, CombatDamageSubStep, CounterRemovalBudget,
     DepartedStackSpell, GameState, MemberOrderPurpose, PayCostKind, PendingManaAbility, StackEntry,
     StackEntryKind, StackPaidSnapshot, SyntheticTriggerProvenance, TransientContinuousEffect,
-    TriggerSourceRead, WaitingFor,
+    TriggerSourceRead, ViewerSerialization, WaitingFor,
 };
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::interaction::{InteractionId, InteractionSubmission};
@@ -2657,8 +2657,7 @@ fn client_state_wire_value(state: &GameState) -> serde_json::Result<serde_json::
     if let Some(pending) = projected_state.pending_replacement.as_mut() {
         pending.redact_terminal_spell_report();
     }
-    let mut value =
-        crate::types::ability::without_printed_clauses(|| serde_json::to_value(&projected_state))?;
+    let mut value = ViewerSerialization::serialize(|| serde_json::to_value(&projected_state))?;
     let Some(root) = value.as_object_mut() else {
         return Ok(value);
     };

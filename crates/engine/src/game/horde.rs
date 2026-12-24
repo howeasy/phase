@@ -1154,6 +1154,7 @@ fn reveal_library_token(
         attach_to: TokenHostRequest::NotRequested,
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
+        creation_origin: Default::default(),
         copied_face: None,
         blocking_choice: Default::default(),
     };

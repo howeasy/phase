@@ -808,6 +808,7 @@ pub(crate) fn node_names_choice(a: &ResolvedAbility) -> bool {
         // ---- choice-bearing: folded into the verdict below ----
         optional,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _, // records an answered choice
         optional_player: _, // selects the optional actor; `optional` already records the choice
         optional_for,

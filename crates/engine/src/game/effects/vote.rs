@@ -243,6 +243,9 @@ pub fn resolve(
         // per-choice/outcome sub-effect still resolves against the live
         // chain-root target once the tally fans out.
         chain_root_targets: ability.context.chain_root_targets.clone(),
+        // CR 111.1 + CR 608.2c: carry the resolving vote instruction's origin
+        // across the interactive voting session to the tally-time builds.
+        creation_origin: ability.creation_origin,
     });
 
     // Stash the parent's sub_ability tail so it resumes after the tally fans
@@ -286,6 +289,9 @@ pub fn resolve_tally(
     candidate_objects: &[ObjectId],
     outcome_template: Option<&AbilityDefinition>,
     chain_root_targets: &[TargetRef],
+    creation_origin: crate::types::display_only::DisplayOnly<
+        crate::types::token_spec::TokenCreationOrigin,
+    >,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
     resolve_tally_step(
@@ -300,6 +306,7 @@ pub fn resolve_tally(
         candidate_objects,
         outcome_template,
         chain_root_targets,
+        creation_origin,
         events,
     )
     .map(|_| ())
@@ -325,6 +332,9 @@ pub(crate) fn resolve_tally_step(
     candidate_objects: &[ObjectId],
     outcome_template: Option<&AbilityDefinition>,
     chain_root_targets: &[TargetRef],
+    creation_origin: crate::types::display_only::DisplayOnly<
+        crate::types::token_spec::TokenCreationOrigin,
+    >,
     events: &mut Vec<GameEvent>,
 ) -> Result<ResolutionProgress, EffectError> {
     // For named votes the per-choice slots are parallel to `options`; object
@@ -354,6 +364,7 @@ pub(crate) fn resolve_tally_step(
                 candidate_objects,
                 outcome_template,
                 chain_root_targets,
+                creation_origin,
                 events,
             );
         }
@@ -404,12 +415,13 @@ pub(crate) fn resolve_tally_step(
         if per_choice_player_scope.is_some() {
             // player_scope path — single dispatch, fan-out handled by
             // the chain resolver's player_scope driver.
-            let chain = build_resolved_from_def_with_chain_root(
+            let mut chain = build_resolved_from_def_with_chain_root(
                 &per_choice_effect[idx],
                 source_id,
                 controller,
                 chain_root_targets.to_vec(),
             );
+            chain.inherit_creation_origin(creation_origin);
             progress =
                 progress.combined_with(resolve_ability_chain_step(state, &chain, events, 1)?);
         } else if per_choice_effect[idx]
@@ -422,12 +434,13 @@ pub(crate) fn resolve_tally_step(
             // `QuantityRef::VoteCount`, so the effect resolves as ONE aggregate
             // event whose `resolve_ref` sums the full tally — do NOT repeat it
             // per ballot, which would multiply the tally by itself.
-            let chain = build_resolved_from_def_with_chain_root(
+            let mut chain = build_resolved_from_def_with_chain_root(
                 &per_choice_effect[idx],
                 source_id,
                 controller,
                 chain_root_targets.to_vec(),
             );
+            chain.inherit_creation_origin(creation_origin);
             progress =
                 progress.combined_with(resolve_ability_chain_step(state, &chain, events, 1)?);
         } else {
@@ -460,6 +473,7 @@ pub(crate) fn resolve_tally_step(
                     source_id,
                     controller,
                     chain_root_targets,
+                    creation_origin,
                     events,
                 )?;
 
@@ -473,6 +487,7 @@ pub(crate) fn resolve_tally_step(
                             source_id,
                             controller,
                             chain_root_targets: chain_root_targets.to_vec(),
+                            creation_origin,
                         },
                         stack_depth_before_ballot,
                     );
@@ -525,6 +540,9 @@ fn resolve_top_votes_tally(
     candidate_objects: &[ObjectId],
     outcome_template: Option<&AbilityDefinition>,
     chain_root_targets: &[TargetRef],
+    creation_origin: crate::types::display_only::DisplayOnly<
+        crate::types::token_spec::TokenCreationOrigin,
+    >,
     events: &mut Vec<GameEvent>,
 ) -> Result<ResolutionProgress, EffectError> {
     state.last_vote_ballots = ballots.clone();
@@ -566,6 +584,7 @@ fn resolve_top_votes_tally(
                             controller,
                             chain_root_targets.to_vec(),
                         );
+                        chain.inherit_creation_origin(creation_origin);
                         chain.set_unpinned_targets(vec![TargetRef::Object(winner_obj)]);
                         progress = progress
                             .combined_with(resolve_ability_chain_step(state, &chain, events, 1)?);
@@ -574,12 +593,13 @@ fn resolve_top_votes_tally(
                 // Named vote: `per_choice_effect` is populated.
                 None => {
                     if let Some(winning_effect) = per_choice_effect.get(winner as usize) {
-                        let chain = build_resolved_from_def_with_chain_root(
+                        let mut chain = build_resolved_from_def_with_chain_root(
                             winning_effect,
                             source_id,
                             controller,
                             chain_root_targets.to_vec(),
                         );
+                        chain.inherit_creation_origin(creation_origin);
                         progress = progress
                             .combined_with(resolve_ability_chain_step(state, &chain, events, 1)?);
                     }
@@ -611,6 +631,7 @@ fn resolve_top_votes_tally(
                                     controller,
                                     chain_root_targets.to_vec(),
                                 );
+                                chain.inherit_creation_origin(creation_origin);
                                 chain.set_unpinned_targets(vec![TargetRef::Object(winner_obj)]);
                                 progress = progress.combined_with(resolve_ability_chain_step(
                                     state, &chain, events, 1,
@@ -620,12 +641,13 @@ fn resolve_top_votes_tally(
                         // Named vote: `per_choice_effect` is populated.
                         None => {
                             if let Some(winning_effect) = per_choice_effect.get(idx) {
-                                let chain = build_resolved_from_def_with_chain_root(
+                                let mut chain = build_resolved_from_def_with_chain_root(
                                     winning_effect,
                                     source_id,
                                     controller,
                                     chain_root_targets.to_vec(),
                                 );
+                                chain.inherit_creation_origin(creation_origin);
                                 progress = progress.combined_with(resolve_ability_chain_step(
                                     state, &chain, events, 1,
                                 )?);
@@ -735,6 +757,9 @@ fn build_per_ballot_ability(
     source_id: crate::types::identifiers::ObjectId,
     controller: PlayerId,
     chain_root_targets: &[TargetRef],
+    creation_origin: crate::types::display_only::DisplayOnly<
+        crate::types::token_spec::TokenCreationOrigin,
+    >,
 ) -> ResolvedAbility {
     let mut ability = build_resolved_from_def_with_chain_root(
         template,
@@ -744,6 +769,7 @@ fn build_per_ballot_ability(
     );
     ability.scoped_player = Some(voter);
     ability.original_controller = Some(controller);
+    ability.inherit_creation_origin(creation_origin);
     ability
 }
 
@@ -752,6 +778,7 @@ fn build_per_ballot_ability(
 /// each aid vote, put a +1/+1 counter on each creature you control" is one
 /// placement per creature), so every ballot runs inside the counted-repeat
 /// fence and its counter placements keep one group per recipient.
+#[allow(clippy::too_many_arguments)]
 fn resolve_ballot(
     state: &mut GameState,
     template: &AbilityDefinition,
@@ -759,10 +786,19 @@ fn resolve_ballot(
     source_id: ObjectId,
     controller: PlayerId,
     chain_root_targets: &[TargetRef],
+    creation_origin: crate::types::display_only::DisplayOnly<
+        crate::types::token_spec::TokenCreationOrigin,
+    >,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let ballot_ability =
-        build_per_ballot_ability(template, voter, source_id, controller, chain_root_targets);
+    let ballot_ability = build_per_ballot_ability(
+        template,
+        voter,
+        source_id,
+        controller,
+        chain_root_targets,
+        creation_origin,
+    );
     super::within_counted_repeat_iteration(state, |state| {
         resolve_ability_chain(state, &ballot_ability, events, 1)
     })
@@ -786,6 +822,7 @@ pub(crate) fn drain_active_vote_ballot(state: &mut GameState, events: &mut Vec<G
     let controller = pending.controller;
     let template = pending.ability_template;
     let chain_root_targets = pending.chain_root_targets;
+    let creation_origin = pending.creation_origin;
     let stack_depth_before_ballot = state.resolution_stack.capture_child_boundary();
 
     while let Some(voter) = remaining_voters.first().copied() {
@@ -797,6 +834,7 @@ pub(crate) fn drain_active_vote_ballot(state: &mut GameState, events: &mut Vec<G
             source_id,
             controller,
             &chain_root_targets,
+            creation_origin,
             events,
         )
         .is_err()
@@ -815,6 +853,7 @@ pub(crate) fn drain_active_vote_ballot(state: &mut GameState, events: &mut Vec<G
                     source_id,
                     controller,
                     chain_root_targets,
+                    creation_origin,
                 },
                 stack_depth_before_ballot,
             );
@@ -892,8 +931,14 @@ mod tests {
         per_ballot.distribute = Some(crate::types::game_state::DistributionUnit::Counters(
             "charge".to_string(),
         ));
-        let per_ballot_runtime =
-            build_per_ballot_ability(&per_ballot, PlayerId(1), source_id, controller, &[]);
+        let per_ballot_runtime = build_per_ballot_ability(
+            &per_ballot,
+            PlayerId(1),
+            source_id,
+            controller,
+            &[],
+            Default::default(),
+        );
 
         assert_eq!(player_scope_runtime.distribute, player_scope.distribute);
         assert_eq!(aggregate_runtime.distribute, aggregate.distribute);
@@ -967,6 +1012,7 @@ mod tests {
             optional_targeting: false,
             optional: false,
             printed_clause: Default::default(),
+            creation_origin: Default::default(),
             accepted_counter_placement: None,
             optional_player: None,
             optional_for: None,
@@ -1044,6 +1090,65 @@ mod tests {
         }
     }
 
+    /// P7: the parked vote prompt carries the resolving ability's creation
+    /// origin; a legacy prompt without the field defaults to empty.
+    #[test]
+    fn vote_choice_prompt_preserves_creation_origin() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        let controller = state.players[0].id;
+        let mut ability = make_vote_ability(
+            controller,
+            VoterScope::AllPlayers,
+            vec!["evidence".to_string(), "bribery".to_string()],
+        );
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(44)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(1),
+                3,
+            )),
+        };
+        ability.creation_origin = DisplayOnly::new(origin);
+        let mut events = Vec::new();
+        resolve(&mut state, &ability, &mut events).expect("vote resolves");
+        let WaitingFor::VoteChoice {
+            creation_origin, ..
+        } = &state.waiting_for
+        else {
+            panic!("expected VoteChoice, got {:?}", state.waiting_for);
+        };
+        assert_eq!(*creation_origin.get(), origin);
+        let wire = serde_json::to_value(&state.waiting_for).expect("prompt serializes");
+        let back: WaitingFor = serde_json::from_value(wire.clone()).expect("prompt round-trips");
+        let WaitingFor::VoteChoice {
+            creation_origin, ..
+        } = back
+        else {
+            panic!("expected VoteChoice");
+        };
+        assert_eq!(*creation_origin.get(), origin);
+        let mut legacy = wire;
+        if let Some(data) = legacy
+            .get_mut("data")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            data.remove("creation_origin");
+        }
+        let decoded: WaitingFor = serde_json::from_value(legacy).expect("legacy prompt decodes");
+        match decoded {
+            WaitingFor::VoteChoice {
+                creation_origin, ..
+            } => assert!(
+                creation_origin.get().is_empty(),
+                "an old vote prompt defaults to the empty origin"
+            ),
+            other => panic!("expected VoteChoice, got {other:?}"),
+        }
+    }
+
     /// Build a `ResolvedAbility` with the given `voter_scope` and a single
     /// trivial per-choice sub-effect (Investigate). Test helper only —
     /// duplicating the canonical fixture from `vote_initiates_with_controller_first`
@@ -1111,6 +1216,7 @@ mod tests {
             optional_targeting: false,
             optional: false,
             printed_clause: Default::default(),
+            creation_origin: Default::default(),
             accepted_counter_placement: None,
             optional_player: None,
             optional_for: None,
@@ -1314,6 +1420,7 @@ mod tests {
             &[],
             None,
             &[],
+            Default::default(),
             &mut events,
         )
         .expect("tally resolves");
@@ -1417,6 +1524,7 @@ mod tests {
             &[],
             None,
             &[],
+            Default::default(),
             &mut events,
         )
         .expect("first ballot pauses on the first player choice");
@@ -1612,6 +1720,7 @@ mod tests {
             optional_targeting: false,
             optional: false,
             printed_clause: Default::default(),
+            creation_origin: Default::default(),
             accepted_counter_placement: None,
             optional_player: None,
             optional_for: None,
@@ -1813,6 +1922,7 @@ mod tests {
             optional_targeting: false,
             optional: false,
             printed_clause: Default::default(),
+            creation_origin: Default::default(),
             accepted_counter_placement: None,
             optional_player: None,
             optional_for: None,
@@ -1938,6 +2048,7 @@ mod tests {
             outcome_template: None,
             visibility: VoteVisibility::Open,
             chain_root_targets: Vec::new(),
+            creation_origin: Default::default(),
         };
         let err = apply(
             &mut state,
@@ -1982,6 +2093,7 @@ mod tests {
             outcome_template: None,
             visibility: VoteVisibility::Open,
             chain_root_targets: Vec::new(),
+            creation_origin: Default::default(),
         };
         assert_eq!(state.waiting_for.acting_player(), Some(controller));
     }
@@ -2093,6 +2205,7 @@ mod tests {
             &[],
             None,
             &[],
+            Default::default(),
             &mut events,
         )
         .expect("resolve_tally succeeds");
@@ -2207,6 +2320,7 @@ mod tests {
             &[],
             None,
             &[],
+            Default::default(),
             &mut events,
         )
         .expect("threshold tally resolves");
@@ -2257,6 +2371,7 @@ mod tests {
             &[],
             None,
             &[],
+            Default::default(),
             &mut events,
         )
         .expect("threshold tally resolves");
@@ -2439,6 +2554,7 @@ mod tests {
             &[],
             None,
             &[],
+            Default::default(),
             &mut events,
         )
         .expect("all-tied tally resolves");
@@ -2478,6 +2594,7 @@ mod tests {
             &[],
             None,
             &[],
+            Default::default(),
             &mut events,
         )
         .expect("zero-tally tally resolves");

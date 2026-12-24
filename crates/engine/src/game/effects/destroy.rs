@@ -673,6 +673,8 @@ mod tests {
             object_id: token,
             name: "Mite".to_string(),
             source_id: ObjectId(100),
+            stack_entry: Default::default(),
+            source_incarnation: Default::default(),
         }];
 
         resolve_all(&mut state, &destroy_all_other_creatures(), &mut events).unwrap();
@@ -709,6 +711,8 @@ mod tests {
                 object_id: own,
                 name: "Mite".to_string(),
                 source_id: ObjectId(100),
+                stack_entry: Default::default(),
+                source_incarnation: Default::default(),
             },
             // `foreign` was created this resolution by a DIFFERENT source (a
             // replacement effect, ObjectId(200)) — same controller, different creator.
@@ -716,6 +720,8 @@ mod tests {
                 object_id: foreign,
                 name: "Zombie".to_string(),
                 source_id: ObjectId(200),
+                stack_entry: Default::default(),
+                source_incarnation: Default::default(),
             },
         ];
 
@@ -791,6 +797,8 @@ mod tests {
             object_id: token,
             name: "Mite".to_string(),
             source_id: ObjectId(100),
+            stack_entry: Default::default(),
+            source_incarnation: Default::default(),
         }];
 
         let ability = ResolvedAbility::new(

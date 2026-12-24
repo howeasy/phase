@@ -15,9 +15,9 @@ use crate::types::events::{
 use crate::types::game_state::{
     CardIdentityRules, CastOfferKind, DamageRow, DigSecondKeepPrompt, DistributionScope, GameState,
     LibraryKnowledgeStamp, PayCostKind, ReplacementChoiceKind, StackEntryKind, WaitingFor,
-    ZoneChangeRecord,
+    ZoneChangeRecord, ZoneDeparture,
 };
-use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
+use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef, LEGACY_INCARNATION};
 use crate::types::player::PlayerId;
 use crate::types::zones::{ExileCostSourceZone, Zone};
 
@@ -373,6 +373,282 @@ pub(crate) fn interaction_object_identity_is_visible(state: &GameState, id: Obje
         .objects
         .get(&id)
         .is_some_and(|object| object.name != HIDDEN_CARD_NAME)
+}
+
+/// CR 400.2 + CR 400.7: Disclose only an exact face-up occurrence in a public
+/// zone, or its face-up departure from one this turn, regardless of viewer permissions.
+pub(crate) fn token_source_occurrence_is_public(
+    state: &GameState,
+    pin: ObjectIncarnationRef,
+) -> bool {
+    if pin.incarnation == LEGACY_INCARNATION {
+        return false;
+    }
+
+    let id = pin.object_id;
+    if let Some(object) = state
+        .objects
+        .get(&id)
+        .filter(|object| ObjectIncarnationRef::from_object(object) == pin)
+    {
+        if !object.zone.is_public() || object.face_down {
+            return false;
+        }
+        return match object.zone {
+            // CR 702.26b + CR 730.2: Only independent, phased-in permanents qualify.
+            Zone::Battlefield => !object.is_phased_out() && state.battlefield.contains(&id),
+            Zone::Graveyard => state.graveyard_of(object.owner).contains(&id),
+            // CR 800.4a: The exile store keeps objects that have left the game.
+            Zone::Exile => players::is_alive(state, object.owner) && state.exile.contains(&id),
+            Zone::Command => state.command_zone.contains(&id),
+            Zone::Stack => state
+                .stack
+                .iter()
+                .find(|entry| entry.id == id)
+                .or_else(|| {
+                    state
+                        .resolving_stack_entry
+                        .as_ref()
+                        .filter(|entry| entry.id == id && state.resolving_stack_object == Some(pin))
+                })
+                .is_some_and(|entry| matches!(entry.kind, StackEntryKind::Spell { .. })),
+            Zone::Hand | Zone::Library => false,
+        };
+    }
+
+    state.zone_changes_this_turn.iter().any(|record| {
+        // Ignore births and same-zone bookkeeping, even if they carry this pin.
+        let Some(from) = record.from_zone else {
+            return false;
+        };
+        record.object_id == id
+            && record.recorded_turn_number == state.turn_number
+            && from.is_public()
+            && (from != record.to_zone || record.departure.left_game())
+            && record.departed_face_down.is_some()
+            && !record.departed_face_down()
+            && record.departure != ZoneDeparture::LeftGamePhasedOut
+            && record.trigger_source_context().is_some_and(|context| {
+                context.identity.reference == pin
+                    && context.identity.expected_zone == from
+                    && (from != Zone::Battlefield || !context.phase_status.is_phased_out())
+            })
+    })
+}
+
+#[cfg(test)]
+mod token_origin_visibility_tests {
+    //! One condition of `token_source_occurrence_is_public` at a time. Where a test edits a
+    //! departure row by hand, it stands for an older save or a row the engine doesn't write.
+
+    use super::*;
+    use crate::game::elimination::eliminate_player;
+    use crate::game::game_object::{PhaseOutCause, PhaseStatus};
+    use crate::game::merge::{merge_object_onto, MergeSide};
+    use crate::game::phasing::phase_out_object;
+    use crate::game::zones::{create_object, move_to_zone, record_and_emit_entry_from_no_zone};
+    use crate::types::events::LossReason;
+    use crate::types::format::FormatConfig;
+
+    fn source_in_zone(state: &mut GameState, zone: Zone) -> ObjectIncarnationRef {
+        let id = create_object(state, CardId(0), PlayerId(0), "Origin".into(), zone);
+        ObjectIncarnationRef::from_object(&state.objects[&id])
+    }
+
+    fn battlefield_departure(state: &mut GameState, born: bool) -> ObjectIncarnationRef {
+        let pin = source_in_zone(state, Zone::Battlefield);
+        if born {
+            state.objects.get_mut(&pin.object_id).unwrap().is_token = true;
+            record_and_emit_entry_from_no_zone(state, pin.object_id, &mut Vec::new()).unwrap();
+        }
+        move_to_zone(state, pin.object_id, Zone::Graveyard, &mut Vec::new());
+        assert!(!pin.is_current(state));
+        pin
+    }
+
+    #[test]
+    fn phased_out_source_is_not_public_without_leaving_its_zone() {
+        let mut state = GameState::new_two_player(42);
+        let pin = source_in_zone(&mut state, Zone::Battlefield);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        phase_out_object(
+            &mut state,
+            pin.object_id,
+            PhaseOutCause::Directly,
+            &mut Vec::new(),
+        );
+        assert!(pin.is_current(&state));
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn absorbed_component_does_not_inherit_public_membership_from_its_survivor() {
+        let mut state = GameState::new_two_player(42);
+        let survivor = source_in_zone(&mut state, Zone::Battlefield);
+        let component = source_in_zone(&mut state, Zone::Stack);
+        assert!(merge_object_onto(
+            &mut state,
+            component.object_id,
+            survivor.object_id,
+            MergeSide::Bottom,
+            &mut Vec::new(),
+        ));
+        let absorbed = ObjectIncarnationRef::from_object(&state.objects[&component.object_id]);
+        assert!(state.is_absorbed_merge_component(absorbed.object_id));
+        assert!(token_source_occurrence_is_public(&state, survivor));
+        assert!(!token_source_occurrence_is_public(&state, absorbed));
+    }
+
+    #[test]
+    fn exile_storage_does_not_make_a_departed_owners_card_public() {
+        let mut state = GameState::new(FormatConfig::free_for_all(), 3, 42);
+        let pin = source_in_zone(&mut state, Zone::Exile);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        eliminate_player(
+            &mut state,
+            PlayerId(0),
+            LossReason::Conceded,
+            &mut Vec::new(),
+        );
+        assert!(state.exile.contains(&pin.object_id) && pin.is_current(&state));
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn face_down_exile_does_not_require_a_stored_back_face_to_be_private() {
+        let mut state = GameState::new_two_player(42);
+        let pin = source_in_zone(&mut state, Zone::Exile);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        let card = state.objects.get_mut(&pin.object_id).unwrap();
+        assert!(card.back_face.is_none());
+        card.face_down = true;
+        assert!(!token_source_occurrence_is_public(&state, pin));
+
+        move_to_zone(&mut state, pin.object_id, Zone::Graveyard, &mut Vec::new());
+        assert!(state
+            .zone_changes_this_turn
+            .back()
+            .unwrap()
+            .departed_face_down());
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn public_departure_requires_an_origin_zone() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, false);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        let mut row = state.zone_changes_this_turn.pop_back().unwrap();
+        row.from_zone = None;
+        state.zone_changes_this_turn.push_back(row);
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn public_departure_requires_an_explicit_face_stamp() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, false);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        let mut row = state.zone_changes_this_turn.pop_back().unwrap();
+        row.departed_face_down = None;
+        assert!(!row.departed_face_down(), "legacy fallback is not proof");
+        state.zone_changes_this_turn.push_back(row);
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn token_birth_neither_authorizes_nor_hides_its_later_departure() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, true);
+        let first = state.incarnation_departure_record(pin).unwrap();
+        assert_eq!(
+            first.from_zone, None,
+            "the first exact-pin row is the birth"
+        );
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        let departed = state.zone_changes_this_turn.pop_back().unwrap();
+        assert_eq!(departed.from_zone, Some(Zone::Battlefield));
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn even_a_retained_public_departure_is_not_evidence_on_a_later_turn() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, false);
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        state.turn_number += 1;
+        assert!(state.incarnation_departure_record(pin).is_some());
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn leaving_game_from_a_public_zone_qualifies_unless_phased_out() {
+        let mut state = GameState::new_two_player(42);
+        let pin = battlefield_departure(&mut state, false);
+        let mut row = state.zone_changes_this_turn.pop_back().unwrap();
+        row.departure = ZoneDeparture::LeftGame;
+        state.zone_changes_this_turn.push_back(row.clone());
+        assert!(token_source_occurrence_is_public(&state, pin));
+
+        state.zone_changes_this_turn.pop_back();
+        row.departure = ZoneDeparture::LeftGamePhasedOut;
+        state.zone_changes_this_turn.push_back(row.clone());
+        assert!(!token_source_occurrence_is_public(&state, pin));
+
+        state.zone_changes_this_turn.pop_back();
+        row.departure = ZoneDeparture::LeftGame;
+        row.trigger_source_context.as_mut().unwrap().phase_status = PhaseStatus::PhasedOut {
+            cause: PhaseOutCause::Directly,
+        };
+        state.zone_changes_this_turn.push_back(row);
+        assert!(!token_source_occurrence_is_public(&state, pin));
+    }
+
+    #[test]
+    fn an_exact_library_pin_is_not_published_by_the_emitter() {
+        use crate::game::effects::token::push_committed_token_entry_events;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        let library = source_in_zone(&mut state, Zone::Library);
+        let public = source_in_zone(&mut state, Zone::Graveyard);
+        for (pin, expected) in [(public, Some(public)), (library, None)] {
+            let token = source_in_zone(&mut state, Zone::Battlefield);
+            state.objects.get_mut(&token.object_id).unwrap().is_token = true;
+            let origin = TokenCreationOrigin {
+                stack_entry: Some(ObjectId(99)),
+                source_incarnation: Some(pin),
+            };
+            assert!(pin.is_current(&state));
+            let mut events = Vec::new();
+            push_committed_token_entry_events(
+                &mut state,
+                token.object_id,
+                "Token".into(),
+                pin.object_id,
+                origin,
+                &mut events,
+            )
+            .unwrap();
+            let Some(GameEvent::TokenCreated {
+                stack_entry,
+                source_incarnation,
+                ..
+            }) = events.last()
+            else {
+                panic!("expected token creation");
+            };
+            assert_eq!(*stack_entry.get(), origin.stack_entry);
+            assert_eq!(*source_incarnation.get(), expected);
+        }
+    }
 }
 
 /// Projects ephemeral rejection metadata through the same viewer filter as the
@@ -3824,6 +4100,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         ref outcome_template,
         visibility,
         ref chain_root_targets,
+        creation_origin,
         ballots: _,
     } = state.waiting_for
     {
@@ -3845,6 +4122,9 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 outcome_template: outcome_template.clone(),
                 visibility,
                 chain_root_targets: chain_root_targets.clone(),
+                // Secret-vote scrub is a per-viewer projection; the final reset
+                // pass also clears this, and copying keeps the field complete.
+                creation_origin,
             };
         }
     }
@@ -4860,6 +5140,21 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
     }
     redact_mana_recipient_prompt_authority(&mut filtered);
     redact_paused_ability_payment(&mut filtered, &hidden_zone_change_ids, &hidden_identity_ids);
+    // Charter Decision 7: the internal creation-origin carrier is never shown
+    // to a viewer. Unconditional for every viewer (seated, unseated,
+    // hand-disclosure), with no viewer branch and no `IdentityProjection` input.
+    clear_internal_creation_origins(&mut filtered);
+    // The scalar `WaitingFor` prompt carriers are reset here on the per-viewer
+    // `filtered` copy, alongside the other viewer-only projection carriers.
+    clear_prompt_creation_origin(&mut filtered.waiting_for);
+    // CR 603.3b: so is a prompt that waits until the triggers are ordered.
+    if let Some(parked) = filtered
+        .pending_trigger_order
+        .as_mut()
+        .and_then(|order| order.resume_after_ordering.as_deref_mut())
+    {
+        clear_prompt_creation_origin(parked);
+    }
 
     // CR 401.2 + CR 401.4: a hidden ordered zone publishes no position. Masking
     // a hidden card's printed identity is not enough by itself: viewers keep
@@ -6354,6 +6649,53 @@ fn redact_public_zone_change_record(
     }
 }
 
+/// Resets the creation origin a prompt itself carries. One inside a prompt's ability is reset with the
+/// rest of that ability (`redact_ability_payment_with`).
+fn clear_prompt_creation_origin(prompt: &mut WaitingFor) {
+    match prompt {
+        WaitingFor::PopulateChoice {
+            creation_origin, ..
+        }
+        | WaitingFor::VoteChoice {
+            creation_origin, ..
+        }
+        | WaitingFor::ChooseOneOfBranch {
+            creation_origin, ..
+        }
+        | WaitingFor::EachPlayerCopyChosenSelection {
+            creation_origin, ..
+        } => {
+            *creation_origin = DisplayOnly::default();
+        }
+        _ => {}
+    }
+}
+
+/// Charter Decision 7: resets every internal creation-origin carrier on a
+/// per-viewer filtered state projection except the scalar `WaitingFor` prompt
+/// carriers, which `filter_state_for_scope` resets on its `filtered` copy.
+/// Unconditional for all viewers: clears replacement continuations, a parked
+/// replacement event and delivery boundary, and the parked die-roll instruction
+/// and token battlefield entry. Trusted state and persisted full-state
+/// serialization are untouched.
+fn clear_internal_creation_origins(state: &mut GameState) {
+    for ability in state.replacement_continuations.iter_mut() {
+        ability.clear_creation_origin_recursive();
+    }
+    if let Some(pending) = state.pending_replacement.as_mut() {
+        pending.proposed.clear_token_creation_origins();
+        if let Some(boundary) = pending.delivery_boundary.as_deref_mut() {
+            boundary.clear_token_creation_origins();
+        }
+    }
+    if let Some(instruction) = state.pending_die_roll_instruction.as_deref_mut() {
+        instruction.creation_origin = DisplayOnly::default();
+    }
+    if let Some(entry) = state.pending_token_battlefield_entry.as_deref_mut() {
+        entry.creation_origin = DisplayOnly::default();
+    }
+}
+
 /// Redact a resolved ability's latched source context and payment snapshots
 /// across its whole sub/else chain.
 fn redact_ability_payment(
@@ -6376,6 +6718,8 @@ fn redact_ability_payment_with(
     ability.announced_usage_key = None;
     ability.context.granted_activation_mana_spending = None;
     ability.activation_record = None;
+    // Presentation-only creation provenance is reset on viewer copies.
+    ability.clear_creation_origin();
     // CR 708.5: the source may be face down by now. Only the engine's token lookup reads this card.
     ability.context.copied_face = None;
     // CR 400.2: a spellbook list names the card it is printed on.
@@ -7803,13 +8147,526 @@ mod tests {
     use crate::types::mana::ManaCost;
     use crate::types::proposed_event::{ProposedEvent, SearchFoundDisposition};
     use crate::types::replacements::ReplacementEvent;
-    use crate::types::resolution::OptionalEffectFrame;
+    use crate::types::resolution::{OptionalEffectFrame, PendingDieRollInstruction};
     use crate::types::resolved_commands::{
         ResolvedInformationAudience, ResolvedInformationEdit, ResolvedInformationLifetime,
     };
     use crate::types::zones::{ExileCostSourceZone, Zone};
     use rand::RngCore;
     use std::collections::BTreeSet;
+
+    /// Charter Decision 7: every per-viewer projection resets every internal
+    /// creation-origin carrier unconditionally for all viewers, and the
+    /// filtered JSON contains no `creation_origin`; authoritative state and
+    /// trusted full-state serialization keep the values. The state fills every
+    /// carrier at once by hand; it is not a position from play.
+    #[test]
+    fn creation_origin_is_reset_in_every_viewer_projection() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::game_state::{
+            PendingReplacement, ReplacementBoundary, ZoneDeliveryExileTracking,
+        };
+        use crate::types::token_spec::{
+            TokenAttackRequest, TokenCharacteristics, TokenCreationOrigin, TokenHostRequest,
+            TokenSpec as AstTokenSpec,
+        };
+        use std::collections::HashSet;
+
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(21)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(9), 2)),
+        };
+        let stamped = DisplayOnly::new(origin);
+        let spec = || AstTokenSpec {
+            characteristics: TokenCharacteristics {
+                display_name: "Bear".to_string(),
+                power: Some(2),
+                toughness: Some(2),
+                loyalty: None,
+                core_types: vec![CoreType::Creature],
+                subtypes: vec!["Bear".to_string()],
+                supertypes: vec![],
+                colors: vec![],
+                keywords: vec![],
+            },
+            script_name: "Bear".to_string(),
+            static_abilities: vec![],
+            enter_with_counters: vec![],
+            tapped: false,
+            enters_attacking: false,
+            attack_request: TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id: ObjectId(9),
+            controller: PlayerId(0),
+            attach_to: TokenHostRequest::NotRequested,
+            blocking_attacker: None,
+            blocking_attacker_incarnation: None,
+            blocking_choice: Default::default(),
+            creation_origin: stamped,
+            copied_face: None,
+        };
+        let token_event = || ProposedEvent::CreateToken {
+            owner: PlayerId(0),
+            spec: Box::new(spec()),
+            copy: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            count: 1,
+            appended: Vec::new(),
+            redirected_to: None,
+            applied: HashSet::new(),
+        };
+
+        let mut state = GameState::new_two_player(42);
+        let mut rider = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(9), PlayerId(0));
+        rider.creation_origin = stamped;
+        state.replacement_continuations.push_back(rider);
+        state.pending_replacement = Some(PendingReplacement {
+            damage_delivery_owner: None,
+            settled_damage_guards: Vec::new(),
+            proposed: token_event(),
+            token_substitute: None,
+            sacrifice_provenance: None,
+            destroy_provenance: None,
+            candidates: Vec::new(),
+            search_found_candidates: Vec::new(),
+            ordering_peers: Vec::new(),
+            depth: 0,
+            is_optional: false,
+            choice_player: None,
+            exile_controller: None,
+            exile_duration: None,
+            exile_tracking: ZoneDeliveryExileTracking::None,
+            excess_recipient: None,
+            lifelink_bonus: 0,
+            source_incarnation: None,
+            may_cost_paid: false,
+            may_cost_remaining: None,
+            delivery_boundary: Some(Box::new(ReplacementBoundary::Event(token_event()))),
+            unrepresentable_life_change: Default::default(),
+        });
+        state.pending_die_roll_instruction = Some(Box::new(PendingDieRollInstruction {
+            source_id: ObjectId(9),
+            controller: PlayerId(0),
+            roller: PlayerId(0),
+            quantity_controller: None,
+            scoped_player: None,
+            targets: vec![],
+            results_table: vec![],
+            modifier: None,
+            die_result: None,
+            trigger_context: None,
+            continuation: Default::default(),
+            chain_root_targets: vec![],
+            illegal_target_slots: vec![],
+            chain_root_target_pins: vec![],
+            declared_capture: None,
+            local_target_pins: vec![],
+            keyed_target_incarnations: vec![],
+            declared_player: None,
+            creation_origin: stamped,
+        }));
+        state.pending_token_battlefield_entry = Some(Box::new(
+            crate::types::game_state::PendingTokenBattlefieldEntry {
+                object_id: ObjectId(1),
+                name: "Bear".to_string(),
+                source_id: ObjectId(9),
+                blocking_attacker: None,
+                blocking_choice: Default::default(),
+                creation_origin: stamped,
+            },
+        ));
+        state.waiting_for = WaitingFor::PopulateChoice {
+            player: PlayerId(0),
+            source_id: ObjectId(9),
+            valid_tokens: vec![ObjectId(1)],
+            creation_origin: stamped,
+        };
+
+        // Seeded stack/resolving abilities, a delayed trigger, a pending cast,
+        // and a parked EachPlayerCopyChosen frame/pending.
+        let stamped_ability = || {
+            let mut ability = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(9), PlayerId(0));
+            ability.creation_origin = stamped;
+            Box::new(ability)
+        };
+        state.stack.push_back(StackEntry {
+            id: ObjectId(31),
+            source_id: ObjectId(9),
+            controller: PlayerId(0),
+            kind: crate::types::game_state::StackEntryKind::ActivatedAbility {
+                source_id: ObjectId(9),
+                ability: stamped_ability(),
+            },
+        });
+        state.resolving_stack_entry = Some(StackEntry {
+            id: ObjectId(32),
+            source_id: ObjectId(9),
+            controller: PlayerId(0),
+            kind: crate::types::game_state::StackEntryKind::ActivatedAbility {
+                source_id: ObjectId(9),
+                ability: stamped_ability(),
+            },
+        });
+        state.delayed_triggers.push(DelayedTrigger::new(
+            crate::types::ability::DelayedTriggerCondition::AtNextPhase {
+                phase: crate::types::phase::Phase::End,
+            },
+            stamped_ability(),
+            PlayerId(0),
+            ObjectId(9),
+            true,
+        ));
+        let mut pending_cast = dummy_pending_cast(ObjectId(9), CardId(1), PlayerId(0));
+        pending_cast.ability.creation_origin = stamped;
+        state.pending_cast = Some(pending_cast);
+        state.resolution_stack.push_each_player_copy_chosen(
+            crate::types::game_state::PendingEachPlayerCopyChosen {
+                stage: crate::types::game_state::CopyChosenStage::AwaitingCopy,
+                player: PlayerId(0),
+                chosen: vec![ObjectId(1)],
+                remaining_choices: Vec::new(),
+                choose_filter: TargetFilter::Any,
+                min: 1,
+                max: 1,
+                copy_modifications: Vec::new(),
+                scale: None,
+                choose_scope: crate::types::ability::CopyChooseScope::Chooser,
+                source_id: ObjectId(9),
+                source_controller: PlayerId(0),
+                scoped_players: vec![PlayerId(0)],
+                trigger_event: None,
+                creation_origin: stamped,
+            },
+        );
+
+        // Authoritative state keeps every seeded origin; trusted serialization
+        // carries the field.
+        assert_eq!(
+            state
+                .stack
+                .iter()
+                .next()
+                .expect("stack entry")
+                .ability()
+                .expect("stack ability")
+                .creation_origin
+                .get(),
+            &origin
+        );
+        assert_eq!(
+            state
+                .resolving_stack_entry
+                .as_ref()
+                .and_then(StackEntry::ability)
+                .expect("resolving ability")
+                .creation_origin
+                .get(),
+            &origin
+        );
+        assert_eq!(
+            state.delayed_triggers[0].ability.creation_origin.get(),
+            &origin
+        );
+        assert_eq!(
+            state
+                .pending_cast
+                .as_ref()
+                .unwrap()
+                .ability
+                .creation_origin
+                .get(),
+            &origin
+        );
+        assert_eq!(
+            state
+                .resolution_stack
+                .active_each_player_copy_chosen()
+                .expect("pending frame")
+                .creation_origin
+                .get(),
+            &origin
+        );
+        assert_eq!(
+            state.replacement_continuations[0].creation_origin.get(),
+            &origin
+        );
+        let authoritative = serde_json::to_string(&state).expect("authoritative serializes");
+        assert!(
+            authoritative.contains("creation_origin"),
+            "trusted serialization must keep the carrier"
+        );
+
+        let views: Vec<(&str, GameState)> = vec![
+            ("P0", filter_state_for_viewer(&state, PlayerId(0))),
+            ("P1", filter_state_for_viewer(&state, PlayerId(1))),
+            (
+                "P0 debug",
+                filter_state_for_viewer_with_hand_disclosure(
+                    &state,
+                    PlayerId(0),
+                    HandDisclosure::DebugRevealAll,
+                ),
+            ),
+            ("unseated", filter_state_for_unseated_viewer(&state)),
+        ];
+        for (label, view) in views {
+            assert!(
+                view.replacement_continuations
+                    .iter()
+                    .all(|ability| ability.creation_origin.get().is_empty()),
+                "{label}: replacement continuation origin reset"
+            );
+            if let Some(pending) = view.pending_replacement.as_ref() {
+                assert!(matches!(
+                    &pending.proposed,
+                    ProposedEvent::CreateToken { spec, .. }
+                        if spec.creation_origin.get().is_empty()
+                ));
+                if let Some(boundary) = pending.delivery_boundary.as_deref() {
+                    let event = match boundary {
+                        ReplacementBoundary::Event(event)
+                        | ReplacementBoundary::FinalSpellMove { event, .. } => event,
+                    };
+                    assert!(matches!(
+                        event,
+                        ProposedEvent::CreateToken { spec, .. }
+                            if spec.creation_origin.get().is_empty()
+                    ));
+                }
+            }
+            assert!(view
+                .pending_die_roll_instruction
+                .as_deref()
+                .is_none_or(|instruction| instruction.creation_origin.get().is_empty()));
+            assert!(view
+                .pending_token_battlefield_entry
+                .as_deref()
+                .is_none_or(|entry| entry.creation_origin.get().is_empty()));
+            assert!(
+                view.stack.iter().all(|entry| entry
+                    .ability()
+                    .is_none_or(|ability| ability.creation_origin.get().is_empty())),
+                "{label}: stack ability origin reset"
+            );
+            assert!(
+                view.resolving_stack_entry
+                    .as_ref()
+                    .and_then(StackEntry::ability)
+                    .is_none_or(|ability| ability.creation_origin.get().is_empty()),
+                "{label}: resolving ability origin reset"
+            );
+            assert!(
+                view.delayed_triggers.iter().all(|trigger| trigger
+                    .ability
+                    .creation_origin
+                    .get()
+                    .is_empty()),
+                "{label}: delayed trigger origin reset"
+            );
+            assert!(
+                view.pending_cast.as_ref().is_none_or(|pending| pending
+                    .ability
+                    .creation_origin
+                    .get()
+                    .is_empty()),
+                "{label}: pending cast ability origin reset"
+            );
+            assert!(
+                view.resolution_stack.iter().next().is_none()
+                    && view
+                        .resolution_stack
+                        .active_each_player_copy_chosen()
+                        .is_none(),
+                "{label}: resolution frames and pending copy-chosen carrier cleared"
+            );
+            assert!(matches!(
+                &view.waiting_for,
+                WaitingFor::PopulateChoice { creation_origin, .. }
+                    if creation_origin.get().is_empty()
+            ));
+            let json = serde_json::to_string(&view).expect("filtered state serializes");
+            assert!(
+                !json.contains("creation_origin"),
+                "{label}: filtered JSON must not contain creation_origin"
+            );
+        }
+
+        // Hostile per-viewer JSON absence over every scalar prompt carrier.
+        let prompts: Vec<(&str, WaitingFor)> = vec![
+            ("PopulateChoice", state.waiting_for.clone()),
+            (
+                "VoteChoice",
+                WaitingFor::VoteChoice {
+                    player: PlayerId(0),
+                    remaining_votes: 1,
+                    options: vec!["evidence".to_string()],
+                    option_labels: vec!["Evidence".to_string()],
+                    remaining_voters: Vec::new(),
+                    tallies: vec![0],
+                    ballots: Default::default(),
+                    per_choice_effect: Vec::new(),
+                    controller: PlayerId(0),
+                    source_id: ObjectId(9),
+                    actor: crate::types::game_state::VoteActor::SubjectActs,
+                    tally_mode: crate::types::ability::VoteTally::PerVote,
+                    candidate_objects: Default::default(),
+                    outcome_template: None,
+                    visibility: crate::types::ability::VoteVisibility::Open,
+                    chain_root_targets: Vec::new(),
+                    creation_origin: stamped,
+                },
+            ),
+            (
+                "ChooseOneOfBranch",
+                WaitingFor::ChooseOneOfBranch {
+                    player: PlayerId(0),
+                    controller: PlayerId(0),
+                    source_id: ObjectId(9),
+                    branches: Vec::new(),
+                    creation_origin: stamped,
+                    branch_descriptions: Vec::new(),
+                    parent_occurrences: Default::default(),
+                    context: Default::default(),
+                    continuation: None,
+                    replacement_applied: HashSet::new(),
+                    remaining_players: Vec::new(),
+                    trigger_context: None,
+                },
+            ),
+            (
+                "EachPlayerCopyChosenSelection",
+                WaitingFor::EachPlayerCopyChosenSelection {
+                    player: PlayerId(0),
+                    eligible: vec![TargetRef::Object(ObjectId(1))],
+                    creation_origin: stamped,
+                    min: 1,
+                    max: 1,
+                    choose_filter: TargetFilter::Any,
+                    copy_modifications: Vec::new(),
+                    scale: None,
+                    choose_scope: crate::types::ability::CopyChooseScope::Chooser,
+                    source_id: ObjectId(9),
+                    source_controller: PlayerId(0),
+                    remaining_players: Vec::new(),
+                    all_choices: Vec::new(),
+                    scoped_players: vec![PlayerId(0)],
+                    trigger_event: None,
+                },
+            ),
+        ];
+        for (name, prompt) in prompts {
+            let mut authoritative = state.clone();
+            // CR 603.3b: the same prompt also waits until the triggers are ordered.
+            authoritative.pending_trigger_order =
+                Some(crate::types::game_state::PendingTriggerOrder {
+                    groups: Vec::new(),
+                    resume_after_ordering: Some(Box::new(prompt.clone())),
+                });
+            authoritative.waiting_for = prompt;
+            let trusted = serde_json::to_string(&authoritative).expect("trusted serializes");
+            assert!(
+                trusted.contains("creation_origin"),
+                "{name}: trusted serialization keeps the field"
+            );
+            let viewers = [
+                ("P0", filter_state_for_viewer(&authoritative, PlayerId(0))),
+                ("P1", filter_state_for_viewer(&authoritative, PlayerId(1))),
+                (
+                    "P0 debug",
+                    filter_state_for_viewer_with_hand_disclosure(
+                        &authoritative,
+                        PlayerId(0),
+                        HandDisclosure::DebugRevealAll,
+                    ),
+                ),
+                ("unseated", filter_state_for_unseated_viewer(&authoritative)),
+            ];
+            for (viewer, view) in viewers {
+                let parked = view
+                    .pending_trigger_order
+                    .as_ref()
+                    .and_then(|order| order.resume_after_ordering.as_deref())
+                    .expect("the waiting prompt reaches every viewer");
+                let empty = |prompt: &WaitingFor| match prompt {
+                    WaitingFor::PopulateChoice {
+                        creation_origin, ..
+                    }
+                    | WaitingFor::VoteChoice {
+                        creation_origin, ..
+                    }
+                    | WaitingFor::ChooseOneOfBranch {
+                        creation_origin, ..
+                    }
+                    | WaitingFor::EachPlayerCopyChosenSelection {
+                        creation_origin, ..
+                    } => creation_origin.get().is_empty(),
+                    other => {
+                        panic!("{name}/{viewer}: expected the seeded prompt, got {other:?}")
+                    }
+                };
+                assert!(
+                    empty(&view.waiting_for),
+                    "{name}/{viewer}: prompt origin reset"
+                );
+                assert!(
+                    empty(parked),
+                    "{name}/{viewer}: waiting prompt origin reset"
+                );
+                let json = serde_json::to_string(&view).expect("filtered serializes");
+                assert!(
+                    !json.contains("creation_origin"),
+                    "{name}/{viewer}: filtered JSON must contain no creation_origin"
+                );
+            }
+        }
+
+        // The unconditional helper clears every non-prompt carrier directly;
+        // the scalar `WaitingFor` prompt carriers are reset by the projection
+        // (`filter_state_for_scope`), asserted for every viewer above.
+        let mut cleared = state.clone();
+        clear_internal_creation_origins(&mut cleared);
+        assert!(cleared
+            .replacement_continuations
+            .iter()
+            .all(|ability| ability.creation_origin.get().is_empty()));
+        let Some(pending) = cleared.pending_replacement.as_ref() else {
+            panic!("pending replacement remains present");
+        };
+        assert!(matches!(
+            &pending.proposed,
+            ProposedEvent::CreateToken { spec, .. } if spec.creation_origin.get().is_empty()
+        ));
+        let Some(boundary) = pending.delivery_boundary.as_deref() else {
+            panic!("delivery boundary remains present");
+        };
+        let event = match boundary {
+            ReplacementBoundary::Event(event)
+            | ReplacementBoundary::FinalSpellMove { event, .. } => event,
+        };
+        assert!(matches!(
+            event,
+            ProposedEvent::CreateToken { spec, .. } if spec.creation_origin.get().is_empty()
+        ));
+        assert!(cleared
+            .pending_die_roll_instruction
+            .as_deref()
+            .unwrap()
+            .creation_origin
+            .get()
+            .is_empty());
+        assert!(cleared
+            .pending_token_battlefield_entry
+            .as_deref()
+            .unwrap()
+            .creation_origin
+            .get()
+            .is_empty());
+        // The source state was unaffected (a clone was reset).
+        assert_eq!(
+            state.replacement_continuations[0].creation_origin.get(),
+            &origin
+        );
+    }
 
     /// Row V21c, building block (CR 400.2 + CR 708.5): a cause nested in an
     /// observer's `AbilityTriggered` event is hidden exactly as the same
@@ -9357,6 +10214,14 @@ mod tests {
                 WaitingFor::EachPlayerCopyChosenSelection {
                     player: opponent_id,
                     eligible: Vec::new(),
+                    creation_origin: DisplayOnly::new(
+                        crate::types::token_spec::TokenCreationOrigin {
+                            stack_entry: Some(ObjectId(800)),
+                            source_incarnation: Some(ObjectIncarnationRef::from_object(
+                                &state.objects[&paid],
+                            )),
+                        },
+                    ),
                     min: 0,
                     max: 1,
                     choose_filter: TargetFilter::Any,
@@ -10037,6 +10902,7 @@ mod tests {
             controller: PlayerId(0),
             source_id: ObjectId(1),
             branches: Vec::new(),
+            creation_origin: Default::default(),
             branch_descriptions: Vec::new(),
             parent_occurrences: Default::default(),
             context: SpellContext {
@@ -10833,6 +11699,7 @@ mod tests {
             replacement_applied: Default::default(),
             remaining_players: Vec::new(),
             trigger_context: None,
+            creation_origin: Default::default(),
         };
         assert_eq!(
             payment_arrays_under(&state, "/pending_cost_move_resume/").len(),
@@ -11150,6 +12017,7 @@ mod tests {
             replacement_applied: Default::default(),
             remaining_players: Vec::new(),
             trigger_context: None,
+            creation_origin: Default::default(),
         };
 
         for viewer in [PlayerId(0), PlayerId(1)] {

@@ -54,6 +54,10 @@ pub(crate) struct CopyChosenParams {
     pub source_controller: PlayerId,
     pub scoped_players: Vec<PlayerId>,
     pub trigger_event: Option<GameEvent>,
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin of the
+    /// resolving parent instruction, inherited by each copy instruction built.
+    pub creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 impl CopyChosenParams {
@@ -75,6 +79,7 @@ impl CopyChosenParams {
             source_controller: p.source_controller,
             scoped_players: p.scoped_players.clone(),
             trigger_event: p.trigger_event.clone(),
+            creation_origin: p.creation_origin,
         }
     }
 }
@@ -132,6 +137,7 @@ pub fn resolve(
         scoped_players: player_order.clone(),
         // CR 608.2: preserve the phenomenon trigger's event across the walk.
         trigger_event: state.current_trigger_event.clone(),
+        creation_origin: ability.creation_origin,
     };
 
     // Walk the whole ordered set; `advance_to_next_player` collects choices first
@@ -202,6 +208,7 @@ pub(crate) fn advance_to_next_player(
             all_choices,
             scoped_players: params.scoped_players.clone(),
             trigger_event: params.trigger_event.clone(),
+            creation_origin: params.creation_origin,
         });
         return Ok(());
     }
@@ -252,7 +259,7 @@ pub(crate) fn drive_from_copy(
         Some(id) => *id,
         None => return drive_choices(state, remaining_choices, params, events),
     };
-    let copy_ability = ResolvedAbility::new(
+    let mut copy_ability = ResolvedAbility::new(
         Effect::CopyTokenOf {
             target: crate::types::ability::default_target_filter_any(),
             owner: TargetFilter::Controller,
@@ -268,6 +275,9 @@ pub(crate) fn drive_from_copy(
         params.source_id,
         player,
     );
+    // CR 111.1 + CR 608.2c: the synthetic copy instruction inherits the parent
+    // cast-trigger origin carried through the choice/pause carriers.
+    copy_ability.inherit_creation_origin(params.creation_origin);
     // Depth 1: skip the depth-0 chain prelude so per-resolution ledgers
     // (`last_created_token_ids`) are not reset.
     let stack_depth_before_copy = state.resolution_stack.capture_child_boundary();
@@ -514,6 +524,7 @@ fn make_pending(
         source_controller: params.source_controller,
         scoped_players: params.scoped_players.clone(),
         trigger_event: params.trigger_event.clone(),
+        creation_origin: params.creation_origin,
     }
 }
 
@@ -1207,5 +1218,104 @@ mod tests {
             ),
             "walk completes after the only prompted chooser resolves"
         );
+    }
+
+    /// P7: the pending copy-chosen carrier and the parked selection prompt
+    /// preserve a seeded creation origin; an empty origin is omitted and an
+    /// old prompt defaults to empty.
+    #[test]
+    fn parked_copy_chosen_carriers_preserve_creation_origin() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(31)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(2),
+                4,
+            )),
+        };
+        let params = CopyChosenParams {
+            choose_filter: creature_filter(),
+            min: 1,
+            max: 1,
+            copy_modifications: Vec::new(),
+            scale: None,
+            choose_scope: CopyChooseScope::Chooser,
+            source_id: ObjectId(500),
+            source_controller: PlayerId(0),
+            scoped_players: vec![PlayerId(0)],
+            trigger_event: None,
+            creation_origin: DisplayOnly::new(origin),
+        };
+        let pending = make_pending(
+            CopyChosenStage::AwaitingCopy,
+            PlayerId(0),
+            vec![ObjectId(7)],
+            Vec::new(),
+            &params,
+        );
+        assert_eq!(*pending.creation_origin.get(), origin);
+        let wire = serde_json::to_value(&pending).expect("pending serializes");
+        let round: PendingEachPlayerCopyChosen =
+            serde_json::from_value(wire).expect("pending round-trips");
+        assert_eq!(*round.creation_origin.get(), origin);
+        let params = CopyChosenParams::from_pending(&round);
+        assert_eq!(*params.creation_origin.get(), origin);
+        let mut empty = pending.clone();
+        empty.creation_origin = DisplayOnly::default();
+        let empty_wire = serde_json::to_value(&empty).expect("empty pending serializes");
+        assert!(
+            empty_wire.get("creation_origin").is_none(),
+            "an empty origin is omitted: {empty_wire}"
+        );
+
+        let mut state = setup();
+        add_creature(&mut state, CardId(1), PlayerId(1), "Bear", 2, false);
+        add_creature(&mut state, CardId(2), PlayerId(1), "Lion", 3, false);
+        let mut events = Vec::new();
+        advance_to_next_player(
+            &mut state,
+            vec![PlayerId(1)],
+            Vec::new(),
+            &params,
+            &mut events,
+        )
+        .expect("selection prompt parks");
+        let WaitingFor::EachPlayerCopyChosenSelection {
+            creation_origin, ..
+        } = &state.waiting_for
+        else {
+            panic!(
+                "expected EachPlayerCopyChosenSelection, got {:?}",
+                state.waiting_for
+            );
+        };
+        assert_eq!(*creation_origin.get(), origin);
+        let wire = serde_json::to_value(&state.waiting_for).expect("prompt serializes");
+        let round: WaitingFor = serde_json::from_value(wire.clone()).expect("prompt round-trips");
+        match round {
+            WaitingFor::EachPlayerCopyChosenSelection {
+                creation_origin, ..
+            } => assert_eq!(*creation_origin.get(), origin),
+            other => panic!("expected EachPlayerCopyChosenSelection, got {other:?}"),
+        }
+        let mut legacy = wire;
+        if let Some(data) = legacy
+            .get_mut("data")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            data.remove("creation_origin");
+        }
+        let decoded: WaitingFor = serde_json::from_value(legacy).expect("legacy prompt decodes");
+        match decoded {
+            WaitingFor::EachPlayerCopyChosenSelection {
+                creation_origin, ..
+            } => assert!(
+                creation_origin.get().is_empty(),
+                "an old selection prompt defaults to the empty origin"
+            ),
+            other => panic!("expected EachPlayerCopyChosenSelection, got {other:?}"),
+        }
     }
 }

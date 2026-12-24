@@ -69,6 +69,7 @@ fn swans_followup_draws_for_damage_sources_controller() {
     state.install_post_replacement_drain(
         PostReplacementDrain {
             status: DrainStatus::Dispatching,
+            creation_origin: Default::default(),
             source: None,
             applied: HashSet::new(),
             event_source: Some(damage_source),

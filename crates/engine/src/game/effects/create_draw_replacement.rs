@@ -67,6 +67,15 @@ pub fn resolve(
     // CR 400.7 + CR 603.7c: referent pins the creating ability inherited stay
     // keyed on the substitute's non-declaring riders.
     substitute.set_target_incarnations_recursive(ability.target_incarnations.clone());
+    // CR 400.7 + CR 614.6: preserve the installing host's captured occurrence,
+    // not its former stack entry or any occurrence found when the draw is replaced.
+    substitute.capture_detached_creation_origin(
+        ability
+            .creation_origin
+            .get()
+            .source_incarnation
+            .filter(|source| source.object_id == ability.source_id),
+    );
 
     // CR 614.1a + CR 113.7a: anchor the installing controller at resolution
     // time so the shield outlives the source permanent's zone/controller.

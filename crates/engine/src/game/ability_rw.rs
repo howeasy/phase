@@ -4905,6 +4905,7 @@ fn walk_ability(
         optional_targeting: _,
         optional: _,
         printed_clause: _,
+        creation_origin: _,
         accepted_counter_placement: _,
         optional_player,
         optional_for: _,

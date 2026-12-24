@@ -23,6 +23,7 @@ use crate::types::ability::{
 use crate::types::actions::ReplacementAutoChoice;
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
+use crate::types::display_only::DisplayOnly;
 use crate::types::statics::{StaticMode, StaticModeKind};
 
 use super::effects::deal_damage::{
@@ -56,6 +57,7 @@ use crate::types::game_state::{
 use crate::types::game_state_kinds::DistributionUnit;
 use crate::types::identifiers::{
     ObjectId, ObjectIncarnationRef, ProtectionReplacementSourceExt, ReplacementContinuationId,
+    LEGACY_INCARNATION,
 };
 use crate::types::keywords::{
     MatchedProtectionQuality, ProtectionColorlessness, ProtectionPlayerScope,
@@ -69,6 +71,7 @@ use crate::types::proposed_event::{
     SearchFoundDisposition, TokenAttackRequest, TokenBatch, TokenBlockingChoice, TokenSpec,
 };
 use crate::types::replacements::ReplacementEvent;
+use crate::types::token_spec::TokenCreationOrigin;
 use crate::types::zones::Zone;
 
 use super::ability_utils::{build_resolved_from_def, build_resolved_from_def_with_targets};
@@ -1234,6 +1237,7 @@ pub(crate) fn damage_batch_holds_riders(state: &GameState) -> bool {
 /// context they read.
 fn mandatory_post_drain(
     continuation: PostReplacementContinuation,
+    creation_origin: DisplayOnly<TokenCreationOrigin>,
     source: ObjectId,
     controller: Option<PlayerId>,
     applied: HashSet<AppliedReplacementKey>,
@@ -1247,6 +1251,7 @@ fn mandatory_post_drain(
     } = replaced;
     PostReplacementDrain {
         status: DrainStatus::Ready(continuation),
+        creation_origin,
         source: Some(source),
         applied,
         event_source,
@@ -7587,7 +7592,8 @@ fn apply_create_token_replacement(
         // `find_applicable_replacements`, so non-creature tokens never reach here.
         if let Some(substitute) = substitute {
             // CR 201.5a: the funnel carries a granted substitute's granter stamp.
-            let ability = build_resolved_from_def(&substitute, rid.source, source_controller);
+            let mut ability = build_resolved_from_def(&substitute, rid.source, source_controller);
+            ability.creation_origin = applied_host_creation_origin(state, rid);
             if let Some((mut substitute_spec, _, _, _)) =
                 crate::game::effects::token::resolve_token_spec(state, &ability)
             {
@@ -7674,6 +7680,9 @@ fn apply_create_token_replacement(
                 .unwrap_or(owner);
             extra.source_id = rid.source;
             extra.controller = source_controller;
+            // CR 614.1a + CR 614.6: the appended batch is the replacement host's
+            // own creation event — host occurrence, no stack entry.
+            extra.creation_origin = applied_host_creation_origin(state, rid);
             // CR 614.1c: the added batch has its own entry state — it does not
             // inherit an `enter_tapped` override applied to the event's own
             // batch. CR 614.6: the appended spec carries the creating
@@ -7721,7 +7730,8 @@ fn apply_create_token_replacement(
         // count (Doubling Season etc. composes via `quantity_modification`
         // above), and each added batch is sized at `new_count` so a multiplier
         // ordered earlier (CR 616.1) reaches the added subtypes; one ordered
-        // later applies to every batch of the event.
+        // later applies to every batch of the event. The own batch also keeps its
+        // maker: Dockside Extortionist makes the Treasure, Manufactor the rest.
         if let Some(specs) = ensure_specs {
             let source_controller = state
                 .objects
@@ -7739,6 +7749,9 @@ fn apply_create_token_replacement(
                 }
                 extra.source_id = rid.source;
                 extra.controller = source_controller;
+                // CR 614.1a + CR 614.6: the ensured batch is the replacement
+                // host's own creation event — host occurrence, no stack entry.
+                extra.creation_origin = applied_host_creation_origin(state, rid);
                 // CR 614.1c + CR 614.6: as for an added batch above — its own
                 // entry state, carrying the creating instruction's `tapped`.
                 extra.tapped |= spec.tapped;
@@ -7773,6 +7786,111 @@ fn apply_create_token_replacement(
         })
     } else {
         ApplyResult::Modified(event)
+    }
+}
+
+/// CR 614.1a + CR 614.6: the creation origin of a replacement host's own token
+/// batch or entry-copy payload. `stack_entry` is `None` (a replacement does not
+/// resolve on the stack), and `source_incarnation` is the host's current
+/// occurrence when known. Canonicalized to the default when empty so the wire
+/// omits it.
+pub(crate) fn replacement_host_creation_origin(
+    state: &GameState,
+    host_id: ObjectId,
+) -> crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin> {
+    let origin = crate::types::token_spec::TokenCreationOrigin {
+        stack_entry: None,
+        source_incarnation: state
+            .objects
+            .get(&host_id)
+            .map(ObjectIncarnationRef::from_object),
+    };
+    if origin.is_empty() {
+        Default::default()
+    } else {
+        crate::types::display_only::DisplayOnly::new(origin)
+    }
+}
+
+/// The host as maker of its replacement's own batch. A replacement that a
+/// resolving spell or ability stored on another object leaves it unknown.
+fn applied_host_creation_origin(
+    state: &GameState,
+    rid: ReplacementId,
+) -> DisplayOnly<TokenCreationOrigin> {
+    if stored_replacement_definition(state, rid)
+        .is_some_and(ReplacementDefinition::is_resolution_installed)
+    {
+        return Default::default();
+    }
+    replacement_host_creation_origin(state, rid.source)
+}
+
+/// Only a live occurrence carrying this characteristic definition can name
+/// the maker. A liminal projection or a recipient's runtime slot cannot.
+fn template_host_creation_origin(
+    state: &GameState,
+    rid: ReplacementId,
+    definition: &ReplacementDefinition,
+) -> DisplayOnly<TokenCreationOrigin> {
+    if rid.source == ObjectId(0)
+        || state.liminal_entries.contains_key(&rid.source)
+        || definition.is_resolution_installed()
+        || definition.runtime_execute.is_some()
+        || definition.triggering_spell.is_some()
+        || definition.granting_object.is_some()
+        || definition.source_object.is_some()
+    {
+        return Default::default();
+    }
+    let Some(host) = state.objects.get(&rid.source) else {
+        return Default::default();
+    };
+    if host.face_down || host.incarnation == LEGACY_INCARNATION {
+        return Default::default();
+    }
+    let baseline = if let Some(copy) = host.layer1_copy_effect {
+        let Some(ContinuousModification::CopyValues { values, .. }) = state
+            .transient_continuous_effects
+            .iter()
+            .find(|effect| effect.id == copy.continuous_effect_id)
+            .and_then(|effect| effect.modifications.get(copy.modification_index))
+        else {
+            return Default::default();
+        };
+        &values.replacement_definitions
+    } else {
+        &host.base_replacement_definitions
+    };
+    if rid.index_as_usize().and_then(|index| baseline.get(index)) != Some(definition) {
+        return Default::default();
+    }
+    DisplayOnly::new(TokenCreationOrigin {
+        stack_entry: None,
+        source_incarnation: Some(ObjectIncarnationRef::from_object(host)),
+    })
+}
+
+fn applied_template_creation_origin(
+    state: &GameState,
+    proposed: &ProposedEvent,
+    rid: ReplacementId,
+    definition: &ReplacementDefinition,
+) -> DisplayOnly<TokenCreationOrigin> {
+    match proposed {
+        ProposedEvent::ZoneChange {
+            object_id,
+            from,
+            to: Zone::Battlefield,
+            ..
+        } if *object_id == rid.source && *from != Zone::Battlefield => Default::default(),
+        ProposedEvent::TokenEntry { entry_ref, .. }
+        | ProposedEvent::OutsideGameCardEntry { entry_ref, .. }
+            if *entry_ref == rid.source =>
+        {
+            Default::default()
+        }
+        _ => template_host_creation_origin(state, rid, definition),
     }
 }
 
@@ -7858,6 +7976,9 @@ fn create_entry_copy_spec_for_replacement(
         // CR 707.8 + CR 707.8a: a token that enters as a copy of a double-faced object
         // through a replacement effect takes only the face that's up.
         double_faced: None,
+        // CR 614.1a + CR 616.1: the entry-copy payload is the replacement host's
+        // own creation event — host occurrence, no stack entry.
+        creation_origin: replacement_host_creation_origin(state, replacement_source),
     })
 }
 
@@ -11916,6 +12037,7 @@ fn hold_unpreventable_counter_removal(
         timing: RiderTiming::AfterEvent,
         drain: mandatory_post_drain(
             post,
+            Default::default(),
             host.object_id,
             Some(controller),
             proposed.applied_set().clone(),
@@ -12042,6 +12164,7 @@ fn queue_unpreventable_prevention_rider(
     rid: ReplacementId,
     continuation: PostReplacementContinuation,
     controller: Option<PlayerId>,
+    creation_origin: DisplayOnly<TokenCreationOrigin>,
 ) {
     let ProposedEvent::Damage {
         source_id,
@@ -12062,6 +12185,7 @@ fn queue_unpreventable_prevention_rider(
         });
     let drain = mandatory_post_drain(
         continuation,
+        creation_origin,
         rid.source,
         controller,
         event.applied_set().clone(),
@@ -12124,6 +12248,9 @@ fn queue_batch_prevention_rider(
                 && rider.drain.event_source == drain.event_source
         })
     }) {
+        if prior.drain.creation_origin.get() != drain.creation_origin.get() {
+            prior.drain.creation_origin = Default::default();
+        }
         prior.drain.damage_offered = prior
             .drain
             .damage_offered
@@ -18560,6 +18687,17 @@ fn apply_replacement_with(
             None => return Ok(proposed),
         };
 
+    let creation_origin = if matches!(
+        mandatory_post_effect,
+        Some(PostReplacementContinuation::Template(_))
+    ) {
+        repl_def_ref.map_or_else(Default::default, |definition| {
+            applied_template_creation_origin(state, &proposed, rid, definition)
+        })
+    } else {
+        Default::default()
+    };
+
     // CR 615.12: the mandatory continuation still applies to damage that
     // can't be prevented. Hold it for the batch without invoking prevention.
     if let Some(host) = unpreventable_removal_host {
@@ -18581,7 +18719,14 @@ fn apply_replacement_with(
     // consume shield capacity. Optional branches queue their work on acceptance.
     if unpreventable_prevention {
         if let Some(post) = mandatory_post_effect {
-            queue_unpreventable_prevention_rider(state, &proposed, rid, post, ability_controller);
+            queue_unpreventable_prevention_rider(
+                state,
+                &proposed,
+                rid,
+                post,
+                ability_controller,
+                creation_origin,
+            );
         }
         if branch == ReplacementBranch::Execute {
             events.push(GameEvent::ReplacementApplied {
@@ -18841,9 +18986,14 @@ fn apply_replacement_with(
                         _ => {}
                     }
                 }
-                if let (Some(copy_spec), ProposedEvent::CreateToken { copy, .. }) =
+                if let (Some(mut copy_spec), ProposedEvent::CreateToken { spec, copy, .. }) =
                     (entry_copy.clone(), &mut new_event)
                 {
+                    // CR 614.12: this changes how the tokens enter, not what
+                    // creates them, so they keep their recorded maker.
+                    copy_spec.creation_origin = copy
+                        .as_ref()
+                        .map_or(spec.creation_origin, |copy| copy.creation_origin);
                     *copy = Some(Box::new(copy_spec));
                 }
                 if let (
@@ -19013,6 +19163,7 @@ fn apply_replacement_with(
                     // continuation had no handle on its own controller).
                     let drain = mandatory_post_drain(
                         post,
+                        creation_origin,
                         if grouped_prevention {
                             rid.source
                         } else {
@@ -19099,6 +19250,7 @@ fn apply_replacement_with(
                 if let Some(post) = mandatory_post_effect {
                     let drain = mandatory_post_drain(
                         post,
+                        creation_origin,
                         rid.source,
                         // CR 109.5: same authority as the Modified arm — the
                         // prevention rider's "you" is the shield's controller.
@@ -19428,6 +19580,9 @@ fn same_token_kind<'a>(
     if copied_face(copy) != copied_face(other_copy) || !deferred(copy).eq(deferred(other_copy)) {
         return false;
     }
+    // Presentation provenance (`DisplayOnly<TokenCreationOrigin>`) is always
+    // equal, so two specs/copies differing only in creation origin keep the
+    // same token kind (charter Decision 6).
     if spec == other_spec && copy == other_copy {
         return true;
     }
@@ -19826,6 +19981,7 @@ fn substitute_token_batch(
                 copy.source_id,
                 copy.controller,
                 copy.sacrifice_at.clone(),
+                copy.creation_origin,
                 &copy.values,
             );
             spec.tapped = copy.tapped;
@@ -20435,7 +20591,8 @@ fn token_replacement_probe_work(
                 .iter()
                 .map(|branch| {
                     let work = EventModifiers::first_non_modifier_ability(Some(branch))?;
-                    let resolved = build_resolved_from_def(work, rid.source, controller);
+                    let mut resolved = build_resolved_from_def(work, rid.source, controller);
+                    resolved.creation_origin = applied_host_creation_origin(state, rid);
                     let (spec, _, _, _) =
                         crate::game::effects::token::resolve_token_spec(state, &resolved)?;
                     Some(ChosenReplacementWork::TokenSubstitute(
@@ -20459,9 +20616,8 @@ fn token_replacement_probe_work(
                     donors
                         .into_iter()
                         .map(|id| {
-                            let sub =
-                                chosen_copy_substitute(state, rid.source, controller, &tail, id)
-                                    .unwrap_or(TokenSubstitute::Nothing);
+                            let sub = chosen_copy_substitute(state, rid, controller, &tail, id)
+                                .unwrap_or(TokenSubstitute::Nothing);
                             ChosenReplacementWork::TokenSubstitute(sub)
                         })
                         .collect(),
@@ -20514,6 +20670,10 @@ fn copy_blocking_choice(copy: Option<&CopyTokenSpec>) -> TokenBlockingChoice {
     copy.map_or(TokenBlockingChoice::Pinned, |copy| copy.blocking_choice)
 }
 
+/// CR 614.1a + CR 616.1: compare two token batches for outcome equivalence.
+/// `TokenSpec`/`CopyTokenSpec` carry creation origin in `DisplayOnly`, whose
+/// equality is always true, so presentation provenance never changes the
+/// comparison.
 fn token_batch_outcomes_equal(
     state: &GameState,
     left: &[crate::types::proposed_event::TokenBatch],
@@ -22744,8 +22904,10 @@ fn auto_choice_identities(
             // handle cleared and the rider carried — so allocation history never
             // enters a remembered choice.
             let (definition, mut rider) = state.split_replacement_rider(definition);
-            // CR 708.5: the players see this record, so it does not name a copied card.
             if let Some(rider) = &mut rider {
+                // Provenance belongs to the executable rider, not the key's serialized bytes.
+                rider.clear_creation_origin_recursive();
+                // CR 708.5: the players see this record, so it does not name a copied card.
                 rider.set_copied_face_recursive(None);
             }
             Some(ReplacementAutoChoiceIdentity::Definition {
@@ -22867,7 +23029,9 @@ pub(crate) fn remember_replacement_choice(
             && record.key.kind == key.kind
             && same_identity_set(&record.key.candidates, &key.candidates))
     });
-    let encoded = serde_json::to_vec(&key).expect("replacement key serializes");
+    // Recordings store this id, so a rider's token maker must not change it.
+    let encoded = crate::types::token_spec::without_creation_origins(|| serde_json::to_vec(&key))
+        .expect("replacement key serializes");
     let id = ReplacementAutoChoiceId(format!("r{:x}", Sha256::digest(encoded)));
     state
         .replacement_auto_choices
@@ -25484,7 +25648,8 @@ fn fixed_copy_substitute(
     work: &AbilityDefinition,
     controller: PlayerId,
 ) -> TokenSubstitute {
-    let ability = build_resolved_from_def(work, rid.source, controller);
+    let mut ability = build_resolved_from_def(work, rid.source, controller);
+    ability.creation_origin = applied_host_creation_origin(state, rid);
     let entry = crate::game::effects::token_copy::CopyEntryState::resolve(state, &ability);
     let specs = entry.map(|(_, entry)| {
         crate::game::effects::token_copy::resolve_copy_token_specs(state, &ability, entry)
@@ -25625,6 +25790,8 @@ fn accept_token_substitute(
                     replacement_applied: HashSet::new(),
                     players: vec![controller],
                     trigger_context: None,
+                    // The token substitute captures the host when the answer applies.
+                    creation_origin: resolved.creation_origin,
                 },
             );
             ReplacementResult::NeedsChoice(payer)
@@ -25634,17 +25801,18 @@ fn accept_token_substitute(
 
 fn chosen_copy_substitute(
     state: &GameState,
-    source: ObjectId,
+    rid: ReplacementId,
     controller: PlayerId,
     tail: &AbilityDefinition,
     donor: ObjectId,
 ) -> Option<TokenSubstitute> {
-    let resolved = build_resolved_from_def_with_targets(
+    let mut resolved = build_resolved_from_def_with_targets(
         tail,
-        source,
+        rid.source,
         controller,
         vec![TargetRef::Object(donor)],
     );
+    resolved.creation_origin = applied_host_creation_origin(state, rid);
     let (_, entry) = crate::game::effects::token_copy::CopyEntryState::resolve(state, &resolved)?;
     let spec = crate::game::effects::token_copy::resolve_copy_token_specs(state, &resolved, entry)
         .ok()
@@ -25707,7 +25875,8 @@ fn continue_token_substitute(
                     return ReplacementResult::NeedsChoice(decider);
                 }
             };
-            let resolved = build_resolved_from_def(work, rec.replacement.source, decider);
+            let mut resolved = build_resolved_from_def(work, rec.replacement.source, decider);
+            resolved.creation_origin = applied_host_creation_origin(state, rec.replacement);
             match crate::game::effects::token::resolve_token_spec(state, &resolved) {
                 Some((spec, _, _, _)) => TokenSubstitute::Token(Box::new(spec)),
                 None => {
@@ -25725,7 +25894,7 @@ fn continue_token_substitute(
                     return ReplacementResult::NeedsChoice(decider);
                 }
             };
-            match chosen_copy_substitute(state, rec.replacement.source, decider, &tail, id) {
+            match chosen_copy_substitute(state, rec.replacement, decider, &tail, id) {
                 Some(sub) => sub,
                 None => {
                     state.pending_replacement = Some(pending);
@@ -26273,6 +26442,19 @@ fn continue_replacement_impl(
         let grouped_prevention = collecting_damage(state)
             && matches!(proposed, ProposedEvent::Damage { .. })
             && replacement_definition_for_id(state, rid).is_some_and(optional_damage_prevention);
+        // Paying a MayCost can change the occurrence or the definition named
+        // by the ordinal. Neither a paid resume nor the old branch proves it.
+        let creation_origin = if post_effect.is_some()
+            && !resuming_after_paid_cost
+            && (chosen_index != 0 || may_cost.is_none())
+            && !(branch == ReplacementBranch::Execute && grouped_prevention)
+        {
+            stored_replacement_definition(state, rid).map_or_else(Default::default, |definition| {
+                applied_template_creation_origin(state, &proposed, rid, definition)
+            })
+        } else {
+            Default::default()
+        };
         match (branch, post_effect) {
             // CR 615.5 + CR 615.12: the pending occurrence alone cannot
             // supply the offered amount. Its batch owns the accepted rider.
@@ -26293,12 +26475,14 @@ fn continue_replacement_impl(
                         rid,
                         continuation,
                         branch_controller,
+                        creation_origin,
                     );
                 }
             }
             (ReplacementBranch::Execute | ReplacementBranch::Decline, Some(def)) => {
                 let drain = PostReplacementDrain {
                     status: DrainStatus::Ready(PostReplacementContinuation::Template(def)),
+                    creation_origin,
                     source: Some(rid.source),
                     applied: applied_after,
                     event_source: replaced.source,
@@ -27010,6 +27194,172 @@ mod tests {
     use super::*;
 
     #[test]
+    fn template_origin_requires_the_hosts_own_definition_at_the_selected_slot() {
+        let host = ObjectId(10);
+        let other = ObjectIncarnationRef::of(ObjectId(20), 3);
+        let maker = ObjectIncarnationRef::of(host, 7);
+        let selected = ReplacementId {
+            source: host,
+            index: 0,
+        };
+        let printed = printed_replacements("Kalitas, Traitor of Ghet")[0].clone();
+
+        let assert_origin =
+            |label, live: ReplacementDefinition, baseline: Vec<ReplacementDefinition>, expected| {
+                let mut state = test_state_with_object(host, Zone::Battlefield, vec![live]);
+                let object = state.objects.get_mut(&host).unwrap();
+                object.incarnation = maker.incarnation;
+                object.base_replacement_definitions = baseline.into();
+                let definition = stored_replacement_definition(&state, selected)
+                    .expect("the selected slot is present in the host's live store");
+
+                assert_eq!(
+                    *template_host_creation_origin(&state, selected, definition).get(),
+                    TokenCreationOrigin {
+                        stack_entry: None,
+                        source_incarnation: expected,
+                    },
+                    "{label}"
+                );
+            };
+        assert_origin(
+            "the host's own definition at the selected slot",
+            printed.clone(),
+            vec![printed.clone()],
+            Some(maker),
+        );
+
+        // A matching baseline slot alone must not authorize a definition
+        // that identifies a grant, an external source, or captured runtime work.
+        for (label, definition) in [
+            (
+                "granted definition",
+                ReplacementDefinition {
+                    granting_object: Some(other),
+                    ..printed.clone()
+                },
+            ),
+            (
+                "externally sourced definition",
+                ReplacementDefinition {
+                    source_object: Some(other.object_id),
+                    ..printed.clone()
+                },
+            ),
+            (
+                "captured runtime continuation",
+                ReplacementDefinition {
+                    runtime_execute: Some(ReplacementContinuationId(1)),
+                    ..printed.clone()
+                },
+            ),
+        ] {
+            assert_origin(label, definition.clone(), vec![definition], None);
+        }
+
+        assert_origin(
+            "the same definition exists in the baseline, but at a different slot",
+            printed.clone(),
+            vec![
+                ReplacementDefinition::new(ReplacementEvent::DamageDone),
+                printed,
+            ],
+            None,
+        );
+    }
+
+    #[test]
+    fn a_replacement_stored_by_a_resolution_does_not_name_its_holder() {
+        let host = ObjectId(10);
+        let rid = ReplacementId {
+            source: host,
+            index: 0,
+        };
+        let own = ReplacementDefinition::new(ReplacementEvent::CreateToken);
+        let installed = ReplacementDefinition {
+            origin: crate::types::ability::DefinitionOrigin::Resolution,
+            ..own.clone()
+        };
+        for (definition, named) in [(own, true), (installed, false)] {
+            let state = test_state_with_object(host, Zone::Battlefield, vec![definition]);
+            let holder = ObjectIncarnationRef::from_object(&state.objects[&host]);
+            assert_eq!(
+                applied_host_creation_origin(&state, rid)
+                    .get()
+                    .source_incarnation,
+                named.then_some(holder)
+            );
+        }
+    }
+
+    #[test]
+    fn merged_prevention_retains_only_a_maker_shared_by_every_portion() {
+        use crate::types::ability::AbilityKind;
+
+        let shield = ObjectId(30);
+        let player = PlayerId(0);
+        let dealer = ObjectId(10);
+        let maker = ObjectIncarnationRef::of(shield, 4);
+        let continuation = PostReplacementContinuation::Template(Box::new(AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::NoOp,
+        )));
+        let application = Some((
+            AppliedReplacementKey::object(shield, 0),
+            PreventionApplicationScope::PerSource,
+        ));
+
+        for (first, second, expected) in [
+            (Some(maker), Some(maker), Some(maker)),
+            (Some(maker), Some(ObjectIncarnationRef::of(shield, 5)), None),
+            (
+                Some(maker),
+                Some(ObjectIncarnationRef::of(ObjectId(31), 4)),
+                None,
+            ),
+            (Some(maker), None, None),
+            (None, Some(maker), None),
+        ] {
+            let mut riders = Vec::new();
+            for (source_incarnation, offered, prevented) in [(first, 2, 2), (second, 3, 0)] {
+                let drain = mandatory_post_drain(
+                    continuation.clone(),
+                    DisplayOnly::new(TokenCreationOrigin {
+                        stack_entry: None,
+                        source_incarnation,
+                    }),
+                    shield,
+                    Some(player),
+                    HashSet::new(),
+                    ReplacedEventContext {
+                        source: Some(dealer),
+                        target: Some(TargetRef::Player(player)),
+                        amount: Some(prevented),
+                        damage_offered: Some(offered),
+                    },
+                );
+                queue_batch_prevention_rider(&mut riders, player, drain, application);
+            }
+
+            let [merged] = riders.as_slice() else {
+                panic!("portions of the same application must share one rider");
+            };
+            assert_eq!(
+                (merged.drain.damage_offered, merged.drain.event_amount),
+                (Some(5), Some(2))
+            );
+            assert_eq!(
+                *merged.drain.creation_origin.get(),
+                TokenCreationOrigin {
+                    stack_entry: None,
+                    source_incarnation: expected,
+                },
+                "{first:?} + {second:?}"
+            );
+        }
+    }
+
+    #[test]
     fn source_scoped_prevention_riders_merge_only_the_same_source_and_recipient() {
         let shield = ObjectId(30);
         let player = PlayerId(0);
@@ -27036,6 +27386,7 @@ mod tests {
                         target: TargetFilter::SelfRef,
                     },
                 ))),
+                Default::default(),
                 shield,
                 Some(player),
                 HashSet::new(),
@@ -27176,6 +27527,7 @@ mod tests {
             enters_attacking: false,
             // Single-faced fixture values: no other face to carry.
             double_faced: None,
+            creation_origin: Default::default(),
             attack_request: TokenAttackRequest::Unspecified,
             sacrifice_at: None,
             source_id: ObjectId(40),
@@ -32841,6 +33193,7 @@ mod tests {
             let spec = TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 blocking_choice: Default::default(),
                 characteristics: TokenCharacteristics {
                     display_name: "Soldier".to_string(),
@@ -33776,6 +34129,7 @@ mod tests {
             );
             let installed = state.install_post_replacement_drain(
                 PostReplacementDrain {
+                    creation_origin: Default::default(),
                     status: DrainStatus::Ready(PostReplacementContinuation::Template(Box::new(
                         lose_one_life(),
                     ))),
@@ -35024,6 +35378,7 @@ mod tests {
         TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             blocking_choice: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Test Token".to_string(),
@@ -40477,6 +40832,7 @@ mod tests {
         let squirrel_spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             blocking_choice: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Squirrel".to_string(),
@@ -40513,6 +40869,7 @@ mod tests {
         let plant_spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             blocking_choice: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Plant".to_string(),
@@ -40593,6 +40950,7 @@ mod tests {
             TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 blocking_choice: Default::default(),
                 characteristics: TokenCharacteristics {
                     display_name: name.to_string(),
@@ -40689,6 +41047,7 @@ mod tests {
         TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             blocking_choice: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: name.to_string(),
@@ -40924,6 +41283,7 @@ mod tests {
         let food_spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             blocking_choice: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Food".to_string(),
@@ -41362,6 +41722,7 @@ mod tests {
             controller: PlayerId(0),
             donor: None,
             double_faced: None,
+            creation_origin: Default::default(),
         };
         let rewritten = substitute_token_batch(view(), &TokenSubstitute::Copy(Box::new(copy)))
             .expect("a copy substitute rewrites its view");
@@ -41534,6 +41895,7 @@ mod tests {
         TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             blocking_choice: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: name.to_string(),
@@ -41795,6 +42157,7 @@ mod tests {
         let soldier_spec = TokenSpec {
             blocking_attacker: None,
             blocking_attacker_incarnation: None,
+            creation_origin: Default::default(),
             blocking_choice: Default::default(),
             characteristics: TokenCharacteristics {
                 display_name: "Soldier".to_string(),
@@ -42344,6 +42707,7 @@ mod tests {
             TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 blocking_choice: Default::default(),
                 characteristics: TokenCharacteristics {
                     display_name: name.to_string(),
@@ -42470,6 +42834,7 @@ mod tests {
             TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 blocking_choice: Default::default(),
                 characteristics: TokenCharacteristics {
                     display_name: name.to_string(),
@@ -42659,6 +43024,7 @@ mod tests {
             spec: Box::new(TokenSpec {
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
+                creation_origin: Default::default(),
                 blocking_choice: Default::default(),
                 characteristics: crate::types::proposed_event::TokenCharacteristics {
                     display_name: "Token".to_string(),
@@ -46281,6 +46647,128 @@ mod departed_token_park_tests {
         assert!(
             pending_candidates_are_current(runner.state(), &pending),
             "the substitute park reads current"
+        );
+    }
+
+    /// P9: `same_token_kind` ignores a presentation-only creation origin and
+    /// still refuses a real token-kind difference (spec and copy payloads).
+    #[test]
+    fn same_token_kind_ignores_creation_origin_and_keeps_other_differences() {
+        use crate::game::game_object::{DisplayIdentity, DisplaySource};
+        use crate::game::printed_cards::intrinsic_copiable_values;
+        use crate::game::zones::create_object;
+        use crate::types::card_type::CoreType;
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::game_state::GameState;
+        use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
+        use crate::types::player::PlayerId;
+        use crate::types::proposed_event::{
+            CopyTokenSpec, TokenAttackRequest, TokenCharacteristics, TokenHostRequest,
+        };
+        use crate::types::token_spec::{TokenCreationOrigin, TokenSpec};
+        use crate::types::zones::Zone;
+
+        let mut state = GameState::new_two_player(42);
+        let base = TokenSpec {
+            blocking_attacker: None,
+            blocking_attacker_incarnation: None,
+            blocking_choice: Default::default(),
+            creation_origin: Default::default(),
+            copied_face: None,
+            characteristics: TokenCharacteristics {
+                display_name: "Test Token".to_string(),
+                power: Some(1),
+                toughness: Some(1),
+                loyalty: None,
+                core_types: vec![CoreType::Creature],
+                subtypes: vec!["Soldier".to_string()],
+                supertypes: Vec::new(),
+                colors: vec![],
+                keywords: Vec::new(),
+            },
+            script_name: "w_1_1_soldier".to_string(),
+            static_abilities: Vec::new(),
+            enter_with_counters: Vec::new(),
+            tapped: false,
+            enters_attacking: false,
+            attack_request: TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id: ObjectId(999),
+            controller: PlayerId(0),
+            attach_to: TokenHostRequest::NotRequested,
+        };
+        let mut a = base.clone();
+        let mut b = base.clone();
+        a.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(70)),
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(3), 2)),
+        });
+        b.creation_origin = DisplayOnly::new(TokenCreationOrigin {
+            stack_entry: None,
+            source_incarnation: Some(ObjectIncarnationRef::of(ObjectId(4), 5)),
+        });
+        assert_ne!(
+            a.creation_origin.get(),
+            b.creation_origin.get(),
+            "reach: the two specs differ only in creation origin"
+        );
+        assert!(
+            super::same_token_kind(&state, &a, None, &b, None),
+            "specs differing only in creation origin keep the token kind"
+        );
+        let mut other = a.clone();
+        other.characteristics.display_name = "Other Token".to_string();
+        assert!(
+            !super::same_token_kind(&state, &a, None, &other, None),
+            "a real token-kind difference still refuses"
+        );
+
+        let donor = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Donor".to_string(),
+            Zone::Battlefield,
+        );
+        let values = intrinsic_copiable_values(&state.objects[&donor]);
+        let mk_copy = |origin: TokenCreationOrigin| CopyTokenSpec {
+            blocking_attacker: None,
+            values: Box::new(values.clone()),
+            display: DisplayIdentity {
+                display_source: DisplaySource::Token,
+                ..Default::default()
+            },
+            extra_keywords: Vec::new(),
+            additional_modifications: Vec::new(),
+            tapped: false,
+            enters_attacking: false,
+            attack_request: TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id: donor,
+            controller: PlayerId(0),
+            donor: None,
+            double_faced: None,
+            blocking_choice: Default::default(),
+            creation_origin: DisplayOnly::new(origin),
+        };
+        let copy_a = mk_copy(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(70)),
+            source_incarnation: None,
+        });
+        let copy_b = mk_copy(TokenCreationOrigin {
+            stack_entry: Some(ObjectId(71)),
+            source_incarnation: None,
+        });
+        assert_ne!(copy_a.creation_origin.get(), copy_b.creation_origin.get());
+        assert!(
+            super::same_token_kind(&state, &base, Some(&copy_a), &base, Some(&copy_b)),
+            "copy payloads differing only in creation origin keep the token kind"
+        );
+        let mut copy_other = copy_a.clone();
+        copy_other.values.name = "Other Donor".to_string();
+        assert!(
+            !super::same_token_kind(&state, &base, Some(&copy_a), &base, Some(&copy_other)),
+            "a real copy difference still refuses"
         );
     }
 }

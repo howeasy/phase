@@ -1,3 +1,4 @@
+use crate::types::ability::StackCreationSource;
 use crate::types::events::GameEvent;
 use crate::types::game_state::{ActivationResidual, GameState, PendingCast, WaitingFor};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
@@ -701,6 +702,10 @@ fn carry_trigger_provenance(
         chosen.unless_pay.clone_from(&pending.unless_pay);
     }
     let context = &pending.context;
+    if *context.stack_creation_source.get() == StackCreationSource::CapturedMaker {
+        chosen.context.stack_creation_source = context.stack_creation_source;
+        chosen.creation_origin = pending.creation_origin;
+    }
     if context.source_transformation_count.is_some() {
         chosen.set_source_transformation_count_recursive(context.source_transformation_count);
     }

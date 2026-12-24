@@ -139,6 +139,7 @@ pub fn resolve(
             // CR 608.2 (run boon-blockers-20261010): endure branches carry no
             // trigger-event context — None is a no-op.
             trigger_context: None,
+            creation_origin: ability.creation_origin,
         },
     );
 

@@ -1213,6 +1213,7 @@ pub fn resolve(
     if let Some(event) = &creation_departure_event {
         delayed_ability.set_creation_lookback_event_recursive(event);
     }
+    let maker = ability.creation_origin.get().source_incarnation;
     let source_context = delayed_source_context(state, ability, delayed_ability.source_id);
     if let Some(mut source_context) = source_context {
         // CR 105.4 + CR 608.2c: "of that color" in the condition names THIS
@@ -1244,7 +1245,14 @@ pub fn resolve(
                     .push(crate::types::ability::ChosenAttribute::Color(color));
             }
         }
+        // An unrecorded maker stays unknown: the rules source can be a card the
+        // creating ability only affected, or one its own cost moved.
+        if maker != Some(source_context.identity.reference) {
+            delayed_ability.capture_token_maker(maker);
+        }
         delayed_ability.set_trigger_source_recursive(source_context);
+    } else {
+        delayed_ability.capture_token_maker(maker);
     }
     // CR 603.7e: the delayed ability has the same source, so the same card.
     let copied_face = crate::game::token_presets::token_face(state, ability).cloned();

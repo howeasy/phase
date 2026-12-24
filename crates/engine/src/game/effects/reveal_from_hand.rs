@@ -64,12 +64,13 @@ pub fn resolve(
     // CR 701.20a: No eligible card to reveal → the "if you don't" branch fires.
     // This is equivalent to the player declining the optional reveal.
     if eligible.is_empty() {
-        run_on_decline_now(
+        let _ = run_on_decline_now(
             state,
             on_decline.as_deref(),
             controller,
             source_id,
             ability.context.chain_root_targets.clone(),
+            ability.creation_origin,
             events,
         );
         events.push(GameEvent::EffectResolved {
@@ -99,6 +100,7 @@ pub fn resolve(
             controller,
             ability.context.chain_root_targets.clone(),
         );
+        resolved.inherit_creation_origin_from(ability);
         if resolved.targets.is_empty() {
             resolved.push_target(TargetRef::Object(source_id));
         }
@@ -137,11 +139,12 @@ fn run_on_decline_now(
     controller: crate::types::player::PlayerId,
     source_id: crate::types::identifiers::ObjectId,
     chain_root_targets: Vec<TargetRef>,
+    creation_origin: crate::types::display_only::DisplayOnly<
+        crate::types::token_spec::TokenCreationOrigin,
+    >,
     events: &mut Vec<GameEvent>,
-) {
-    let Some(def) = on_decline else {
-        return;
-    };
+) -> Option<ResolvedAbility> {
+    let def = on_decline?;
     // CR 107.3 + CR 611.2: Seed the resolved ability with the source as its
     // object target so SelfRef-targeted effects (Tap SelfRef for reveal-lands)
     // tap the source land. Post-replacement effects from other paths go through
@@ -160,10 +163,12 @@ fn run_on_decline_now(
     // `build_resolved_from_def_with_chain_root`'s doc).
     let mut resolved =
         build_resolved_from_def_with_chain_root(def, source_id, controller, chain_root_targets);
+    resolved.inherit_creation_origin(creation_origin);
     if resolved.targets.is_empty() {
         resolved.push_target(TargetRef::Object(source_id));
     }
     let _ = super::resolve_ability_chain(state, &resolved, events, 0);
+    Some(resolved)
 }
 
 #[cfg(test)]
@@ -242,6 +247,78 @@ mod tests {
             state.objects.get(&source).unwrap().tapped,
             "on_decline Tap SelfRef should have tapped the source land"
         );
+    }
+
+    /// CR 111.1 + CR 608.2c: both resumed decline builds inherit the parent's
+    /// creation origin, and the hand-off carries the parent's chain facts.
+    #[test]
+    fn decline_builds_inherit_creation_origin() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(77)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(1),
+                2,
+            )),
+        };
+        let chain_root_targets = vec![TargetRef::Player(PlayerId(1))];
+
+        // (a) Eligible hand: the parked decline branch.
+        let mut state = GameState::new_two_player(42);
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Gilt-Leaf Palace".to_string(),
+            Zone::Battlefield,
+        );
+        let elf = create_object(
+            &mut state,
+            CardId(2),
+            PlayerId(0),
+            "Llanowar Elves".to_string(),
+            Zone::Hand,
+        );
+        {
+            let obj = state.objects.get_mut(&elf).unwrap();
+            obj.card_types.core_types = vec![CoreType::Creature];
+            obj.card_types.subtypes = vec!["Elf".to_string()];
+        }
+        let mut ability = reveal_ability(source, PlayerId(0));
+        ability.creation_origin = DisplayOnly::new(origin);
+        ability.context.chain_root_targets = chain_root_targets.clone();
+        let mut events = Vec::new();
+        resolve(&mut state, &ability, &mut events).unwrap();
+        let parked = state
+            .active_ability_continuation()
+            .expect("the decline branch is parked");
+        assert_eq!(parked.chain.creation_origin.get(), &origin);
+        assert_eq!(parked.chain.context.chain_root_targets, chain_root_targets);
+
+        // (b) Empty eligible hand: the inline decline build.
+        let mut state = GameState::new_two_player(42);
+        let source = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Gilt-Leaf Palace".to_string(),
+            Zone::Battlefield,
+        );
+        let def = tap_self_ability();
+        let built = run_on_decline_now(
+            &mut state,
+            Some(&def),
+            PlayerId(0),
+            source,
+            chain_root_targets.clone(),
+            DisplayOnly::new(origin),
+            &mut Vec::new(),
+        )
+        .expect("inline decline build runs");
+        assert_eq!(built.creation_origin.get(), &origin);
+        assert_eq!(built.context.chain_root_targets, chain_root_targets);
     }
 
     #[test]

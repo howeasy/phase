@@ -9,8 +9,9 @@
 use engine::analysis::decision_template::{IterationCount, PinnedDecision};
 use engine::analysis::loop_check::ShortcutResponse;
 use engine::analysis::repetition_delta::{
-    certified_leaf_for_tests, insert_tally_for_tests, layout_for_tests, predicted_run_for_tests,
-    repetition_state_diff, GrowthLeaf, InsertTally, ObjectLaw, Placement,
+    certified_leaf_for_tests, clear_slice_trace, insert_tally_for_tests, layout_for_tests,
+    predicted_run_for_tests, repetition_state_diff, take_slice_trace, GrowthLeaf, InsertTally,
+    ObjectLaw, Placement,
 };
 use engine::analysis::resource::{
     ObjectGrowthVerdict, PeriodSignature, ResourceAxis, SignatureScope,
@@ -30,11 +31,12 @@ use engine::types::ability::{Effect, TapStateChange, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{CastPaymentMode, GameState, LoopDetectionMode, WaitingFor};
-use engine::types::identifiers::{CardId, ObjectId};
+use engine::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
 use engine::types::interaction::{
     InteractionShortcutPreviewEntry, InteractionShortcutPreviewFamily,
 };
 use engine::types::phase::Phase;
+use engine::types::resolved_commands::{ResolvedRulesCommand, ResolvedTokenBody};
 use engine::types::zones::Zone;
 
 use crate::loop_period_remade_token_source::{
@@ -1132,6 +1134,166 @@ fn a_doubling_take_applies_its_middle_repetitions() {
     assert_taken(board.state(), taken, 6, 2, [[2, 2], [2, 64]]);
 }
 
+/// Compare the middle of a real applied take with the journal of the same performed take.
+#[test]
+fn a_doubling_take_matches_performed_origins_from_previous_repetition_creators() {
+    use engine::analysis::repetition_delta::{certify, slice_between};
+    use engine::game::game_object::ObjectIncarnationRefExt;
+    use engine::game::period_batch;
+    use engine::types::token_spec::TokenCreationOrigin;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut board = board(1, 6, &[], LoopDetectionMode::Interactive);
+    assert_eq!(board.repetition(Order::Printed), Stop::Offer);
+    let offer = board.state();
+    let count = 6;
+    let mut batched = offer.clone();
+    reset_take_cost();
+    clear_slice_trace();
+    take_recorded(&mut batched, count);
+    let records = take_cost_records();
+    let [record] = &records[..] else {
+        panic!("one real take record");
+    };
+    assert_eq!(record.delivered, count);
+    assert!(record.applied > 0);
+    assert_eq!(record.cycles.len(), 3);
+    let trace = take_slice_trace();
+
+    let mut performed = offer.clone();
+    reset_take_cost();
+    arm_repetition_capture();
+    {
+        let _every = PerformEveryRepetition::enter();
+        take_recorded(&mut performed, count);
+    }
+    let records = take_cost_records();
+    let [control] = &records[..] else {
+        panic!("one real control take record");
+    };
+    assert_eq!((control.delivered, control.applied), (count, 0));
+    let captures = take_repetition_captures();
+    assert_eq!(captures.len(), count as usize);
+    assert_eq!(
+        (named(&batched, SCUTE), named(&performed, SCUTE)),
+        (128, 128)
+    );
+
+    let commands: Vec<_> = captures
+        .iter()
+        .map(|cycle| slice_between(&cycle.start, &cycle.end).expect("performed journal"))
+        .collect();
+    // The first two repetitions are measured and the last is performed with tallying.
+    // Use only token refs from the performed captures corresponding to the applied middle.
+    let middle = 2..2 + record.applied as usize;
+    assert_eq!(middle.end, captures.len() - 1);
+    let mut expected = BTreeMap::new();
+    for index in middle {
+        let start = &captures[index].start;
+        let prior: BTreeMap<_, _> = commands[index - 1]
+            .entries
+            .iter()
+            .filter_map(|row| match row.command.as_ref()? {
+                ResolvedRulesCommand::TokenCreation(command) => {
+                    let pin = command.object;
+                    let live = start.objects.get(&pin.object_id)?;
+                    (live.zone == Zone::Battlefield
+                        && ObjectIncarnationRef::from_object(live) == pin)
+                        .then_some((pin.object_id, pin))
+                }
+                _ => None,
+            })
+            .collect();
+        let current = &commands[index];
+        let before = expected.len();
+        for row in &current.entries {
+            let Some(ResolvedRulesCommand::TokenCreation(command)) = &row.command else {
+                continue;
+            };
+            let ResolvedTokenBody::Copy { copy, .. } = &command.body else {
+                continue;
+            };
+            if copy.values.name != SCUTE {
+                continue;
+            }
+            let Some(&pin) = prior.get(&copy.source_id) else {
+                continue;
+            };
+            let mut removals = current.entries.iter().filter_map(|row| {
+                let ResolvedRulesCommand::StackRemoval(command) = row.command.as_ref()? else {
+                    return None;
+                };
+                let source = command.entry.ability()?.trigger_source.as_ref()?;
+                (source.identity.reference == pin).then_some(command.entry.id)
+            });
+            let entry = removals
+                .next()
+                .expect("the creator's performed stack removal");
+            assert!(removals.next().is_none(), "unique removal for {pin:?}");
+            let origin = TokenCreationOrigin {
+                stack_entry: Some(entry),
+                source_incarnation: Some(pin),
+            };
+            assert_eq!(*copy.creation_origin.get(), origin);
+            assert!(expected.insert(command.object, origin).is_none());
+        }
+        assert!(
+            expected.len() > before,
+            "prior-pass creators in repetition {}",
+            index + 1
+        );
+    }
+
+    let mut traced = BTreeSet::new();
+    for token in trace
+        .iter()
+        .filter(|row| row.stage == "expand")
+        .flat_map(|row| &row.tokens)
+    {
+        if let Some(origin) = expected.get(&token.object) {
+            assert_eq!(&token.origin, origin, "live expand for {:?}", token.object);
+            traced.insert(token.object);
+        }
+    }
+    assert!(
+        traced.iter().eq(expected.keys()),
+        "all middle refs were expanded"
+    );
+
+    // The real take retires its action journal. Apply the certified middle directly to
+    // inspect the exact commands it re-records before that retirement.
+    let [first, second, third, ..] = &captures[..] else {
+        panic!("need the measured pair and the first applied start");
+    };
+    let delta = certify(
+        [&first.start, &second.start, &third.start],
+        GameState::clone,
+        P0,
+    )
+    .expect("the performed pair certifies");
+    let mut applied = third.start.clone();
+    assert_eq!(
+        period_batch::apply(&mut applied, &delta, record.applied),
+        Ok(())
+    );
+    let journal = slice_between(&third.start, &applied).expect("applied journal before retirement");
+    let mut actual = BTreeMap::new();
+    for row in &journal.entries {
+        let Some(ResolvedRulesCommand::TokenCreation(command)) = &row.command else {
+            continue;
+        };
+        if expected.contains_key(&command.object) {
+            let ResolvedTokenBody::Copy { copy, .. } = &command.body else {
+                panic!("the applied command for {:?} is not a copy", command.object);
+            };
+            assert!(actual
+                .insert(command.object, *copy.creation_origin.get())
+                .is_none());
+        }
+    }
+    assert_eq!(actual, expected);
+}
+
 /// S1: at three and four seats every seat passes between two Scute triggers' resolutions
 /// (CR 117.3d + CR 117.4), and board G is still certified by its doubling law: offered at the
 /// ceiling's count, 2(2^k − 1) ≤ 16 000 gives 12, and a take of six applies three repetitions.
@@ -1568,6 +1730,249 @@ fn a_performed_doubling_take_drains_its_last_run() {
         (512, 2 * (2usize.pow(8) - 1), (8, 8, 8, 0))
     );
     assert_eq!(created, vec![2, 256]);
+}
+
+/// P9-ProvenanceMovement (CR 608.2c + CR 111.1): the take of nine tallies
+/// the last repetition's 510 later Scute triggers 3..512; each tallied member's
+/// moved copy command carries its own stack entry and its own Scute occurrence,
+/// never the template member's entry.
+#[test]
+fn a_tallied_doubling_take_moves_each_members_own_stack_entry_into_its_copy_origin() {
+    let mut board = board(1, 6, &[], LoopDetectionMode::Interactive);
+    assert_eq!(board.repetition(Order::Printed), Stop::Offer);
+    let offer = board.state().clone();
+    reset_take_cost();
+    clear_slice_trace();
+    let mut taken = offer.clone();
+    let result = take_recorded(&mut taken, 9);
+    let records = take_cost_records();
+    let record = records.last().expect("the take is recorded");
+    assert_eq!(
+        (
+            record.count,
+            record.delivered,
+            record.cycles.len(),
+            record.applied
+        ),
+        (9, 9, 3, 6),
+        "reach guard: paired counts [2,2] on board G"
+    );
+    assert_eq!(created_per_repetition(&result.events), vec![2, 2]);
+    assert_eq!(named(&taken, SCUTE), 1024, "reach: 2 * 2^9 Scutes");
+    assert!(
+        record.applied > 0,
+        "reach: applied repetitions reached expand/advance_identities"
+    );
+
+    let trace = take_slice_trace();
+    let tallied: Vec<_> = trace
+        .iter()
+        .filter(|slice| slice.stage == "tally_members")
+        .collect();
+    assert!(
+        tallied.len() >= 510,
+        "reach: the last run's members 3..512 are tallied: {}",
+        tallied.len()
+    );
+    let mut members = std::collections::BTreeSet::new();
+    for slice in &tallied {
+        let member = slice.member_entry.expect("tallied member entry");
+        let template = slice.template_entry.expect("tallied template entry");
+        let binding = slice.binding_source.expect("tallied member binding source");
+        assert_ne!(member, template, "a tallied member is not the template");
+        let copy = slice
+            .tokens
+            .iter()
+            .find(|token| token.name == SCUTE)
+            .expect("each tallied Scute member moves its copy command");
+        assert_eq!(
+            copy.origin.stack_entry,
+            Some(member),
+            "the moved copy names this member's own stack entry"
+        );
+        assert_eq!(
+            copy.origin.source_incarnation,
+            Some(binding),
+            "the moved copy names this member's own Scute occurrence"
+        );
+        assert!(
+            slice
+                .tokens
+                .iter()
+                .all(|token| token.origin.stack_entry != Some(template)),
+            "no moved member inherits the template member's entry {template:?}"
+        );
+        members.insert(member);
+    }
+    assert_eq!(
+        members.len(),
+        tallied.len(),
+        "each tallied member has one own entry"
+    );
+}
+
+/// CR 707.2 + CR 603.6a: taking the Kiki-Jiki loop performs each repetition. Its
+/// copy names Kiki-Jiki, and the copy's Goblin names that copy and its own trigger.
+#[test]
+fn a_performed_kiki_repetition_names_its_own_copy_and_etb_entry() {
+    let db = shared_card_db().expect("the integration card database");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kiki = scenario.add_real_card(P0, "Kiki-Jiki, Mirror Breaker", Zone::Battlefield, db);
+    let instigator = scenario.add_real_card(P0, "Goblin Instigator", Zone::Battlefield, db);
+    scenario.add_real_card(P0, "Intruder Alarm", Zone::Battlefield, db);
+    let mut runner = scenario.build();
+    runner.state_mut().loop_detection = LoopDetectionMode::Interactive;
+    for _ in 0..6 {
+        runner.activate(kiki, 0).target_object(instigator).resolve();
+        if offered_count(runner.state()).is_some() {
+            break;
+        }
+    }
+    let offer = runner.state().clone();
+    assert!(
+        offered_count(&offer).is_some(),
+        "reach guard: the Kiki-Jiki copy period is offered: {:?}",
+        offer.waiting_for
+    );
+    reset_take_cost();
+    let mut taken = offer.clone();
+    let taken_events = take_recorded(&mut taken, 10).events;
+    let records = take_cost_records();
+    let record = records.last().expect("the take is recorded");
+    assert_eq!(record.applied, 0, "this board is performed: {record:?}");
+    assert_eq!(
+        record.delivered, record.count,
+        "every declared repetition was delivered: {record:?}"
+    );
+    // CR 732.1b: the action record keeps only the first and last performed
+    // repetition's events; the middle repetitions are elided. Each kept
+    // repetition creates its Kiki copy and that copy's Goblin token.
+    let retained = created_per_repetition(&taken_events);
+    assert_eq!(
+        retained,
+        vec![2, 2],
+        "the recorded events keep the first and last performed repetition's Kiki copy and Goblin token: {record:?}"
+    );
+    assert_eq!(
+        named(&taken, "Goblin Instigator"),
+        named(&offer, "Goblin Instigator") + record.delivered as usize,
+        "every performed repetition leaves one fresh copy beside the offered board's: {record:?}"
+    );
+    assert_eq!(
+        named(&taken, "Goblin"),
+        named(&offer, "Goblin") + record.delivered as usize,
+        "every performed copy's ETB creates its own Goblin token: {record:?}"
+    );
+    let mut copies = Vec::new();
+    let mut entries = std::collections::BTreeSet::new();
+    for event in &taken_events {
+        let GameEvent::TokenCreated {
+            object_id,
+            name,
+            stack_entry,
+            source_incarnation,
+            ..
+        } = event
+        else {
+            continue;
+        };
+        let source = source_incarnation.get().expect("a public maker is named");
+        if name == "Goblin Instigator" {
+            assert_eq!(source.object_id, kiki);
+            copies.push(*object_id);
+        } else {
+            assert_eq!(Some(&source.object_id), copies.last(), "{name}");
+        }
+        entries.insert(stack_entry.get().expect("made by a stack entry"));
+    }
+    assert_eq!(
+        (copies.len(), entries.len()),
+        (2, 4),
+        "each has its own entry"
+    );
+}
+
+/// CR 608.2c + CR 400.7: Kiki-Jiki returns as a new object in every performed
+/// repetition, and each Angel copy names the Kiki-Jiki that made it.
+#[test]
+fn a_performed_repetition_names_the_reentered_creator_that_made_its_copy() {
+    let db = shared_card_db().expect("the integration card database");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kiki = scenario.add_real_card(P0, "Kiki-Jiki, Mirror Breaker", Zone::Battlefield, db);
+    let angel = scenario.add_real_card(P0, "Restoration Angel", Zone::Battlefield, db);
+    let mut runner = scenario.build();
+    runner.state_mut().loop_detection = LoopDetectionMode::Interactive;
+    for _ in 0..6 {
+        runner
+            .activate(kiki, 0)
+            .target_objects(&[angel, kiki])
+            .accept_optional()
+            .resolve();
+        if offered_count(runner.state()).is_some() {
+            break;
+        }
+    }
+    let offer = runner.state().clone();
+    assert!(
+        offered_count(&offer).is_some(),
+        "reach guard: the Restoration Angel blink period is offered: {:?}",
+        offer.waiting_for
+    );
+    let template_incarnation = offer
+        .resolved_rules_journal
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry.command.as_ref()? {
+            ResolvedRulesCommand::TokenCreation(command) => {
+                let ResolvedTokenBody::Copy { copy, .. } = &command.body else {
+                    return None;
+                };
+                (copy.values.name == "Restoration Angel")
+                    .then(|| {
+                        copy.creation_origin
+                            .get()
+                            .source_incarnation
+                            .map(|s| s.incarnation)
+                    })
+                    .flatten()
+            }
+            _ => None,
+        })
+        .max()
+        .expect("reach: the measured repetition's Angel copy carries an origin");
+    reset_take_cost();
+    let mut taken = offer.clone();
+    let taken_events = take_recorded(&mut taken, 10).events;
+    let records = take_cost_records();
+    let record = records.last().expect("the take is recorded");
+    assert!(
+        record.delivered >= 2,
+        "reach: the take delivered repetitions: {record:?}"
+    );
+
+    assert_eq!(record.applied, 0, "this board is performed: {record:?}");
+    let makers: Vec<_> = taken_events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::TokenCreated {
+                name,
+                source_incarnation,
+                ..
+            } if name == "Restoration Angel" => *source_incarnation.get(),
+            _ => None,
+        })
+        .collect();
+    // CR 732.1b: the events keep the first and the last performed repetition.
+    let [first, last] = makers[..] else {
+        panic!("{makers:?}");
+    };
+    assert_eq!([first.object_id, last.object_id], [kiki; 2]);
+    assert!(
+        template_incarnation < first.incarnation && first.incarnation < last.incarnation,
+        "template {template_incarnation}, then {makers:?}"
+    );
 }
 
 /// CR 732.2a + CR 401.2: board G beside Carnival of Souls ("Whenever a creature enters, you lose 1

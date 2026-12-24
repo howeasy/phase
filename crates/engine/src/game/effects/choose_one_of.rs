@@ -65,6 +65,9 @@ pub fn resolve(
             replacement_applied: ability.replacement_applied.clone(),
             players,
             trigger_context,
+            // CR 111.1 + CR 608.2c: inherit the resolving instruction's origin
+            // into the chosen branch.
+            creation_origin: ability.creation_origin,
         },
     );
 
@@ -86,6 +89,10 @@ pub(crate) struct PromptRequest {
     pub replacement_applied: HashSet<AppliedReplacementKey>,
     pub players: Vec<PlayerId>,
     pub trigger_context: Option<ResolvingTriggerContext>,
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin inherited by
+    /// the selected branch.
+    pub creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 pub(crate) fn prompt_next(state: &mut GameState, request: PromptRequest) {
@@ -99,6 +106,7 @@ pub(crate) fn prompt_next(state: &mut GameState, request: PromptRequest) {
         replacement_applied,
         mut players,
         trigger_context,
+        creation_origin,
     } = request;
     let Some(player) = players.first().copied() else {
         return;
@@ -110,6 +118,7 @@ pub(crate) fn prompt_next(state: &mut GameState, request: PromptRequest) {
         controller,
         source_id,
         branches,
+        creation_origin,
         branch_descriptions,
         parent_occurrences,
         context,
@@ -154,6 +163,7 @@ pub(crate) fn resume_pending(state: &mut GameState, _events: &mut Vec<GameEvent>
             // CR 608.2: thread the frame's STORED context (never recapture —
             // at priority time a fresh capture returns None).
             trigger_context: pending.trigger_context,
+            creation_origin: pending.creation_origin,
         },
     );
 }
@@ -170,6 +180,10 @@ pub(crate) struct BranchSelection {
     pub remaining_players: Vec<PlayerId>,
     pub trigger_context: Option<ResolvingTriggerContext>,
     pub index: usize,
+    /// CR 111.1 + CR 608.2c: presentation-only creation origin inherited by
+    /// the selected branch.
+    pub creation_origin:
+        crate::types::display_only::DisplayOnly<crate::types::token_spec::TokenCreationOrigin>,
 }
 
 pub(crate) fn resolve_branch(
@@ -189,6 +203,7 @@ pub(crate) fn resolve_branch(
         remaining_players,
         trigger_context,
         index,
+        creation_origin,
     } = selection;
     let Some(branch) = branches.get(index) else {
         return Err(EffectError::InvalidParam(format!(
@@ -210,10 +225,12 @@ pub(crate) fn resolve_branch(
             // CR 608.2: copy the STORED prompt-time context forward (never
             // re-capture — the event is already None at branch time).
             trigger_context: trigger_context.clone(),
+            creation_origin,
         });
     }
 
     let mut resolved = build_resolved_from_def(branch, source_id, controller);
+    resolved.inherit_creation_origin(creation_origin);
     resolved.context = context;
     let instruction_card_type = resolved.context.branch_instruction_card_type.take();
     if resolved.instruction_card_type.is_some() {
@@ -1246,6 +1263,76 @@ mod tests {
                     "a self-controlled extra-instance static must not double the choice"
                 );
             }
+            other => panic!("expected ChooseOneOfBranch, got {other:?}"),
+        }
+    }
+
+    /// P7: the parked branch prompt carries the resolving ability's creation
+    /// origin; a legacy prompt without the field defaults to empty.
+    #[test]
+    fn choose_one_of_branch_prompt_preserves_creation_origin() {
+        use crate::types::display_only::DisplayOnly;
+        use crate::types::token_spec::TokenCreationOrigin;
+
+        let mut state = GameState::new_two_player(42);
+        let branch = AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::Draw {
+                count: QuantityExpr::Fixed { value: 1 },
+                target: TargetFilter::Controller,
+            },
+        );
+        let mut ability = ResolvedAbility::new(
+            Effect::ChooseOneOf {
+                chooser: PlayerFilter::Controller,
+                branches: vec![branch],
+                kind: ChooseOneOfKind::Ordinary,
+            },
+            Vec::new(),
+            ObjectId(1),
+            PlayerId(0),
+        );
+        let origin = TokenCreationOrigin {
+            stack_entry: Some(ObjectId(66)),
+            source_incarnation: Some(crate::types::identifiers::ObjectIncarnationRef::of(
+                ObjectId(1),
+                5,
+            )),
+        };
+        ability.creation_origin = DisplayOnly::new(origin);
+        let mut events = Vec::new();
+        resolve(&mut state, &ability, &mut events).expect("choice resolves");
+        let WaitingFor::ChooseOneOfBranch {
+            creation_origin, ..
+        } = &state.waiting_for
+        else {
+            panic!("expected ChooseOneOfBranch, got {:?}", state.waiting_for);
+        };
+        assert_eq!(*creation_origin.get(), origin);
+        let wire = serde_json::to_value(&state.waiting_for).expect("prompt serializes");
+        let back: WaitingFor = serde_json::from_value(wire.clone()).expect("prompt round-trips");
+        let WaitingFor::ChooseOneOfBranch {
+            creation_origin, ..
+        } = back
+        else {
+            panic!("expected ChooseOneOfBranch");
+        };
+        assert_eq!(*creation_origin.get(), origin);
+        let mut legacy = wire;
+        if let Some(data) = legacy
+            .get_mut("data")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            data.remove("creation_origin");
+        }
+        let decoded: WaitingFor = serde_json::from_value(legacy).expect("legacy prompt decodes");
+        match decoded {
+            WaitingFor::ChooseOneOfBranch {
+                creation_origin, ..
+            } => assert!(
+                creation_origin.get().is_empty(),
+                "an old branch prompt defaults to the empty origin"
+            ),
             other => panic!("expected ChooseOneOfBranch, got {other:?}"),
         }
     }
