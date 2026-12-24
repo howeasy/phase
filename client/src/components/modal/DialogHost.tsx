@@ -333,7 +333,9 @@ export function PeekRestoreTab({
       type="button"
       data-peek-restore=""
       data-restore-beside-menu={besideMenu ? "" : undefined}
-      style={inLog && slot !== null ? slot : undefined}
+      // The phone's sheet leaves `data-log-open` unset, so the classes that move the square to
+      // the right don't apply there: set its side and its size here.
+      style={inLog && slot !== null ? ({ ...slot, left: "auto", "--spacing": "4px" } as CSSProperties) : undefined}
       // The Un-actions button stands clear of a restore tab on its side of the screen (`UnActionsMenu`).
       data-peek-tab={square ? "square" : ""}
       onClick={onClick}
