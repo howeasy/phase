@@ -8493,6 +8493,7 @@ mod tests {
 
         // Hostile per-viewer JSON absence over every scalar prompt carrier.
         let prompts: Vec<(&str, WaitingFor)> = vec![
+            ("PopulateChoice", state.waiting_for.clone()),
             (
                 "VoteChoice",
                 WaitingFor::VoteChoice {
@@ -8587,7 +8588,10 @@ mod tests {
                     .and_then(|order| order.resume_after_ordering.as_deref())
                     .expect("the waiting prompt reaches every viewer");
                 let empty = |prompt: &WaitingFor| match prompt {
-                    WaitingFor::VoteChoice {
+                    WaitingFor::PopulateChoice {
+                        creation_origin, ..
+                    }
+                    | WaitingFor::VoteChoice {
                         creation_origin, ..
                     }
                     | WaitingFor::ChooseOneOfBranch {
@@ -10898,6 +10902,7 @@ mod tests {
             controller: PlayerId(0),
             source_id: ObjectId(1),
             branches: Vec::new(),
+            creation_origin: Default::default(),
             branch_descriptions: Vec::new(),
             parent_occurrences: Default::default(),
             context: SpellContext {
