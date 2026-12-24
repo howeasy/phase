@@ -901,7 +901,9 @@ async fn depart_lapsed_seats(
 }
 
 /// What a table is told of the `departed` seats that are out of `session`: that
-/// each conceded, and, where nobody else is away, that it waits no longer.
+/// each conceded, and, where nobody else is away, that it waits no longer. A
+/// player who is back already, to watch, is not named as conceding: a client
+/// leaves the game on a `Conceded` naming itself, and the board shows them out.
 fn departure_notices(
     session: &GameSession,
     departed: &[PlayerId],
@@ -912,7 +914,10 @@ fn departure_notices(
         .copied()
         .filter(|&seat| session.is_out_of_running_game(seat))
         .collect();
-    let conceded = out.iter().map(|&player| ServerMessage::Conceded { player });
+    let conceded = out
+        .iter()
+        .filter(|seat| !session.connected[usize::from(seat.0)])
+        .map(|&player| ServerMessage::Conceded { player });
     let back = out
         .iter()
         .filter(|&&seat| may_announce_return(session, seat))
@@ -8952,8 +8957,9 @@ async fn announce_revived_seats(
 /// The seats whose lapse may act on `session` at `as_of`, soonest deadline
 /// first: those not out of the running game
 /// ([`GameSession::is_out_of_running_game`]) that have a lapsed record. A seat a
-/// takeback revived waits until the table has been told of it. Read afresh under the session and registry guards, since a
-/// seat may have returned or been knocked out since the sweep observed it.
+/// takeback revived waits until the table has been told of it. Read afresh
+/// under the session and registry guards, since a seat may have returned or been
+/// knocked out since the sweep observed it.
 fn lapsed_seats(
     reconnect: &server_core::reconnect::ReconnectManager,
     session: &GameSession,
@@ -62842,7 +62848,7 @@ mod eliminated_seat_grace_tests {
         t.server.abort();
     }
 
-    /// CR 104.3a: the batch itself stops where the game ends. The sweep never
+    /// CR 104.2a: the batch itself stops where the game ends. The sweep never
     /// plans such a batch, so it is handed to the session here.
     #[tokio::test]
     async fn a_departure_batch_stops_at_game_over() {
@@ -63853,6 +63859,33 @@ mod eliminated_seat_grace_tests {
         t.sweep().await;
         assert!(t.eliminated(1).await);
         assert!(t.returns(1).await);
+        t.server.abort();
+    }
+
+    /// After a panic the notices are read afresh, and the seat may be watching
+    /// by then. A client leaves the game on a `Conceded` naming itself.
+    #[tokio::test]
+    async fn a_seat_back_to_watch_is_not_told_that_it_conceded() {
+        async fn notices(t: &Table) -> Vec<ServerMessage> {
+            let session = lock_session(&t.app.sessions, &t.code)
+                .await
+                .expect("session");
+            let key = &session.full_runtime.as_ref().expect("a Full game").key;
+            departure_notices(&session, &[PlayerId(1)], key)
+        }
+
+        let mut t = table(4, 0, None).await;
+        t.close(1).await;
+        t.lapse(1).await;
+        t.sweep().await;
+        assert!(t.eliminated(1).await, "reach guard");
+        let away = notices(&t).await;
+        assert_eq!(departures_sent(&away), [Some(1)]);
+        assert!(says_it_is_back(&away));
+        assert!(t.returns(1).await);
+        let watching = notices(&t).await;
+        assert!(departures_sent(&watching).is_empty(), "{watching:?}");
+        assert!(says_it_is_back(&watching), "the table waits no longer");
         t.server.abort();
     }
 
