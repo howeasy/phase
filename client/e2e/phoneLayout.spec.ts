@@ -212,6 +212,19 @@ async function seatBadges(page: Page, seat: number, withLife = true) {
   }, withLife);
 }
 
+/** Whether the "Next up" pill lies over a split header's name. */
+function nameUnderNextUp(page: Page, seat: number) {
+  return page.getByTestId(`opponent-seat-header-${seat}`).evaluate((header) => {
+    const pill = header.querySelector("[data-next-up]")?.getBoundingClientRect();
+    const name = header.querySelector("[data-seat-name]")!;
+    const box = name.getBoundingClientRect();
+    if (!pill || box.top >= name.parentElement!.getBoundingClientRect().bottom - 1) return false;
+    // The capitals fill the middle of the line box; the rest is leading.
+    const top = box.top + box.height * 0.2;
+    return pill.left < box.right - 0.5 && pill.right > box.left + 0.5 && pill.bottom > top + 0.5;
+  });
+}
+
 /** The settled roll with commander names: how the long names end, whether every part is on screen, and its rows. */
 async function longNameRoll(page: Page) {
   const snapshot = await (await page.waitForFunction((commander) => {
@@ -324,6 +337,7 @@ for (const { width, height } of PHONES) {
             });
             expect(sliver, `seat ${seat}'s name`).toBe(false);
           }
+          if (layout === "split") expect(await nameUnderNextUp(page, seat), `seat ${seat}'s name`).toBe(false);
           if (load === "one") {
             expect(badges).toEqual(["Monarch"]);
             continue;
@@ -359,9 +373,9 @@ for (const { width, height } of PHONES) {
       expect(await more.evaluate((chip) => {
         const box = chip.getBoundingClientRect();
         const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-        // On the shortest screen a "Choose: …" button lies over this header, on main too. The tap may be that
-        // button's, but never the chip's or another part of the header's.
-        return !!hit && (hit.hasAttribute("data-hud-target") || !chip.closest("[data-player-hud]")!.contains(hit));
+        // On the shortest screen a "Choose: …" button lies over this header, on main too.
+        return !!hit && (hit.hasAttribute("data-hud-target")
+          || (window.innerHeight <= 320 && !!hit.closest("button")?.textContent?.startsWith("Choose: ")));
       })).toBe(true);
     });
 
@@ -899,5 +913,19 @@ for (const { width, height } of [{ width: 320, height: 700 }, { width: 375, heig
         }
       });
     }
+  });
+}
+
+// Split headers give badges a row of their own at any width once one would be cut.
+for (const { width, height } of [{ width: 1366, height: 1024 }, { width: 1920, height: 1080 }]) {
+  test.describe(`${width}x${height}`, () => {
+    test.use({ viewport: { width, height } });
+    test("the next player's name in a split header is clear of the \"Next up\" pill", async ({ page }) => {
+      await openSave(page, JSON.stringify(withBadges(sceneState("board", 4), [1, 2], "many")), "split");
+      await settled(page);
+      await expect(page.getByTestId("opponent-seat-header-1").locator("[data-next-up]")).toBeVisible();
+      expect(await nameUnderNextUp(page, 1)).toBe(false);
+      expect((await seatBadges(page, 1)).wrong).toEqual([]);
+    });
   });
 }
