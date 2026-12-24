@@ -100,8 +100,8 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const badgeScale = compact ? "[&>*]:scale-[0.62]" : "[&>*]:scale-75";
   const identityWidth = compact ? "w-[min(72%,18rem)]" : "w-[min(64%,28rem)]";
   // When a badge would be cut beside the life total, the badges take a row of their own under it: the header is
-  // taller than one row, so the identity block moves up by half that row and the header keeps its size. Not while
-  // the "Next up" pill sits on the header's top edge: then the name stays and the row hangs lower. The row is
+  // taller than one row, so the identity block moves up by half that row and the header keeps its size; less while
+  // the "Next up" pill sits on the header's top edge, so that the name stays under it. The row is
   // as wide as the header, clear of the kick button and, in the first seat, of the menu button drawn over it.
   const ownRowWidth = compact ? "w-[calc(100%/0.72_-_2px)]" : "w-[calc(100%/0.64_-_2px)]";
   const badgePointer = isValidPlayerTarget ? "pointer-events-none" : "pointer-events-auto";
@@ -225,7 +225,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         />
       ) : null}
       <div
-        className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 [[data-player-hud]:not(:has([data-next-up]))_&]:has-[.hud-badges-own-row]:top-[calc(50%_-_0.625rem)] ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"}`}
+        className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 has-[.hud-badges-own-row]:top-[calc(50%_-_0.625rem)] [[data-player-hud]:has([data-next-up])_&]:has-[.hud-badges-own-row]:top-[calc(50%_-_0.375rem)] ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"}`}
         data-turn-active={turnActive ? "true" : undefined}
         style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
       >

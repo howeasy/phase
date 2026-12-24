@@ -212,6 +212,15 @@ async function seatBadges(page: Page, seat: number, withLife = true) {
   }, withLife);
 }
 
+/** How far a split header's badges reach below it, where the seat's hand is drawn over them. */
+function badgesBelowHeader(page: Page, seat: number) {
+  return page.getByTestId(`opponent-seat-header-${seat}`).evaluate((header) => {
+    const bottom = header.getBoundingClientRect().bottom;
+    const boxes = Array.from(header.querySelectorAll('[role="img"], [role="button"][aria-label^="More badges"]'), (badge) => badge.getBoundingClientRect());
+    return Math.max(0, ...boxes.filter((box) => box.width > 0).map((box) => box.bottom - bottom));
+  });
+}
+
 /** Whether the "Next up" pill lies over a split header's name. */
 function nameUnderNextUp(page: Page, seat: number) {
   return page.getByTestId(`opponent-seat-header-${seat}`).evaluate((header) => {
@@ -337,7 +346,10 @@ for (const { width, height } of PHONES) {
             });
             expect(sliver, `seat ${seat}'s name`).toBe(false);
           }
-          if (layout === "split") expect(await nameUnderNextUp(page, seat), `seat ${seat}'s name`).toBe(false);
+          if (layout === "split") {
+            expect(await nameUnderNextUp(page, seat), `seat ${seat}'s name`).toBe(false);
+            expect(await badgesBelowHeader(page, seat), `seat ${seat}'s badges`).toBeLessThanOrEqual(0.5);
+          }
           if (load === "one") {
             expect(badges).toEqual(["Monarch"]);
             continue;
@@ -925,6 +937,7 @@ for (const { width, height } of [{ width: 1366, height: 1024 }, { width: 1920, h
       await settled(page);
       await expect(page.getByTestId("opponent-seat-header-1").locator("[data-next-up]")).toBeVisible();
       expect(await nameUnderNextUp(page, 1)).toBe(false);
+      expect(await badgesBelowHeader(page, 1)).toBeLessThanOrEqual(0.5);
       expect((await seatBadges(page, 1)).wrong).toEqual([]);
     });
   });
