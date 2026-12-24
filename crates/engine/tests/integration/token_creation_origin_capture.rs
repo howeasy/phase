@@ -4882,6 +4882,8 @@ fn a_pile_that_makes_tokens_does_not_name_the_hidden_card_underneath() {
         ),
     ] {
         assert_eq!(state.objects[&hidden].name, "Cubwarden", "{viewer:?}");
+        let projected = serde_json::to_string(&state).unwrap();
+        assert!(!projected.contains(HIDDEN), "{viewer:?}: {projected}");
         let sent = filter_events_for_viewer(&events, runner.state(), viewer);
         let sent = serde_json::to_string(&sent).unwrap();
         assert!(!sent.contains(HIDDEN), "{viewer:?}: {sent}");

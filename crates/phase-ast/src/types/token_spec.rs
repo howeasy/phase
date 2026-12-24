@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ability::{Duration, EntryAttackDestination, StaticDefinition};
+use super::card::PrintedCardRef;
 use super::card_type::{CoreType, Supertype};
 use super::counter::CounterType;
 use super::display_only::DisplayOnly;
@@ -183,6 +184,9 @@ pub struct TokenSpec {
     /// every gameplay comparison (`DisplayOnly`).
     #[serde(default, skip_serializing_if = "creation_origin_is_empty")]
     pub creation_origin: DisplayOnly<TokenCreationOrigin>,
+    /// CR 113.7a: The card whose tokens this instruction makes, if its source was or is a copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied_face: Option<PrintedCardRef>,
     /// CR 509.4 + CR 614.1a: whether this token's blocking attacker is pinned
     /// (`Pinned`, default omitted) or is its controller's choice at entry
     /// (`ControllerChooses`, never carries a pin).
@@ -431,6 +435,7 @@ mod tests {
             blocking_attacker_incarnation: None,
             blocking_choice: Default::default(),
             creation_origin: DisplayOnly::default(),
+            copied_face: None,
         }
     }
 
@@ -495,5 +500,49 @@ mod tests {
         let decoded: TokenSpec =
             serde_json::from_value(legacy).expect("legacy spec decodes without the key");
         assert!(decoded.creation_origin.get().is_empty());
+    }
+
+    #[test]
+    fn a_token_spec_writes_the_copied_card_only_when_it_has_one() {
+        let mut spec = TokenSpec {
+            characteristics: TokenCharacteristics {
+                display_name: "Gingerbrute".to_string(),
+                power: Some(1),
+                toughness: Some(1),
+                loyalty: None,
+                core_types: vec![CoreType::Artifact, CoreType::Creature],
+                subtypes: vec!["Food".to_string(), "Golem".to_string()],
+                supertypes: vec![],
+                colors: vec![],
+                keywords: vec![Keyword::Haste],
+            },
+            script_name: "Gingerbrute".to_string(),
+            static_abilities: vec![],
+            enter_with_counters: vec![],
+            tapped: false,
+            enters_attacking: false,
+            attack_request: TokenAttackRequest::Unspecified,
+            sacrifice_at: None,
+            source_id: ObjectId(1),
+            controller: PlayerId(0),
+            attach_to: TokenHostRequest::NotRequested,
+            blocking_attacker: None,
+            blocking_attacker_incarnation: None,
+            blocking_choice: Default::default(),
+            creation_origin: DisplayOnly::default(),
+            copied_face: None,
+        };
+        // An older save has no key, and reads as no card.
+        let json = serde_json::to_value(&spec).unwrap();
+        assert!(json.get("copied_face").is_none());
+        assert_eq!(serde_json::from_value::<TokenSpec>(json).unwrap(), spec);
+
+        spec.copied_face = Some(PrintedCardRef {
+            oracle_id: "id".to_string(),
+            face_name: "Ginger, Queen of Sweets".to_string(),
+        });
+        let json = serde_json::to_value(&spec).unwrap();
+        assert_eq!(json["copied_face"]["face_name"], "Ginger, Queen of Sweets");
+        assert_eq!(serde_json::from_value::<TokenSpec>(json).unwrap(), spec);
     }
 }

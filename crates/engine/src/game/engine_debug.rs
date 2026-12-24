@@ -719,6 +719,7 @@ pub fn apply_debug_action(
                 blocking_attacker: None,
                 blocking_attacker_incarnation: None,
                 creation_origin: Default::default(),
+                copied_face: None,
                 blocking_choice: Default::default(),
             };
             let proposed = ProposedEvent::CreateToken {

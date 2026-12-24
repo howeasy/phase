@@ -137,6 +137,7 @@ fn jace_token_spec(
         blocking_attacker: None,
         blocking_attacker_incarnation: None,
         creation_origin,
+        copied_face: None,
         blocking_choice: Default::default(),
     }
 }
