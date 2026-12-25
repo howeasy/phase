@@ -33,6 +33,7 @@ import { GAME_Z } from "../../constants/ui.ts";
 import { UNPLAYABLE_ROSE_EDGE } from "../../animation/unplayableCard.ts";
 import { skipsDrawMotion } from "../../animation/cardFlightTiming.ts";
 import { rememberReleaseFromElement } from "../../animation/releaseOrigin.ts";
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { useUnplayableNudge } from "../../hooks/useUnplayableNudge.ts";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
@@ -86,6 +87,7 @@ function MobileHandDrawerSurface({
   children: ReactNode;
 }) {
   const isPresent = useIsPresent();
+  useMomentCueDialog(isPresent, panelRef);
   return (
     <>
       <motion.div

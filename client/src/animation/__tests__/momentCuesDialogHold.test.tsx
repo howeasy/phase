@@ -18,6 +18,7 @@ import {
 import {
   CUE_PHASE_MS, DIALOG_SETTLE_MS, LATE_CUE_MS, startMomentCues, useMomentCueHeld, useMomentCues,
 } from "../momentCues.ts";
+import { ModalPanelShell } from "../../components/ui/ModalPanelShell.tsx";
 
 const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
 const initiative = (player_id: PlayerId): GameEvent => ({ type: "InitiativeTaken", data: { player_id } });
@@ -469,5 +470,21 @@ describe("what an exit leaves behind", () => {
 
     play([monarch(1)], { monarch: 1 });
     expect(shown()).toEqual([[1, "monarch", "label"]]);
+  });
+});
+
+describe("a panel covers the board too", () => {
+  function HeldProbe() {
+    return <span data-testid="panel-held">{String(useMomentCueHeld())}</span>;
+  }
+  const held = () => screen.getByTestId("panel-held").textContent;
+
+  it("holds while a ModalPanelShell is open and releases after the settle", () => {
+    render(<HeldProbe />);
+    const panel = render(<ModalPanelShell title="Panel" onClose={() => {}}>body</ModalPanelShell>);
+    expect(held()).toBe("true");
+    panel.rerender(<ModalPanelShell open={false} title="Panel" onClose={() => {}}>body</ModalPanelShell>);
+    act(() => { vi.advanceTimersByTime(DIALOG_SETTLE_MS); });
+    expect(held()).toBe("false");
   });
 });

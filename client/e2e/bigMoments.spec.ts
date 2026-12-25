@@ -67,4 +67,31 @@ test.describe("the big moments on a desktop board", () => {
     await expect(page.getByTestId("night-tint")).toHaveCSS("opacity", "0.5");
     await expect(label).toHaveCount(0, { timeout: 15_000 });
   });
+
+  test("nightfall under Preferences waits and plays once after they close", async ({ page }) => {
+    await load(page, "night");
+    await dragFromHandToBoard(page, HAND_ID);
+    await payIfOffered(page);
+    const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).first();
+    await expect(resolve).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: "Game menu", exact: true }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).filter({ visible: true }).first().click();
+    const panel = page.locator("[data-peek-yields]");
+    await expect(panel).toBeVisible();
+    // The panel covers the button, so the press is dispatched on it directly.
+    await expect(async () => {
+      if (await resolve.count() > 0) await resolve.dispatchEvent("click");
+      await expect(resolve).toHaveCount(0, { timeout: 1_000 });
+    }).toPass({ timeout: 30_000 });
+    const label = page.locator('[data-moment-cue="night"][data-form]');
+    await page.waitForTimeout(1_000);
+    await expect(label).toHaveCount(0);
+
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect(label).toBeVisible({ timeout: 15_000 });
+    await expect(label).toHaveCount(0, { timeout: 15_000 });
+    await page.waitForTimeout(1_500);
+    await expect(label).toHaveCount(0);
+  });
 });

@@ -3,6 +3,7 @@ import { useId, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { FocusScope } from "./FocusScope";
 
 interface ModalPanelShellProps {
@@ -40,6 +41,7 @@ export function ModalPanelShell({
   const titleId = useId();
   const overlayRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  useMomentCueDialog(open, overlayRef);
   const resolvedEyebrow = eyebrow ?? t("modal.defaultEyebrow");
   return (
     <FocusScope
