@@ -158,8 +158,10 @@ function holeClip({ free, menu, undo, banner }: Pick<Bounds, "free" | "menu" | "
       }
     }
   }
+  // The line returns to the corner after each hole: the way there and back
+  // encloses nothing, where a line from hole to hole would open a wedge.
   const hole = ({ left, top, right, bottom }: Box) => `${left}px ${top}px, ${left}px ${bottom}px, ${right}px ${bottom}px, ${right}px ${top}px, ${left}px ${top}px`;
-  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${cells.map(hole).join(", ")})`;
+  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${cells.map((cell) => `${hole(cell)}, 0 0`).join(", ")})`;
 }
 
 interface LogSheetProps {

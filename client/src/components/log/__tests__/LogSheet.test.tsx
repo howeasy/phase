@@ -337,6 +337,56 @@ describe("the game log sheet on a phone", () => {
     Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: viewportHeight });
   });
 
+  it("opens the shade over the free controls only, not between them", () => {
+    const viewportHeight = window.innerHeight;
+    setViewportWidth(812);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 375 });
+    render(
+      <>
+        <div data-corner-controls="" />
+        <div data-game-menu-anchor="" />
+        <button type="button" data-undo-button="" />
+        <button type="button" data-connection-banner-button="" />
+        <GameLogPanel />
+      </>,
+    );
+    const boxes: [string, number, number, number, number][] = [
+      ["[data-corner-controls]", 520, 209, 806, 371],
+      ["[data-game-menu-anchor]", 20, 30, 110, 100],
+      ["[data-undo-button]", 480, 300, 528, 330],
+      ["[data-connection-banner-button]", 520, 8, 650, 40],
+    ];
+    for (const [selector, ...box] of boxes) {
+      vi.spyOn(document.querySelector(selector)!, "getBoundingClientRect").mockReturnValue(rect(...box));
+    }
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+
+    // The polygon's corners, with the viewport's own size for 100%.
+    const points = shade().style.clipPath
+      .slice("polygon(evenodd, ".length, -1)
+      .split(", ")
+      .map((point) => point.split(" ").map((value, axis) =>
+        value === "100%" ? [812, 375][axis]! : parseFloat(value)));
+    // Even-odd, as the browser fills it: is the point covered by the shade?
+    const shaded = (x: number, y: number) => points.reduce((inside, [ax, ay], index) => {
+      const [bx, by] = points[(index + 1) % points.length]!;
+      const crosses = (ay! > y) !== (by! > y) && x < ax! + ((y - ay!) / (by! - ay!)) * (bx! - ax!);
+      return crosses ? !inside : inside;
+    }, false);
+    for (const [, left, top, right, bottom] of boxes) {
+      expect(shaded((left + right) / 2, (top + bottom) / 2)).toBe(false);
+    }
+    const open: string[] = [];
+    for (let x = 1.5; x < 812; x += 4) {
+      for (let y = 1.5; y < 375; y += 4) {
+        const free = boxes.some(([, left, top, right, bottom]) => x > left && x < right && y > top && y < bottom);
+        if (!free && !shaded(x, y)) open.push(`${x},${y}`);
+      }
+    }
+    expect(open).toEqual([]);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: viewportHeight });
+  });
+
   it("reacts when Undo first appears beside an open sheet", async () => {
     const viewportHeight = window.innerHeight;
     setViewportWidth(812);
