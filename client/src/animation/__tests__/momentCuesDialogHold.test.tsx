@@ -16,7 +16,7 @@ import {
   buildGameState, buildLegalActionsResult, buildPlayer, waitingForFactory,
 } from "../../test/factories/gameStateFactory.ts";
 import {
-  CUE_PHASE_MS, DIALOG_SETTLE_MS, LATE_CUE_MS, startMomentCues, useMomentCues,
+  CUE_PHASE_MS, DIALOG_SETTLE_MS, LATE_CUE_MS, startMomentCues, useMomentCueHeld, useMomentCues,
 } from "../momentCues.ts";
 
 const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
@@ -378,5 +378,96 @@ describe("every way a dialog vanishes releases the hold", () => {
     setPrompt(true);
     act(() => useGameStore.getState().reset());
     expectFreshCue();
+  });
+});
+
+describe("what an exit leaves behind", () => {
+  /** `useMomentCueHeld` is a hook; read it through a mounted probe that outlives the cover. */
+  function HeldProbe() {
+    return <span data-testid="cue-held">{String(useMomentCueHeld())}</span>;
+  }
+  const held = () => screen.getByTestId("cue-held").textContent === "true";
+
+  it("disconnects the inert observer when the cover unmounts", () => {
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const view = render(<PromptHarness />);
+    setPrompt(true);
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it("drops a held nightfall when the game ends while the cover is up", () => {
+    render(<HeldProbe />);
+    render(<PromptHarness />);
+    setPrompt(true);
+    play([dayNight("Night")], { day_night: "Night" });
+    expect(cues()).toHaveLength(1);
+    expect(held()).toBe(true);
+
+    const state = useGameStore.getState().gameState!;
+    commit({ ...state, waiting_for: waitingForFactory.gameOver(0).build() });
+
+    expect(cues()).toEqual([]);
+    expect(useMomentCues.getState().nightFade).toBeNull();
+    // The dialog's own unmount releases the hold it took; the settle it arms
+    // must run out without bringing the dropped nightfall back.
+    act(() => { vi.advanceTimersByTime(DIALOG_SETTLE_MS * 2); });
+    expect(held()).toBe(false);
+    expect(shown()).toEqual([]);
+  });
+
+  const exits: [string, () => void][] = [
+    ["concede", () => {
+      const state = useGameStore.getState().gameState!;
+      commit({ ...state, waiting_for: waitingForFactory.gameOver(0).build() });
+    }],
+    ["undo", () => {
+      const state = useGameStore.getState().gameState!;
+      act(() => {
+        useGameStore.getState().commitEngineSnapshot(
+          {
+            state: { ...state, waiting_for: waitingForFactory.priority(0).build() },
+            seq: ++seq,
+            legalResult: buildLegalActionsResult(),
+          },
+          { events: [], extraState: { rewindCount: useGameStore.getState().rewindCount + 1 } },
+        );
+      });
+    }],
+    ["disconnect", () => {
+      act(() => clearPromptOverlayState());
+    }],
+  ];
+
+  it.each(exits)("clears the armed 250 ms settle on %s so the hold and timer do not outlive the exit", (_name, exit) => {
+    render(<HeldProbe />);
+    const cover = render(<PromptHarness />);
+    setPrompt(true);
+    play([dayNight("Night")], { day_night: "Night" });
+    cover.unmount();
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(held()).toBe(true);
+
+    exit();
+
+    expect(held()).toBe(false);
+    expect(cues()).toEqual([]);
+    expect(useMomentCues.getState().nightFade).toBeNull();
+    act(() => { vi.advanceTimersByTime(DIALOG_SETTLE_MS * 2); });
+    expect(shown()).toEqual([]);
+  });
+
+  it("lets a change after an undo inside the settle start at once", () => {
+    render(<HeldProbe />);
+    const cover = render(<PromptHarness />);
+    setPrompt(true);
+    play([dayNight("Night")], { day_night: "Night" });
+    cover.unmount();
+    act(() => { vi.advanceTimersByTime(100); });
+
+    exits[1][1]();
+
+    play([monarch(1)], { monarch: 1 });
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
   });
 });
