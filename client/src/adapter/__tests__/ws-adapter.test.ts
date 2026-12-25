@@ -674,6 +674,51 @@ describe("WebSocketAdapter", () => {
     }
   });
 
+  it.each([
+    { type: "OpponentDisconnected", data: { grace_seconds: 30 }, event: "opponentDisconnected" },
+    { type: "OpponentReconnected", data: {}, event: "opponentReconnected" },
+  ])("passes on the seat $type names", ({ type, data, event }) => {
+    const full_key = { game_code: "GAME01", generation: 1 };
+    ws.dispatchSynthetic(
+      "message",
+      JSON.stringify({
+        type: "GameCreated",
+        data: { game_code: "GAME01", player_token: "player-token", full_key },
+      }),
+    );
+    const listener = vi.fn();
+    adapter.onEvent(listener);
+
+    ws.dispatchSynthetic("message", JSON.stringify({ type, data: { ...data, full_key, player: 3 } }));
+
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ type: event, playerId: 3 }));
+  });
+
+  it.each([
+    { type: "OpponentDisconnected", data: { grace_seconds: 30, player: 1 }, event: "opponentDisconnected" },
+    { type: "OpponentReconnected", data: { player: 1 }, event: "opponentReconnected" },
+  ])("sends the newest received state with $type, an answer to this seat's action included", async ({ type, data, event }) => {
+    const listener = vi.fn();
+    adapter.onEvent(listener);
+    const answered = adapter.submitAction({ type: "PassPriority" }, 0);
+    await vi.waitFor(() => expect(submissionTypes(ws)).toHaveLength(1));
+    ws.dispatchSynthetic("message", JSON.stringify({
+      type: "StateUpdate",
+      command_id: lastSubmissionCommandId(ws),
+      data: { state_revision: 2, state: { ...createMockState(), turn_number: 2 }, events: [] },
+    }));
+    await answered;
+
+    ws.dispatchSynthetic("message", JSON.stringify({ type, data }));
+
+    const newest = await adapter.getSnapshot();
+    expect(newest.state.turn_number).toBe(2);
+    expect(listener).not.toHaveBeenCalledWith(expect.objectContaining({ type: "stateChanged" }));
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ type: event, newestSnapshot: newest }),
+    );
+  });
+
   it("stays silent on a late socket error after rejecting the session identity", () => {
     const listener = vi.fn();
     adapter.onEvent(listener);

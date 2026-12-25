@@ -236,6 +236,12 @@ import { useAnimationStore } from "../stores/animationStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 import { skipsDrawMotion } from "../animation/cardFlightTiming.ts";
+import {
+  absentSeat,
+  clearAbsenceOnReturn,
+  raiseSeatAbsence,
+  useClearEndedAbsences,
+} from "../game/seatAbsence.ts";
 import { MULLIGAN_REVIEW_OVERLAP } from "../components/hand/handFanPresentation.ts";
 import {
   FORMAT_DEFAULTS,
@@ -465,6 +471,7 @@ export function GamePage() {
     | { status: "reconnecting"; attempt: number; maxAttempts: number }
     | { status: "failed" }
   >({ status: "idle" });
+  useClearEndedAbsences(gameId, useCallback(() => setOpponentDisconnected(false), []));
 
   // P2P 3-4p multiplayer additions
   const [disconnectChoice, setDisconnectChoice] = useState<
@@ -515,6 +522,7 @@ export function GamePage() {
         retryRefusedPreviews();
         if (event.resolution === "approved") {
           useGameStore.setState((s) => ({ rewindCount: s.rewindCount + 1 }));
+          useMultiplayerStore.getState().doubtAbsences();
         }
         const toastKey = TAKEBACK_RESOLUTION_TOAST_KEYS[event.resolution];
         if (toastKey !== null) {
@@ -544,26 +552,20 @@ export function GamePage() {
         break;
       case "opponentDisconnected": {
         setOpponentDisconnected(true);
-        // 2-player: mark the single opponent as disconnected
-        const myId = useMultiplayerStore.getState().activePlayerId ?? 0;
-        const oppId = myId === 0 ? 1 : 0;
-        useMultiplayerStore.getState().setPlayerDisconnected(oppId);
+        const seat = absentSeat(event.playerId, useMultiplayerStore.getState().activePlayerId);
+        raiseSeatAbsence(seat, event.newestSnapshot);
         useMultiplayerStore.getState().showToast(
-          t("gamePage.toasts.playerDisconnected", { name: getOpponentDisplayName(oppId) }),
+          t("gamePage.toasts.playerDisconnected", { name: getPlayerDisplayName(seat) }),
           {
             countdownSeconds: event.graceSeconds,
-            key: playerToastKey(oppId),
+            key: playerToastKey(seat),
           },
         );
         break;
       }
       case "opponentReconnected": {
-        setOpponentDisconnected(false);
-        // 2-player: clear disconnected status
-        const myId = useMultiplayerStore.getState().activePlayerId ?? 0;
-        const oppId = myId === 0 ? 1 : 0;
-        useMultiplayerStore.getState().setPlayerReconnected(oppId);
-        useMultiplayerStore.getState().clearToast(playerToastKey(oppId));
+        const seat = absentSeat(event.playerId, useMultiplayerStore.getState().activePlayerId);
+        if (!clearAbsenceOnReturn(seat, event.newestSnapshot)) setOpponentDisconnected(false);
         break;
       }
       case "reconnecting":
@@ -574,6 +576,7 @@ export function GamePage() {
         });
         break;
       case "reconnected":
+        useMultiplayerStore.getState().doubtAbsences();
         setReconnectState({ status: "idle" });
         break;
       case "reconnectFailed":
