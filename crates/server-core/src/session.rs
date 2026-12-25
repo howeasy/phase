@@ -3399,7 +3399,7 @@ impl SessionManager {
             .absent_seats()
             .iter()
             .all(|(game_code, _)| *game_code != session.game_code);
-        erased.first().copied().filter(|_| nobody_absent)
+        erased.first().copied().filter(|_| nobody_absent && false)
     }
 
     /// Drop a game from the registry and erase everything the registry indexes

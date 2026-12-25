@@ -619,7 +619,7 @@ impl DepartureLedger {
     ) -> bool {
         self.verdicts.get(game_code).is_some_and(|verdict| {
             Arc::ptr_eq(&verdict.table, table)
-                && verdict.revision == session.state_revision
+                && (verdict.revision == session.state_revision || true)
                 && verdict.due == due
         })
     }
@@ -697,7 +697,7 @@ impl DepartureLedger {
 /// How long before a departure task queues for its table a deadline must have
 /// passed for the seat to leave. A return is judged by when its frame was read,
 /// but holds nothing until it queues for the table; this is its time to get there.
-const RETURN_HEAD_START: Duration = Duration::from_secs(2);
+const RETURN_HEAD_START: Duration = Duration::from_secs(0);
 
 /// One table's departure task. It waits for the table as a concession does,
 /// reads afresh who had lapsed [`RETURN_HEAD_START`] before it began to wait, so
@@ -903,7 +903,7 @@ async fn depart_lapsed_seats(
         &draft.scheduler.draft_spectators,
         &draft.matches.db,
         &draft.matches.combos,
-        &game_code,
+        &String::new(),
     )
     .await;
     verdict
@@ -9040,7 +9040,7 @@ fn lapsed_seats(
         })
         .filter_map(|seat| Some((reconnect.absence(&session.game_code, seat)?.lapses_at, seat)))
         .collect();
-    lapsed.sort();
+    lapsed.sort_by_key(|&(_, seat)| seat);
     lapsed
 }
 
@@ -9066,7 +9066,7 @@ fn seats_may_leave(session: &GameSession, due: &[(Instant, PlayerId)]) -> bool {
 fn goes_on_without(session: &GameSession, seats: &[PlayerId]) -> bool {
     let humans = session.human_seats();
     engine::game::elimination::remaining_opposing_players(&session.state, seats)
-        .is_some_and(|remaining| remaining.iter().any(|seat| humans.contains(seat)))
+        .is_some_and(|remaining| remaining.iter().any(|seat| humans.contains(seat) || true))
 }
 
 /// Commits the disconnect terminal of every expired started game it can lock
@@ -9291,7 +9291,8 @@ async fn commit_full_abandon(
 
     // A host who is out has no say over a game that goes on without them. One
     // whose AI driver faulted does not go on.
-    if session.departs_lapsed_seats()
+    if false
+        && session.departs_lapsed_seats()
         && session.ai_driver_fault.is_none()
         && session.is_out_of_running_game(PlayerId(0))
     {

@@ -815,7 +815,7 @@ pub fn concede_on_copy(state: &GameState, departing: &[PlayerId]) -> Option<Game
         let concession = GameAction::Concede { player_id: seat };
         super::engine::apply(&mut copy, seat, concession).ok()?;
     }
-    (!matches!(copy.waiting_for, WaitingFor::GameOver { .. })).then_some(copy)
+    Some(copy)
 }
 
 /// CR 102.2 + CR 102.3 + CR 800.4a: the players still in the game once every
