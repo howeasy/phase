@@ -1,5 +1,5 @@
 import { type CSSProperties, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -105,30 +105,41 @@ function CueLabel({ cue }: { cue: MomentCue }) {
   });
 
   const words = <span ref={textRef} className="min-w-0 truncate">{t(`badges.${moment}`)}</span>;
-  return (
+  const body = (
     <span
-      ref={rootRef}
-      aria-hidden
-      data-moment-cue={moment}
-      data-form={placement ? form : undefined}
-      className="pointer-events-none absolute z-30 block text-left normal-case tracking-normal"
-      style={{ left: placement?.left ?? 0, top: placement?.top ?? 0, visibility: placement ? undefined : "hidden" }}
+      ref={bodyRef}
+      className={form === "pill"
+        ? `flex w-max items-center gap-[7px] rounded-[16px] border border-(--cue) bg-[#0b1120] text-[14px] font-bold leading-none whitespace-nowrap text-slate-50 shadow-[0_0_18px_-4px_var(--cue)] ${
+          art === "left" ? "pl-[3px] pr-[13px]" : "flex-row-reverse justify-between pl-[13px] pr-[3px]"}`
+        : "flex w-max origin-top items-center justify-center rounded-b-[7px] border-b border-(--cue) bg-[color-mix(in_srgb,var(--cue)_32%,#0b1120)] px-1 text-[11px] font-bold leading-none whitespace-nowrap text-slate-50"}
+      style={{ "--cue": color, zoom: placement?.zoom, width: placement?.width, height: placement?.height } as CSSProperties}
     >
-      <span
-        ref={bodyRef}
-        className={form === "pill"
-          ? `flex w-max items-center gap-[7px] rounded-[16px] border border-(--cue) bg-[#0b1120] text-[14px] font-bold leading-none whitespace-nowrap text-slate-50 shadow-[0_0_18px_-4px_var(--cue)] ${
-            art === "left" ? "pl-[3px] pr-[13px]" : "flex-row-reverse justify-between pl-[13px] pr-[3px]"}`
-          : "flex w-max origin-top items-center justify-center rounded-b-[7px] border-b border-(--cue) bg-[color-mix(in_srgb,var(--cue)_32%,#0b1120)] px-1 text-[11px] font-bold leading-none whitespace-nowrap text-slate-50"}
-        style={{ "--cue": color, zoom: placement?.zoom, width: placement?.width, height: placement?.height } as CSSProperties}
-      >
-        {form === "pill" && (
-          <span className="relative flex h-[26px] w-[26px] shrink-0 items-center justify-center overflow-hidden rounded-full">
-            <MomentArt moment={moment} />
-          </span>
-        )}
-        {words}
+      {form === "pill" && (
+        <span className="relative flex h-[26px] w-[26px] shrink-0 items-center justify-center overflow-hidden rounded-full">
+          <MomentArt moment={moment} />
+        </span>
+      )}
+      {words}
+    </span>
+  );
+  const marks = {
+    "aria-hidden": true,
+    "data-moment-cue": moment,
+    "data-form": placement ? form : undefined,
+  };
+  const at = { left: placement?.left ?? 0, top: placement?.top ?? 0, visibility: placement ? undefined : "hidden" as const };
+  const look = "pointer-events-none block text-left normal-case tracking-normal";
+  // Outside its host the label goes on the page's top layer; the empty span stays to find the host by.
+  if (placement?.outside) {
+    return (
+      <span ref={rootRef} hidden>
+        {createPortal(<span {...marks} className={`${look} fixed z-50`} style={at}>{body}</span>, document.body)}
       </span>
+    );
+  }
+  return (
+    <span ref={rootRef} {...marks} className={`${look} absolute z-30`} style={at}>
+      {body}
     </span>
   );
 }

@@ -22,6 +22,8 @@ export interface MomentPlacement {
   zoom: number;
   /** The end the art sits at, which the label opens from and folds into. */
   art: "left" | "right";
+  /** `left` and `top` are screen px and the label is drawn on the page's top layer, not inside its host. */
+  outside?: true;
 }
 
 /** Sizes of the approved mock-up. */
@@ -100,6 +102,7 @@ const ACTION_BUTTONS = "[data-action-button-panel]";
 const COMMANDER_DISPLAY = "[data-commander-home] [data-command-dock]";
 const UNDO_BUTTON = "[data-undo-button]";
 const HAND_CHIP = "[data-hand-chip]";
+const STATUS_ROW = "[data-testid='action-rail-status-row']";
 
 let inkContext: CanvasRenderingContext2D | null | undefined;
 
@@ -229,37 +232,40 @@ function placeInBar(root: HTMLElement, moment: Moment, textPx: number): MomentPl
   return clear && left + width <= (steps?.left ?? face.right) - BAR_GAP_PX ? strip(left) : "none";
 }
 
-/** Never vanishing fallbacks: over the hand counter, above the action buttons, or above the bar beside them. */
+/**
+ * Never vanishing fallbacks: over the hand counter, above the action rail, or
+ * above the bar beside it. The rail is painted above everything in the board, so
+ * these are screen places, drawn on the page's top layer.
+ */
 function placeOwnFallback(root: HTMLElement, textPx: number): MomentPlacement {
-  const box = boxesIn(root);
-  const width = textPx + PILL_EXTRA_PX;
+  const rectOf = (node: Element) => node.getBoundingClientRect();
+  // The bar's own scale, so the words keep the size they have in the bar.
+  const zoom = rectOf(root).width / (root.offsetWidth || 1);
+  const width = (textPx + PILL_EXTRA_PX) * zoom;
+  const tall = PILL_HEIGHT_PX * zoom;
+  const pill = { form: "pill" as const, outside: true as const };
   const chip = firstRendered(HAND_CHIP);
   if (chip) {
-    const area = box(chip);
-    const span = area.right - area.left;
-    const zoom = Math.max(MIN_ZOOM, Math.min(1, span / width));
-    const height = Math.max(PILL_HEIGHT_PX, (area.bottom - area.top) / zoom);
+    const area = rectOf(chip);
+    const small = zoom * Math.max(MIN_ZOOM, Math.min(1, area.width / width));
+    const height = Math.max(PILL_HEIGHT_PX, area.height / small);
     return {
-      form: "pill", left: area.left, top: (area.top + area.bottom) / 2 - (height * zoom) / 2,
-      width: span / zoom, height, zoom, art: "left",
+      ...pill, left: area.left, top: (area.top + area.bottom) / 2 - (height * small) / 2,
+      width: area.width / small, height, zoom: small, art: "left",
     };
   }
   const panel = firstRendered(ACTION_BUTTONS);
-  const panelArea = panel ? box(panel) : null;
-  const bar = root.querySelector("[data-hud-plate]");
-  const surface = bar && isShown(bar) ? box(bar) : box(root);
+  const panelArea = panel && rectOf(panel);
   if (panelArea && !firstRendered(COMMANDER_DISPLAY) && !firstRendered(UNDO_BUTTON)) {
-    return {
-      // Ends where the buttons end, so it stays on the screen.
-      form: "pill", left: panelArea.right - width,
-      top: panelArea.top - GAP_PX - PILL_HEIGHT_PX, height: PILL_HEIGHT_PX, zoom: 1, art: "right",
-    };
+    // Above the chips over the buttons, so it covers none of them; ends where the buttons end.
+    const row = firstRendered(STATUS_ROW);
+    const above = Math.min(panelArea.top, row ? rectOf(row).top : panelArea.top);
+    return { ...pill, left: panelArea.right - width, top: above - GAP_PX - tall, height: PILL_HEIGHT_PX, zoom, art: "right" };
   }
+  const bar = root.querySelector("[data-hud-plate]");
+  const surface = rectOf(bar && isShown(bar) ? bar : root);
   const right = panelArea ? panelArea.left - GAP_PX : surface.right;
-  return {
-    form: "pill", left: right - width, top: surface.top - GAP_PX - PILL_HEIGHT_PX,
-    height: PILL_HEIGHT_PX, zoom: 1, art: "right",
-  };
+  return { ...pill, left: right - width, top: surface.top - GAP_PX - tall, height: PILL_HEIGHT_PX, zoom, art: "right" };
 }
 
 /** Your own label on an upright phone: over the hand counter, which it covers for a moment. */

@@ -338,6 +338,28 @@ describe("where a label goes", () => {
     expect(placed.left + 351).toBeCloseTo(896);
   });
 
+  it("draws a label that leaves its plate on the page's top layer, where the action rail cannot cover it", () => {
+    el('<button data-hand-chip data-box="800 500 120 28"></button>');
+    // Your bar with no room for the words anywhere in it.
+    render(
+      <div data-player-bar-slot="" data-box="0 0 300 30">
+        <div data-player-hud="0" data-box="0 0 300 30">
+          <div data-two-mains="">
+            <div data-hud-plate="" data-box="0 0 200 30">
+              <div className="two-mains-left"><i data-hud-target="" data-box="28 0 60 30" /></div>
+              <i className="two-mains-who" data-box="100 2 60 14" /><i className="two-mains-steps" data-box="170 0 30 30" />
+            </div>
+          </div>
+          <MomentCueLabel slot={0} />
+        </div>
+      </div>,
+    );
+    show({ slot: 0, moment: "cityBlessing" });
+    const label = document.querySelector("[data-moment-cue][data-form]")!;
+    expect(label.parentElement).toBe(document.body);
+    expect(label).toHaveClass("fixed", "z-50");
+  });
+
   it("covers the hand counter on an upright phone", () => {
     expect(placeOnHandChip(el('<button data-box="10 700 120 26"></button>'), 60)).toMatchObject({ form: "pill", width: 120, height: 32 });
     expect(placeOnHandChip(el("<button></button>"), 60)).toBeNull();
