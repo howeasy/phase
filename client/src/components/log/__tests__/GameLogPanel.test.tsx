@@ -606,7 +606,7 @@ describe("GameLogPanel", () => {
         logHistory: [entry(0, "", { segments: [{ type: "CardName", value: { object_id: 42, name } }] })],
       });
       render(<><GameLogPanel /><GameCardPreview /></>);
-      fireEvent.click(name ? screen.getByRole("button", { name }) : screen.getAllByRole("button", { name: "" }).at(-1)!);
+      fireEvent.click(screen.getByRole("button", { name: name || "Face-down card" }));
     }
 
     it.each([

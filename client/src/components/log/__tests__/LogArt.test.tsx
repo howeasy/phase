@@ -79,6 +79,13 @@ describe("log row art", () => {
     expect(images).toHaveBeenCalledWith("Soldier", { size: "art_crop", isToken: true, tokenImageRef: token, exactTokenImage: true });
   });
 
+  it("names the button of a face-down card, whose row prints no name", () => {
+    render(<LogEntry entry={entry([card(""), card("Island")])} onInspectObjectSticky={() => {}} />);
+    expect(screen.getByRole("button", { name: "Face-down card" })).toBeInTheDocument();
+    // A named card keeps its printed name.
+    expect(screen.getByRole("button", { name: "Island" })).not.toHaveAttribute("aria-label");
+  });
+
   it("asks for a back face by that face", async () => {
     const { container } = render(<LogEntry entry={entry([card("Insectile Aberration")])} />);
     await waitFor(() => expect(art(container)?.querySelector("img")).toHaveAttribute("src", "Delver // Insectile-1.jpg"));
