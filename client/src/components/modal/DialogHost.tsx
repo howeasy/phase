@@ -310,9 +310,14 @@ export function PeekRestoreTab({
     observer.observe(panel);
     observer.observe(header);
     observer.observe(actions, { box: "border-box" });
+    // The sheet can move at the same size, when the buttons under it grow.
+    const wrapper = panel.closest("[data-log-sheet]")?.parentElement;
+    const moves = new MutationObserver(measure);
+    if (wrapper) moves.observe(wrapper, { attributes: true, attributeFilter: ["style"] });
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
+      moves.disconnect();
       window.removeEventListener("resize", measure);
     };
   }, [logOpen, stacked]);

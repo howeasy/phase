@@ -9,6 +9,7 @@ import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameState, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
 import { GameMenu } from "../../chrome/GameMenu.tsx";
 import { GameLogPanel } from "../GameLogPanel.tsx";
+import { PeekRestoreTab } from "../../modal/DialogHost.tsx";
 
 vi.mock("../../../hooks/useCardDataMeta.ts", () => ({
   useCardDataMeta: () => null,
@@ -385,6 +386,33 @@ describe("the game log sheet on a phone", () => {
     }
     expect(open).toEqual([]);
     Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: viewportHeight });
+  });
+
+  it("keeps the Restore square at the sheet when the sheet moves without resizing", async () => {
+    setViewportWidth(390);
+    let sheetTop = 400;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.matches("[data-log-actions]")) return rect(300, 402, 380, 442);
+      if (this.matches("[data-log-header], [data-game-log-panel]")) return rect(0, 400, 390, 700);
+      if (this.firstElementChild?.matches("[data-log-sheet]")) return rect(0, sheetTop, 390, 700);
+      return rect(0, 0, 0, 0);
+    });
+    act(() => useUiStore.setState({ logPanelOpen: false }));
+    render(<GameLogPanel />);
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+    // jsdom computes no padding of its own.
+    document.querySelector<HTMLElement>("[data-log-header]")!.style.paddingLeft = "8px";
+    document.querySelector<HTMLElement>("[data-game-log-panel]")!.style.paddingBottom = "0px";
+    const host = render(<PeekRestoreTab direction="bottom" onClick={() => {}} />);
+    const square = () => host.container.querySelector("button")!;
+    expect(square().style.top).toBe("422px");
+
+    sheetTop = 340;
+    await act(async () => {
+      (document.querySelector("[data-log-sheet]")!.parentElement as HTMLElement).style.bottom = "60px";
+    });
+
+    expect(square().style.top).toBe("362px");
   });
 
   it("reacts when Undo first appears beside an open sheet", async () => {
