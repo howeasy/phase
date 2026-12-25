@@ -94,13 +94,57 @@ type Box = ReturnType<ReturnType<typeof boxesIn>>;
 /** Neighbours that only touch, give or take rounding, do not overlap. */
 const overlap = (a: Box, b: Box) => a.left < b.right - 2 && a.right > b.left + 2 && a.top < b.bottom - 2 && a.bottom > b.top + 2;
 
+/** Clearance kept from the bar's edges and from other words in it. */
+const BAR_GAP_PX = 2;
+const ACTION_BUTTONS = "[data-action-button-panel]";
+const COMMANDER_DISPLAY = "[data-commander-home] [data-command-dock]";
+const UNDO_BUTTON = "[data-undo-button]";
+const HAND_CHIP = "[data-hand-chip]";
+
+let inkContext: CanvasRenderingContext2D | null | undefined;
+
+/** The box of an element's glyphs, not the line box it sits in. Falls back to the element's box without a canvas. */
+function inkIn(box: (node: Element) => Box) {
+  if (inkContext === undefined) {
+    try {
+      inkContext = document.createElement("canvas").getContext("2d");
+    } catch {
+      inkContext = null;
+    }
+  }
+  const ctx = inkContext;
+  return (el: Element): Box => {
+    const area = box(el);
+    const text = el.textContent?.trim();
+    if (!ctx || !text) return area;
+    const style = getComputedStyle(el);
+    ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const m = ctx.measureText(text);
+    // Not in every DOM lib yet; absent where unsupported, so fall back to the font's nominal size.
+    const metrics = m as TextMetrics & { fontBoundingBoxAscent?: number; fontBoundingBoxDescent?: number };
+    const fontSize = parseFloat(style.fontSize) || 0;
+    const ascent = metrics.fontBoundingBoxAscent ?? fontSize * 0.8;
+    const descent = metrics.fontBoundingBoxDescent ?? fontSize * 0.2;
+    const baseline = (area.top + area.bottom) / 2 + (ascent - descent) / 2;
+    return {
+      left: area.left - m.actualBoundingBoxLeft,
+      right: area.left + m.actualBoundingBoxRight,
+      top: baseline - m.actualBoundingBoxAscent,
+      bottom: baseline + m.actualBoundingBoxDescent,
+    };
+  };
+}
+
 /**
  * The label in a seat's plate. `"none"` when there is no room that keeps life,
  * turn and step readable; null when the plate is not laid out.
  */
 export function placeInPlate(root: HTMLElement, moment: Moment, textPx: number, phone: boolean): MomentPlacement | "none" | null {
   if (!isShown(root)) return null;
-  if (root.querySelector("[data-two-mains]")) return placeInBar(root, moment, textPx);
+  if (root.querySelector("[data-two-mains]")) {
+    const inBar = placeInBar(root, moment, textPx);
+    return inBar === "none" ? placeOwnFallback(root, textPx) : inBar;
+  }
   const box = boxesIn(root);
   // A two-player plate is drawn smaller than the element that holds it.
   const plate = box(shownIn(root, "[data-hud-plate]")[0] ?? root);
@@ -145,9 +189,11 @@ export function placeInPlate(root: HTMLElement, moment: Moment, textPx: number, 
 }
 
 /**
- * Your own label in the docked bar. Beside the badge it would cover "Your turn",
- * so it opens on the bar's empty run, left of your portrait. Where that run is
- * too short it is a strip under "Your turn" and the step name.
+ * Your own label in the docked bar, always at the full size of its form. Beside
+ * the badge it would cover "Your turn", so it opens on the bar's empty run, left
+ * of your portrait: a pill, or a strip where the bar is too low for one. Where
+ * that run is too short it is a strip under the letters of "Your turn" and the
+ * step name. `"none"` when none of these fits; the caller then goes outside the bar.
  */
 function placeInBar(root: HTMLElement, moment: Moment, textPx: number): MomentPlacement | "none" {
   const box = boxesIn(root);
@@ -158,30 +204,62 @@ function placeInBar(root: HTMLElement, moment: Moment, textPx: number): MomentPl
   const face = box(bar);
   const scale = root.getBoundingClientRect().width / root.offsetWidth;
   const start = box(slot).left + (parseFloat(getComputedStyle(slot).paddingLeft) || 0) / scale;
-  const width = textPx + PILL_EXTRA_PX;
-  const zoom = Math.min(1, (face.bottom - face.top - 4) / PILL_HEIGHT_PX, (identity.left - start - 4 * GAP_PX) / width);
-  if (zoom >= MIN_ZOOM) {
+  const room = face.bottom - face.top - 2 * BAR_GAP_PX;
+  const end = identity.left - 2 * GAP_PX;
+  const fitsRun = (width: number) => end - width >= start + 2 * GAP_PX;
+  const pill = textPx + PILL_EXTRA_PX;
+  if (room >= PILL_HEIGHT_PX && fitsRun(pill)) {
     return {
-      form: "pill",
-      left: identity.left - 2 * GAP_PX - width * zoom,
-      top: (face.top + face.bottom - PILL_HEIGHT_PX * zoom) / 2,
-      height: PILL_HEIGHT_PX,
-      zoom,
-      art: "right",
+      form: "pill", left: end - pill, top: (face.top + face.bottom - PILL_HEIGHT_PX) / 2,
+      height: PILL_HEIGHT_PX, zoom: 1, art: "right",
     };
   }
-  const words = shownIn(root, ".two-mains-who, .two-mains-step-slot").map(box);
+  if (room < STRIP_HEIGHT_PX) return "none";
+  const width = textPx * STRIP_TEXT_RATIO + STRIP_EXTRA_PX;
+  const strip = (left: number): MomentPlacement => ({
+    form: "strip", left, top: face.bottom - BAR_GAP_PX - STRIP_HEIGHT_PX, height: STRIP_HEIGHT_PX, zoom: 1, art: "left",
+  });
+  if (fitsRun(width)) return strip(end - width);
+  const words = shownIn(root, ".two-mains-who, .two-mains-step-slot").map(inkIn(box));
   const badge = shownIn(root, `[data-designation="${moment}"]`).map(box)[0];
   const steps = shownIn(root, ".two-mains-steps").map(box)[0];
   const left = badge?.left ?? identity.right + GAP_PX;
-  const under = Math.max(face.top, ...words.map((item) => item.bottom));
-  const small = Math.min(
-    1,
-    (face.bottom - under) / STRIP_HEIGHT_PX,
-    ((steps?.left ?? face.right) - left - GAP_PX) / (textPx * STRIP_TEXT_RATIO + STRIP_EXTRA_PX),
-  );
-  if (small < MIN_ZOOM) return "none";
-  return { form: "strip", left, top: face.bottom - STRIP_HEIGHT_PX * small, height: STRIP_HEIGHT_PX, zoom: small, art: "left" };
+  const letters = Math.max(face.top, ...words.map((item) => item.bottom));
+  const clear = face.bottom - BAR_GAP_PX - STRIP_HEIGHT_PX >= letters + BAR_GAP_PX;
+  return clear && left + width <= (steps?.left ?? face.right) - BAR_GAP_PX ? strip(left) : "none";
+}
+
+/** Never vanishing fallbacks: over the hand counter, above the action buttons, or above the bar beside them. */
+function placeOwnFallback(root: HTMLElement, textPx: number): MomentPlacement {
+  const box = boxesIn(root);
+  const width = textPx + PILL_EXTRA_PX;
+  const chip = firstRendered(HAND_CHIP);
+  if (chip) {
+    const area = box(chip);
+    const span = area.right - area.left;
+    const zoom = Math.max(MIN_ZOOM, Math.min(1, span / width));
+    const height = Math.max(PILL_HEIGHT_PX, (area.bottom - area.top) / zoom);
+    return {
+      form: "pill", left: area.left, top: (area.top + area.bottom) / 2 - (height * zoom) / 2,
+      width: span / zoom, height, zoom, art: "left",
+    };
+  }
+  const panel = firstRendered(ACTION_BUTTONS);
+  const panelArea = panel ? box(panel) : null;
+  const bar = root.querySelector("[data-hud-plate]");
+  const surface = bar && isShown(bar) ? box(bar) : box(root);
+  if (panelArea && !firstRendered(COMMANDER_DISPLAY) && !firstRendered(UNDO_BUTTON)) {
+    return {
+      // Ends where the buttons end, so it stays on the screen.
+      form: "pill", left: panelArea.right - width,
+      top: panelArea.top - GAP_PX - PILL_HEIGHT_PX, height: PILL_HEIGHT_PX, zoom: 1, art: "right",
+    };
+  }
+  const right = panelArea ? panelArea.left - GAP_PX : surface.right;
+  return {
+    form: "pill", left: right - width, top: surface.top - GAP_PX - PILL_HEIGHT_PX,
+    height: PILL_HEIGHT_PX, zoom: 1, art: "right",
+  };
 }
 
 /** Your own label on an upright phone: over the hand counter, which it covers for a moment. */

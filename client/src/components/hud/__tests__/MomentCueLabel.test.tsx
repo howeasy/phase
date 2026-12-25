@@ -274,27 +274,68 @@ describe("where a label goes", () => {
     expect(momentSpot(1, "monarch")).toMatchObject({ x: 174, y: 18 });
   });
 
-  const bar = (reserve: number, who = "300 2 60 14") => {
-    const slot = el(`<div data-player-bar-slot data-box="0 0 1000 30" style="padding-left:${reserve}px"><div data-player-hud="0" data-box="0 0 1000 30">
-      <div data-two-mains><div data-hud-plate data-box="200 0 600 30"><div class="two-mains-left"><i data-hud-target data-box="200 0 60 30"></i>
-        <i data-designation="cityBlessing" data-box="270 3 24 24"></i></div>
-        <i class="two-mains-who" data-box="${who}"></i><i class="two-mains-steps" data-box="450 0 200 30"></i></div></div></div></div>`);
+  const bar = (height = 30, who = "520 2 60 14", badge = true) => {
+    const slot = el(`<div data-player-bar-slot data-box="0 0 1000 ${height}"><div data-player-hud="0" data-box="0 0 1000 ${height}">
+      <div data-two-mains><div data-hud-plate data-box="0 0 1000 ${height}"><div class="two-mains-left"><i data-hud-target data-box="28 0 60 30"></i>
+        ${badge ? '<i data-designation="cityBlessing" data-box="138 3 24 24"></i>' : ""}</div>
+        <i class="two-mains-who" data-box="${who}"></i><i class="two-mains-steps" data-box="660 0 200 30"></i></div></div></div></div>`);
     return slot.firstElementChild as HTMLElement;
   };
 
-  it("your own opens left of your portrait, so \"Your turn\", life and step stay readable", () => {
-    const placed = placeInPlate(bar(0), "cityBlessing", 100, false);
-    if (!placed || placed === "none") throw new Error("no place in the bar");
-    expect(placed).toMatchObject({ form: "pill", art: "right" });
-    expect(placed.left + 151 * placed.zoom).toBeLessThanOrEqual(200);
-    expect(placed.top).toBeGreaterThanOrEqual(0);
+  it("is still drawn when a badge is in the bar and nothing in the bar has room for it", () => {
+    el('<button data-hand-chip data-box="800 500 120 28"></button>');
+    // Before, this was "none" and the cue was skipped.
+    const placed = placeInPlate(bar(30, "520 4 60 22"), "cityBlessing", 100, false);
+    expect(placed).toMatchObject({ form: "pill", left: 800 });
   });
 
-  it("without that room it is a strip under \"Your turn\", and without either there are no words", () => {
-    const placed = placeInPlate(bar(150), "cityBlessing", 100, false);
-    expect(placed).toMatchObject({ form: "strip" });
-    expect((placed as { top: number }).top).toBeGreaterThanOrEqual(16);
-    expect(placeInPlate(bar(150, "300 4 60 22"), "cityBlessing", 100, false)).toBe("none");
+  it("fits at full size inside the bar at the docked heights, under the letters and inside the edges", () => {
+    for (const height of [43, 57]) {
+      const placed = placeInPlate(bar(height, "520 2 60 14"), "cityBlessing", 200, false);
+      if (!placed || placed === "none") throw new Error(`no place at ${height}px`);
+      expect(placed, `${height}px`).toMatchObject({ form: "strip", zoom: 1, height: 14 });
+      expect(placed.left + 200 * (11 / 14) + 12).toBeLessThanOrEqual(660 - 2);
+      expect(placed.top).toBeGreaterThanOrEqual(16 + 2);
+      expect(placed.top + 14).toBeLessThanOrEqual(height - 2);
+    }
+  });
+
+  const tightBar = () => {
+    const slot = el(`<div data-player-bar-slot data-box="0 0 300 30"><div data-player-hud="0" data-box="0 0 300 30">
+      <div data-two-mains><div data-hud-plate data-box="0 0 200 30">
+        <div class="two-mains-left"><i data-hud-target data-box="28 0 60 30"></i></div>
+        <i class="two-mains-who" data-box="100 2 60 14"></i><i class="two-mains-steps" data-box="170 0 30 30"></i>
+      </div></div></div></div>`);
+    return slot.firstElementChild as HTMLElement;
+  };
+
+  it("falls back over the hand counter when the bar has no room", () => {
+    el('<button data-hand-chip data-box="800 500 120 28"></button>');
+    const placed = placeInPlate(tightBar(), "cityBlessing", 300, false);
+    if (!placed || placed === "none") throw new Error("no place over the hand counter");
+    expect(placed).toMatchObject({ form: "pill", left: 800, top: 500 });
+    expect(placed.left + placed.width! * placed.zoom).toBeCloseTo(920);
+    expect(placed.top + placed.height * placed.zoom).toBeCloseTo(528);
+  });
+
+  it("falls back above the action buttons only when neither the commander display nor Undo is shown", () => {
+    el('<div data-action-button-panel data-box="900 600 160 60"></div>');
+    const placed = placeInPlate(tightBar(), "cityBlessing", 300, false);
+    if (!placed || placed === "none") throw new Error("no place above the action buttons");
+    expect(placed).toMatchObject({ form: "pill", zoom: 1, top: 564 });
+    expect(placed.left + 351).toBeCloseTo(1060);
+  });
+
+  it.each([
+    ["commander display", '<div data-commander-home><button data-command-dock="player" data-box="940 560 48 48"></button></div>'],
+    ["Undo button", '<button data-undo-button data-box="940 560 40 24"></button>'],
+  ])("stays above the bar beside the action buttons when the %s is shown", (_name, extra) => {
+    el('<div data-action-button-panel data-box="900 600 160 60"></div>');
+    el(extra);
+    const placed = placeInPlate(tightBar(), "cityBlessing", 300, false);
+    if (!placed || placed === "none") throw new Error("no place above the bar");
+    expect(placed).toMatchObject({ form: "pill", zoom: 1, top: -36 });
+    expect(placed.left + 351).toBeCloseTo(896);
   });
 
   it("covers the hand counter on an upright phone", () => {
