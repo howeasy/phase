@@ -30,6 +30,12 @@ for (const key of CARDS) {
 /** The card database the client looks names up in while it renders the loaded board. */
 export const bigMomentCards = database;
 
+/** A card's colours are those of its mana cost, so a land has none. */
+function printedColors(card: Json): string[] {
+  const shards = (card.mana_cost as { shards?: string[] } | undefined)?.shards ?? [];
+  return ["White", "Blue", "Black", "Red", "Green"].filter((color) => shards.some((shard) => shard.includes(color)));
+}
+
 function cardObject(key: Card, id: number, owner: number, zone: string): Json {
   const card = database[key];
   const stat = (value: unknown) => (value == null ? null : typeof value === "object" ? (value as { value: number }).value : Number(value));
@@ -38,7 +44,7 @@ function cardObject(key: Card, id: number, owner: number, zone: string): Json {
     ...objectDefaults, id, card_id: id, owner, controller: owner, zone,
     ...both("name", card.name), ...both("card_types", card.card_type), ...both("mana_cost", card.mana_cost),
     ...both("power", stat(card.power)), ...both("toughness", stat(card.toughness)), ...both("loyalty", null),
-    ...both("color", card.color_identity ?? []), ...both("keywords", card.keywords ?? []), ...both("abilities", card.abilities ?? []),
+    ...both("color", printedColors(card)), ...both("keywords", card.keywords ?? []), ...both("abilities", card.abilities ?? []),
     ...both("trigger_definitions", card.triggers ?? []), ...both("static_definitions", card.static_abilities ?? []),
     ...both("replacement_definitions", card.replacements ?? []), counters: {}, timestamp: 1, entered_battlefield_turn: 0,
   };
