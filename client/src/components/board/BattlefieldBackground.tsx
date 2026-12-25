@@ -1,7 +1,7 @@
 import { type CSSProperties, useMemo, useRef, useState } from "react";
 
 import type { ManaColor } from "../../adapter/types.ts";
-import { useMomentCues } from "../../animation/momentCues.ts";
+import { useMomentCueHeld, useMomentCues } from "../../animation/momentCues.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -83,12 +83,15 @@ const DAYBREAK: Keyframe[] = [{ opacity: NIGHT_STRENGTH }, { opacity: 0 }];
 
 /** Night over the board picture, below every card. It is there whenever it is night, and only a live change fades. */
 function NightTint() {
-  const isNight = useGameStore((s) => s.gameState?.day_night === "Night");
+  const held = useMomentCueHeld();
+  const waiting = useMomentCues((s) => s.cues.find((cue) => cue.slot === "table" && !cue.running));
+  const stateNight = useGameStore((s) => s.gameState?.day_night === "Night");
+  const isNight = waiting ? waiting.previous === "Night" : stateNight;
   const fade = useMomentCues((s) => s.nightFade);
   // A background mounted later (another picture, another seat) does not repeat an old nightfall.
   const [fadeAtMount] = useState(fade);
   const ref = useRef<HTMLDivElement>(null);
-  const liveFade = fade !== fadeAtMount ? fade : null;
+  const liveFade = !held && fade !== fadeAtMount ? fade : null;
   useCueAnimation(ref, liveFade && (isNight ? NIGHTFALL : DAYBREAK), { duration: liveFade?.ms ?? 0, easing: "ease-in-out" });
   if (!isNight && !liveFade) return null;
   return (
