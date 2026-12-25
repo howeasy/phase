@@ -778,7 +778,6 @@ test.describe("short stacked log resize", () => {
           && inLogHeader(tab, header) === (height === 254)
           && (height === 254 || (menu !== null && besideGameMenu(tab, menu)));
       }).toBe(true);
-      const tab = await probe(page, RESTORE);
       expect((await beneath(page)).controls, "the restore tab covers no control").toEqual([]);
     }
     // Use a real coordinate above the bottom inset, without autoscrolling.
