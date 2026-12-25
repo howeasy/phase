@@ -16,7 +16,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, BIG_PHONE_SCALE, BIG_SCALE, momentKeepsOut, momentSpot, momentTableKeepsOut,
-  placeAtTableBadge, placeBigMoment, seatPlate, type BigPlacement, type MomentPlacement, type MomentSpot, restTargets,
+  placeAtTableBadge, placeBigMoment, seatPlate, type BigPlacement, type MomentPlacement, restTargets,
 } from "./momentPlacement.ts";
 
 /** Day and night belong to no seat, so their label has the night badge's colour. */
