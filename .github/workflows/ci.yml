@@ -1402,7 +1402,7 @@ jobs:
     # 2026-12-23 pull requests held 55 of the 60 runner slots, 28 of them with
     # browser shards, and merge queue groups waited so long for a runner that
     # they hit the queue's 120-minute limit.
-    if: github.event_name == 'push'
+    if: github.event_name != 'merge_group'
     name: Browser tests (build WASM)
     runs-on: ubuntu-latest
     timeout-minutes: 40
