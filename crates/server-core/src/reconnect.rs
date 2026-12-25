@@ -245,12 +245,13 @@ impl ReconnectManager {
 
     /// Move one game's records to the seats its players hold after a seat edit.
     /// Each keeps its deadline and settlement; one whose seat `seat_after`
-    /// answers with `None` is erased with the seat it was about.
+    /// answers with `None` is erased, and its old seat returned.
     pub fn reseat_game(
         &mut self,
         game_code: &str,
         seat_after: impl Fn(PlayerId) -> Option<PlayerId>,
-    ) {
+    ) -> Vec<PlayerId> {
+        let mut erased = Vec::new();
         // Rebuilt from an empty map, so a record cannot overwrite one that has
         // yet to move out of its way.
         for (key, mut info) in std::mem::take(&mut self.disconnected) {
@@ -260,8 +261,11 @@ impl ReconnectManager {
                 info.player_id = seat;
                 self.disconnected
                     .insert(format!("{}:{}", game_code, seat.0), info);
+            } else {
+                erased.push(info.player_id);
             }
         }
+        erased
     }
 
     /// Erase every disconnect record belonging to one game. `disconnected` is
