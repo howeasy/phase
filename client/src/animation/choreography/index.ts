@@ -27,8 +27,10 @@ import { stepLandings } from "../stepLandings.ts";
 import { quietRemovalFor } from "../quietRemoval.ts";
 import { presentCardsRevealed } from "./cardsRevealed.ts";
 import { presentDamageDealt } from "./damageDealt.ts";
+import { presentDamagePrevented } from "./damagePrevented.ts";
 import { presentDestruction } from "./destruction.ts";
 import { presentGroupedDamageFlurry } from "./groupedDamageFlurry.ts";
+import { showPreventionShield } from "./preventionShield.ts";
 import { presentLifeChanged } from "./lifeChanged.ts";
 import { presentMelded } from "./melded.ts";
 import { presentPowerToughnessChanged } from "./powerToughnessChanged.ts";
@@ -41,6 +43,7 @@ import { presentTargetsIllegal } from "./targetsIllegal.ts";
 const CHOREOGRAPHIES: Partial<Record<AnimationEvent["type"], Choreography>> = {
   GroupedDamageFlurry: presentGroupedDamageFlurry,
   DamageDealt: presentDamageDealt,
+  DamagePrevented: presentDamagePrevented,
   LifeChanged: presentLifeChanged,
   PowerToughnessChanged: presentPowerToughnessChanged,
   CreatureDestroyed: presentDestruction,
@@ -251,7 +254,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
       : onQuietRemovalLanded;
     presentClassicEffect(effect, { ...context, draw, landings, quietRemoval, onQuietRemovalLanded: onLanded, elapsedMs });
   };
-  const specFor = ({ event }: StepEffect) => context.cardVfx.available
+  const specFor = ({ event, prevented }: StepEffect) => context.cardVfx.available
     ? cardVfxSpecFor(event, {
         pre: useGameStore.getState().gameState,
         post,
@@ -262,6 +265,7 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
         draw,
         quietRemoval: removal ?? null,
         reportedBattlefieldExit: effect.reportedBattlefieldExit,
+        prevented,
         quietRemovalPacing: effect.quietRemovalPacing,
         removalSignal: context.presentationLifetime,
         removalBounds: removal ? context.classic.presentingBounds() : undefined,
@@ -275,13 +279,14 @@ export function presentEffect(effect: StepEffect, context: ChoreographyContext):
     : undefined;
   const onImpact = event.type === "DamageDealt"
     ? landings.registerHit(effect, () => {
+        showPreventionShield(context, event.data.target, effect.prevented ?? 0);
+        if (event.data.amount === 0) return;
         const position = context.classic.damageTargetPosition(event.data.target, event.data.is_combat);
         if (!position) {
           audioManager.playSfx("DamageDealt");
           return;
         }
-        if (lead) {
-          // The exchange shakes once, with its lead.
+        if (landings.followsShake(lead)) {
           audioManager.playSfx("DamageDealt");
           context.classic.spawnFloat(position, -event.data.amount, "#ef4444");
           return;

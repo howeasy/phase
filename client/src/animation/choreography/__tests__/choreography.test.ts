@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 
 import type { GameEvent, GameObject, GameState, ReportedLife } from "../../../adapter/types.ts";
 import { COMBAT_STRIKE_BANDS } from "../../combatStrike.ts";
+import { applyCardSlam } from "../../../components/animation/CardSlamAnimation.tsx";
 import { audioManager } from "../../../audio/AudioManager.ts";
 import type { CardVfxLayerHandle } from "../../../components/animation/cardVfx/CardVfxLayer.tsx";
 import type { CardVfxSpec } from "../../../components/animation/cardVfx/cardVfxSpecs.ts";
@@ -24,6 +25,7 @@ import { cancelPresentationTails } from "../../presentationTail.ts";
 import { rememberReleaseFromElement } from "../../releaseOrigin.ts";
 import { normalizeEvents } from "../../eventNormalizer.ts";
 import { formatLifeReadout, useDisplayedLife } from "../../../hooks/useDisplayedLife.ts";
+import { usePreventionCues } from "../../preventionCues.ts";
 
 const slams = vi.hoisted(() => ({
   impact: null as (() => void) | null,
@@ -214,6 +216,12 @@ interface Case {
 
 function effectFor(event: StepEffect["event"]): StepEffect {
   return { event, duration: 500 };
+}
+
+/** A hit whose damage was all prevented, as CR 615 leaves it to play. */
+function preventedHit(hit: StepEffect, prevented: number): StepEffect {
+  if (hit.event.type !== "DamageDealt") throw new Error("expected a DamageDealt hit");
+  return { ...hit, event: { ...hit.event, data: { ...hit.event.data, amount: 0 } }, prevented };
 }
 
 const flurry = effectFor({
@@ -890,6 +898,20 @@ describe("event choreographies under both presenters", () => {
     });
   }
 
+  it("presents a fully prevented damage cause as one caught strike and only its shield", () => {
+    const damageCause = cases.find((testCase) => testCase.name === "DamageDealt (damage cause)");
+    if (!damageCause) throw new Error("no damage cause case");
+    damageCause.seed?.();
+    usePreventionCues.setState({ cues: [] });
+
+    const { calls, specs } = run(preventedHit(damageDealt, 3), "accept");
+
+    expect(specs).toHaveLength(1);
+    expect(specs[0]).toMatchObject({ kind: "damage", amount: 3, caught: true });
+    expect(calls).toEqual([]);
+    expect(usePreventionCues.getState().cues.map(({ amount, froms }) => [amount, froms.length])).toEqual([[3, 0]]);
+  });
+
   it("does not knock back an attacker that is mid in-place swing", () => {
     const source = boardObjectElement();
     const target = boardObjectElement();
@@ -1056,6 +1078,95 @@ describe("a combat pair's returning hit", () => {
     expect(calls).toEqual(["particles.playerDamage", "landDamageHit:3:true"]);
   });
 
+  describe("whose damage was prevented", () => {
+    const shields = () => usePreventionCues.getState().cues.map(({ amount, froms }) => [amount, froms.length]);
+    const caught = (hit: StepEffect, dealt = 0): StepEffect => {
+      if (hit.event.type !== "DamageDealt") throw new Error("expected a hit");
+      return { ...hit, event: { ...hit.event, data: { ...hit.event.data, amount: dealt } }, prevented: 3 };
+    };
+    beforeEach(() => usePreventionCues.setState({ cues: [] }));
+
+    it("still swings, and at contact shows only the shields", () => {
+      slams.knockbacks = 0;
+      const { calls, scheduled } = present(() => boardObjectElement(), [caught(strike(X, Y)), caught(strike(Y, X))]);
+
+      expect(slams.impact).not.toBeNull();
+      expect([shields(), scheduled]).toEqual([[], []]);
+      slams.impact!();
+      expect(shields()).toEqual([[3, 0], [3, 0]]);
+      expect(calls).toEqual([]);
+      expect(slams.knockbacks).toBe(0);
+    });
+
+    it("hurts as usual with what got through, and shields the rest", () => {
+      const { calls } = present(() => boardObjectElement(), [caught(slamAtPlayer, 2)]);
+      slams.impact!();
+      expect(shields()).toEqual([[3, 0]]);
+      expect(calls).toEqual(["particles.playerDamage", "landDamageHit:2:true"]);
+    });
+
+    it("shows the number of the half of an exchange that got through, and shakes for it", () => {
+      const { calls } = present(() => boardObjectElement(), [caught(strike(X, Y)), strike(Y, X)]);
+      slams.impact!();
+      expect(shields()).toEqual([[3, 0]]);
+      expect(calls).toEqual(["landDamageHit:3:false"]);
+    });
+
+    it("shows the return's shield with only the landed hit's particle and number, and no -0", () => {
+      slams.knockbacks = 0;
+      const { calls } = present(() => boardObjectElement(), [strike(X, Y), caught(strike(Y, X))]);
+
+      expect(slams.impact).not.toBeNull();
+      expect(shields()).toEqual([]);
+      slams.impact!();
+      expect(shields()).toEqual([[3, 0]]);
+      expect(calls).toEqual(["particles.slamImpact", "landDamageHit:3:false"]);
+    });
+
+    it("lays a prevented combat swing under the layer with one shield at contact and no spec", () => {
+      seed(gameState(damageSource, damageTarget), gameState(damageSource, damageTarget));
+      const calls: string[] = [];
+      const layer = layerFor("accept");
+      const effect = preventedHit(slamAtCreature, 3);
+      slams.impact = null;
+      const sfx = vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
+      try {
+        presentEffect(effect, {
+          stepEffects: [effect],
+          owningStepMs: 500,
+          snapshotSeq: 1,
+          pace: 1,
+          vfxQuality: "full",
+          reduceMotion: false,
+          classic: recordingClassic(calls, boardObjectElement),
+          cardVfx: createCardVfxPresenter(() => layer.handle),
+        });
+
+        expect(usePreventionCues.getState().cues).toEqual([]);
+        expect(slams.impact).not.toBeNull();
+        slams.impact!();
+        expect(layer.specs).toEqual([]);
+        expect(calls).toEqual([]);
+        expect(shields()).toEqual([[3, 0]]);
+      } finally {
+        sfx.mockRestore();
+      }
+    });
+
+    it("shields at once, with a streak, a spell that nothing shows on its way", () => {
+      const { calls } = present(() => null, [caught(damageDealt)]);
+      expect(shields()).toEqual([[3, 1]]);
+      expect(calls).toEqual([]);
+    });
+
+    it("lands a prevented swarm as one shield", () => {
+      const swarm = effectFor({ type: "GroupedDamageFlurry", data: { player_id: 1, source_ids: [X], total_damage: 0, hit_count: 12 } });
+      const { calls, specs } = run({ ...swarm, prevented: 12 }, "accept");
+      expect(shields()).toEqual([[12, 0]]);
+      expect([calls, specs]).toEqual([["particles.damageFlurry"], []]);
+    });
+  });
+
   it("shows both numbers at once when no card can slam", () => {
     const { calls, scheduled } = present(() => null);
 
@@ -1139,6 +1250,197 @@ describe("DamageDealt under reduced motion", () => {
     expect(calls).toContain("landDamageHit:3:true");
     expect(useAnimationStore.getState().displayedLife?.totals.get(1)?.total).toBe(17);
   });
+});
+
+// Under the New style, without a bolt (no card effects, or they decline) a spell's hit must not lift its card off the stack.
+describe.each([["without card effects", "none"], ["when the card effects decline", "decline"]] as const)(
+  "a spell's hit %s",
+  (_name, mode) => {
+    beforeEach(() => usePreferencesStore.setState({ cardAnimationStyle: "webgl" }));
+
+    const onStack = () => {
+      const card = document.createElement("div");
+      card.setAttribute("data-stack-entry", String(X));
+      return card;
+    };
+    const hit = (target: { Object: number } | { Player: number }) => effectFor({
+      type: "DamageDealt",
+      data: { source_id: X, target, amount: 2, is_combat: false },
+    });
+    const targets = [
+      ["a creature", { Object: Y }, "landDamageHit:2:false", "particles.slamImpact"],
+      ["a second creature", { Object: TOKEN }, "landDamageHit:2:false", "particles.slamImpact"],
+      ["a player", { Player: 1 }, "landDamageHit:2:true", "particles.playerDamage"],
+    ] as const;
+    // The spell is on the stack, so a layer is offered its damage strike before the Classic hit.
+    const casting = (...objects: GameObject[]) => seed(
+      buildGameState({ objects: buildObjectMap(...objects), stack: [buildStackEntry({ id: X, source_id: X })] }),
+      gameState(damageSource),
+    );
+
+    it.each(targets)("leaves the card on the stack and still lands on %s", (_target, target, landed, burst) => {
+      casting(damageSource, damageTarget, boardObject(TOKEN));
+      vi.mocked(applyCardSlam).mockClear();
+
+      const { calls, specs, knockbacks } = run(hit(target), mode, { cardElement: (id) => (id === X ? onStack() : boardObjectElement()) });
+
+      expect(applyCardSlam).not.toHaveBeenCalled();
+      // One burst and one number. Only with a layer does a struck creature rock back.
+      expect(calls.filter((call) => !call.startsWith("sfx:"))).toEqual([burst, landed]);
+      expect(knockbacks).toBe(mode === "decline" && "Object" in target ? 1 : 0);
+      expect(specs.map((spec) => spec.kind)).toEqual(
+        mode === "none" ? [] : "Object" in target ? ["damage", "blow", "knockback"] : ["damage", "blow"],
+      );
+    });
+
+    it.each(targets)("lands on the swing's beat on %s", (_target, target, landed) => {
+      casting(damageSource, damageTarget, boardObject(TOKEN));
+      vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
+      const calls: string[] = [];
+      const delays: number[] = [];
+      const classic: ClassicPresenter = {
+        ...recordingClassic(calls, (id) => (id === X ? onStack() : boardObjectElement())),
+        scheduleStepTimeout: (callback, delay) => {
+          delays.push(delay);
+          setTimeout(callback, delay);
+        },
+      };
+      const effect = hit(target);
+
+      presentEffect(effect, {
+        stepEffects: [effect], owningStepMs: 500, snapshotSeq: 1, pace: 1, vfxQuality: "full",
+        reduceMotion: false, classic, cardVfx: createCardVfxPresenter(() => (mode === "none" ? null : layerFor(mode).handle)),
+      });
+
+      expect(delays).toEqual([200]);
+      expect(calls).not.toContain(landed);
+      vi.advanceTimersByTime(200);
+      expect(calls).toContain(landed);
+    });
+
+    it.each(targets.flatMap(([name, target, , burst]) => [
+      { name, target, dealt: 0, how: "all", hurt: [] },
+      { name, target, dealt: 1, how: "part", hurt: [burst, `landDamageHit:1:${"Player" in target}`] },
+    ]))("leaves the card on the stack when $how of the damage to $name is prevented, with the shield on the beat", ({ target, dealt, hurt }) => {
+      casting(damageSource, damageTarget, boardObject(TOKEN));
+      vi.mocked(applyCardSlam).mockClear();
+      usePreventionCues.setState({ cues: [] });
+      vi.spyOn(audioManager, "playSfx").mockImplementation(() => {});
+      const calls: string[] = [];
+      const layer = layerFor("decline");
+      const event = hit(target);
+      if (event.event.type !== "DamageDealt") throw new Error("expected a hit");
+      const effect: StepEffect = { ...event, event: { ...event.event, data: { ...event.event.data, amount: dealt } }, prevented: 2 - dealt };
+
+      presentEffect(effect, {
+        stepEffects: [effect], owningStepMs: 500, snapshotSeq: 1, pace: 1, vfxQuality: "full", reduceMotion: false,
+        classic: {
+          ...recordingClassic(calls, (id) => (id === X ? onStack() : boardObjectElement())),
+          scheduleStepTimeout: (callback, delay) => { setTimeout(callback, delay); },
+        },
+        cardVfx: createCardVfxPresenter(() => (mode === "none" ? null : layer.handle)),
+      });
+
+      vi.advanceTimersByTime(199);
+      expect([usePreventionCues.getState().cues, calls]).toEqual([[], []]);
+      vi.advanceTimersByTime(1);
+      // One shield, with no streak: the card it comes from is in sight.
+      expect(usePreventionCues.getState().cues.map(({ amount, froms }) => [amount, froms.length])).toEqual([[2 - dealt, 0]]);
+      expect(calls).toEqual(hurt);
+      expect(applyCardSlam).not.toHaveBeenCalled();
+      if (dealt === 0) expect(layer.specs.map((spec) => spec.kind)).not.toContain("blow");
+    });
+
+    it.each(targets)("still swings the stack card for a player who picked Classic, at %s", (_target, target, landed) => {
+      usePreferencesStore.setState({ cardAnimationStyle: "classic" });
+      casting(damageSource, damageTarget, boardObject(TOKEN));
+      vi.mocked(applyCardSlam).mockClear();
+
+      const { calls } = run(hit(target), mode, { cardElement: (id) => (id === X ? onStack() : boardObjectElement()) });
+
+      expect(applyCardSlam).toHaveBeenCalledTimes(1);
+      expect(calls).toContain(landed);
+    });
+
+    it.each(targets)("still swings a source on the battlefield at %s", (_target, target, landed) => {
+      casting(damageSource, damageTarget, boardObject(TOKEN));
+      vi.mocked(applyCardSlam).mockClear();
+
+      const { calls } = run(hit(target), mode, { cardElement: boardObjectElement });
+
+      expect(applyCardSlam).toHaveBeenCalledTimes(1);
+      expect(calls).toContain(landed);
+    });
+  },
+);
+
+// The layer can take the blow while the damage strike itself is not drawn, as when a card's picture is missing.
+it.each([
+  ["a creature", { Object: Y }, ["damage", "blow", "knockback"], "landDamageHit:2:false"],
+  ["a player", { Player: 1 }, ["damage", "blow"], "landDamageHit:2:true"],
+] as const)("hands a stack card's blow on %s to the layer, on the swing's beat", (_target, target, kinds, landed) => {
+  usePreferencesStore.setState({ cardAnimationStyle: "webgl" });
+  seed(
+    buildGameState({ objects: buildObjectMap(damageSource, damageTarget), stack: [buildStackEntry({ id: X, source_id: X })] }),
+    gameState(damageSource),
+  );
+  const card = document.createElement("div");
+  card.setAttribute("data-stack-entry", String(X));
+  const calls: string[] = [];
+  const specs: CardVfxSpec[] = [];
+  const effect = effectFor({ type: "DamageDealt", data: { source_id: X, target, amount: 2, is_combat: false } });
+  presentEffect(effect, {
+    stepEffects: [effect], owningStepMs: 500, snapshotSeq: 1, pace: 1, vfxQuality: "full", reduceMotion: false,
+    classic: recordingClassic(calls, (id) => (id === X ? card : boardObjectElement())),
+    cardVfx: createCardVfxPresenter(() => ({
+      present: (spec, classic) => {
+        specs.push(spec);
+        if (spec.kind === "damage") classic();
+      },
+    })),
+  });
+  vi.runAllTimers();
+
+  expect(specs.map((spec) => spec.kind)).toEqual(kinds);
+  for (const spec of specs.slice(1)) expect(spec).toMatchObject({ impactDelayMs: 200 });
+  // The layer draws the burst, so the Classic one stays out.
+  expect(calls.filter((call) => !call.startsWith("sfx:"))).toEqual([landed]);
+});
+
+it("bursts on the life total itself when no card flies to it", () => {
+  const plate = document.createElement("div");
+  plate.setAttribute("data-player-hud", "1");
+  plate.getBoundingClientRect = () => new DOMRect(400, 500, 120, 40);
+  // A surface counts as on screen only with a width.
+  Object.defineProperty(plate, "offsetWidth", { value: 120 });
+  document.body.appendChild(plate);
+  const style = usePreferencesStore.getState().cardAnimationStyle;
+  onTestFinished(() => { usePreferencesStore.setState({ cardAnimationStyle: style }); });
+  const burstAt = (style: "webgl" | "classic") => {
+    usePreferencesStore.setState({ cardAnimationStyle: style });
+    seed(gameState(damageSource), gameState(damageSource));
+    const card = document.createElement("div");
+    card.setAttribute("data-stack-entry", String(X));
+    const at: number[][] = [];
+    const recorder = recordingClassic([], () => card);
+    const classic: ClassicPresenter = {
+      ...recorder,
+      particles: { ...recorder.particles, playerDamage: (x, y) => { at.push([x, y]); } },
+    };
+    slams.impact = null;
+    const effect = effectFor({ type: "DamageDealt", data: { source_id: X, target: { Player: 1 }, amount: 2, is_combat: false } });
+    presentEffect(effect, {
+      stepEffects: [effect], owningStepMs: 500, snapshotSeq: 1, pace: 1, vfxQuality: "full", reduceMotion: false,
+      classic, cardVfx: createCardVfxPresenter(() => null),
+    });
+    (slams.impact as (() => void) | null)?.();
+    vi.runAllTimers();
+    return at;
+  };
+
+  expect(burstAt("webgl")).toEqual([[200, 220]]);
+  // A card that does swing stops short of the total, and bursts where it stops.
+  expect(burstAt("classic")).not.toEqual([[200, 220]]);
 });
 
 describe("commit-owned spell landing", () => {
