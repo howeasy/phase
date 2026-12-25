@@ -613,6 +613,7 @@
   },
   "badges": {
     "hordeRulesAriaLabel": "Reglas del mazo de la Horda",
+    "more": "Más insignias: {{hidden}}",
     "monarch": "Monarca",
     "monarchTooltip": "El Monarca — roba una carta extra al final del turno",
     "initiative": "Iniciativa",

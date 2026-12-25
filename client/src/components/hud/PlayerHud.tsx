@@ -135,6 +135,7 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   const matchScore = useGameStore((s) => s.gameState?.match_score ?? null);
   const showMatchScore = useGameStore((s) => s.gameState?.match_config?.match_type === "Bo3");
   const stormCount = useGameStore((s) => s.gameState?.derived?.storm_count ?? 0);
+  const hasAuras = useGameStore((s) => (s.gameState?.derived?.auras_attached_to_player?.[String(playerId)]?.length ?? 0) > 0);
   const waitingFor = useGameStore((s) => s.waitingFor);
   const dispatch = useGameDispatch();
   const isMobile = useIsMobile();
@@ -195,8 +196,8 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
   );
   const badges = (
     <>
-      <EnchantmentsBadge playerId={playerId} />
-      <StormCounter count={stormCount} />
+      {hasAuras ? <EnchantmentsBadge playerId={playerId} /> : null}
+      {stormCount > 0 ? <StormCounter count={stormCount} /> : null}
       {showMatchScore && matchScore ? <ScoreBadge score={matchScore} player={0} /> : null}
       {designations.isMonarch ? <MonarchBadge touch={badgeTouch} /> : null}
       {designations.hasInitiative ? <InitiativeBadge touch={badgeTouch} /> : null}

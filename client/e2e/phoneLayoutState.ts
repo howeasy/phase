@@ -2,10 +2,11 @@
 // Game states for the phone-layout spec, built from the serialized adapter contracts and loaded through the
 // shipped "Load Game State" UI into the real WASM engine. Names, costs, types, stats and Oracle text are the
 // printed ones; the typed ability arrays are left empty because these states exist to be laid out, not played.
-// The one exception is Courser of Kruphix, taken whole from the engine's committed card export.
+// The exceptions are Courser of Kruphix and Curse of Bloodletting, taken whole from the engine's committed card export.
 import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { type GameState, type PersistedGameState, persistedGameStateView } from "../src/adapter/types";
+import { FORMAT_REGISTRY } from "../src/data/formatRegistry";
 
 function readJson(path: string): Record<string, unknown> {
   const value: unknown = JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -30,6 +31,11 @@ const courser = (JSON.parse(readFileSync(new URL("../../crates/engine/tests/fixt
     name: string; mana_cost: object; card_type: { core_types: string[] }; power: { type: string; value: number }; toughness: { type: string; value: number };
     oracle_text: string; static_abilities: object[];
   };
+}).card;
+
+const curse = (JSON.parse(readFileSync(new URL("../../crates/engine/tests/fixtures/integration_cards/c.jsonl", import.meta.url), "utf8")
+  .split("\n").find((line) => line.startsWith('{"key":"curse of bloodletting",'))!) as {
+  card: { name: string; mana_cost: object; card_type: { core_types: string[] }; oracle_text: string; keywords: object[]; replacements: object[] };
 }).card;
 
 const noAbilities = { abilities: [], triggers: [], static_abilities: [], replacements: [], keywords: [] };
@@ -61,6 +67,7 @@ export const database = {
   "cryptic command": spell("Cryptic Command", "Instant", 1, ["Blue", "Blue", "Blue"], "Choose two —\n• Counter target spell.\n• Return target permanent to its owner's hand.\n• Tap all creatures your opponents control.\n• Draw a card."),
   "sol ring": spell("Sol Ring", "Artifact", 1, [], "{T}: Add {C}{C}."),
   "courser of kruphix": courser,
+  "curse of bloodletting": curse,
 };
 type Key = keyof typeof database;
 const BOARD_CREATURES: Key[] = ["serra angel", "grizzly bears", "llanowar elves", "savannah lions", "mother of runes", "birds of paradise"];
@@ -97,7 +104,9 @@ function buildState(seats: number) {
     handIds, libraryIds,
     state: {
       ...nativeDefaults,
-      format_config: seats > 2 ? { ...(nativeDefaults.format_config as object), format: "FreeForAll", starting_life: 40, min_players: 2, max_players: seats, team_based: false } : nativeDefaults.format_config,
+      // Free-for-All seats six at most; a bigger table is a Commander Draft pod, which the engine seats to eight.
+      format_config: seats > 6 ? FORMAT_REGISTRY.find((entry) => entry.format === "CommanderDraft")!.default_config
+        : seats > 2 ? { ...(nativeDefaults.format_config as object), format: "FreeForAll", starting_life: 40, min_players: 2, max_players: seats, team_based: false } : nativeDefaults.format_config,
       rng_seed: 1, turn_number: 3, active_player: 0, phase: "PreCombatMain",
       players: Array.from({ length: seats }, (_, id) => ({
         ...nativePlayerDefaults, id, life: seats > 2 ? 40 : 20, library: id === 0 ? libraryIds : [], hand: id === 0 ? handIds : [], graveyard: [],
@@ -200,6 +209,26 @@ export function sceneState(scene: PhoneScene, seats: number): Record<string, unk
       return waiting(state, "TargetSelection", { player: 0, pending_cast: pendingCast, target_slots: [slot], selection: { current_legal_targets: legal, current_slot: 0 } });
     }
   }
+}
+
+/** Seat 0's Curse of Bloodletting on `player`: the engine lists a player's Auras from what is attached to them. */
+export function withCurseOn(state: Record<string, unknown>, player: number): Record<string, unknown> {
+  const enchantment = objectFor("curse of bloodletting", 946, 0, "Battlefield", {
+    attached_to: { type: "Player", data: player }, keywords: curse.keywords, base_keywords: curse.keywords,
+    replacement_definitions: curse.replacements, base_replacement_definitions: curse.replacements,
+  });
+  return { ...state, objects: { ...(state.objects as object), 946: enchantment }, battlefield: [...(state.battlefield as number[]), 946] };
+}
+
+/** Seat badges for `seats`. The first of them is the monarch, and with `many` also has the initiative: a game has one
+ *  holder of each. `many` gives every seat the City's Blessing, a Ring level and five kinds of counter. */
+export function withBadges(state: Record<string, unknown>, seats: number[], load: "one" | "many"): Record<string, unknown> {
+  if (load === "one") return { ...state, monarch: seats[0] };
+  const counters = { poison_counters: 3, energy: 4, speed: 2, player_counters: { Rad: 2, Experience: 3 } };
+  return {
+    ...state, monarch: seats[0], initiative: seats[0], city_blessing: seats, ring_level: Object.fromEntries(seats.map((seat) => [seat, 2])),
+    players: (state.players as Array<{ id: number }>).map((player) => (seats.includes(player.id) ? { ...player, ...counters } : player)),
+  };
 }
 
 /** Load a scene through the shipped Load Game State UI and wait for the board. */

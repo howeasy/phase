@@ -7,6 +7,7 @@ import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { AvatarHoverPreview } from "./AvatarHoverPreview.tsx";
+import { HudBadgeRow } from "./HudBadgeRow.tsx";
 import { UnderAttackOverlay } from "./UnderAttackOverlay.tsx";
 
 export type HudTone = "neutral" | "emerald" | "rose" | "amber" | "lime";
@@ -16,7 +17,10 @@ interface HudPlateProps {
   tone?: HudTone;
   onClick?: () => void;
   children: ReactNode;
+  /** The seat's badges. Those that do not fit whole open from "+N". */
   trailing?: ReactNode;
+  /** Shown after the badges and never behind "+N": the connection dot, the latency. */
+  trailingStatus?: ReactNode;
   cornerBadge?: ReactNode;
   /** When true, apply the active-turn treatment. */
   active?: boolean;
@@ -71,6 +75,7 @@ export function HudPlate({
   onClick,
   children,
   trailing,
+  trailingStatus,
   cornerBadge,
   active = false,
   seatColor,
@@ -188,9 +193,17 @@ export function HudPlate({
         </div>
       </div>
       {trailing ? (
-        <div className={trailingClass} data-hud-plate-trailing="">
-          {trailing}
-        </div>
+        <HudBadgeRow
+          badges={trailing}
+          status={trailingStatus}
+          className={trailingClass}
+          // The name gives up the room the row needs; the row never shrinks into its badges.
+          refitClassName="relative flex shrink-0 items-center justify-center gap-0.5"
+          scale={compact ? 0.9 : 1}
+          // A plate with a click targets its player: a tap anywhere on it is that tap.
+          touch={onClick ? "ignore" : "toggle"}
+          moreClassName="phone-hit touch-hit"
+        />
       ) : null}
     </Component>
   );

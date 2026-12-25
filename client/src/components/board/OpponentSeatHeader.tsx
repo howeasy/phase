@@ -33,6 +33,7 @@ import {
 } from "../hud/HudBadges.tsx";
 import { AvatarHoverPreview } from "../hud/AvatarHoverPreview.tsx";
 import { EnchantmentsBadge } from "../hud/EnchantmentsBadge.tsx";
+import { HudBadgeRow } from "../hud/HudBadgeRow.tsx";
 import { KickConfirmDialog } from "../hud/KickConfirmDialog.tsx";
 import { NextUpBadge } from "../hud/NextUpBadge.tsx";
 import { PlayerLatency } from "../hud/PlayerLatency.tsx";
@@ -98,6 +99,12 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const labelWidth = compact ? "max-w-[5.75rem]" : "max-w-[11rem]";
   const badgeScale = compact ? "[&>*]:scale-[0.62]" : "[&>*]:scale-75";
   const identityWidth = compact ? "w-[min(72%,18rem)]" : "w-[min(64%,28rem)]";
+  // When a badge would be cut beside the life total, the badges take a row of their own under it: the header is
+  // taller than one row, so the identity block moves up by half that row and the header keeps its size; less while
+  // the "Next up" pill sits on the header's top edge, so that the name stays under it. The row is
+  // as wide as the header, clear of the kick button and, in the first seat, of the menu button drawn over it.
+  const ownRowWidth = compact ? "w-[calc(100%/0.72_-_2px)]" : "w-[calc(100%/0.64_-_2px)]";
+  const badgePointer = isValidPlayerTarget ? "pointer-events-none" : "pointer-events-auto";
   const rootTargetChrome = isValidPlayerTarget
     ? "cursor-pointer hover:border-lime-300/70 hover:bg-lime-950/45 hover:shadow-[0_0_24px_rgba(163,230,53,0.22)]"
     : "";
@@ -122,6 +129,69 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
       : isTeammate
         ? "border-emerald-400/40 bg-emerald-950/25"
         : "border-white/8 bg-slate-950/64";
+
+  const badges = (
+    <>
+      {/* Player-attached Auras (Curse cycle, Paradox Haze — anything
+          with `Enchant player`). Reads the engine's `auras_attached_to_player`
+          projection; brings the split seat header to parity with the
+          legacy 1v1/tab HUDs, which already surface curses. */}
+      {player.has_no_life_total && hordeMeta ? (
+        <HordeRulesBadge deckLabel={hordeMeta.label} rules={hordeMeta.rules} />
+      ) : null}
+      <EnchantmentsBadge playerId={playerId} />
+      {/* The badges sit in no control: the target button is a
+          full-header overlay behind this row, and this row stops taking
+          pointer events while the button shows, so a tap on a badge never
+          also targets the seat. A tap on a badge shows its explanation. */}
+      {designations.isMonarch ? <MonarchBadge touch="toggle" /> : null}
+      {designations.hasInitiative ? <InitiativeBadge touch="toggle" /> : null}
+      {designations.hasCityBlessing ? <CityBlessingBadge touch="toggle" /> : null}
+      {designations.hasEnduringStory ? <EnduringStoryBadge touch="toggle" /> : null}
+      {designations.dungeonRoom ? (
+        <DungeonBadge room={designations.dungeonRoom} />
+      ) : null}
+      {designations.ringLevel > 0 ? (
+        <CounterBadge
+          kind="ring"
+          value={designations.ringLevel}
+          ringBearerName={designations.ringBearerName}
+          touch="toggle"
+        />
+      ) : null}
+      {designations.energy > 0 ? (
+        <CounterBadge kind="energy" value={designations.energy} touch="toggle" />
+      ) : null}
+      {poisonCounters > 0 ? (
+        <PoisonCounterBadge playerId={playerId} value={poisonCounters} touch="toggle" />
+      ) : null}
+      {radCounters > 0 ? <CounterBadge kind="rad" value={radCounters} touch="toggle" /> : null}
+      {experienceCounters > 0 ? (
+        <CounterBadge kind="experience" value={experienceCounters} touch="toggle" />
+      ) : null}
+      {speed > 0 ? <CounterBadge kind="speed" value={speed} touch="toggle" /> : null}
+      {designations.pendingSpellModifiers.length > 0
+      || designations.pendingSpellReductions.length > 0 ? (
+        <PendingSpellBadge
+          modifiers={designations.pendingSpellModifiers}
+          reductions={designations.pendingSpellReductions}
+          touch="toggle"
+        />
+      ) : null}
+      {designations.statusConditions.map((condition, i) => (
+        <ConditionBadge
+          key={`${condition.kind.type}-${condition.source ?? "x"}-${i}`}
+          condition={condition}
+          touch="toggle"
+        />
+      ))}
+      {designations.unboundedFamilies.map(
+        (u) => <UnboundedBadge key={u.family} family={u.family} published touch="toggle" />,
+      )}
+      {isPhasedOut ? <StatusBadge label={t("player.phasedOut")} tone="neutral" /> : null}
+      {player.companion ? <StatusBadge label={t("badges.companion")} /> : null}
+    </>
+  );
 
   return (
     <div
@@ -155,7 +225,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         />
       ) : null}
       <div
-        className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"}`}
+        className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 has-[.hud-badges-own-row]:top-[calc(50%_-_0.625rem)] [[data-player-hud]:has([data-next-up])_&]:has-[.hud-badges-own-row]:top-[calc(50%_-_0.5rem)] ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"}`}
         data-turn-active={turnActive ? "true" : undefined}
         style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
       >
@@ -199,13 +269,19 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         <div className={`flex min-w-0 shrink items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
           <div className="flex min-w-0 flex-col items-stretch">
           <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
-          <span
-            className={`min-w-0 truncate text-center font-bold uppercase tracking-[0.16em] ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}
-            title={label}
-            style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
-          >
-            {label}
-          </span>
+          {/* A name with too little room for a few letters wraps under the empty first item and is clipped,
+              instead of showing a sliver of its first letter. */}
+          <div className={`flex h-[1lh] min-w-0 flex-wrap overflow-hidden ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}>
+            <span aria-hidden className="h-full w-0" />
+            <span
+              data-seat-name=""
+              className="min-w-[2.25em] flex-1 truncate text-center font-bold uppercase tracking-[0.16em]"
+              title={label}
+              style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
+            >
+              {label}
+            </span>
+          </div>
           {isTeammate ? (
             <span className="shrink-0 rounded-sm border border-emerald-300/50 bg-emerald-400/15 px-1 py-px text-[8px] font-black uppercase tracking-[0.14em] text-emerald-200">
               {t("opponentHud.ally")}
@@ -234,66 +310,15 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
               enchantments badge is hoverable/clickable and the counter/condition
               tooltips fire — except while targeting, where the target button
               must win. Mirrors the avatar's pointer-events gating above. */}
-          <div className={`flex min-w-0 max-w-[9rem] shrink items-center justify-end gap-0.5 overflow-hidden ${badgeScale} [&>*]:origin-right ${isValidPlayerTarget ? "pointer-events-none" : "pointer-events-auto"}`}>
-            {/* Player-attached Auras (Curse cycle, Paradox Haze — anything
-                with `Enchant player`). Reads the engine's `auras_attached_to_player`
-                projection; brings the split seat header to parity with the
-                legacy 1v1/tab HUDs, which already surface curses. */}
-            {player.has_no_life_total && hordeMeta ? (
-              <HordeRulesBadge deckLabel={hordeMeta.label} rules={hordeMeta.rules} />
-            ) : null}
-            <EnchantmentsBadge playerId={playerId} />
-            {/* The badges sit in no control: the target button is a
-                full-header overlay behind this row, and this row stops taking
-                pointer events while the button shows, so a tap on a badge never
-                also targets the seat. A tap on a badge shows its explanation. */}
-            {designations.isMonarch ? <MonarchBadge touch="toggle" /> : null}
-            {designations.hasInitiative ? <InitiativeBadge touch="toggle" /> : null}
-            {designations.hasCityBlessing ? <CityBlessingBadge touch="toggle" /> : null}
-            {designations.hasEnduringStory ? <EnduringStoryBadge touch="toggle" /> : null}
-            {designations.dungeonRoom ? (
-              <DungeonBadge room={designations.dungeonRoom} />
-            ) : null}
-            {designations.ringLevel > 0 ? (
-              <CounterBadge
-                kind="ring"
-                value={designations.ringLevel}
-                ringBearerName={designations.ringBearerName}
-                touch="toggle"
-              />
-            ) : null}
-            {designations.energy > 0 ? (
-              <CounterBadge kind="energy" value={designations.energy} touch="toggle" />
-            ) : null}
-            {poisonCounters > 0 ? (
-              <PoisonCounterBadge playerId={playerId} value={poisonCounters} touch="toggle" />
-            ) : null}
-            {radCounters > 0 ? <CounterBadge kind="rad" value={radCounters} touch="toggle" /> : null}
-            {experienceCounters > 0 ? (
-              <CounterBadge kind="experience" value={experienceCounters} touch="toggle" />
-            ) : null}
-            {speed > 0 ? <CounterBadge kind="speed" value={speed} touch="toggle" /> : null}
-            {designations.pendingSpellModifiers.length > 0
-            || designations.pendingSpellReductions.length > 0 ? (
-              <PendingSpellBadge
-                modifiers={designations.pendingSpellModifiers}
-                reductions={designations.pendingSpellReductions}
-                touch="toggle"
-              />
-            ) : null}
-            {designations.statusConditions.map((condition, i) => (
-              <ConditionBadge
-                key={`${condition.kind.type}-${condition.source ?? "x"}-${i}`}
-                condition={condition}
-                touch="toggle"
-              />
-            ))}
-            {designations.unboundedFamilies.map(
-              (u) => <UnboundedBadge key={u.family} family={u.family} published touch="toggle" />,
-            )}
-            {isPhasedOut ? <StatusBadge label={t("player.phasedOut")} tone="neutral" /> : null}
-            {player.companion ? <StatusBadge label={t("badges.companion")} /> : null}
-          </div>
+          <HudBadgeRow
+            badges={badges}
+            className={`flex min-w-0 max-w-[9rem] shrink items-center justify-end gap-0.5 overflow-hidden ${badgeScale} [&>*]:origin-right ${badgePointer}`}
+            refitClassName={`hud-badges-own-row absolute left-1/2 top-full mt-px flex -translate-x-1/2 items-center justify-center gap-0.5 ${ownRowWidth} [[data-split-seats]>:first-child_&]:pl-[clamp(0px,calc(100%/0.64_-_2.5rem),2.125rem)] ${onKickPlayer ? "pr-7" : ""} ${badgePointer}`}
+            scale={compact ? 0.62 : 0.75}
+            ownRow
+            touch={isValidPlayerTarget ? "ignore" : "toggle"}
+            moreClassName="phone-hit touch-hit"
+          />
         </div>
       </div>
 

@@ -613,6 +613,7 @@
   },
   "badges": {
     "hordeRulesAriaLabel": "Regole del mazzo dell'Orda",
+    "more": "Altri distintivi: {{hidden}}",
     "monarch": "Monarca",
     "monarchTooltip": "Il Monarca — pesca una carta extra a fine turno",
     "initiative": "Iniziativa",
