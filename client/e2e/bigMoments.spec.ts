@@ -34,6 +34,20 @@ async function resolveUntilLabel(page: Page, moment: string) {
   return label;
 }
 
+/** Into the Night resolves into "Discard up to 2 cards"; zero is a legal answer ("any number"). */
+function discardNoneButton(page: Page) {
+  return page.getByRole("button", { name: "Discard (0/2)", exact: true });
+}
+
+/** Confirm the up-to discard with no cards chosen; the engine's preview enables it for an empty selection. */
+async function confirmDiscardNone(page: Page): Promise<void> {
+  const confirm = discardNoneButton(page);
+  await expect(confirm).toBeVisible({ timeout: 15_000 });
+  await expect(confirm).toBeEnabled({ timeout: 15_000 });
+  await confirm.click();
+  await expect(confirm).toHaveCount(0, { timeout: 15_000 });
+}
+
 test.describe("the big moments on a desktop board", () => {
   test.use({ viewport: { width: 1280, height: 720 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 });
 
@@ -63,7 +77,16 @@ test.describe("the big moments on a desktop board", () => {
     await expect(page.getByTestId("night-tint")).toHaveCount(0);
     await dragFromHandToBoard(page, HAND_ID);
     await payIfOffered(page);
-    const label = await resolveUntilLabel(page, "night");
+    // Into the Night holds the night cue behind its "Discard up to 2 cards" prompt.
+    const discardNone = discardNoneButton(page);
+    const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).first();
+    await expect(async () => {
+      if (await discardNone.count() === 0) await resolve.click({ timeout: 500 }).catch(() => undefined);
+      await expect(discardNone).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 30_000 });
+    await confirmDiscardNone(page);
+    const label = page.locator('[data-moment-cue="night"][data-form]');
+    await expect(label).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("night-tint")).toHaveCSS("opacity", "0.5");
     await expect(label).toHaveCount(0, { timeout: 15_000 });
   });
@@ -83,7 +106,18 @@ test.describe("the big moments on a desktop board", () => {
       if (await resolve.count() > 0) await resolve.dispatchEvent("click");
       await expect(resolve).toHaveCount(0, { timeout: 1_000 });
     }).toPass({ timeout: 30_000 });
+    const discardNone = discardNoneButton(page);
+    await expect(discardNone).toBeVisible({ timeout: 15_000 });
     const label = page.locator('[data-moment-cue="night"][data-form]');
+    await page.waitForTimeout(1_000);
+    await expect(label).toHaveCount(0);
+
+    // Answer the prompt with zero cards while Preferences are still open; the
+    // panel covers it, so the press is dispatched directly. The cue stays held.
+    await expect(discardNone).toBeEnabled({ timeout: 15_000 });
+    await discardNone.dispatchEvent("click");
+    await expect(discardNone).toHaveCount(0, { timeout: 15_000 });
+    await expect(panel).toBeVisible();
     await page.waitForTimeout(1_000);
     await expect(label).toHaveCount(0);
 
