@@ -93,6 +93,31 @@ async function resolveDesignationArt(kind: DesignationArtKind): Promise<string |
 /** The last URL found per designation, so art shown for a moment does not start without its picture each time. */
 const knownArt = new Map<DesignationArtKind, string>();
 
+/** Kept so the pictures stay decoded for the rest of the page's life. */
+const warmed: HTMLImageElement[] = [];
+
+/** Fetch these pictures before anything wants them, so a moment does not open on its glyph. */
+export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): void {
+  for (const kind of kinds) {
+    void resolveDesignationArt(kind)
+      .then((url) => {
+        if (!url) return;
+        knownArt.set(kind, url);
+        const image = new Image();
+        image.src = url;
+        warmed.push(image);
+      })
+      .catch(() => undefined);
+  }
+}
+
+/** Whether the browser can draw `url` at once. */
+export function isArtLoaded(url: string): boolean {
+  const image = new Image();
+  image.src = url;
+  return image.complete && image.naturalWidth > 0;
+}
+
 /**
  * Resolve a designation token's `art_crop` image URL, or `null` while
  * loading / when art is unavailable (offline, sidecar missing). Callers

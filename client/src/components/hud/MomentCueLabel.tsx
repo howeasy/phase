@@ -6,13 +6,13 @@ import {
   CUE_PHASE_MS, REDUCED_FADE_MS, skipCueLabel, useMomentCue, type CueSlot, type Moment, type MomentCue,
 } from "../../animation/momentCues.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
+import { isArtLoaded, useDesignationTokenArt } from "../../hooks/useDesignationTokenArt.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { getPerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { firstRendered } from "../animation/cardVfx/cardAnchors.ts";
-import { DesignationArt } from "./HudBadges.tsx";
 import { type MomentPlacement, placeAtTableBadge, placeInPlate, placeOnHandChip, placeUnderPlate, seatPlate } from "./momentPlacement.ts";
 
 /** Day and night belong to no seat, so their label has the night badge's colour. */
@@ -21,9 +21,14 @@ const TABLE_COLOR = "#94a3b8";
 /** Shown until the art has loaded, as on the badges. */
 const GLYPH: Record<Moment, string> = { monarch: "👑", initiative: "🛡", cityBlessing: "☀", day: "☀", night: "🌙" };
 
-/** A badge's art as a plain circle, filling its positioned parent. */
+/** A moment's art as a plain circle, filling its positioned parent. What it opens with stays: a
+ *  picture that is not loaded by then leaves the glyph, never a swap in the middle of the moment. */
 export function MomentArt({ moment }: { moment: Moment }) {
-  return <DesignationArt art={moment} fallback={<span>{GLYPH[moment]}</span>} />;
+  const src = useDesignationTokenArt(moment);
+  const [picture] = useState(() => (src && isArtLoaded(src) ? src : null));
+  return picture
+    ? <img src={picture} alt="" aria-hidden draggable={false} className="absolute inset-0 h-full w-full rounded-full object-cover" />
+    : <span>{GLYPH[moment]}</span>;
 }
 
 // A pill opens out of its art and closes into it. The open end reaches past the

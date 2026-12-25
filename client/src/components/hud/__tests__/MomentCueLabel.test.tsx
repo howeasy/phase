@@ -16,7 +16,9 @@ import { OpponentHud } from "../OpponentHud.tsx";
 import { MomentCueLabel } from "../MomentCueLabel.tsx";
 import { momentSpot, placeAtTableBadge, placeInPlate, placeOnHandChip, placeUnderPlate } from "../momentPlacement.ts";
 
-vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({ useDesignationTokenArt: () => null }));
+vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({
+  useDesignationTokenArt: () => null, preloadDesignationArt: () => undefined, isArtLoaded: () => false,
+}));
 
 // The test DOM lays nothing out: an element with `data-box="left top width height"` is drawn
 // there, and one without is not drawn. A label's words are 60px wide.

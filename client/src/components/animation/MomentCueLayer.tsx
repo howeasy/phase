@@ -7,6 +7,7 @@ import {
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
+import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { MomentArt } from "../hud/MomentCueLabel.tsx";
 import { momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
@@ -19,6 +20,7 @@ const spotOf = (cue: MomentCue) => (cue.slot === "table" ? null : momentSpot(cue
  *  between the plates. The labels are drawn by the plates themselves. */
 export function MomentCueLayer() {
   useEffect(() => startMomentCues(), []);
+  useEffect(() => preloadDesignationArt(["monarch", "initiative", "cityBlessing", "day", "night"]), []);
   const cues = useMomentCues((state) => state.cues).filter((cue) => cue.running);
   const travelling = cues.filter((cue) => cue.phase === "travel");
   const glowing = cues.filter((cue) => cue.phase === "glow");
