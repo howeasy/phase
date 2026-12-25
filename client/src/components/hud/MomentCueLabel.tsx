@@ -16,7 +16,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, BIG_PHONE_SCALE, BIG_SCALE, momentKeepsOut, momentSpot, momentTableKeepsOut,
-  placeAtTableBadge, placeBigMoment, seatPlate, type BigPlacement, type MomentPlacement, type MomentSpot,
+  placeAtTableBadge, placeBigMoment, seatPlate, type BigPlacement, type MomentPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
 /** Day and night belong to no seat, so their label has the night badge's colour. */
@@ -122,14 +122,6 @@ type BigCue = MomentCue & { slot: PlayerId; moment: SeatMoment };
 
 const isSeatCue = (cue: MomentCue): cue is BigCue =>
   cue.slot !== "table" && (cue.moment === "monarch" || cue.moment === "initiative" || cue.moment === "cityBlessing");
-
-/** The rest centre and size of a travelling cue's big emblem, published by its plate's label. */
-const restTargets = new Map<number, MomentSpot>();
-
-/** Where the travelling art of cue `id` should land: the big emblem's rest spot, or null until placed. */
-export function momentRestTarget(id: number): MomentSpot | null {
-  return restTargets.get(id) ?? null;
-}
 
 const EASE_SOFT = "cubic-bezier(.22,1,.36,1)";
 const EASE_GLIDE = "cubic-bezier(.4,0,.2,1)";

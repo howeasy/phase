@@ -15,7 +15,8 @@ import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
 import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
 import { DayNightBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
-import { BIG_PLACE_LIMIT_FRAMES, BIG_STABLE_FRAMES, MomentCueLabel, momentRestTarget } from "../MomentCueLabel.tsx";
+import { BIG_PLACE_LIMIT_FRAMES, BIG_STABLE_FRAMES, MomentCueLabel } from "../MomentCueLabel.tsx";
+import { momentRestTarget } from "../momentPlacement.ts";
 import {
   BIG_SCALE, HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut, placeAtTableBadge,
   placeBigMoment,

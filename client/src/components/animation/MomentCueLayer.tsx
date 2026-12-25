@@ -10,8 +10,8 @@ import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
 import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
-import { MomentArt, momentRestTarget } from "../hud/MomentCueLabel.tsx";
-import { momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
+import { MomentArt } from "../hud/MomentCueLabel.tsx";
+import { momentRestTarget, momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
 
 const GLOW_COLOR: Record<string, string> = { initiative: "rgba(34,211,238,.6)" };
 const glowOf = (cue: MomentCue) => GLOW_COLOR[cue.moment] ?? "rgba(251,191,36,.6)";

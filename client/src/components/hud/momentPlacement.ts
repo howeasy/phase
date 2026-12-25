@@ -215,7 +215,6 @@ export function placeBigMoment(
   const search = (layout: BigLayout, checkPath: boolean): BigPlacement | null => {
     if (!fits(layout)) return null;
     const { width, height, originX, originY } = layout;
-    const resting = layout.freeTable ? [...keeps, ...table] : keeps;
     const fit = (left: number, top: number): BigPlacement | null => {
       const right = left + width;
       const bottom = top + height;
@@ -365,4 +364,12 @@ export function placeAtTableBadge(badge: HTMLElement, textPx: number): MomentPla
     return !taken.some((item) => overlap(area, item));
   });
   return free ? { ...pill, ...free } : "none";
+}
+
+/** The rest centre and size of a travelling cue's big emblem, published by its plate's label. */
+export const restTargets = new Map<number, MomentSpot>();
+
+/** Where the travelling art of cue `id` should land: the big emblem's rest spot, or null until placed. */
+export function momentRestTarget(id: number): MomentSpot | null {
+  return restTargets.get(id) ?? null;
 }
