@@ -1434,6 +1434,7 @@ mod tests {
                         category: LogCategory::Game,
                         segments: vec![LogSegment::Text("entry".to_string())],
                         presentation: Default::default(),
+                        token_image_ref: None,
                     })
                     .collect()
             };
