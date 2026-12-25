@@ -1,5 +1,5 @@
 import type { ParseKeys } from "i18next";
-import type { KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { LOG_CATEGORIES, type LogCategory } from "../../adapter/types.ts";
@@ -42,6 +42,30 @@ export function LogFilterDot() {
 // touch targets are fixed pixels rather than the root font's spacing.
 const ROW = "min-h-[44px] rounded px-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400";
 const HEADING = "text-[10px] font-semibold uppercase tracking-wider text-gray-500";
+
+/** On a sheet too short for the pinned footer and a 44px row above it, the footer scrolls with the list. */
+function LogMenuFooter({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pinned, setPinned] = useState(true);
+  useLayoutEffect(() => {
+    const footer = ref.current;
+    const panel = footer?.closest<HTMLElement>("[data-popover-menu]");
+    if (!footer || !panel) return;
+    const measure = () => {
+      if (panel.clientHeight > 0) setPinned(panel.clientHeight >= footer.offsetHeight + 44);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className={`${pinned ? "sticky -bottom-1 " : ""}-mx-3 -mb-2 flex items-center gap-1 border-t border-white/10 bg-[#0a0f1b] px-3 py-2`}>
+      {children}
+    </div>
+  );
+}
 
 interface LogMenuProps {
   view: LogView;
@@ -142,11 +166,11 @@ export function LogMenu({
             ))}
           </div>
           <button type="button" onClick={onClear} className={`${ROW} self-start text-cyan-300 hover:bg-gray-800`}>{t("log.clearFilters")}</button>
-          <div className="sticky -bottom-1 -mx-3 -mb-2 flex items-center gap-1 border-t border-white/10 bg-[#0a0f1b] px-3 py-2">
+          <LogMenuFooter>
             <button type="button" onClick={() => { onCopy(); close(); }} aria-label={t("log.copyFiltered", { count: entryCount })} className={`${ROW} min-w-[44px] bg-gray-800 text-white hover:bg-gray-700`}>{t("log.copy")}</button>
             <button type="button" onClick={() => { onExport(); close(); }} aria-label={t("log.exportFiltered", { count: entryCount })} className={`${ROW} min-w-[44px] bg-gray-800 text-white hover:bg-gray-700`}>{t("log.export")}</button>
             <span className="ml-auto text-[10px] tabular-nums text-gray-500">{t("log.filterSummary", { count: entryCount })}</span>
-          </div>
+          </LogMenuFooter>
         </div>
       )}
     </PopoverMenu>
