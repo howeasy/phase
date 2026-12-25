@@ -99,7 +99,19 @@ use crate::game::deck_loading::{AcceptedLimitedRegistration, DeckList};
 /// (CR 608.2c), and counts the flips of a finished run for the instructions after it
 /// (Yusri, Fortune's Flame). Earlier formats read another amount; `ReplayPlayer` rejects
 /// such a recording at the answer to that number choice.
-pub const REPLAY_FORMAT_VERSION: u32 = CHOSEN_NUMBER_COUNT_FORMAT_VERSION;
+/// Version 19 removes an old object's effects from the stored face as well as from the face
+/// that is up when a permanent leaves the battlefield, and the can't-untap lock also when
+/// control of its source is lost (CR 400.7, CR 611.2b, CR 710.4,
+/// CR 712.8a). A double-faced permanent turns to its front and a flip card to its normal half
+/// before its effects end, so an effect put on the face that was up, such as the can't-untap
+/// lock or the exile clause, was in the stored face and came back when the next object turned
+/// that face over. Earlier formats kept it; they replay with the rules they were made with
+/// (see `StoredFaceCleanupRules`).
+pub const REPLAY_FORMAT_VERSION: u32 = STORED_FACE_CLEANUP_FORMAT_VERSION;
+
+/// First format version whose departure clean-up also removes an effect from the stored face
+/// of a permanent that leaves the battlefield.
+pub const STORED_FACE_CLEANUP_FORMAT_VERSION: u32 = 19;
 
 /// First format version in which "that many" after a lone number choice is that number.
 pub const CHOSEN_NUMBER_COUNT_FORMAT_VERSION: u32 = 18;
