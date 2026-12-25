@@ -18,10 +18,12 @@ use crate::types::game_state::{
     ZoneChangeRecord,
 };
 use crate::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
-use crate::types::player::PlayerId;
+use crate::types::match_config::MatchPhase;
+use crate::types::player::{Player, PlayerId};
 use crate::types::zones::{ExileCostSourceZone, Zone};
 
 use super::players;
+use super::topology::{self, SeatAdmission};
 use super::turn_control;
 
 pub const HIDDEN_CARD_NAME: &str = "Hidden Card";
@@ -773,17 +775,182 @@ fn exempt_from_hiding(
         })
 }
 
-/// CR 400.2: THE single "what may this player see" identity decision, for every object
-/// in every collection this projection redacts, keyed by `ObjectId`.
+/// Hides `obj_id` from a viewer unless they may cast it from where it is
+/// ([`exempt_from_hiding`]).
+fn hide_unless_exempt(
+    state: &GameState,
+    obj_id: ObjectId,
+    can_view_private_for_player: &impl Fn(PlayerId) -> bool,
+    projections: &mut BTreeMap<ObjectId, IdentityProjection>,
+) {
+    let exempt = state
+        .objects
+        .get(&obj_id)
+        .is_some_and(|obj| exempt_from_hiding(state, obj, can_view_private_for_player));
+    if !exempt {
+        projections.insert(obj_id, IdentityProjection::Hidden);
+    }
+}
+
+/// CR 402.3: hides from `viewer` the hands of `owners`, except the cards `viewer` may know: a
+/// revealed card, one they looked at (`private_look_visible` is [`privately_looked_at_ids`] for
+/// `viewer`), and the hand of a player whose private information they may see (CR 723.4).
+fn hide_hands_of(
+    state: &GameState,
+    viewer: PlayerId,
+    owners: impl Iterator<Item = PlayerId>,
+    private_look_visible: &HashSet<ObjectId>,
+    projections: &mut BTreeMap<ObjectId, IdentityProjection>,
+) {
+    let can_view_private_for_player =
+        |player: PlayerId| viewer_has_private_access_to_player(state, viewer, player);
+    let hand_ids = owners
+        .filter(|&owner| !can_view_private_for_player(owner))
+        .flat_map(|owner| state.players[owner.0 as usize].hand.iter().copied());
+    for obj_id in hand_ids {
+        if !is_visible_revealed_card(state, viewer, obj_id)
+            && !state.viewer_knows_card_identity(viewer, obj_id)
+            && !private_look_visible.contains(&obj_id)
+        {
+            hide_unless_exempt(state, obj_id, &can_view_private_for_player, projections);
+        }
+    }
+}
+
+/// Product policy, not a rule: once the match is over for good, the hand an eliminated player
+/// still holds stays open to everyone. Between the games of a match it is not over. In a game
+/// that began with three or more players the losers have left with their cards (CR 800.4a), so
+/// they hold none, and [`hide_departed_cards`] decides.
+fn final_hand_stays_open(state: &GameState, player: &Player) -> bool {
+    state.match_phase == MatchPhase::Completed && player.is_eliminated
+}
+
+/// CR 800.4a: who knows each hidden card of the players about to leave together. For every card
+/// that is not public, the seats besides its owner that may identify it, possibly none. A card
+/// of theirs without an entry is public. Leaving can still reveal one that has an entry, such as
+/// a foretold card (CR 702.143f).
 ///
-/// Two consumers read it: [`filter_state_for_viewer`], which applies all three leaves to
-/// build the wire snapshot, and [`proposer_hidden_view`], which applies the two that
-/// HIDE to build a detection-drive clone. Because there is exactly one such rule, the
-/// drive inherits the shipped answer instead of asserting a second one beside it.
+/// Read before the departure changes anything: it ends Telepathy and turn control, and moving a
+/// card ends what was known about it (CR 400.7). `just_revealed` are the cards the current
+/// action showed to everybody, which `revealed_cards` may no longer hold.
+pub(crate) fn departing_card_audiences(
+    state: &GameState,
+    leaving: &HashSet<PlayerId>,
+    just_revealed: &HashSet<ObjectId>,
+) -> HashMap<ObjectId, Vec<PlayerId>> {
+    let mut revealed = super::derived::continuously_revealed_cards(state);
+    revealed.extend(state.revealed_cards.iter().chain(just_revealed).copied());
+    let hidden_by_seat: Vec<(PlayerId, BTreeSet<ObjectId>)> = state
+        .players
+        .iter()
+        .map(|seat| (seat.id, hidden_from(state, seat.id)))
+        .collect();
+    // CR 601.2a: an announced spell is on the stack for everybody to see. Its object keeps its old
+    // zone until the cast is finished.
+    let announced: HashSet<ObjectId> = state
+        .stack
+        .iter()
+        .filter(|entry| matches!(entry.kind, StackEntryKind::Spell { .. }))
+        .map(|entry| entry.id)
+        .collect();
+    identity_projection_for_unseated_viewer(state)
+        .into_iter()
+        .filter(|(id, _)| !announced.contains(id))
+        .filter_map(|(id, projection)| match projection {
+            IdentityProjection::Hidden | IdentityProjection::FaceDownRedacted => Some(id),
+            // CR 730.2e: the top card of such a pile is public; only the buried one is hidden,
+            // and the departure reveals it (CR 708.9).
+            IdentityProjection::FaceDownRevealed
+            | IdentityProjection::FaceDownComponentRedacted => None,
+        })
+        .filter(|&id| !revealed_to_every_seat(state, &revealed, id))
+        .filter_map(|id| {
+            let owner = state.objects.get(&id)?.owner;
+            leaving.contains(&owner).then(|| {
+                let seats: Vec<PlayerId> = hidden_by_seat
+                    .iter()
+                    .filter(|(seat, hidden)| *seat != owner && !hidden.contains(&id))
+                    .map(|&(seat, _)| seat)
+                    .collect();
+                (id, seats)
+            })
+        })
+        .collect()
+}
+
+/// Whether `viewer` knows a card that left the game hidden with its owner: their own card, or
+/// one they could identify when it left. Asked about the viewer alone: CR 723.4 lets the
+/// controller of a player see what that player sees of the game, and this card has left it.
+fn knows_departed_card(
+    state: &GameState,
+    viewer: Option<PlayerId>,
+    owner: PlayerId,
+    id: ObjectId,
+) -> bool {
+    viewer.is_some_and(|viewer| viewer == owner || state.viewer_knows_card_identity(viewer, id))
+}
+
+/// CR 400.2 + CR 406.3 + CR 800.4a: hides the cards that left the game with their owner from a
+/// hand, a library or face down in exile. The engine keeps them face up in exile; to whoever did
+/// not know one, leaving did not show it. A card that has moved on from there is a new object
+/// (CR 400.7), and its mark is void.
+fn hide_departed_cards(
+    state: &GameState,
+    viewer: Option<PlayerId>,
+    projections: &mut BTreeMap<ObjectId, IdentityProjection>,
+) {
+    for mark in &state.product_knowledge_state.departed_hidden_cards {
+        let hidden = state.objects.get(&mark.object_id).is_some_and(|object| {
+            object.zone == Zone::Exile
+                && ObjectIncarnationRef::from_object(object) == *mark
+                && !knows_departed_card(state, viewer, object.owner, mark.object_id)
+        });
+        if hidden {
+            projections.insert(mark.object_id, IdentityProjection::Hidden);
+        }
+    }
+}
+
+/// What one viewer's copy hides: the shared identity decision, and what only a copy must hide.
+/// `private_look_visible` is [`privately_looked_at_ids_for_scope`] for `viewer`.
+fn viewer_copy_projection(
+    state: &GameState,
+    viewer: Option<PlayerId>,
+    private_look_visible: &HashSet<ObjectId>,
+) -> BTreeMap<ObjectId, IdentityProjection> {
+    let Some(seat) = viewer else {
+        let mut projections = identity_projection_for_unseated_viewer(state);
+        hide_departed_cards(state, None, &mut projections);
+        return projections;
+    };
+    let mut projections = identity_projection_for_viewer(state, seat);
+    // CR 402.3 + CR 808.5 / CR 810.5: a hand is hidden from everyone but its owner and the
+    // owner's side, alive or not. An id without a seat is on no side.
+    let own_side = topology::team_members_admitting(state, seat, SeatAdmission::IncludingDeparted);
+    let owners = state
+        .players
+        .iter()
+        .filter(|player| !own_side.contains(&player.id))
+        .filter(|player| !final_hand_stays_open(state, player))
+        .map(|player| player.id);
+    hide_hands_of(state, seat, owners, private_look_visible, &mut projections);
+    hide_departed_cards(state, viewer, &mut projections);
+    projections
+}
+
+/// CR 400.2: the identity decision the rules engine reasons with, for every object in every
+/// collection this projection redacts, keyed by `ObjectId`.
+///
+/// Loop-shortcut detection reads it as is, through [`proposer_hidden_view`], which applies the
+/// leaves that HIDE to build a detection-drive clone. A copy sent to a viewer starts from it
+/// and hides more ([`viewer_copy_projection`]): the hands of every seat outside the viewer's
+/// side, alive or not (except the last hand of a finished match, `final_hand_stays_open`), and
+/// cards that left the game hidden with their owner. [`filter_state_for_viewer`] applies every
+/// leaf of that.
 ///
 /// Behaviour-preserving as a hoist because the collections are DISJOINT — a battlefield
 /// or stack object is in no hand, library, supplementary deck or exile list — and all
-/// three leaves mutate only `state.objects[id]`, so no collection's predicate can read a
+/// leaves mutate only `state.objects[id]`, so no collection's predicate can read a
 /// field another collection's leaf wrote. Every membership computation below reads the
 /// unredacted `state`, which is what the shipped loops read too.
 pub(crate) fn identity_projection_for_viewer(
@@ -794,32 +961,18 @@ pub(crate) fn identity_projection_for_viewer(
     let can_view_private_for_player =
         |player: PlayerId| viewer_has_private_access_to_player(state, viewer, player);
     let hide = |projections: &mut BTreeMap<ObjectId, IdentityProjection>, obj_id: ObjectId| {
-        let exempt = state
-            .objects
-            .get(&obj_id)
-            .is_some_and(|obj| exempt_from_hiding(state, obj, &can_view_private_for_player));
-        if !exempt {
-            projections.insert(obj_id, IdentityProjection::Hidden);
-        }
+        hide_unless_exempt(state, obj_id, &can_view_private_for_player, projections);
     };
 
     let private_look_visible = privately_looked_at_ids(state, viewer, &can_view_private_for_player);
 
-    let opponents = players::opponents(state, viewer);
-    let opp_hand_ids: Vec<ObjectId> = opponents
-        .iter()
-        .copied()
-        .filter(|&opp| !can_view_private_for_player(opp))
-        .flat_map(|opp| state.players[opp.0 as usize].hand.iter().copied())
-        .collect();
-    for obj_id in opp_hand_ids {
-        if !is_visible_revealed_card(state, viewer, obj_id)
-            && !state.viewer_knows_card_identity(viewer, obj_id)
-            && !private_look_visible.contains(&obj_id)
-        {
-            hide(&mut projections, obj_id);
-        }
-    }
+    hide_hands_of(
+        state,
+        viewer,
+        players::opponents(state, viewer).into_iter(),
+        &private_look_visible,
+        &mut projections,
+    );
 
     // CR 701.62a: the manifest dread controller's own view of the two cards it
     // looked at. Every other seat's view of them is `revealed_to_every_seat`.
@@ -1173,54 +1326,71 @@ fn project_face_down_identities(
         .chain(state.stack.iter().map(|entry| entry.id))
         .chain(state.resolving_stack_entry.iter().map(|entry| entry.id))
     {
-        let Some(source) = state.objects.get(&obj_id) else {
-            continue;
-        };
-        if !source.face_down
-            && source.zone == Zone::Battlefield
-            && source.component_face_down == Some(true)
-        {
-            if !game_over && !may_look(obj_id, source.controller) {
-                projections.insert(obj_id, IdentityProjection::FaceDownComponentRedacted);
-            }
-            continue;
+        if let Some(projection) = face_down_identity(state, obj_id, &may_look) {
+            projections.insert(obj_id, projection);
         }
-        if !source.face_down
-            || (source.back_face.is_none()
-                // An older recording's look-ahead passed over a pile it had already blanked.
-                && (source.component_face_down != Some(true)
-                    || state.card_identity_rules == CardIdentityRules::Lost))
-        {
-            continue;
-        }
-        // CR 601.2a + CR 708.5: while a cross-owner cast (e.g., from face-down exile
-        // via Gonti) is announced on the stack and paused during payment before
-        // `finalize_cast`, `source.controller` is still the card's owner while the
-        // live `StackEntry.controller` is the caster. Resolve face-down spell
-        // visibility from the stack entry's controller so the opponent owner cannot
-        // read their exiled card and the caster keeps visibility of their own spell.
-        let controller = state
-            .stack
-            .iter()
-            .chain(state.resolving_stack_entry.iter())
-            .find(|entry| entry.id == obj_id)
-            .map_or(source.controller, |entry| entry.controller);
-        // CR 708.5: the controller always sees their own face-down
-        // permanents and spells. A non-controller viewer may additionally see this
-        // face-down permanent if they control an active "you may look at
-        // face-down [filter] any time" static (CR 708.5 exception) whose
-        // affected filter matches this permanent.
-        // CR 708.9: at the end of each game, all face-down permanents,
-        // components of merged permanents, and spells are revealed to all players.
-        projections.insert(
-            obj_id,
-            if game_over || may_look(obj_id, controller) {
-                IdentityProjection::FaceDownRevealed
-            } else {
-                IdentityProjection::FaceDownRedacted
-            },
-        );
     }
+}
+
+/// The face-down decision for one battlefield, command-zone or stack object. `None` leaves
+/// whatever its zone says.
+fn face_down_identity(
+    state: &GameState,
+    obj_id: ObjectId,
+    may_look: impl Fn(ObjectId, PlayerId) -> bool,
+) -> Option<IdentityProjection> {
+    let game_over = matches!(state.waiting_for, WaitingFor::GameOver { .. });
+    let source = state.objects.get(&obj_id)?;
+    if !source.face_down
+        && source.zone == Zone::Battlefield
+        && source.component_face_down == Some(true)
+    {
+        return (!game_over && !may_look(obj_id, source.controller))
+            .then_some(IdentityProjection::FaceDownComponentRedacted);
+    }
+    if !source.face_down
+        || (source.back_face.is_none()
+            // An older recording's look-ahead passed over a pile it had already blanked.
+            && (source.component_face_down != Some(true)
+                || state.card_identity_rules == CardIdentityRules::Lost))
+    {
+        return None;
+    }
+    // CR 601.2a + CR 708.5: while a cross-owner cast (e.g., from face-down exile
+    // via Gonti) is announced on the stack and paused during payment before
+    // `finalize_cast`, `source.controller` is still the card's owner while the
+    // live `StackEntry.controller` is the caster. Resolve face-down spell
+    // visibility from the stack entry's controller so the opponent owner cannot
+    // read their exiled card and the caster keeps visibility of their own spell.
+    let controller = state
+        .stack
+        .iter()
+        .chain(state.resolving_stack_entry.iter())
+        .find(|entry| entry.id == obj_id)
+        .map_or(source.controller, |entry| entry.controller);
+    // CR 708.5: the controller always sees their own face-down
+    // permanents and spells. A non-controller viewer may additionally see this
+    // face-down permanent if they control an active "you may look at
+    // face-down [filter] any time" static (CR 708.5 exception) whose
+    // affected filter matches this permanent.
+    // CR 708.9: at the end of each game, all face-down permanents,
+    // components of merged permanents, and spells are revealed to all players.
+    Some(if game_over || may_look(obj_id, controller) {
+        IdentityProjection::FaceDownRevealed
+    } else {
+        IdentityProjection::FaceDownRedacted
+    })
+}
+
+/// Whether an effect shows this card, in a zone that hides it, to every player.
+fn shown_to_everyone(state: &GameState, object_id: ObjectId) -> bool {
+    // CR 701.20e + CR 701.62a: the two cards of a pending manifest dread are looked at, not
+    // revealed, although `revealed_cards` holds them.
+    revealed_to_every_seat(state, &state.revealed_cards, object_id)
+        || stack_bound_reveal_unhides(state, object_id)
+        || state.objects.get(&object_id).is_some_and(|object| {
+            state.public_revealed_cards.contains(&object_id) && object.zone != Zone::Library
+        })
 }
 
 /// CR 400.2 + CR 406.3 + CR 708.5: an unseated wire observer has no player ID
@@ -1233,12 +1403,7 @@ pub(crate) fn identity_projection_for_unseated_viewer(
 ) -> BTreeMap<ObjectId, IdentityProjection> {
     let mut projections = BTreeMap::new();
     let mut hide_if_private = |object_id: ObjectId| {
-        let public = state.revealed_cards.contains(&object_id)
-            || stack_bound_reveal_unhides(state, object_id)
-            || state.objects.get(&object_id).is_some_and(|object| {
-                state.public_revealed_cards.contains(&object_id) && object.zone != Zone::Library
-            });
-        if !public {
+        if !shown_to_everyone(state, object_id) {
             projections.insert(object_id, IdentityProjection::Hidden);
         }
     };
@@ -1271,6 +1436,45 @@ pub(crate) fn identity_projection_for_unseated_viewer(
     }
     project_face_down_identities(state, &mut projections, |_, _| false);
     projections
+}
+
+/// [`identity_projection_for_unseated_viewer`] for one object of a running game, without
+/// building the map.
+pub(crate) fn unseated_identity(state: &GameState, id: ObjectId) -> Option<IdentityProjection> {
+    let object = state.objects.get(&id)?;
+    let may_be_redacted = object.face_down || object.component_face_down == Some(true);
+    // Membership in the lists, not `object.zone`, as in `project_face_down_identities`: a card
+    // cast from face-down exile is still in exile while its id is on the stack.
+    let in_face_down_pass = || {
+        state.battlefield.contains(&id)
+            || state.command_zone.contains(&id)
+            || state
+                .stack
+                .iter()
+                .chain(state.resolving_stack_entry.iter())
+                .any(|entry| entry.id == id)
+    };
+    if may_be_redacted && in_face_down_pass() {
+        if let Some(projection) = face_down_identity(state, id, |_, _| false) {
+            return Some(projection);
+        }
+    }
+    let in_hidden_zone = match object.zone {
+        Zone::Hand | Zone::Library => true,
+        Zone::Exile => object.face_down,
+        Zone::Command => {
+            let in_player_deck = state.players.iter().any(|player| {
+                player.attraction_deck.contains(&id) || player.contraption_deck.contains(&id)
+            });
+            in_player_deck
+                || (object.face_down
+                    && (state.planar_deck.contains(&id)
+                        || state.scheme_deck.contains(&id)
+                        || state.boss_deck.contains(&id)))
+        }
+        Zone::Battlefield | Zone::Stack | Zone::Graveyard => false,
+    };
+    (in_hidden_zone && !shown_to_everyone(state, id)).then_some(IdentityProjection::Hidden)
 }
 
 /// CR 732.2a: the board a loop-shortcut DETECTION drive is entitled to reason about — a
@@ -1983,6 +2187,10 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         None => crate::game::payment_transaction::project_without_viewer(state),
     };
     filtered.play_trace = None;
+    // Viewers receive the record as `DerivedViews::game_record`.
+    filtered.game_record = Default::default();
+    // No viewer receives the running count; a finished game's record holds the best of it.
+    filtered.damage_tally = Default::default();
     filtered.settled_discards_this_way = None;
     filtered.spell_cast_reversal = None;
     filtered.activation_reversal = None;
@@ -2110,6 +2318,10 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
     // that decision.
     filtered.product_knowledge_state.facts.clear();
     filtered.product_knowledge_state.library_epochs.clear();
+    filtered
+        .product_knowledge_state
+        .departed_hidden_cards
+        .clear();
     filtered
         .product_knowledge_state
         .action_library_knowledge_generations
@@ -2458,17 +2670,14 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
     let private_look_visible =
         privately_looked_at_ids_for_scope(state, viewer, &can_view_private_for_player);
 
-    // CR 400.2 + CR 406.3 + CR 708.5: ONE identity decision per object, taken by the
-    // single authority both this projection and the detection-drive view read, then
-    // dispatched here to the leaf it names. The `match` is wildcard-free, so no leaf can
-    // be dropped or misapplied.
+    // CR 400.2 + CR 406.3 + CR 708.5: one identity decision per object, from
+    // `viewer_copy_projection`: the shared decision the detection-drive view also reads, plus
+    // what only a viewer's copy hides. It is dispatched here to the leaf it names. The `match`
+    // is wildcard-free, so no leaf can be dropped or misapplied.
     //
     // A partially hidden pile shares the face-down history treatment without
     // hiding the public top card as a battlefield object.
-    let identity_projection = match viewer {
-        Some(viewer) => identity_projection_for_viewer(state, viewer),
-        None => identity_projection_for_unseated_viewer(state),
-    };
+    let identity_projection = viewer_copy_projection(state, viewer, &private_look_visible);
     let mut hidden_zone_change_ids = HashSet::new();
     let mut face_down_observed_ids = HashSet::new();
     let mut hidden_library_ids = HashSet::new();
@@ -5328,6 +5537,23 @@ fn event_visible_to_viewer(
     };
 
     match event {
+        // CR 400.2 + CR 406.3 + CR 800.4a: a card that left the game with its owner from a hand,
+        // a library or exile, where it may have been face down. An owner leaves once, so an id
+        // has at most one mark, and it is read by id alone: a later move in the same action does
+        // not make the card public. No mark means it is public.
+        GameEvent::ZoneChanged {
+            object_id,
+            from: Some(Zone::Hand | Zone::Library | Zone::Exile),
+            record,
+            ..
+        } if record.departure.left_game() => {
+            knows_departed_card(state, Some(viewer), record.owner, *object_id)
+                || !state
+                    .product_knowledge_state
+                    .departed_hidden_cards
+                    .iter()
+                    .any(|mark| mark.object_id == *object_id)
+        }
         GameEvent::ZoneChanged { record, .. } if record.pile_hand_controller.is_some() => record
             .pile_hand_controller
             .is_some_and(|controller| viewer == record.arrival.owner || viewer == controller),
@@ -9649,6 +9875,67 @@ mod tests {
         }
     }
 
+    /// Hiding a departed player's hand is presentation, so it belongs to the filter alone. The
+    /// rules side answers from `hidden_from`, and recorded games replay with that answer.
+    #[test]
+    fn a_leavers_exiled_hand_card_is_hidden_by_the_filter_not_by_hidden_from() {
+        use crate::game::scenario_db::GameScenarioDbExt;
+
+        let db = crate::test_support::shared_card_db();
+        let mut scenario = GameScenario::new_n_player(3, 42);
+        scenario.at_phase(crate::types::phase::Phase::PreCombatMain);
+        let dragon = scenario.add_real_card(P1, "Shivan Dragon", Zone::Hand, db);
+        let mut runner = scenario.build();
+        assert!(hidden_from(runner.state(), P0).contains(&dragon));
+        runner
+            .act(GameAction::Concede { player_id: P1 })
+            .expect("conceding is legal");
+
+        let state = runner.state();
+        assert!(state.eliminated_players.contains(&P1), "reach: P1 left");
+        assert_eq!(state.objects[&dragon].zone, Zone::Exile);
+        assert_eq!(state.objects[&dragon].name, "Shivan Dragon");
+        assert!(!hidden_from(state, P0).contains(&dragon));
+        // CR 402.3: P0 never saw this hand.
+        assert_eq!(
+            filter_state_for_viewer(state, P0).objects[&dragon].name,
+            HIDDEN_CARD_NAME
+        );
+    }
+
+    /// The same split for the loser's hand between the games of a match.
+    #[test]
+    fn a_lost_games_hand_is_hidden_by_the_filter_not_by_hidden_from() {
+        use crate::game::scenario_db::GameScenarioDbExt;
+        use crate::types::match_config::{MatchPhase, MatchType};
+
+        let db = crate::test_support::shared_card_db();
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(crate::types::phase::Phase::PreCombatMain);
+        let dragon = scenario.add_real_card(P1, "Shivan Dragon", Zone::Hand, db);
+        let mut runner = scenario.build();
+        runner.state_mut().match_config.match_type = MatchType::Bo3;
+        assert!(hidden_from(runner.state(), P0).contains(&dragon));
+        runner
+            .act(GameAction::Concede { player_id: P1 })
+            .expect("conceding is legal");
+
+        let state = runner.state();
+        assert_eq!(
+            state.match_phase,
+            MatchPhase::BetweenGames,
+            "reach: the match goes on"
+        );
+        assert_eq!(state.objects[&dragon].zone, Zone::Hand);
+        assert_eq!(state.objects[&dragon].name, "Shivan Dragon");
+        assert!(!hidden_from(state, P0).contains(&dragon));
+        // CR 402.3: P0 never saw this hand.
+        assert_eq!(
+            filter_state_for_viewer(state, P0).objects[&dragon].name,
+            HIDDEN_CARD_NAME
+        );
+    }
+
     #[test]
     fn discard_picker_projects_choices_and_keeps_its_resume_event_in_the_save() {
         use crate::game::scenario_db::GameScenarioDbExt;
@@ -11005,6 +11292,106 @@ mod tests {
             ("Secret Victim".to_string(), true),
             "the owner keeps the record"
         );
+    }
+
+    /// The reader for one object decides like the map of the whole game (CR 400.2 + CR 406.3 +
+    /// CR 701.62a + CR 708.5 + CR 730.2e).
+    #[test]
+    fn unseated_identity_agrees_with_the_unseated_projection() {
+        fn add(state: &mut GameState, name: &str, zone: Zone) -> ObjectId {
+            let card_id = CardId(state.next_object_id);
+            create_object(state, card_id, P0, name.to_string(), zone)
+        }
+        fn turn_down(state: &mut GameState, id: ObjectId) {
+            let object = state.objects.get_mut(&id).unwrap();
+            object.back_face = Some(snapshot_object_face(object));
+            object.face_down = true;
+            object.name.clear();
+        }
+        let mut state = GameState::new_two_player(42);
+        let state = &mut state;
+        let in_hand = add(state, "In hand", Zone::Hand);
+        let in_library = add(state, "In library", Zone::Library);
+        let revealed = add(state, "Revealed", Zone::Hand);
+        state.revealed_cards.insert(revealed);
+        let shown_before = add(state, "Shown before", Zone::Hand);
+        state.public_revealed_cards.insert(shown_before);
+        let drawn_back = add(state, "Put back", Zone::Library);
+        state.public_revealed_cards.insert(drawn_back);
+        let face_down = add(state, "Face down", Zone::Battlefield);
+        turn_down(state, face_down);
+        let pile = add(state, "Top of a pile", Zone::Battlefield);
+        state.objects.get_mut(&pile).unwrap().component_face_down = Some(true);
+        let exiled = add(state, "Exiled face down", Zone::Exile);
+        state.objects.get_mut(&exiled).unwrap().face_down = true;
+        let exiled_revealed = add(state, "Two faces, revealed", Zone::Exile);
+        turn_down(state, exiled_revealed);
+        state.revealed_cards.insert(exiled_revealed);
+        let cast_from_exile = add(state, "Cast from exile", Zone::Exile);
+        turn_down(state, cast_from_exile);
+        let spell = add(state, "Spell", Zone::Stack);
+        for id in [cast_from_exile, spell] {
+            state.stack.push_back(StackEntry {
+                id,
+                source_id: id,
+                controller: P0,
+                kind: StackEntryKind::Spell {
+                    card_id: CardId(1),
+                    ability: None,
+                    casting_variant: CastingVariant::default(),
+                    actual_mana_spent: 0,
+                },
+            });
+        }
+        let attraction = add(state, "Attraction", Zone::Command);
+        state.players[0].attraction_deck.push_back(attraction);
+        let scheme = add(state, "Scheme", Zone::Command);
+        state.objects.get_mut(&scheme).unwrap().face_down = true;
+        state.scheme_deck.push_back(scheme);
+        let in_graveyard = add(state, "In graveyard", Zone::Graveyard);
+        let looked_at = add(state, "Looked at for manifest dread", Zone::Library);
+        state.revealed_cards.insert(looked_at);
+        state.waiting_for = WaitingFor::ManifestDreadChoice {
+            player: P0,
+            cards: vec![looked_at],
+            source_id: spell,
+        };
+
+        let map = identity_projection_for_unseated_viewer(state);
+        for (id, object) in state.objects.iter() {
+            assert_eq!(
+                unseated_identity(state, *id),
+                map.get(id).copied(),
+                "{:?} {:?}",
+                object.name,
+                object.zone
+            );
+        }
+        use IdentityProjection::{FaceDownComponentRedacted, FaceDownRedacted, Hidden};
+        for (id, expected) in [
+            (in_hand, Some(Hidden)),
+            (in_library, Some(Hidden)),
+            (revealed, None),
+            (shown_before, None),
+            (drawn_back, Some(Hidden)),
+            (face_down, Some(FaceDownRedacted)),
+            (pile, Some(FaceDownComponentRedacted)),
+            (exiled, Some(Hidden)),
+            (exiled_revealed, None),
+            (cast_from_exile, Some(FaceDownRedacted)),
+            (spell, None),
+            (attraction, Some(Hidden)),
+            (scheme, Some(Hidden)),
+            (in_graveyard, None),
+            (looked_at, Some(Hidden)),
+        ] {
+            assert_eq!(
+                unseated_identity(state, id),
+                expected,
+                "{:?}",
+                state.objects[&id].name
+            );
+        }
     }
 
     /// V-1 (CR 400.2 + CR 701.20a + CR 701.62a): `revealed_to_every_seat` is
