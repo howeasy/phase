@@ -614,7 +614,8 @@ impl Room {
                 WaitingFor::MulliganDecision { pending, .. } => {
                     pending.iter().map(|entry| entry.player.0).collect()
                 }
-                _ => Vec::new(),
+                WaitingFor::Priority { .. } => Vec::new(),
+                other => panic!("neither a mulligan nor priority: {other:?}"),
             };
             deciding.sort_unstable();
             assert_eq!(

@@ -63135,7 +63135,7 @@ mod eliminated_seat_grace_tests {
         t.server.abort();
     }
 
-    /// CR 104.2a: the batch itself stops where the game ends. The sweep never
+    /// CR 104.2c: the batch itself stops where the game ends. The sweep never
     /// plans such a batch, so it is handed to the session here.
     #[tokio::test]
     async fn a_departure_batch_stops_at_game_over() {
