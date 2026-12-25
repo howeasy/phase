@@ -10048,7 +10048,8 @@ fn reap_expired_disconnects(
         }
     }
     // The consumption rule, stated once: a disconnect record survives until its
-    // game leaves the registry. `remove_game` erased the ones removed above; a
+    // game leaves the registry or a seat edit re-seats it (a record whose seat
+    // is gone is erased there). `remove_game` erased the ones removed above; a
     // code the registry no longer holds at all has nothing left to forfeit, so
     // consume it here instead of re-reporting it every tick forever. A
     // *contended* game is still in the registry, so its records survive and the
@@ -63438,6 +63439,61 @@ mod eliminated_seat_grace_tests {
         t.server.abort();
     }
 
+    /// A host who lost in play or conceded has no say over a covered game that
+    /// goes on without them.
+    #[tokio::test]
+    async fn an_out_host_cannot_abandon_a_covered_game() {
+        for lost in [true, false] {
+            let mut t = table(4, 0, None).await;
+            {
+                let session = lock_session(&t.app.sessions, &t.code)
+                    .await
+                    .expect("session");
+                assert!(session.departs_lapsed_seats(), "reach guard: covered");
+            }
+            if lost {
+                t.lose(0).await;
+            } else {
+                t.concede(0).await;
+            }
+            assert!(t.running().await, "reach guard: three players are still in");
+            assert_eq!(
+                refusal_of_abandon(&mut t).await,
+                DEPARTING_GAME_ABANDON_REFUSAL,
+                "lost: {lost}"
+            );
+            assert!(t.running().await);
+            t.server.abort();
+        }
+    }
+
+    /// A single-user game is not covered, so its host who is out may still end it.
+    #[tokio::test]
+    async fn a_single_user_out_host_can_still_abandon() {
+        let mut t = table(4, 0, None).await;
+        {
+            let mut session = lock_session(&t.app.sessions, &t.code)
+                .await
+                .expect("session");
+            assert!(session.departs_lapsed_seats(), "reach guard: covered");
+            session.set_hosting(HostingMode::SingleUser);
+            assert!(!session.departs_lapsed_seats(), "reach guard: ineligible");
+        }
+        t.lose(0).await;
+        assert!(t.running().await, "reach guard: three players are still in");
+        t.send(0, ClientMessage::AbandonGame).await;
+        let socket = t.sockets[0].as_mut().expect("seated");
+        loop {
+            match recv_server_message(socket).await {
+                ServerMessage::GameAbandoned { .. } => break,
+                ServerMessage::Error { message, .. } => panic!("refused: {message}"),
+                _ => {}
+            }
+        }
+        assert!(!t.running().await);
+        t.server.abort();
+    }
+
     #[tokio::test]
     async fn an_ai_fault_gives_todays_ending() {
         for faulted in [true, false] {
@@ -63839,6 +63895,9 @@ mod eliminated_seat_grace_tests {
             }
         })
         .await;
+        // Let the table go more than RETURN_HEAD_START after seat 2's deadline,
+        // so a clock read after taking the lock counts seat 2 as lapsed.
+        tokio::time::sleep(RETURN_HEAD_START + Duration::from_millis(500)).await;
         drop(held);
         t.decided().await;
         within("the return", async {
@@ -63859,27 +63918,38 @@ mod eliminated_seat_grace_tests {
         let mut t = table(4, 0, None).await;
         t.close(1).await;
         t.saved().await;
-        t.left(1, 121).await;
-        assert!(t.lapsed(1).await, "reach guard");
+        // Seat 1's deadline is the record's own lapses_at, leaving the task its
+        // whole RETURN_HEAD_START to start after the deadline is reached.
+        t.left(1, 120).await;
+        within("the deadline", async {
+            while !t.lapsed(1).await {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
         t.sweep().await;
         assert!(!t.eliminated(1).await, "a return may be on its way");
+        let receipt = {
+            let registry = t.app.sessions.lock().await;
+            registry
+                .reconnect
+                .absence(&t.code, PlayerId(1))
+                .expect("the record")
+                .lapses_at
+                - Duration::from_millis(1)
+        };
         let mut session = lock_session(&t.app.sessions, &t.code)
             .await
             .expect("session");
-        admit_seat_return_while_session_locked(
-            &t.app.sessions,
-            &mut session,
-            PlayerId(1),
-            Instant::now() - Duration::from_millis(2500),
-        )
-        .await
-        .expect("a timely return");
+        admit_seat_return_while_session_locked(&t.app.sessions, &mut session, PlayerId(1), receipt)
+            .await
+            .expect("a timely return");
         drop(session);
         t.sweep().await;
         assert!(t.running().await && !t.eliminated(1).await);
 
         t.close(2).await;
-        t.left(2, 123).await;
+        t.lapse(2).await;
         t.sweep().await;
         assert!(t.eliminated(2).await, "nobody came back in time");
         t.server.abort();
@@ -64361,22 +64431,63 @@ mod eliminated_seat_grace_tests {
 
     #[tokio::test]
     async fn ineligible_games_keep_todays_ending() {
-        let mut t = table(4, 0, None).await;
-        {
-            let mut session = lock_session(&t.app.sessions, &t.code)
-                .await
-                .expect("session");
-            assert!(session.departs_lapsed_seats(), "reach guard");
-            session.set_hosting(HostingMode::SingleUser);
-            assert!(!session.departs_lapsed_seats());
-            session.set_hosting(HostingMode::Shared);
-            // Creation forces Bo1 at three or more seats.
-            session.state.match_config.match_type = MatchType::Bo3;
+        for ineligible in ["single-user", "Bo3"] {
+            let mut t = table(4, 0, None).await;
+            {
+                let mut session = lock_session(&t.app.sessions, &t.code)
+                    .await
+                    .expect("session");
+                assert!(session.departs_lapsed_seats(), "reach guard");
+                if ineligible == "single-user" {
+                    session.set_hosting(HostingMode::SingleUser);
+                } else {
+                    // Creation forces Bo1 at three or more seats.
+                    session.state.match_config.match_type = MatchType::Bo3;
+                }
+                assert!(!session.departs_lapsed_seats(), "{ineligible}");
+            }
+            t.close(1).await;
+            t.lapse(1).await;
+            t.sweep().await;
+            assert!(!t.running().await, "{ineligible}");
+            t.server.abort();
         }
+    }
+
+    /// The reaper's `DepartureLedger` outlives one tick: the first tick's task
+    /// finds the game must end, and the second tick reads that verdict and ends it.
+    #[tokio::test]
+    async fn the_background_reaper_keeps_its_ledger_between_ticks() {
+        let mut t = table(3, 0, None).await;
         t.close(1).await;
+        t.close(2).await;
         t.lapse(1).await;
-        t.sweep().await;
-        assert!(!t.running().await);
+        t.lapse(2).await;
+        t.saved().await;
+        let settlement = test_settlement(&t.app);
+        let reaper = tokio::spawn(run_background_reaper(
+            StaleSessionReaper::default(),
+            Some(settlement.matches),
+            t.app.sessions.clone(),
+            t.app.draft_sessions.clone(),
+            t.app.connections.clone(),
+            t.app.draft_spectators.clone(),
+            t.app.game_spectators.clone(),
+            t.app.lobby.clone(),
+            t.app.lobby_subscribers.clone(),
+            t.app.game_db.clone(),
+            t.app.tournament_hosting.clone(),
+            None,
+        ));
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while t.running().await {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the reaper's second tick ends the covered game");
+        assert_eq!(t.result().expect("a result").0, None);
+        reaper.abort();
         t.server.abort();
     }
 }

@@ -234,7 +234,7 @@ fn two_mulligan_deciders_leave() {
                 &mut state,
                 CardId(next_card),
                 player,
-                "Filler".to_string(),
+                "Forest".to_string(),
                 Zone::Library,
             );
             next_card += 1;
@@ -356,23 +356,21 @@ fn platinum_angel_controller_can_concede() {
     assert!(!over(runner.state()));
 }
 
-/// Three players: `controller` has an Abyssal Persecutor.
-fn persecutor_board(controller: PlayerId) -> GameScenario {
+/// Three players: `controller` has an Abyssal Persecutor, with its printed
+/// cost, abilities and size loaded from the card database.
+fn persecutor_board(controller: PlayerId) -> Option<GameScenario> {
+    let db = shared_card_db()?;
     let mut scenario = main_phase(3);
-    scenario
-        .add_creature(controller, "Abyssal Persecutor", 6, 6)
-        .with_subtypes(vec!["Demon"])
-        .from_oracle_text_with_keywords(
-            &["Flying", "Trample"],
-            "Flying, trample\nYou can't win the game and your opponents can't lose the game.",
-        );
-    scenario
+    scenario.add_real_card(controller, "Abyssal Persecutor", Zone::Battlefield, db);
+    Some(scenario)
 }
 
 /// CR 104.2a: the last player standing wins, though at 0 life.
 #[test]
 fn persecutor_leaves_second_zero_life_player_wins() {
-    let mut scenario = persecutor_board(P1);
+    let Some(mut scenario) = persecutor_board(P1) else {
+        return;
+    };
     scenario.with_life(P2, 0);
     let mut runner = scenario.build();
 
@@ -389,7 +387,10 @@ fn persecutor_leaves_second_zero_life_player_wins() {
 /// CR 104.2a: it overrides "you can't win the game".
 #[test]
 fn persecutor_controller_wins_when_opponents_leave() {
-    let mut runner = persecutor_board(P0).build();
+    let Some(scenario) = persecutor_board(P0) else {
+        return;
+    };
+    let mut runner = scenario.build();
 
     concede(&mut runner, P1);
     assert!(!over(runner.state()));
@@ -427,11 +428,15 @@ fn concede_on_copy_matches_the_concessions_themselves() {
 /// CR 704.5a: a departure can end the game through a state-based action.
 #[test]
 fn no_remaining_opponents_when_a_departure_settles_a_loss() {
-    let mut scenario = persecutor_board(P1);
+    let Some(mut scenario) = persecutor_board(P1) else {
+        return;
+    };
     scenario.with_life(P2, 0);
     let runner = scenario.build();
     // P1's Persecutor leaves with P1: P2 loses and P0 wins.
     assert_eq!(remaining_opposing_players(runner.state(), &[P1]), None);
+    // The trial itself ends the game, not only the query's opponent check.
+    assert!(concede_on_copy(runner.state(), &[P1]).is_none());
     // It stays when P0 leaves, so P2 is still in.
     assert_eq!(
         remaining_opposing_players(runner.state(), &[P0]),
@@ -499,6 +504,18 @@ fn remaining_opposing_players_by_topology() {
             assert_eq!(remaining(&state, &[seat]), None, "seat {seat}");
         }
     }
+
+    // Hand-made: no play in a format the engine supports leaves one side's
+    // teammates as the only living seats without ending the game, but the
+    // opponent check is the safeguard that keeps such a state from going on.
+    let mut one_side_left = game(FormatConfig::two_headed_giant());
+    one_side_left.players[0].is_eliminated = true;
+    one_side_left.players[1].is_eliminated = true;
+    assert!(
+        concede_on_copy(&one_side_left, &[]).is_some(),
+        "reach guard: the game has not ended"
+    );
+    assert_eq!(remaining(&one_side_left, &[]), None);
 }
 
 /// Wall time of the query on a large four-player board: 63 permanents, 7 cards in
