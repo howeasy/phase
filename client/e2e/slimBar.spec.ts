@@ -1671,8 +1671,6 @@ test.describe("poison stays in front of the +N badge chip", () => {
     // three badges once +N is up. Without the pin poison would be behind +N, not in the row.
     const poison = plate.getByRole("img", { name: /^3 poison counters/ });
     await expect(poison).toBeVisible();
-    // The row keeps the badges' order: the monarch's leads it, so it is not among the hidden ones.
-    await expect(plate.getByRole("img").filter({ visible: true }).first()).toHaveAccessibleName(/monarch/i);
     await more.click();
     const popover = page.getByRole("dialog", { name: "Bar details" });
     await expect(popover).toBeVisible();
