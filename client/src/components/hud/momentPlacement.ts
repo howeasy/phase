@@ -249,9 +249,11 @@ function placeOwnFallback(root: HTMLElement, textPx: number): MomentPlacement {
     const area = rectOf(chip);
     const small = zoom * Math.max(MIN_ZOOM, Math.min(1, area.width / width));
     const height = Math.max(PILL_HEIGHT_PX, area.height / small);
+    // Words are never cut: a counter too narrow for them is overhung on its left, where the board is.
+    const wide = Math.max(area.width / small, textPx + PILL_EXTRA_PX);
     return {
-      ...pill, left: area.left, top: (area.top + area.bottom) / 2 - (height * small) / 2,
-      width: area.width / small, height, zoom: small, art: "left",
+      ...pill, left: area.right - wide * small, top: (area.top + area.bottom) / 2 - (height * small) / 2,
+      width: wide, height, zoom: small, art: "left",
     };
   }
   const panel = firstRendered(ACTION_BUTTONS);

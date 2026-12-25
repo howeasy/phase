@@ -318,6 +318,14 @@ describe("where a label goes", () => {
     expect(placed.top + placed.height * placed.zoom).toBeCloseTo(528);
   });
 
+  it("overhangs a hand counter too narrow for the words instead of cutting them", () => {
+    el('<button data-hand-chip data-box="900 500 90 28"></button>');
+    const placed = placeInPlate(tightBar(), "cityBlessing", 300, false);
+    if (!placed || placed === "none") throw new Error("no place over the hand counter");
+    expect(placed).toMatchObject({ form: "pill", zoom: 0.7, width: 351 });
+    expect(placed.left + 351 * 0.7).toBeCloseTo(990);
+  });
+
   it("falls back above the action buttons only when neither the commander display nor Undo is shown", () => {
     el('<div data-action-button-panel data-box="900 600 160 60"></div>');
     const placed = placeInPlate(tightBar(), "cityBlessing", 300, false);
