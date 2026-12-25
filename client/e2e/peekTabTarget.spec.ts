@@ -315,6 +315,18 @@ async function probe(page: Page, label: string): Promise<Probe> {
   }, label);
 }
 
+/** The drawn restore tab lies inside the log header's own box. */
+function inLogHeader(tab: Probe, header: { x: number; y: number; width: number; height: number } | null): boolean {
+  return header !== null
+    && tab.drawn.top >= header.y && tab.drawn.bottom <= header.y + header.height
+    && tab.drawn.left >= header.x && tab.drawn.right <= header.x + header.width;
+}
+
+/** Where the log header has no room, the restore tab falls back beside the Game Menu button. */
+function besideGameMenu(tab: Probe, menu: { x: number; y: number; width: number; height: number }): boolean {
+  return tab.area.left >= menu.x + menu.width || tab.drawn.top >= menu.y + menu.height;
+}
+
 const TABLETS = [
   { width: 744, height: 1133 }, { width: 820, height: 1180 }, { width: 1180, height: 820 },
   { width: 1366, height: 1024 }, { width: 3840, height: 2160 },
@@ -760,9 +772,14 @@ test.describe("short stacked log resize", () => {
         // Hit sampling can include an extra edge pixel. Check the actual
         // layout bounds of the square's halo or the side tab's full height.
         const bottom = tab.drawn.bottom + Math.max(0, (44 - tab.drawn.h) / 2);
+        const header = await log.locator("[data-log-header]").boundingBox();
+        const menu = await page.getByRole("button", { name: "Game menu", exact: true }).boundingBox();
         return tab.tall >= 44 && tab.reach.w >= 44 && bottom <= height - 21
-          && (tab.drawn.top >= height / 2) === (height === 254);
+          && inLogHeader(tab, header) === (height === 254)
+          && (height === 254 || (menu !== null && besideGameMenu(tab, menu)));
       }).toBe(true);
+      const tab = await probe(page, RESTORE);
+      expect((await beneath(page)).controls, "the restore tab covers no control").toEqual([]);
     }
     // Use a real coordinate above the bottom inset, without autoscrolling.
     const box = (await optionsOf(log).boundingBox())!;
@@ -786,7 +803,7 @@ test.describe("short stacked log resize", () => {
       await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom } });
       await expect.poll(async () => {
         const tab = await probe(page, RESTORE);
-        return tab.drawn.top >= 191;
+        return inLogHeader(tab, await log.locator("[data-log-header]").boundingBox());
       }, { timeout: 3000 }).toBe(bottom === 84);
       const tab = await probe(page, RESTORE);
       expect(tab.exactReach).toBeCloseTo(44, 1);
@@ -830,10 +847,15 @@ test.describe("short stacked log resize", () => {
       await expect.poll(async () => (await probe(page, RESTORE)).tall).toBeGreaterThanOrEqual(43);
       const tab = await probe(page, RESTORE);
       expect(tab.reach.w).toBeGreaterThanOrEqual(43);
-      const logTop = (await log.boundingBox())!.y;
-      if (height >= 212) expect(tab.drawn.top).toBeGreaterThanOrEqual(logTop);
-      else expect(tab.drawn.bottom).toBeLessThanOrEqual(logTop);
+      const header = await log.locator("[data-log-header]").boundingBox();
+      const menu = (await page.getByRole("button", { name: "Game menu", exact: true }).boundingBox())!;
+      expect(inLogHeader(tab, header), "in the header down to the threshold").toBe(height >= 212);
+      if (height < 212) {
+        expect(besideGameMenu(tab, menu), "beside Game Menu where the header has no room").toBe(true);
+        expect(tab.drawn.bottom, "above the log").toBeLessThanOrEqual((await log.boundingBox())!.y);
+      }
       expect(tab.stolen).toEqual([]);
+      expect((await beneath(page)).controls, "the restore tab covers no control").toEqual([]);
     }
     await page.getByLabel(RESTORE).tap();
     await expect(page.getByLabel(RESTORE)).toHaveCount(0);
@@ -1248,7 +1270,10 @@ test.describe("stacked log Restore clear of the board", () => {
     await page.setViewportSize({ width: 932, height: 430 });
     await load(page, gotcha);
     await page.getByLabel(PEEK).tap();
-    await openLog(page);
+    const log = await openLog(page);
+    // On a phone the log is a sheet over the viewer's own cards, so it is closed before the pile is touched.
+    await log.getByRole("button", { name: "Close game log", exact: true }).tap();
+    await expect(log).toHaveCount(0);
     await page.addStyleTag({ content: "html { font-size: 40px }" });
     const pile = (await page.locator('[data-graveyard-pile="0"]').boundingBox())!;
     await page.touchscreen.tap(pile.x + pile.width / 2, pile.y + pile.height / 2);
@@ -1450,7 +1475,8 @@ for (const seats of [2, 4]) {
           const leftTab = stack.startsWith("left collapsed");
           if (stack === "left collapsed, log open") {
             expect(tab.area.right).toBeLessThanOrEqual(width - side);
-            expect(tab.drawn.top).toBeGreaterThanOrEqual(height / 2);
+            const header = (await page.locator("[data-log-header]").boundingBox())!;
+            expect(inLogHeader(tab, header), "the drawn square lies inside the log header").toBe(true);
           } else {
             expect(tab.drawn.left, "it is on the left, inside the safe area").toBeCloseTo(leftTab ? side + 48 : side, 0);
           }
