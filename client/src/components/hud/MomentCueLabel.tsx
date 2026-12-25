@@ -133,7 +133,7 @@ function CueLabel({ cue }: { cue: MomentCue }) {
   if (placement?.outside) {
     return (
       <span ref={rootRef} hidden>
-        {createPortal(<span {...marks} className={`${look} fixed z-50`} style={at}>{body}</span>, document.body)}
+        {createPortal(<span {...marks} className={`${look} fixed z-[45]`} style={at}>{body}</span>, document.body)}
       </span>
     );
   }

@@ -357,7 +357,7 @@ describe("where a label goes", () => {
     show({ slot: 0, moment: "cityBlessing" });
     const label = document.querySelector("[data-moment-cue][data-form]")!;
     expect(label.parentElement).toBe(document.body);
-    expect(label).toHaveClass("fixed", "z-50");
+    expect(label).toHaveClass("fixed", "z-[45]");
   });
 
   it("covers the hand counter on an upright phone", () => {
