@@ -10048,8 +10048,8 @@ fn reap_expired_disconnects(
         }
     }
     // The consumption rule, stated once: a disconnect record survives until its
-    // game leaves the registry or a seat edit re-seats it (a record whose seat
-    // is gone is erased there). `remove_game` erased the ones removed above; a
+    // player returns in time, a seat edit takes their seat, or its game leaves
+    // the registry. `remove_game` erased the ones removed above; a
     // code the registry no longer holds at all has nothing left to forfeit, so
     // consume it here instead of re-reporting it every tick forever. A
     // *contended* game is still in the registry, so its records survive and the
@@ -64465,6 +64465,7 @@ mod eliminated_seat_grace_tests {
         t.lapse(2).await;
         t.saved().await;
         let settlement = test_settlement(&t.app);
+        let started = Instant::now();
         let reaper = tokio::spawn(run_background_reaper(
             StaleSessionReaper::default(),
             Some(settlement.matches),
@@ -64486,6 +64487,10 @@ mod eliminated_seat_grace_tests {
         })
         .await
         .expect("the reaper's second tick ends the covered game");
+        assert!(
+            started.elapsed() > PERSISTED_SESSION_REAPER_INTERVAL / 2,
+            "the first tick leaves a covered game to its departure task"
+        );
         assert_eq!(t.result().expect("a result").0, None);
         reaper.abort();
         t.server.abort();
