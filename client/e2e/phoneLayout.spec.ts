@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectReach44 } from "./hitTargetReach";
-import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges } from "./phoneLayoutState";
+import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges, withCurseOn } from "./phoneLayoutState";
 
 // Phone layout at the four phone gate sizes, touch, real WASM engine and real layout. Two things are checked:
 // - what a phone player must reach is on screen and is at least 44x44 to a finger (a control's hit area may reach past
@@ -379,12 +379,14 @@ for (const { width, height } of PHONES) {
     }
 
     test("a cursed opponent's tab keeps its badges off the portrait, and an out player's tab draws none", async ({ page }) => {
-      const state = withBadges(sceneState("board", 8), [1, 2, 3], "many");
+      const state = withCurseOn(withBadges(sceneState("board", 8), [1, 2, 3], "many"), 2);
       const out = (state.players as Array<{ id: number; is_eliminated?: boolean }>).find((player) => player.id === 3)!;
       out.is_eliminated = true;
-      // The engine lists a player's Auras from what is attached to them, so seat 2 gets one permanent attached.
-      (state.objects as Record<string, { attached_to?: unknown }>)["100"].attached_to = { type: "Player", data: 2 };
-      await openSave(page, JSON.stringify({ ...state, eliminated_players: [3] }), "auto");
+      // A player who has left the game takes their permanents with them.
+      const objects = state.objects as Record<string, { owner: number }>;
+      const battlefield = (state.battlefield as number[]).filter((id) => objects[id].owner !== 3);
+      const remaining = Object.fromEntries(Object.entries(objects).filter(([, object]) => object.owner !== 3));
+      await openSave(page, JSON.stringify({ ...state, objects: remaining, battlefield, eliminated_players: [3] }), "auto");
       await settled(page);
       await expect(page.getByTestId("opponent-aura-badge-2")).toBeVisible();
       for (const seat of [1, 2]) expect(await badgesOverTile(page, seat), `seat ${seat}'s portrait`).toEqual([]);
@@ -1117,15 +1119,17 @@ for (const item of CASES) {
     test("no badge lies over a portrait or letter tile", async ({ page }) => {
       const seats = Array.from({ length: item.seats }, (_, seat) => seat);
       await openSave(page, JSON.stringify(withBadges(sceneState("board", item.seats), seats, "many")), item.layout);
-      if (item.largeText) await page.addStyleTag({ content: "html { font-size: 24px; }" });
+      await settled(page);
+      if (item.largeText) {
+        await page.addStyleTag({ content: "html { font-size: 24px; }" });
+        await settled(page);
+      }
       // Every seat draws badges and has its tile found, or the overlap list would be empty for nothing.
-      await expect.poll(async () => {
-        const drawn = await measureBadges(page, item.label, item.seats);
-        return {
-          bare: seats.filter((seat) => drawn.badges[seat] + drawn.more[seat].length === 0),
-          tiledSeats: drawn.tiledSeats,
-          over: drawn.tileOverlaps.map((over) => `${over.badgeSeat} ${over.badge} on ${over.tileSeat} ${over.tileKind}`),
-        };
+      const drawn = await measureBadges(page, item.label, item.seats);
+      expect({
+        bare: seats.filter((seat) => drawn.badges[seat] + drawn.more[seat].length === 0),
+        tiledSeats: drawn.tiledSeats,
+        over: drawn.tileOverlaps.map((over) => `${over.badgeSeat} ${over.badge} on ${over.tileSeat} ${over.tileKind}`),
       }).toEqual({ bare: [], tiledSeats: item.seats, over: [] });
     });
   });
