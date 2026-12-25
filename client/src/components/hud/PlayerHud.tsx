@@ -28,7 +28,6 @@ import { PhaseIndicatorLeft, PhaseIndicatorRight, CombatPhaseIndicator, PhaseTic
 import { CityBlessingBadge, ConditionBadge, CounterBadge, DungeonBadge, EnduringStoryBadge, InitiativeBadge, MonarchBadge, PendingSpellBadge, PoisonCounterBadge, RingBenefitsBadge, StatusBadge, UnboundedBadge } from "./HudBadges.tsx";
 import { EnchantmentsBadge } from "./EnchantmentsBadge.tsx";
 import { HudPlate } from "./HudPlate.tsx";
-import { MomentCueLabel } from "./MomentCueLabel.tsx";
 import { NextUpBadge } from "./NextUpBadge.tsx";
 import { PlayerBar } from "./PlayerBar.tsx";
 import { StormCounter } from "./StormCounter.tsx";
@@ -339,7 +338,6 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
           {sideControls}
         </>
       )}
-      <MomentCueLabel slot={playerId} />
     </div>
   );
 }

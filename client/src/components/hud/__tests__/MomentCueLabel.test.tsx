@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameState } from "../../../adapter/types.ts";
 import {
-  BIG_EMBLEM_MS, cancelMomentCues, holdMomentCues, placeCueLabel, useMomentCues,
+  BIG_EMBLEM_MS, REDUCED_FADE_MS, SEAT_PLACE_LIMIT_MS, cancelMomentCues, holdMomentCues, placeCueLabel, useMomentCues,
   type CueSlot, type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -15,10 +15,10 @@ import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
 import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
 import { DayNightBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
-import { BIG_PLACE_LIMIT_FRAMES, BIG_STABLE_FRAMES, MomentCueLabel } from "../MomentCueLabel.tsx";
+import { BIG_STABLE_FRAMES } from "../MomentCueLabel.tsx";
 import { momentRestTarget } from "../momentPlacement.ts";
 import {
-  BIG_SCALE, HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut, placeAtTableBadge,
+  HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut, placeAtTableBadge,
   placeBigMoment,
 } from "../momentPlacement.ts";
 
@@ -33,7 +33,7 @@ const original = {
   offsetWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!,
   animate: HTMLElement.prototype.animate,
 };
-interface FakeAnimation { target: Element; frames: Keyframe[]; duration: number; easing: string; playbackRate: number; cancel: () => void }
+interface FakeAnimation { target: Element; frames: Keyframe[]; duration: number; easing: string; playbackRate: number; cancel: () => void; pause: () => void }
 const animations: FakeAnimation[] = [];
 let reduced = false;
 /** Frames wait here until a test draws one, so it can change the layout before that. */
@@ -66,7 +66,7 @@ beforeEach(() => {
   animations.length = 0;
   HTMLElement.prototype.animate = (function animate(this: HTMLElement, keyframes: Keyframe[], options?: number | KeyframeAnimationOptions) {
     const animation = {
-      target: this, frames: keyframes, playbackRate: 1, cancel: vi.fn(),
+      target: this, frames: keyframes, playbackRate: 1, cancel: vi.fn(), pause: vi.fn(),
       duration: typeof options === "number" ? options : Number(options?.duration ?? 0),
       easing: String(typeof options === "number" ? "linear" : options?.easing ?? "linear"),
     };
@@ -98,6 +98,7 @@ afterEach(() => {
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", original.offsetWidth);
   HTMLElement.prototype.animate = original.animate;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const mount = (...cues: Partial<MomentCue>[]) => act(() => useMomentCues.setState({
@@ -120,7 +121,6 @@ function Plate({ onTarget, as: Tag = "div" }: { onTarget?: () => void; as?: "div
       {Tag === "div" && <button data-hud-target="" data-box="100 0 300 40" onClick={onTarget}>target</button>}
       <span data-life-total="1" data-box="180 8 30 24">20</span>
       <MonarchBadge touch="toggle" />
-      <MomentCueLabel slot={1} />
     </Tag>
   );
 }
@@ -134,14 +134,14 @@ function el(html: string): HTMLElement {
 
 describe("the big emblem", () => {
   it("grows in softly, stands still, then glides straight to the badge while the word fades", () => {
-    render(<Plate />);
+    render(<><Plate /><MomentCueLayer /></>);
     show({ phase: "label" });
     const big = label()!;
     expect(big).toHaveAttribute("data-form", "big");
     expect(big).toHaveTextContent("Monarch");
     const grow = animationOn(big)!;
     expect(grow.duration).toBe(BIG_EMBLEM_MS.appear);
-    expect(grow.easing).toBe("cubic-bezier(.22,1,.36,1)");
+    expect(grow.easing).toBe("cubic-bezier(.42,0,.58,1)");
     expect(grow.frames).toEqual([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "scale(1)" }]);
     // No drop, squash or plate bump: nothing else animates on the plate or the emblem yet.
     expect(animations.every((animation) => animation.target === big)).toBe(true);
@@ -163,7 +163,7 @@ describe("the big emblem", () => {
   });
 
   it("waits for the plate to stand still for a few frames, then freezes the placement", () => {
-    render(<Plate />);
+    render(<><Plate /><MomentCueLayer /></>);
     mount({ phase: "label" });
     drawFrame();
     move("[data-player-hud='1']", "100 0 340 40");
@@ -179,19 +179,24 @@ describe("the big emblem", () => {
     expect(label()!.getAttribute("style")).toBe(placed);
   });
 
-  it("skips the cue and shows the badge when no placement settles in the limit", () => {
-    render(<Plate />);
+  it.each([60, 120])("uses the same placement deadline at %s Hz", (hz) => {
+    const now = vi.spyOn(performance, "now");
+    render(<><Plate /><MomentCueLayer /></>);
     mount({ phase: "label" });
-    for (let frame = 0; frame < BIG_PLACE_LIMIT_FRAMES + 1; frame += 1) {
+    for (let frame = 0; frame < SEAT_PLACE_LIMIT_MS * hz / 1000; frame += 1) {
+      now.mockReturnValue(frame * 1000 / hz);
       move("[data-player-hud='1']", `100 ${frame} 300 40`);
       drawFrame();
     }
+    expect(useMomentCues.getState().cues).toHaveLength(1);
+    now.mockReturnValue(SEAT_PLACE_LIMIT_MS);
+    drawFrame();
     expect(useMomentCues.getState().cues).toEqual([]);
   });
 
   it("takes no taps and no focus: the badge and the target button below keep theirs", () => {
     const onTarget = vi.fn();
-    render(<Plate onTarget={onTarget} />);
+    render(<><Plate onTarget={onTarget} /><MomentCueLayer /></>);
     show({ phase: "label" });
     expect(label()).toHaveAttribute("aria-hidden", "true");
     expect(label()).toHaveClass("pointer-events-none", "fixed");
@@ -200,15 +205,26 @@ describe("the big emblem", () => {
     expect(onTarget).toHaveBeenCalledOnce();
   });
 
-  it("draws once when a seat has a board header and a tab", () => {
-    render(<><Plate as="button" /><Plate /></>);
+  it("keeps one emblem in place as the seat switches between its tab and header", () => {
+    const board = (split: boolean) => <><Plate key="tab" as="button" />{split && <Plate key="header" />}<MomentCueLayer key="layer" /></>;
+    const view = render(board(false));
     show({ phase: "label" });
+    const big = label()!;
+    const rest = big.getAttribute("style");
+    view.rerender(board(true));
+    settle();
+    expect(label()).toBe(big);
+    expect(label()!.getAttribute("style")).toBe(rest);
     expect(document.querySelectorAll("[data-moment-cue]")).toHaveLength(1);
+    view.rerender(board(false));
+    settle();
+    expect(label()).toBe(big);
+    expect(animations).toHaveLength(1);
   });
 
   it("fades in and out at its rest spot under reduced motion, with no movement", () => {
     reduced = true;
-    render(<Plate />);
+    render(<><Plate /><MomentCueLayer /></>);
     show({ phase: "label" });
     const big = label()!;
     const grow = animationOn(big)!;
@@ -218,10 +234,15 @@ describe("the big emblem", () => {
     expect(animationOn(word())).toBeUndefined();
     const fadeOut = animationOn(big)!;
     expect(fadeOut.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    expect(fadeOut.duration).toBe(REDUCED_FADE_MS);
+    expect(screen.getByTestId("moment-cue-layer").querySelector("style")).not.toBeNull();
+    mount({ phase: "fold", arrived: true });
+    expect(big.style.visibility).toBe("hidden");
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
   });
 
   it("fades out in place when the seat lost the designation by glide time", () => {
-    render(<Plate />);
+    render(<><Plate /><MomentCueLayer /></>);
     show({ phase: "label" });
     act(() => {
       useGameStore.setState({ gameState: buildGameState({ players: [0, 1].map((id) => buildPlayer({ id })), seat_order: [0, 1] }) });
@@ -231,8 +252,42 @@ describe("the big emblem", () => {
     expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
   });
 
+  it("measures a moved and resized badge at the start of the glide", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    show({ phase: "label" });
+    const rest = momentRestTarget(1)!;
+    move("[data-designation='monarch']", "240 30 30 30");
+    mount({ phase: "fold" });
+    expect(animationOn(emblem())!.frames.at(-1)?.transform)
+      .toBe(`translate(${255 - rest.x}px, ${45 - rest.y}px) scale(${30 / rest.size})`);
+  });
+
+  it("hands off to a badge that moved mid-glide without retaining a second symbol", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    show({ phase: "label" });
+    mount({ phase: "fold" });
+    const glide = animationOn(emblem())!;
+    move("[data-designation='monarch']", "240 30 30 30");
+    mount({ phase: "fold", arrived: true });
+    expect(glide.cancel).not.toHaveBeenCalled();
+    expect(emblem()!.style.visibility).toBe("hidden");
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+  });
+
+  it("pauses the current glide transform when the designation is lost and fades in place", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    show({ phase: "label" });
+    mount({ phase: "fold" });
+    const glide = animationOn(emblem())!;
+    act(() => useGameStore.setState(({ gameState }) => ({ gameState: { ...gameState!, monarch: 0 } })));
+    const fade = animationOn(emblem())!;
+    expect(glide.pause).toHaveBeenCalledOnce();
+    expect(glide.cancel).not.toHaveBeenCalled();
+    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+  });
+
   it("starts the label clock when the emblem is placed", () => {
-    render(<Plate />);
+    render(<><Plate /><MomentCueLayer /></>);
     mount({ phase: "label" });
     expect(useMomentCues.getState().cues[0].armed).toBeFalsy();
     settle();
@@ -256,8 +311,12 @@ describe("the badge handoff", () => {
     expect(layer.querySelector("style")?.textContent).toBe('[data-player-hud="1"] [data-designation="monarch"]{opacity:0}');
     expect(layer.querySelector("style")?.textContent).not.toContain('data-player-hud="2"');
 
-    mount({ running: true, phase: "fold", arrived: true });
+    mount({ running: true, phase: "fold", arrived: true }, { running: false, phase: "travel" });
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+
+    mount({ slot: 2, phase: "label" }, { running: false, phase: "travel", keepBadgeWhileQueued: true });
+    expect(screen.getByTestId("moment-cue-layer").querySelector("style")?.textContent)
+      .toBe('[data-player-hud="2"] [data-designation="monarch"]{opacity:0}');
   });
 
   it("shows the badge while a dialog holds the cues, and leaves a glow's badge visible", () => {
@@ -299,18 +358,40 @@ describe("a travelling cue", () => {
     expect(target!.size).toBeGreaterThan(24);
     // The emblem and its word stay hidden while the flight is the one symbol.
     expect(label()).toBeNull();
+    expect(animationOn(word())).toBeUndefined();
   });
 
   it("grows the word in and keeps the emblem on the spot when the flight arrives", () => {
-    render(<Plate />);
-    mount({ phase: "label", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() });
+    render(<><Plate /><MomentCueLayer /></>);
+    const from = { seat: 0, spot: { x: 50, y: 20, size: 24 } };
+    const queuedAt = performance.now();
+    mount({ phase: "travel", from, queuedAt });
     settle();
+    expect(animationOn(word())).toBeUndefined();
+    mount({ phase: "label", from, queuedAt });
     const big = label()!;
     // The emblem is already at rest: only the word grows in.
     expect(animationOn(big)).toBeUndefined();
     const fadeIn = animationOn(word())!;
     expect(fadeIn.duration).toBe(BIG_EMBLEM_MS.appear);
+    expect(fadeIn.easing).toBe("cubic-bezier(.42,0,.58,1)");
     expect(fadeIn.frames).toEqual([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "scale(1)" }]);
+  });
+
+  it("clears a paused flight's rest target before the cue can replay", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    const cue = { phase: "travel", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() } as const;
+    show(cue);
+    const rest = momentRestTarget(1);
+    expect(rest).not.toBeNull();
+    let release = () => {};
+    act(() => { release = holdMomentCues(); });
+    expect(momentRestTarget(1)).toBeNull();
+    act(() => release());
+    cancelMomentCues();
+    move("[data-player-hud='1']", "400 0 300 40");
+    show({ ...cue, queuedAt: performance.now() });
+    expect(momentRestTarget(1)).not.toEqual(rest);
   });
 
   it("opens the label in place when the old plate is missing", () => {
@@ -333,7 +414,42 @@ describe("a travelling cue", () => {
   });
 });
 
-describe("desktop own hand clearance", () => {
+describe("big emblem placement", () => {
+  it("rests just below a top plate when the intervening controls are invisible", () => {
+    el('<button style="visibility:hidden" data-box="100 40 600 90"></button>');
+    el('<div style="opacity:0"><button data-box="100 40 600 90"></button></div>');
+    const visible = el('<button data-box="700 40 80 30"></button>');
+    const keeps = momentKeepsOut();
+    expect(keeps).toEqual([visible.getBoundingClientRect()]);
+    const place = placeBigMoment(
+      { x: 400, y: 20, size: 24 }, new DOMRect(100, 0, 600, 40), { width: 90, height: 28 }, keeps, [],
+    );
+    expect(place).toMatchObject({ top: 52, showName: true });
+  });
+
+  it("moves the phone's emblem-only cue into a clear pocket beside a creature row", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 720);
+    const table = [new DOMRect(0, 85, 280, 635)];
+    const place = placeBigMoment(
+      { x: 195, y: 20, size: 24 }, new DOMRect(0, 0, 390, 40), { width: 500, height: 28 }, [], table, true,
+    );
+    expect(place).toMatchObject({ size: 72, showName: false });
+    expect(place!.left).toBeGreaterThan(280);
+  });
+
+  it("shrinks the phone's emblem-only cue when the gap over a full creature row is too short", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 720);
+    const table = [new DOMRect(0, 110, 390, 610)];
+    const place = placeBigMoment(
+      { x: 195, y: 20, size: 24 }, new DOMRect(0, 0, 390, 40), { width: 500, height: 28 }, [], table, true,
+    );
+    expect(place).toMatchObject({ size: 60, showName: false });
+    expect(place!.top).toBeGreaterThanOrEqual(40);
+    expect(place!.top + place!.height).toBeLessThan(110);
+  });
+
   it("lifts the resting spot above seven hand cards, with their raised/hover height", () => {
     const holder = document.createElement("div");
     document.body.append(holder);
@@ -346,7 +462,7 @@ describe("desktop own hand clearance", () => {
     expect(hand).toHaveLength(7);
     expect(Math.min(...hand.map((box) => box.top))).toBe(600 - HAND_GAP_PX - HAND_HOVER_ALLOWANCE_PX);
     const place = placeBigMoment(
-      { x: 350, y: 720, size: 24 }, new DOMRect(200, 700, 300, 40), { width: 80, height: 28 }, keeps, table, BIG_SCALE,
+      { x: 350, y: 720, size: 24 }, new DOMRect(200, 700, 300, 40), { width: 80, height: 28 }, keeps, table,
     );
     expect(place).not.toBeNull();
     expect(place!.top + place!.height).toBeLessThanOrEqual(600 - HAND_GAP_PX - HAND_HOVER_ALLOWANCE_PX);
@@ -427,6 +543,10 @@ describe("a label in every host that draws a seat or the table", () => {
     }));
     renderHost();
     if (slot === "table") expect(document.querySelector(`[data-moment-cue="${moment}"]`)).not.toBeNull();
-    else expect(document.querySelector("[data-moment-word]")).not.toBeNull();
+    else {
+      expect(document.querySelector(`[data-player-hud="${slot}"]`)).not.toBeNull();
+      render(<MomentCueLayer />);
+      expect(document.querySelector("[data-moment-word]")).not.toBeNull();
+    }
   });
 });

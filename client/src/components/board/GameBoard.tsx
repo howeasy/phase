@@ -24,7 +24,7 @@ import {
   resolveFocusedOpponent,
 } from "../../viewmodel/gameStateView.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
-import { StateLight } from "../state/StateLight.tsx";
+import { TableStateLight } from "../state/StateLight.tsx";
 import { BoardInteractionContext } from "./BoardInteractionContext.tsx";
 import { ArchenemyPanel } from "./ArchenemyPanel.tsx";
 import { CombatLine } from "./CombatLine.tsx";
@@ -274,7 +274,7 @@ export const GameBoard = memo(function GameBoard({
     // the board's bottom edge, under the hand and the bar, to the screen's
     // bottom (the page publishes that room as `--wash-below`).
     <div aria-hidden className="pointer-events-none absolute inset-0 z-0 [clip-path:inset(0_0_calc(-1*var(--wash-below,120px))_0)]">
-      <StateLight
+      <TableStateLight
         act={stateDisplay.act}
         side={stateDisplay.light.side}
         tone={stateDisplay.priorityPauseLit && stateDisplay.act !== "none" ? stateDisplay.light.tone : null}

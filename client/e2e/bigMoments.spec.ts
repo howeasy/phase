@@ -302,12 +302,13 @@ test.describe("the big moments on a desktop board", () => {
     expect(wordGone.time - fadeStart.time).toBeGreaterThanOrEqual(150);
     expect(wordGone.time - fadeStart.time).toBeLessThanOrEqual(290);
 
-    // Grow-in opacity rises smoothly along its soft ease-out; nothing pops in.
+    // Grow-in opacity eases at both ends, without a large first-frame jump.
     const growSamples = samples.slice(first, samples.indexOf(grown) + 1);
-    for (let index = 1; index < growSamples.length; index += 1) {
-      const delta = growSamples[index]!.emblem!.opacity - growSamples[index - 1]!.emblem!.opacity;
+    for (let index = 0; index < growSamples.length; index += 1) {
+      const previousOpacity = samples[first + index - 1]?.emblem?.opacity ?? 0;
+      const delta = growSamples[index]!.emblem!.opacity - previousOpacity;
       expect(delta, `grow opacity step at ${growSamples[index]!.time}`).toBeGreaterThanOrEqual(-0.02);
-      expect(delta, `grow opacity step at ${growSamples[index]!.time}`).toBeLessThanOrEqual(0.37);
+      expect(delta, `grow opacity step at ${growSamples[index]!.time}`).toBeLessThanOrEqual(0.15);
     }
 
     // Stands completely still: no drop, no squash, and the plate does not bump.

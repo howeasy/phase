@@ -10,7 +10,7 @@ import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
 import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
-import { MomentArt } from "../hud/MomentCueLabel.tsx";
+import { MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
 import { momentRestTarget, momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
 
 const GLOW_COLOR: Record<string, string> = { initiative: "rgba(34,211,238,.6)" };
@@ -18,8 +18,7 @@ const glowOf = (cue: MomentCue) => GLOW_COLOR[cue.moment] ?? "rgba(251,191,36,.6
 const spotOf = (cue: MomentCue) => (cue.slot === "table" ? null : momentSpot(cue.slot, cue.moment));
 
 /** Runs the moment cues while the game is on screen, and draws what moves
- *  between the plates. The big emblems and day/night labels are drawn by the
- *  plates themselves; this layer hides the queued badge until its emblem lands. */
+ *  between the plates. Owns the seat emblem and hides its badge until it lands. */
 export function MomentCueLayer() {
   useEffect(() => startMomentCues(), []);
   useEffect(() => preloadDesignationArt(["monarch", "initiative", "cityBlessing", "day", "night"]), []);
@@ -28,19 +27,24 @@ export function MomentCueLayer() {
   const cues = all.filter((cue) => cue.running);
   const travelling = cues.filter((cue) => cue.phase === "travel");
   const glowing = cues.filter((cue) => cue.phase === "glow");
-  // The symbol is hidden from the moment its cue is queued, on that seat's plates only, until the emblem arrives.
-  // A dialog hold shows every badge.
+  // A dialog hold shows every badge. A waiting cue also leaves a badge alone if a previous cue has revealed it.
   const hidden = held ? [] : all.filter((cue) =>
     cue.slot !== "table" && (cue.moment === "monarch" || cue.moment === "initiative" || cue.moment === "cityBlessing")
-    && cue.phase !== "glow" && !cue.arrived);
-  if (hidden.length + travelling.length + glowing.length === 0) return null;
-  return createPortal(
-    <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.handDrag}`}>
-      {hidden.map((cue) => <style key={cue.id}>{`[data-player-hud="${cue.slot}"] [data-designation="${cue.moment}"]{opacity:0}`}</style>)}
-      {travelling.map((cue) => <CueFlight key={cue.id} cue={cue} />)}
-      {glowing.map((cue) => <CueGlow key={cue.id} cue={cue} />)}
-    </div>,
-    document.body,
+    && cue.phase !== "glow" && !cue.arrived && (cue.running || !cue.keepBadgeWhileQueued)
+    && !cues.some((running) => running.arrived && running.slot === cue.slot && running.moment === cue.moment));
+  const hasLayer = hidden.length + travelling.length + glowing.length > 0;
+  return (
+    <>
+      {cues.map((cue) => <SeatMomentLabel key={cue.id} cue={cue} />)}
+      {hasLayer && createPortal(
+        <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.handDrag}`}>
+          {hidden.map((cue) => <style key={cue.id}>{`[data-player-hud="${cue.slot}"] [data-designation="${cue.moment}"]{opacity:0}`}</style>)}
+          {travelling.map((cue) => <CueFlight key={cue.id} cue={cue} />)}
+          {glowing.map((cue) => <CueGlow key={cue.id} cue={cue} />)}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 

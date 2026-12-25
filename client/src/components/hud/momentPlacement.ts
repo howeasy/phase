@@ -35,10 +35,6 @@ export interface BigPlacement {
   /** The emblem's centre inside its box, where scale and the glide pivot. */
   originX: number;
   originY: number;
-  /** The straight line from the rest centre to the badge centre. */
-  dx: number;
-  dy: number;
-  endScale: number;
   nameOnLeft: boolean;
   stacked: boolean;
   showName: boolean;
@@ -96,12 +92,23 @@ const HAND_LIFT_PX = HAND_GAP_PX + HAND_HOVER_ALLOWANCE_PX;
 const isShown = (node: Element | null | undefined): node is Element => !!node && node.getBoundingClientRect().width > 0;
 const shownIn = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].filter(isShown);
 
-function visibleBoxes(selector: string): DOMRect[] {
+function drawnBoxes(selector: string, boxFor: (node: Element) => DOMRect = (node) => node.getBoundingClientRect()): DOMRect[] {
   const width = window.innerWidth;
   const height = window.innerHeight;
-  return [...shownIn(document, selector)]
-    .map((node) => node.getBoundingClientRect())
-    .filter((box) => box.width > 0 && box.height > 0 && box.right > 0 && box.left < width && box.bottom > 0 && box.top < height);
+  const transparent = new Map<Element, boolean>();
+  function isTransparent(node: Element): boolean {
+    const cached = transparent.get(node);
+    if (cached !== undefined) return cached;
+    const value = getComputedStyle(node).opacity === "0" || (node.parentElement !== null && isTransparent(node.parentElement));
+    transparent.set(node, value);
+    return value;
+  }
+  return Array.from(document.querySelectorAll(selector)).flatMap((node) => {
+    const box = boxFor(node);
+    if (box.width <= 0 || box.height <= 0 || box.right <= 0 || box.left >= width || box.bottom <= 0 || box.top >= height) return [];
+    const { visibility } = getComputedStyle(node);
+    return visibility === "hidden" || visibility === "collapse" || isTransparent(node) ? [] : [box];
+  });
 }
 
 /** A hand card's keep box, lifted by the visible gap and the raise/hover height it can reach. */
@@ -118,21 +125,17 @@ function liftedHandBox(box: DOMRect): DOMRect {
  */
 export function momentKeepsOut(): DOMRect[] {
   return [
-    ...visibleBoxes(NAME), ...visibleBoxes(LIFE), ...visibleBoxes("button"), ...visibleBoxes(DOCKED_BAR),
-    ...visibleBoxes("[data-hand-card]").map(liftedHandBox),
+    ...drawnBoxes(`${NAME}, ${LIFE}, button, ${DOCKED_BAR}`),
+    ...drawnBoxes("[data-hand-card]").map(liftedHandBox),
   ];
 }
 
 /** The table's occupied boxes: battlefield cards, hand cards and the stack panel. Hand cards carry their extra clearance. */
 export function momentTableKeepsOut(): DOMRect[] {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  return [...shownIn(document, TABLE_OBSTACLES)]
-    .map((node) => {
-      const box = node.getBoundingClientRect();
-      return node.matches("[data-hand-card]") ? liftedHandBox(box) : box;
-    })
-    .filter((box) => box.width > 0 && box.height > 0 && box.right > 0 && box.left < width && box.bottom > 0 && box.top < height);
+  return drawnBoxes(TABLE_OBSTACLES, (node) => {
+    const box = node.getBoundingClientRect();
+    return box.height > 0 && node.matches("[data-hand-card]") ? liftedHandBox(box) : box;
+  });
 }
 
 /** The one plate that stands for a seat when it is drawn twice (a board header and a tab). */
@@ -188,17 +191,34 @@ const hitsKeep = (box: BigBox, keep: DOMRect) =>
  * Where the big emblem and its words go. Tiers: (a) emblem and word beside it on free table,
  * (b) word under the emblem on free table, (c) emblem only. A box covers none of `keeps`
  * (names, life totals, buttons, the docked bar) at rest, and the straight glide line at
- * badge size covers none of the keeps the final badge itself does not touch. The closest
- * box to the plate wins.
+ * badge size covers none of the keeps the final badge itself does not touch. Prefer
+ * an emblem on clear table even if it needs to shrink or its glide passes a keep.
  */
 export function placeBigMoment(
   spot: MomentSpot, plate: DOMRect, name: BigSize,
+  keeps: readonly DOMRect[], table: readonly DOMRect[], phone = false,
+): BigPlacement | null {
+  const scales = phone ? [BIG_PHONE_SCALE, BIG_SCALE] : [BIG_SCALE];
+  for (const scale of scales) {
+    const named = findBigMoment(spot, plate, name, keeps, table, scale, "named");
+    if (named) return named;
+  }
+  const emblemScales = phone ? [...scales, 2, 1.5, 1] : scales;
+  for (const scale of emblemScales) {
+    const clear = findBigMoment(spot, plate, name, keeps, table, scale, "clear-emblem");
+    if (clear) return clear;
+  }
+  return findBigMoment(spot, plate, name, keeps, table, BIG_SCALE, "fallback");
+}
+
+function findBigMoment(
+  spot: MomentSpot, plate: DOMRect, name: BigSize,
   keeps: readonly DOMRect[], table: readonly DOMRect[], scale: number,
+  form: "named" | "clear-emblem" | "fallback",
 ): BigPlacement | null {
   const viewW = window.innerWidth;
   const viewH = window.innerHeight;
   const size = spot.size * scale;
-  const endScale = spot.size / size;
   const endHalf = spot.size / 2;
   const finalBadge: BigBox = { left: spot.x - endHalf, top: spot.y - endHalf, right: spot.x + endHalf, bottom: spot.y + endHalf };
   // A keep that the badge itself already sits on (the docked bar behind its badge, a name row
@@ -234,7 +254,7 @@ export function placeBigMoment(
           if (touched(along, pathKeeps) || !inWindow(along)) return null;
         }
       }
-      return { left, top, size, width, height, originX, originY, dx, dy, endScale, nameOnLeft: layout.nameOnLeft, stacked: layout.stacked, showName: layout.showName };
+      return { left, top, size, width, height, originX, originY, nameOnLeft: layout.nameOnLeft, stacked: layout.stacked, showName: layout.showName };
     };
     const xs = new Set<number>();
     const ys = new Set<number>();
@@ -248,9 +268,10 @@ export function placeBigMoment(
     addX(plate.right + BIG_CLEAR_PX);
     addX(plate.left - BIG_CLEAR_PX - width);
     const clearObstacles = layout.freeTable ? [...keeps, ...table] : keeps;
+    const obstacleGap = form === "clear-emblem" ? BIG_KEEP_PX + 1 : BIG_CLEAR_PX;
     for (const keep of clearObstacles) {
-      addX(keep.left - BIG_CLEAR_PX - width);
-      addX(keep.right + BIG_CLEAR_PX);
+      addX(keep.left - obstacleGap - width);
+      addX(keep.right + obstacleGap);
       addX((keep.left + keep.right) / 2 - width / 2);
     }
     for (const ex of [spot.x, spot.x - size / 2, spot.x + size / 2, spot.x + size / 2 + BIG_GAP_PX]) addX(ex - originX);
@@ -262,8 +283,8 @@ export function placeBigMoment(
     addY(plate.top - BIG_CLEAR_PX - height);
     addY(plate.bottom + BIG_CLEAR_PX);
     for (const keep of clearObstacles) {
-      addY(keep.top - BIG_CLEAR_PX - height);
-      addY(keep.bottom + BIG_CLEAR_PX);
+      addY(keep.top - obstacleGap - height);
+      addY(keep.bottom + obstacleGap);
       addY((keep.top + keep.bottom) / 2 - height / 2);
     }
     addY(spot.y - height / 2);
@@ -291,6 +312,22 @@ export function placeBigMoment(
     return best;
   };
 
+  const emblem: BigLayout = {
+    width: size, height: size, originX: size / 2, originY: size / 2,
+    nameOnLeft: false, stacked: false, showName: false, freeTable: form === "clear-emblem",
+  };
+  if (form === "clear-emblem") return search(emblem, true) ?? search(emblem, false);
+  if (form === "fallback") {
+    const alone = search(emblem, true) ?? search(emblem, false);
+    if (alone) return alone;
+    const left = Math.min(Math.max(BIG_EDGE_PX, centerX - size / 2), viewW - BIG_EDGE_PX - size);
+    const top = Math.min(Math.max(BIG_EDGE_PX, plate.top - BIG_CLEAR_PX - size), viewH - BIG_EDGE_PX - size);
+    return {
+      left, top, size, width: size, height: size, originX: size / 2, originY: size / 2,
+      nameOnLeft: false, stacked: false, showName: false,
+    };
+  }
+
   const besideW = size + BIG_GAP_PX + name.width;
   const besideH = Math.max(size, name.height);
   const beside: BigLayout[] = besideW <= viewW - 2 * BIG_EDGE_PX && besideH <= viewH - 2 * BIG_EDGE_PX
@@ -305,24 +342,10 @@ export function placeBigMoment(
   const stacked: BigLayout[] = stackedW <= viewW - 2 * BIG_EDGE_PX && stackedH <= viewH - 2 * BIG_EDGE_PX
     ? [{ width: stackedW, height: stackedH, originX: stackedW / 2, originY: size / 2, nameOnLeft: false, stacked: true, showName: true, freeTable: true }]
     : [];
-  const emblem: BigLayout = { width: size, height: size, originX: size / 2, originY: size / 2, nameOnLeft: false, stacked: false, showName: false, freeTable: false };
-
   // A phone puts the word under the emblem; elsewhere it goes beside it.
   const narrow = window.matchMedia?.("(max-width: 640px)")?.matches ?? false;
   const [first, second] = narrow ? [stacked, beside] : [beside, stacked];
-  const found = bestOf(first, true) ?? bestOf(second, true) ?? bestOf([emblem], true);
-  if (found) return found;
-  // Never nothing when the emblem alone can be shown: the emblem only, clear of every keep;
-  // where even its line is blocked, keep the resting place and glide straight to the badge.
-  const alone = bestOf([emblem], false);
-  if (alone) return alone;
-  const left = Math.min(Math.max(BIG_EDGE_PX, centerX - size / 2), viewW - BIG_EDGE_PX - size);
-  const top = Math.min(Math.max(BIG_EDGE_PX, plate.top - BIG_CLEAR_PX - size), viewH - BIG_EDGE_PX - size);
-  return {
-    left, top, size, width: size, height: size, originX: size / 2, originY: size / 2,
-    dx: spot.x - (left + size / 2), dy: spot.y - (top + size / 2),
-    endScale, nameOnLeft: false, stacked: false, showName: false,
-  };
+  return bestOf(first, true) ?? bestOf(second, true);
 }
 
 /**

@@ -35,6 +35,8 @@ export interface MomentCue {
   phase: CuePhase;
   running: boolean;
   queuedAt: number;
+  /** The current run, renewed when a held cue plays again. */
+  run?: { startedAt: number };
   /** The holder the art leaves, and where it was when the change was committed. */
   from?: { seat: PlayerId; spot: MomentSpot | null };
   /** Whether the day/night badge showed the other face before. */
@@ -43,8 +45,12 @@ export interface MomentCue {
   previous?: DayNight | null;
   /** A seat's label clock has started, after its emblem was placed. */
   armed?: boolean;
-  /** The emblem has arrived at its badge: the badge shows beneath it during the fold tail. */
+  /** The fold reached its badge handoff. */
   arrived?: boolean;
+  /** A reduced-motion fold fades in place and hands off when the fade finishes. */
+  reducedFold?: boolean;
+  /** A previous cue already revealed this badge while this cue was waiting. */
+  keepBadgeWhileQueued?: boolean;
 }
 
 /** Phase lengths at speed 1, from the approved mock-up. Day/night keeps its label and fold. */
@@ -88,6 +94,7 @@ interface Clock {
   /** What is left of the phase, at speed 1. */
   leftMs: number;
   pace: number;
+  unpaced: boolean;
   /** When the emblem lands, for a seat's fold tail. */
   arrival?: { timer: ReturnType<typeof setTimeout>; since: number; leftMs: number };
 }
@@ -146,21 +153,27 @@ function stopClock(id: number): void {
   clocks.delete(id);
 }
 
-/** The emblem of a seat's fold has reached its badge: reveal the badge beneath it for the tail. */
+/** The glide or fade has finished: reveal the badge for the fold tail. */
 function markArrived(id: number): void {
   const clock = clocks.get(id);
   if (clock) clock.arrival = undefined;
   const { cues } = useMomentCues.getState();
   const cue = cues.find((other) => other.id === id && other.running && other.phase === "fold");
   if (!cue || cue.arrived) return;
-  useMomentCues.setState({ cues: cues.map((other) => (other.id === id ? { ...other, arrived: true } : other)) });
+  useMomentCues.setState({ cues: cues.map((other) => {
+    if (other.id === id) return { ...other, arrived: true };
+    if (!other.running && other.slot === cue.slot && other.moment === cue.moment) {
+      return { ...other, keepBadgeWhileQueued: true };
+    }
+    return other;
+  }) });
 }
 
-function startClock(id: number, leftMs: number, arrivalMs?: number): void {
+function startClock(id: number, leftMs: number, arrivalMs?: number, unpaced = false): void {
   stopClock(id);
-  const pace = cuePace();
+  const pace = unpaced ? 1 : cuePace();
   const now = performance.now();
-  const clock: Clock = { timer: setTimeout(() => endPhase(id), leftMs * pace), since: now, leftMs, pace };
+  const clock: Clock = { timer: setTimeout(() => endPhase(id), leftMs * pace), since: now, leftMs, pace, unpaced };
   if (arrivalMs !== undefined) {
     clock.arrival = { timer: setTimeout(() => markArrived(id), arrivalMs * pace), since: now, leftMs: arrivalMs };
   }
@@ -170,13 +183,15 @@ function startClock(id: number, leftMs: number, arrivalMs?: number): void {
 /** Start the clock of the phase `cue` is in. A seat's label first waits for its emblem to be placed. */
 function armPhaseClock(cue: MomentCue): void {
   if (cue.slot !== "table" && cue.phase === "label") {
-    startClock(cue.id, SEAT_PLACE_LIMIT_MS);
+    startClock(cue.id, SEAT_PLACE_LIMIT_MS, undefined, true);
     return;
   }
-  let ms = CUE_PHASE_MS[cue.phase];
-  if (cue.slot !== "table" && (cue.phase === "label" || cue.phase === "fold")) ms = SEAT_CUE_MS[cue.phase];
-  const arrival = cue.slot !== "table" && cue.phase === "fold" && !skipsDrawMotion() ? BIG_EMBLEM_MS.glide : undefined;
-  startClock(cue.id, ms, arrival);
+  if (cue.slot !== "table" && cue.phase === "fold") {
+    const arrival = cue.reducedFold ? REDUCED_FADE_MS : BIG_EMBLEM_MS.glide;
+    startClock(cue.id, arrival + BIG_EMBLEM_MS.tail, arrival);
+    return;
+  }
+  startClock(cue.id, CUE_PHASE_MS[cue.phase]);
 }
 
 /** How much of cue `id`'s phase is left at speed 1; null when it has no clock. */
@@ -212,7 +227,7 @@ function setPhase(id: number, phase: CuePhase): void {
   const { cues } = useMomentCues.getState();
   const cue = cues.find((other) => other.id === id && other.running);
   if (!cue) return;
-  const next = { ...cue, phase, armed: false, arrived: false };
+  const next = { ...cue, phase, armed: false, arrived: false, reducedFold: cue.slot !== "table" && phase === "fold" && skipsDrawMotion() };
   useMomentCues.setState({ cues: cues.map((other) => (other.id === id ? next : other)) });
   armPhaseClock(next);
   startWaiting();
@@ -275,7 +290,8 @@ export function travelStart(cue: MomentCue): MomentSpot | null {
 function startWaiting(): void {
   if (useCueHold.getState().held) return;
   const { cues } = useMomentCues.getState();
-  const latest = performance.now() - LATE_CUE_MS * Math.max(1, cuePace());
+  const now = performance.now();
+  const latest = now - LATE_CUE_MS * Math.max(1, cuePace());
   const kept = cues.filter((cue) => cue.running || cue.queuedAt >= latest);
   const busyTable = new Set(kept.filter((cue) => cue.running && cue.slot === "table").map((cue) => cue.slot));
   let busySeat = kept.some((cue) => cue.running && cue.slot !== "table");
@@ -291,7 +307,7 @@ function startWaiting(): void {
     }
     started.push(cue.id);
     const still = skipsDrawMotion() && (cue.phase === "travel" || cue.phase === "flip");
-    return { ...cue, running: true, phase: still ? "label" as const : cue.phase, armed: false, arrived: false };
+    return { ...cue, running: true, run: { startedAt: now }, phase: still ? "label" as const : cue.phase, armed: false, arrived: false };
   });
   if (started.length === 0 && kept.length === cues.length) return;
   const table = next.some((cue) => started.includes(cue.id) && cue.slot === "table");
@@ -306,8 +322,13 @@ type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from" | "turnsOver"
 function queueCues(added: NewCue[]): void {
   if (added.length === 0) return;
   const queuedAt = performance.now();
-  const fresh = added.map((cue): MomentCue => ({ ...cue, id: ++lastId, running: false, queuedAt }));
-  useMomentCues.setState(({ cues }) => ({ cues: [...cues, ...fresh] }));
+  useMomentCues.setState(({ cues }) => ({
+    cues: [...cues, ...added.map((cue): MomentCue => ({
+      ...cue, id: ++lastId, running: false, queuedAt,
+      keepBadgeWhileQueued: cues.some((other) => (other.arrived || (!other.running && other.keepBadgeWhileQueued))
+        && other.slot === cue.slot && other.moment === cue.moment),
+    }))],
+  }));
   startWaiting();
   const { cues } = useMomentCues.getState();
   const over = cues.filter((cue) => !cue.running
@@ -525,6 +546,7 @@ export function startMomentCues(): () => void {
       }
       const now = performance.now();
       for (const [id, clock] of [...clocks]) {
+        if (clock.unpaced) continue;
         const leftMs = Math.max(0, clock.leftMs - (now - clock.since) / clock.pace);
         const arrivalMs = clock.arrival
           ? Math.max(0, clock.arrival.leftMs - (now - clock.arrival.since) / clock.pace)

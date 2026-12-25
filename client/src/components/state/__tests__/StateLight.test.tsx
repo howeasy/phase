@@ -2,10 +2,12 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { StateLight } from "../StateLight.tsx";
+import { cancelMomentCues, skipCueLabel, useMomentCues, type MomentCue } from "../../../animation/momentCues.ts";
+import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { StateLight, TableStateLight, TABLE_WASH_HOLD_MS } from "../StateLight.tsx";
 
 // Resolved from this file's path: Vite rewrites `new URL("<relative>", import.meta.url)`
 // to a root-relative URL, which readFileSync cannot open.
@@ -46,6 +48,81 @@ function everyRuleSets(selector: string, property: string, expected: string) {
   expect(values.length).toBeGreaterThan(0);
   for (const value of values) expect(value).toBe(expected);
 }
+
+describe("the wash during seat moment cues", () => {
+  const seatCue = (id = 1): MomentCue => ({
+    id, slot: 1, running: true, phase: "label", moment: "monarch", queuedAt: performance.now(),
+    run: { startedAt: performance.now() },
+  });
+  const setCue = (cue: MomentCue) => act(() => useMomentCues.setState({ cues: [cue] }));
+  const lit = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-state-lit="true"]');
+  const step = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+  });
+  afterEach(() => {
+    cleanup();
+    cancelMomentCues();
+    usePreferencesStore.setState(usePreferencesStore.getInitialState(), true);
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["ends", () => useMomentCues.setState({ cues: [] })],
+    ["is skipped", () => skipCueLabel(1)],
+    ["is cancelled", cancelMomentCues],
+    ["is turned off at speed zero", () => usePreferencesStore.setState({ animationSpeedMultiplier: 0 })],
+  ] as const)("retains an existing tone and releases it when the cue %s", (reason, release) => {
+    const view = render(<TableStateLight tone="emerald" side="bottom" act="me" />);
+    const original = lit(view.container)!;
+    setCue(seatCue());
+    view.rerender(<TableStateLight tone="rose" side="top" act="them" />);
+    expect(lit(view.container)).toBe(original);
+    expect(original.style.animationDuration).toBe("2400ms");
+    expect(original).toHaveAttribute("data-state-side", "bottom");
+    act(() => { release(); });
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "rose");
+    if (reason !== "is turned off at speed zero") expect(lit(view.container)!.style.transitionDuration).toBe("900ms, 550ms, 400ms");
+  });
+
+  it("keeps a dark wash dark, with a wall-clock cap that phase and speed changes cannot extend", () => {
+    const view = render(<TableStateLight tone={null} />);
+    const cue = seatCue();
+    setCue(cue);
+    view.rerender(<TableStateLight tone="emerald" />);
+    step(TABLE_WASH_HOLD_MS - 10);
+    setCue({ ...cue, phase: "fold" });
+    act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 2 }));
+    expect(lit(view.container)).toBeNull();
+    step(10);
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
+    expect(lit(view.container)!.style.transitionDuration).toBe("1800ms, 1100ms, 800ms");
+  });
+
+  it("gives a successive seat cue its own cap while retaining the displayed wash", () => {
+    const view = render(<TableStateLight tone={null} />);
+    setCue(seatCue());
+    view.rerender(<TableStateLight tone="rose" />);
+    step(900);
+    setCue(seatCue(2));
+    step(TABLE_WASH_HOLD_MS - 1);
+    expect(lit(view.container)).toBeNull();
+    step(1);
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "rose");
+  });
+
+  it.each([
+    { ...seatCue(), slot: "table", moment: "night" } satisfies MomentCue,
+    { ...seatCue(), running: false } satisfies MomentCue,
+  ])("leaves the wash live with cue $moment running=$running in slot $slot", (cue) => {
+    const view = render(<TableStateLight tone={null} />);
+    setCue(cue);
+    view.rerender(<TableStateLight tone="amber" />);
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "amber");
+  });
+});
 
 describe("StateLight", () => {
   afterEach(cleanup);

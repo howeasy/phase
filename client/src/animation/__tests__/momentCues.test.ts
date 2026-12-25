@@ -6,7 +6,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
 import {
-  CUE_PHASE_MS, LATE_CUE_MS, MAX_WAITING_CUES, NIGHT_FADE_MS, SEAT_CUE_MS, SEAT_PLACE_LIMIT_MS, momentUpdateStarts, placeCueLabel,
+  BIG_EMBLEM_MS, CUE_PHASE_MS, LATE_CUE_MS, MAX_WAITING_CUES, NIGHT_FADE_MS, REDUCED_FADE_MS, SEAT_CUE_MS, SEAT_PLACE_LIMIT_MS, momentUpdateStarts, placeCueLabel,
   readMoments, skipCueLabel, skipCueTravel, startMomentCues, travelStart, useMomentCues,
 } from "../momentCues.ts";
 
@@ -126,6 +126,17 @@ describe("one cue", () => {
     expect(cues()).toEqual([]);
   });
 
+  it("gives the plate the full placement window even at fast animation speeds", () => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0.05 });
+    play([monarch(1)], { monarch: 1 });
+    vi.advanceTimersByTime(50);
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
+    vi.advanceTimersByTime(SEAT_PLACE_LIMIT_MS - 51);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    vi.advanceTimersByTime(1);
+    expect(cues()).toEqual([]);
+  });
+
   it("marks arrival at the end of the glide, before the fold's tail ends", () => {
     play([monarch(1)], { monarch: 1 });
     placeSeatLabels();
@@ -137,6 +148,16 @@ describe("one cue", () => {
     expect(cues()[0].arrived).toBe(true);
     vi.advanceTimersByTime(50);
     expect(cues()).toEqual([]);
+  });
+
+  it("keeps a landed badge revealed while a later cue for the same badge is queued", () => {
+    play([monarch(1), monarch(0), monarch(1)], { monarch: 1 });
+    placeSeatLabels();
+    vi.advanceTimersByTime(SEAT_CUE_MS.label + BIG_EMBLEM_MS.glide);
+    expect(cues()[0]).toMatchObject({ arrived: true, slot: 1 });
+    expect(cues()[2]).toMatchObject({ keepBadgeWhileQueued: true, running: false, slot: 1 });
+    vi.advanceTimersByTime(BIG_EMBLEM_MS.tail);
+    expect(cues()[1]).toMatchObject({ keepBadgeWhileQueued: true, running: false, slot: 1 });
   });
 
   it.each([["monarch", monarch], ["initiative", initiative]] as const)("the %s travels from its old holder first", (moment, event) => {
@@ -348,6 +369,21 @@ describe("stopping", () => {
 });
 
 describe("speed and reduced motion", () => {
+  it.each([0.5, 1, 2])("reveals the badge as the reduced-motion fade finishes at speed %s", (pace) => {
+    reduced = true;
+    usePreferencesStore.setState({ animationSpeedMultiplier: pace });
+    play([monarch(1)], { monarch: 1 });
+    placeSeatLabels();
+    vi.advanceTimersByTime(SEAT_CUE_MS.label * pace);
+    expect(cues()[0]).toMatchObject({ phase: "fold", reducedFold: true, arrived: false });
+    vi.advanceTimersByTime(REDUCED_FADE_MS * pace - 1);
+    expect(cues()[0].arrived).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(cues()[0].arrived).toBe(true);
+    vi.advanceTimersByTime(BIG_EMBLEM_MS.tail * pace);
+    expect(cues()).toEqual([]);
+  });
+
   it.each([1, 2])("the night background's fade ends at speed %s", (pace) => {
     usePreferencesStore.setState({ animationSpeedMultiplier: pace });
     play([dayNight("Night")], { day_night: "Night" });

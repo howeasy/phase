@@ -2,7 +2,6 @@ import { turnPlateStyle } from "./turnPlate.ts";
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { MomentCueLabel } from "./MomentCueLabel.tsx";
 import { PlayerLatency } from "./PlayerLatency.tsx";
 
 import type { PlayerId } from "../../adapter/types.ts";
@@ -414,7 +413,6 @@ export function OpponentHud({
             <ManaPoolSummary playerId={opponentId} size={compact ? "sm" : "default"} />
           </div>
         </HudPlate>
-        <MomentCueLabel slot={opponentId} />
       </div>
     );
   }
@@ -1157,7 +1155,6 @@ function OpponentTab({
           />
         </PortaledPopover>
       )}
-      <MomentCueLabel slot={playerId} />
     </button>
   );
 }

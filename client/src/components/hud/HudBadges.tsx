@@ -220,7 +220,7 @@ export function DayNightBadge() {
           </span>
         )}
       </span>
-      <MomentCueLabel slot="table" />
+      <MomentCueLabel />
     </BadgeTip>
   );
 }

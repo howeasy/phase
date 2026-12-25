@@ -1,11 +1,11 @@
-import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import {
-  BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, placeCueLabel, skipCueLabel, useMomentCue,
-  type CueSlot, type Moment, type MomentCue, type SeatMoment,
+  BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, SEAT_PLACE_LIMIT_MS, cuePhaseLeftMs, placeCueLabel, skipCueLabel, useMomentCue,
+  type Moment, type MomentCue, type SeatMoment,
 } from "../../animation/momentCues.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { isArtLoaded, useDesignationTokenArt } from "../../hooks/useDesignationTokenArt.ts";
@@ -15,8 +15,8 @@ import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
-  BIG_GAP_PX, BIG_PHONE_SCALE, BIG_SCALE, momentKeepsOut, momentSpot, momentTableKeepsOut,
-  placeAtTableBadge, placeBigMoment, seatPlate, type BigPlacement, type MomentPlacement, restTargets,
+  BIG_GAP_PX, momentKeepsOut, momentSpot, momentTableKeepsOut,
+  placeAtTableBadge, placeBigMoment, seatPlate, type BigPlacement, type MomentPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
 /** Day and night belong to no seat, so their label has the night badge's colour. */
@@ -52,14 +52,15 @@ const TABLE_OPEN_MS = 320;
 const TABLE_FOLD_MS = CUE_PHASE_MS.fold;
 const OPEN_EASING = "cubic-bezier(.22,1,.36,1)";
 
-/** The day/night label of the table's cue `slot` shows now, inside its badge host. */
-export function MomentCueLabel({ slot }: { slot: CueSlot }) {
-  const cue = useMomentCue(slot);
-  if (!cue) return null;
-  if (slot === "table") {
-    if (cue.phase !== "label" && cue.phase !== "fold") return null;
-    return <CueLabel key={cue.id} cue={cue} />;
-  }
+/** The day/night label inside its badge host. */
+export function MomentCueLabel() {
+  const cue = useMomentCue("table");
+  if (!cue || (cue.phase !== "label" && cue.phase !== "fold")) return null;
+  return <CueLabel key={cue.id} cue={cue} />;
+}
+
+/** The page-wide overlay owns the seat cue across changes of HUD layout. */
+export function SeatMomentLabel({ cue }: { cue: MomentCue }) {
   if (!isSeatCue(cue) || (cue.phase !== "travel" && cue.phase !== "label" && cue.phase !== "fold")) return null;
   return <BigMoment key={cue.id} cue={cue} />;
 }
@@ -124,6 +125,7 @@ const isSeatCue = (cue: MomentCue): cue is BigCue =>
   cue.slot !== "table" && (cue.moment === "monarch" || cue.moment === "initiative" || cue.moment === "cityBlessing");
 
 const EASE_SOFT = "cubic-bezier(.22,1,.36,1)";
+const EASE_APPEAR = "cubic-bezier(.42,0,.58,1)";
 const EASE_GLIDE = "cubic-bezier(.4,0,.2,1)";
 const GROW_FROM = 0.86;
 const GROW_FRAMES: Keyframe[] = [
@@ -138,9 +140,8 @@ const WORD_IN: Keyframe[] = [
 ];
 const WORD_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
 const EMBLEM_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
-/** Consecutive unchanged plate frames before placement is frozen, and the frames one cue may take. */
+/** Consecutive unchanged plate frames before placement is frozen. */
 export const BIG_STABLE_FRAMES = 3;
-export const BIG_PLACE_LIMIT_FRAMES = 36;
 
 const sameRect = (a: DOMRect, b: DOMRect) =>
   Math.abs(a.left - b.left) <= 0.5 && Math.abs(a.top - b.top) <= 0.5
@@ -149,7 +150,7 @@ const sameRect = (a: DOMRect, b: DOMRect) =>
 /**
  * The big emblem at a player's plate: grows in, stands still, then glides in one
  * straight line into the badge's spot while its words fade. It is drawn once,
- * on the page's top layer, from whichever plate the seat shows first.
+ * on the page's top layer, using whichever plate the seat shows first.
  */
 function BigMoment({ cue }: { cue: BigCue }) {
   const { t } = useTranslation("game");
@@ -164,55 +165,51 @@ function BigMoment({ cue }: { cue: BigCue }) {
     if (moment === "initiative") return game.initiative === slot;
     return (game.city_blessing ?? []).includes(slot);
   });
-  const rootRef = useRef<HTMLSpanElement>(null);
   const outerRef = useRef<HTMLDivElement>(null);
   const emblemRef = useRef<HTMLSpanElement>(null);
   const wordRef = useRef<HTMLSpanElement>(null);
   const [place, setPlace] = useState<BigPlacement | null>(null);
   const failed = useRef(false);
-  const duplicate = useRef(false);
-  const framesSeen = useRef(0);
-  const stable = useRef<{ rect: DOMRect | null; count: number }>({ rect: null, count: 0 });
+  const placementStarted = useRef<number | null>(null);
+  const stable = useRef<{ plate: HTMLElement; rect: DOMRect; count: number } | null>(null);
   const armed = useRef(false);
   const travelled = !!cue.from && !reduced;
-  const lost = phase === "fold" && !holds;
+  const folding = phase === "fold";
+  const reducedFold = folding && (cue.reducedFold ?? reduced);
+  const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
+  const [fadeMs, setFadeMs] = useState<number | null>(null);
+  const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
+
+  useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
 
   useEachFrame(() => {
-    if (place || failed.current || duplicate.current) return;
-    if (framesSeen.current >= BIG_PLACE_LIMIT_FRAMES) {
+    if (place || failed.current) return;
+    const now = performance.now();
+    placementStarted.current ??= now;
+    if (now - placementStarted.current >= SEAT_PLACE_LIMIT_MS) {
       failed.current = true;
       skipCueLabel(id);
       return;
     }
-    framesSeen.current += 1;
-    const host = rootRef.current?.parentElement;
-    if (!host) return;
-    const chosen = seatPlate(slot);
-    if (chosen && chosen !== host) {
-      // Another copy of this seat is the plate the emblem is drawn on.
-      duplicate.current = true;
+    const host = seatPlate(slot);
+    if (!host) {
+      stable.current = null;
       return;
     }
-    if (chosen !== host) return;
     const plate = host.getBoundingClientRect();
-    const previous = stable.current.rect;
-    const count = previous && sameRect(previous, plate) ? stable.current.count + 1 : 1;
-    stable.current = { rect: plate, count };
+    const previous = stable.current;
+    const count = previous?.plate === host && sameRect(previous.rect, plate) ? previous.count + 1 : 1;
+    stable.current = { plate: host, rect: plate, count };
     if (count < BIG_STABLE_FRAMES) return;
     const spot = momentSpot(slot, moment);
     const word = wordRef.current;
     if (!spot || !word) return;
     const wordBox = word.getBoundingClientRect();
     if (wordBox.width <= 0 || wordBox.height <= 0) return;
-    const keeps = momentKeepsOut();
-    const table = momentTableKeepsOut();
-    // A phone gets the larger emblem where its word still has a place; else the size that keeps the word.
-    const found = (phone ? [BIG_PHONE_SCALE, BIG_SCALE] : [BIG_SCALE])
-      .map((scale) => placeBigMoment(spot, plate, { width: wordBox.width, height: wordBox.height }, keeps, table, scale))
-      .filter((next): next is BigPlacement => next !== null);
-    const next = found.find((item) => item.showName) ?? found[0];
+    const next = placeBigMoment(
+      spot, plate, { width: wordBox.width, height: wordBox.height }, momentKeepsOut(), momentTableKeepsOut(), phone,
+    );
     if (!next) return;
-    for (const key of [...restTargets.keys()]) restTargets.delete(key);
     restTargets.set(id, { x: next.left + next.originX, y: next.top + next.originY, size: next.size });
     flushSync(() => setPlace(next));
   });
@@ -223,36 +220,52 @@ function BigMoment({ cue }: { cue: BigCue }) {
     placeCueLabel(id);
   }, [place, phase, id]);
 
-  // The emblem moves only on its glide; the group (or the word alone after a flight) grows in.
-  const glideFrames = useMemo<Keyframe[] | null>(() => {
-    if (reduced || phase !== "fold" || !place) return null;
-    if (lost) return EMBLEM_OUT;
-    return [
-      { transform: "translate(0px, 0px) scale(1)" },
-      { transform: `translate(${place.dx}px, ${place.dy}px) scale(${place.endScale})` },
-    ];
-  }, [reduced, phase, place, lost]);
-  const outerFrames = reduced ? (phase === "fold" ? REDUCED_OUT : REDUCED_IN) : travelled ? null : GROW_FRAMES;
-  const wordFrames = reduced ? null : phase === "fold" ? WORD_OUT : travelled ? WORD_IN : null;
-  useCueAnimation(outerRef, place ? outerFrames : null, {
-    duration: reduced ? REDUCED_FADE_MS : BIG_EMBLEM_MS.appear,
-    easing: EASE_SOFT,
-  });
-  useCueAnimation(wordRef, place ? wordFrames : null, {
-    duration: phase === "fold" ? BIG_EMBLEM_MS.wordFade : BIG_EMBLEM_MS.appear,
-    easing: phase === "fold" ? "linear" : EASE_SOFT,
-  });
-  useCueAnimation(emblemRef, place ? glideFrames : null, {
-    duration: glideFrames === EMBLEM_OUT ? REDUCED_FADE_MS : BIG_EMBLEM_MS.glide,
-    easing: glideFrames === EMBLEM_OUT ? EASE_SOFT : EASE_GLIDE,
-  });
+  useLayoutEffect(() => {
+    if (!folding || reducedFold || !place || fadeMs !== null) return;
+    if (holds && glide) return;
+    const spot = holds ? momentSpot(slot, moment) : null;
+    if (spot === null) {
+      setFadeMs(Math.min(REDUCED_FADE_MS, cuePhaseLeftMs(id) ?? REDUCED_FADE_MS));
+      return;
+    }
+    const dx = spot.x - (place.left + place.originX);
+    const dy = spot.y - (place.top + place.originY);
+    setGlide({
+      target: spot,
+      frames: [
+        { transform: "translate(0px, 0px) scale(1)" },
+        { transform: `translate(${dx}px, ${dy}px) scale(${spot.size / place.size})` },
+      ],
+    });
+  }, [folding, reducedFold, place, fadeMs, holds, glide, slot, moment, id]);
+
+  useLayoutEffect(() => {
+    // If the plate moved during the glide, hand off without leaving a second symbol at the old endpoint.
+    if (cue.arrived && holds && glide && !samePlace(glide.target, momentSpot(slot, moment))) setBadgeMovedDuringGlide(true);
+  }, [cue.arrived, holds, glide, slot, moment]);
 
   const visible = place !== null && phase !== "travel";
-  return (
-    <>
-      {/* The empty span stays in the host so the overlay can find its plate and be drawn only once. */}
-      <span ref={rootRef} hidden />
-      {createPortal(
+  const outerFrames = reducedFold ? REDUCED_OUT : travelled ? null : reduced ? REDUCED_IN : GROW_FRAMES;
+  const wordFrames = reducedFold ? null : folding ? WORD_OUT : travelled ? WORD_IN : null;
+  useCueAnimation(outerRef, visible ? outerFrames : null, {
+    duration: reducedFold || reduced ? REDUCED_FADE_MS : BIG_EMBLEM_MS.appear,
+    easing: reducedFold ? "ease-in" : EASE_APPEAR,
+  });
+  useCueAnimation(wordRef, visible ? wordFrames : null, {
+    duration: folding ? BIG_EMBLEM_MS.wordFade : BIG_EMBLEM_MS.appear,
+    easing: folding ? "linear" : EASE_APPEAR,
+  });
+  const glideAnimation = useCueAnimation(emblemRef, glide?.frames ?? null, { duration: BIG_EMBLEM_MS.glide, easing: EASE_GLIDE });
+  useLayoutEffect(() => {
+    // Keep the glide's current transform applied while a separate opacity animation fades it.
+    if (fadeMs !== null) glideAnimation.current?.pause();
+  }, [fadeMs, glideAnimation]);
+  useCueAnimation(emblemRef, fadeMs !== null ? EMBLEM_OUT : null, {
+    duration: fadeMs ?? REDUCED_FADE_MS,
+    easing: EASE_SOFT,
+  });
+
+  return createPortal(
         <div
           ref={outerRef}
           aria-hidden
@@ -267,7 +280,7 @@ function BigMoment({ cue }: { cue: BigCue }) {
             gap: BIG_GAP_PX,
             alignItems: "center",
             flexDirection: place?.stacked ? "column" : place?.nameOnLeft ? "row-reverse" : "row",
-            visibility: visible ? undefined : "hidden",
+            visibility: visible && !(reducedFold && cue.arrived) ? undefined : "hidden",
             transformOrigin: place ? `${place.originX}px ${place.originY}px` : undefined,
           }}
         >
@@ -275,7 +288,10 @@ function BigMoment({ cue }: { cue: BigCue }) {
             ref={emblemRef}
             data-moment-emblem=""
             className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0b1120] leading-none"
-            style={{ width: place?.size, height: place?.size, fontSize: place ? Math.round(place.size * 0.5) : 24 }}
+            style={{
+              width: place?.size, height: place?.size, fontSize: place ? Math.round(place.size * 0.5) : 24,
+              visibility: badgeMovedDuringGlide || (fadeMs !== null && cue.arrived && holds) ? "hidden" : undefined,
+            }}
           >
             <MomentArt moment={moment} />
           </span>
@@ -289,7 +305,5 @@ function BigMoment({ cue }: { cue: BigCue }) {
           </span>
         </div>,
         document.body,
-      )}
-    </>
   );
 }
