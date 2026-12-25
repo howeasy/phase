@@ -244,8 +244,8 @@ export function slimHandCardTransition(
   };
 }
 
-/** A leaving card keeps its place in the fan until this is over, so it does not
- *  wait for the spring's slow end. */
+/** A leaving card is shown until this is over, so it does not wait for the
+ *  spring's slow end. */
 export function slimHandCardExit(moves: boolean, speed: number) {
   return { opacity: 0, scale: 0.8, transition: moves ? { duration: 0.33 * speed, ease: "easeOut" as const } : { duration: 0 } };
 }
@@ -380,9 +380,10 @@ export function handHoldPatchGeometry(
   const layerRect = layer.getBoundingClientRect();
   const cardWidth = card?.offsetWidth ?? layerRect.width;
   if (!(cardWidth > 0)) return undefined;
-  const covering = card?.parentElement?.nextElementSibling?.querySelector<HTMLElement>(
-    "[data-hand-card], [data-zone-fan-card], [data-fan-edge]",
-  ) ?? null;
+  let next = card?.parentElement?.nextElementSibling;
+  // A leaving card covers nothing: the one after it moves up.
+  while (next?.hasAttribute("inert")) next = next.nextElementSibling;
+  const covering = next?.querySelector<HTMLElement>("[data-hand-card], [data-zone-fan-card], [data-fan-edge]") ?? null;
   const nextMargin = covering ? Number.parseFloat(getComputedStyle(covering).marginLeft) || 0 : 0;
   const strip = cardWidth + Math.min(0, nextMargin);
   const cardLeft = card?.offsetLeft ?? 0;
