@@ -270,6 +270,16 @@ function placeOwnFallback(root: HTMLElement, textPx: number): MomentPlacement {
   return { ...pill, left: right - width, top: surface.top - GAP_PX - tall, height: PILL_HEIGHT_PX, zoom, art: "right" };
 }
 
+/** An opponent's label on a phone, where their plate is too narrow for a pill: under the plate, over the board for a moment. */
+export function placeUnderPlate(root: HTMLElement, textPx: number): MomentPlacement {
+  const area = root.getBoundingClientRect();
+  const zoom = Math.max(MIN_ZOOM, Math.min(1, area.width / (root.offsetWidth || 1)));
+  const width = textPx + PILL_EXTRA_PX;
+  const centred = (area.left + area.right) / 2 - (width * zoom) / 2;
+  const left = Math.max(GAP_PX, Math.min(centred, window.innerWidth - width * zoom - GAP_PX));
+  return { form: "pill", outside: true, left, top: area.bottom + GAP_PX, height: PILL_HEIGHT_PX, zoom, art: "left" };
+}
+
 /** Your own label on an upright phone: over the hand counter, which it covers for a moment. */
 export function placeOnHandChip(chip: HTMLElement, textPx: number): MomentPlacement | null {
   if (!isShown(chip)) return null;
@@ -279,7 +289,7 @@ export function placeOnHandChip(chip: HTMLElement, textPx: number): MomentPlacem
   // The chip's border lies outside the box an absolute child is placed in.
   return {
     form: "pill", left: -chip.clientLeft, top: (box.bottom - height * zoom) / 2 - chip.clientTop,
-    width: box.right / zoom, height, zoom, art: "left",
+    width: Math.max(box.right / zoom, textPx + PILL_EXTRA_PX), height, zoom, art: "left",
   };
 }
 

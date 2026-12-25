@@ -13,7 +13,7 @@ import { getPerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { firstRendered } from "../animation/cardVfx/cardAnchors.ts";
 import { DesignationArt } from "./HudBadges.tsx";
-import { type MomentPlacement, placeAtTableBadge, placeInPlate, placeOnHandChip, seatPlate } from "./momentPlacement.ts";
+import { type MomentPlacement, placeAtTableBadge, placeInPlate, placeOnHandChip, placeUnderPlate, seatPlate } from "./momentPlacement.ts";
 
 /** Day and night belong to no seat, so their label has the night badge's colour. */
 const TABLE_COLOR = "#94a3b8";
@@ -34,13 +34,13 @@ const PILL_ART_CLIP = {
   right: { closed: "inset(0px 0px 0px calc(100% - 32px) round 16px)", gone: "inset(4px 4px 4px calc(100% - 28px) round 16px)" },
 };
 const pillFrames = ({ closed, gone }: { closed: string; gone: string }) => ({
-  open: [{ clipPath: closed, opacity: 0 }, { clipPath: OPEN_CLIP, opacity: 1 }],
+  open: [{ clipPath: closed, opacity: 1 }, { clipPath: OPEN_CLIP, opacity: 1 }],
   fold: [{ clipPath: OPEN_CLIP, opacity: 1 }, { clipPath: closed, opacity: 1, offset: 0.75 }, { clipPath: gone, opacity: 0 }],
 });
 const FADE = { open: [{ opacity: 0 }, { opacity: 1 }], fold: [{ opacity: 1 }, { opacity: 0 }] };
 const FRAMES = {
   pill: { left: pillFrames(PILL_ART_CLIP.left), right: pillFrames(PILL_ART_CLIP.right) },
-  strip: { open: [{ transform: "scaleY(0)", opacity: 0 }, { transform: "scaleY(1)", opacity: 1 }], fold: FADE.fold },
+  strip: { open: [{ transform: "scaleY(0)" }, { transform: "scaleY(1)" }], fold: [{ transform: "scaleY(1)" }, { transform: "scaleY(0)" }] },
 };
 const OPEN_MS = { pill: 320, strip: 220 };
 const FOLD_MS = { pill: CUE_PHASE_MS.fold, strip: 220 };
@@ -65,7 +65,9 @@ function placeLabel(host: HTMLElement, { slot, moment }: MomentCue, textPx: numb
   if (host.matches("[data-hand-chip]")) return host.closest("[data-mobile-action-left]") ? placeOnHandChip(host, textPx) : null;
   if (seatPlate(slot) !== host) return null;
   if (slot === getPerspectivePlayerId() && firstRendered("[data-mobile-action-left] [data-hand-chip]")) return null;
-  return placeInPlate(host, moment, textPx, phone);
+  const inPlate = placeInPlate(host, moment, textPx, phone);
+  const tight = inPlate === "none" || inPlate?.form === "strip";
+  return phone && slot !== getPerspectivePlayerId() && tight ? placeUnderPlate(host, textPx) : inPlate;
 }
 
 function CueLabel({ cue }: { cue: MomentCue }) {

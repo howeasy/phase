@@ -14,7 +14,7 @@ import { HordeClockReadout } from "../../controls/HordeClockReadout.tsx";
 import { DayNightBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import { MomentCueLabel } from "../MomentCueLabel.tsx";
-import { momentSpot, placeAtTableBadge, placeInPlate, placeOnHandChip } from "../momentPlacement.ts";
+import { momentSpot, placeAtTableBadge, placeInPlate, placeOnHandChip, placeUnderPlate } from "../momentPlacement.ts";
 
 vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({ useDesignationTokenArt: () => null }));
 
@@ -366,6 +366,11 @@ describe("where a label goes", () => {
     const label = document.querySelector("[data-moment-cue][data-form]")!;
     expect(label.parentElement).toBe(document.body);
     expect(label).toHaveClass("fixed", "z-[45]");
+  });
+
+  it("puts a phone opponent's pill under their plate, inside the window", () => {
+    const placed = placeUnderPlate(el('<div data-box="0 0 90 30"></div>'), 60);
+    expect(placed).toMatchObject({ form: "pill", outside: true, left: 4, top: 34, art: "left" });
   });
 
   it("covers the hand counter on an upright phone", () => {
