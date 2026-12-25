@@ -39,7 +39,10 @@ function measure(rail: Element | null, menuButton: Element | null): Bounds {
   // How tall the panel can be while staying below the game menu.
   const room = (bottom: number) => Math.max(0, bottom - (menu ? menu.bottom + GAP : 0));
   if (free && width > height && free.left >= width / 2) {
-    return { height: Math.min(height * 0.6, MAX_HEIGHT, room(height)), right: width - free.left + GAP, bottom: 0, free, menu };
+    // Undo can reach out of the buttons' column: the sheet ends left of it too.
+    const undo = boxOf(document.querySelector("[data-undo-button]"));
+    const edge = undo && undo.left >= width / 2 ? Math.min(free.left, undo.left) : free.left;
+    return { height: Math.min(height * 0.6, MAX_HEIGHT, room(height)), right: width - edge + GAP, bottom: 0, free, menu };
   }
   const top = free ? Math.max(0, free.top - GAP) : height;
   if (room(top) >= MIN_HEIGHT) {

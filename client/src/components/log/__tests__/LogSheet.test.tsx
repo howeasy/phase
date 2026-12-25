@@ -277,6 +277,28 @@ describe("the game log sheet on a phone", () => {
     Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: viewportHeight });
   });
 
+  it("ends left of an Undo button that reaches out of the buttons' column", () => {
+    const viewportHeight = window.innerHeight;
+    setViewportWidth(812);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 375 });
+    render(
+      <>
+        <div data-corner-controls="" />
+        <button type="button" data-undo-button="" />
+        <GameLogPanel />
+      </>,
+    );
+    vi.spyOn(document.querySelector("[data-corner-controls]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(520, 209, 806, 371));
+    vi.spyOn(document.querySelector("[data-undo-button]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(480, 300, 528, 330));
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+
+    const wrapper = shade().nextElementSibling as HTMLElement;
+    expect(812 - parseFloat(wrapper.style.right)).toBe(480 - 8);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: viewportHeight });
+  });
+
   it("draws the game menu above the sheet and keeps a press inside it", () => {
     render(
       <MemoryRouter initialEntries={["/game/test-game"]}>
