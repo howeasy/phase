@@ -111,3 +111,13 @@ describe("a label in the plate of a player who goes out", () => {
     expect(useGameStore.getState().gameState).toBe(after);
   });
 });
+
+describe("a spectator's takeback", () => {
+  it("leaves no cue when the board is replaced without events", async () => {
+    expect(useMomentCues.getState().cues[0]).toMatchObject({ slot: 1, moment: "monarch", phase: "label", running: true });
+    const after = board(undefined);
+    await remote(after, []);
+    expect(useGameStore.getState().gameState?.monarch).toBeUndefined();
+    expect(shown()).toEqual([]);
+  });
+});

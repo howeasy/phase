@@ -247,9 +247,11 @@ export async function openScene(page: Page, scene: PhoneScene, seats: number, la
 }
 
 /** Load a saved game through the same UI. Nothing moves, unless `preferences` sets an animation speed. */
-export async function openSave(page: Page, save: string, layout: "auto" | "split" = "auto", preferences: Preferences = {}): Promise<void> {
+export async function openSave(
+  page: Page, save: string, layout: "auto" | "split" = "auto", preferences: Preferences = {}, cardData: Record<string, unknown> = database,
+): Promise<void> {
   await page.emulateMedia({ reducedMotion: (preferences.animationSpeedMultiplier ?? 0) > 0 ? "no-preference" : "reduce" });
-  await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
+  await page.route("**/card-data.json", (route) => route.fulfill({ json: cardData }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   await page.route("https://api.scryfall.com/**", (route) => route.fulfill({ json: { object: "list", total_cards: 0, has_more: false, data: [] } }));

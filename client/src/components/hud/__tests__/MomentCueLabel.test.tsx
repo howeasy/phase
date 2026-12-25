@@ -1,13 +1,18 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type MomentCue, useMomentCues } from "../../../animation/momentCues.ts";
+import type { GameState } from "../../../adapter/types.ts";
+import { type CueSlot, type Moment, type MomentCue, useMomentCues } from "../../../animation/momentCues.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameState, buildPlayer } from "../../../test/factories/gameStateFactory.ts";
 import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
+import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
 import { HordeClockReadout } from "../../controls/HordeClockReadout.tsx";
 import { DayNightBadge, MonarchBadge } from "../HudBadges.tsx";
+import { OpponentHud } from "../OpponentHud.tsx";
 import { MomentCueLabel } from "../MomentCueLabel.tsx";
 import { momentSpot, placeAtTableBadge, placeInPlate, placeOnHandChip } from "../momentPlacement.ts";
 
@@ -377,5 +382,57 @@ describe("the layer between the plates", () => {
     drawFrame();
     expect(glow.style.left).toBe("338px");
     expect(label()).toBeNull();
+  });
+});
+
+describe("a label in every host that draws a seat or the table", () => {
+  const seatsState = (seats: number, overrides: Partial<GameState> = {}) => buildGameState({
+    players: Array.from({ length: seats }, (_, id) => buildPlayer({ id })),
+    seat_order: Array.from({ length: seats }, (_, id) => id),
+    ...overrides,
+  });
+  const hosts: { name: string; slot: CueSlot; moment: Moment; mount: () => { container: HTMLElement } }[] = [
+    {
+      name: "the two-player opponent plate", slot: 1, moment: "monarch",
+      mount: () => {
+        useGameStore.setState({ gameState: seatsState(2) });
+        return render(<OpponentHud />);
+      },
+    },
+    {
+      name: "the opponent tabs", slot: 1, moment: "monarch",
+      mount: () => {
+        useGameStore.setState({ gameState: seatsState(4) });
+        return render(<OpponentHud />);
+      },
+    },
+    {
+      name: "the split opponent header", slot: 1, moment: "monarch",
+      mount: () => {
+        useGameStore.setState({ gameState: seatsState(4) });
+        return render(<OpponentSeatHeader playerId={1} />);
+      },
+    },
+    {
+      name: "the day/night badge", slot: "table", moment: "night",
+      mount: () => {
+        useGameStore.setState({ gameState: seatsState(2, { day_night: "Night" }) });
+        return render(<DayNightBadge />);
+      },
+    },
+  ];
+
+  beforeEach(() => {
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false, playerAvatars: new Map() });
+    useUiStore.setState({ focusedOpponent: 1 });
+    useGameStore.setState({ gameMode: null, waitingFor: null });
+  });
+
+  it.each(hosts)("$name holds one label for its slot", ({ slot, moment, mount }) => {
+    act(() => useMomentCues.setState({
+      cues: [{ id: 1, slot, moment, phase: "label", running: true, queuedAt: 0 }],
+    }));
+    const { container } = mount();
+    expect(container.querySelectorAll("[data-moment-cue]")).toHaveLength(1);
   });
 });

@@ -307,11 +307,28 @@ for (const { width, height } of PHONES) {
       await page.getByRole("button", { name: /^(?:Auto|Pay)$/ }).first().tap({ timeout: 1500 }).catch(() => undefined);
       const label = page.locator('[data-moment-cue="monarch"][data-form]');
       const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).first();
+      // A flight element mounts hidden until its path is measured, so record a drawn crown, not just the node.
+      await page.evaluate(() => {
+        const seen = { existed: false, shown: false };
+        const state = window as unknown as { monarchFlight?: typeof seen };
+        state.monarchFlight = seen;
+        const record = () => {
+          const node = document.querySelector<HTMLElement>('[data-moment-flight="monarch"]');
+          if (!node) return;
+          seen.existed = true;
+          if (getComputedStyle(node).visibility !== "hidden") seen.shown = true;
+        };
+        new MutationObserver(record).observe(document.body, {
+          childList: true, subtree: true, attributes: true, attributeFilter: ["style"],
+        });
+        record();
+      });
       // Court of Cunning resolves, then its trigger.
       await expect(async () => {
         if (await label.count() === 0) await resolve.tap({ timeout: 500 });
         await expect(label).toBeVisible({ timeout: 1000 });
       }).toPass({ timeout: 30_000 });
+      expect(await page.evaluate(() => (window as unknown as { monarchFlight?: { shown: boolean } }).monarchFlight?.shown)).toBe(true);
 
       const seen = await label.evaluate((node) => {
         const box = node.firstElementChild!.getBoundingClientRect();
