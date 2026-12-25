@@ -967,3 +967,166 @@ for (const { width, height } of [{ width: 1366, height: 1024 }, { width: 1920, h
     });
   });
 }
+
+// The one condition the badge layout was approved on: no badge lies over a tile.
+type BadgeCase = {
+  label: string;
+  width: number;
+  height: number;
+  seats: number;
+  layout: "auto" | "split";
+  largeText?: boolean;
+};
+
+const CASES: BadgeCase[] = [
+  { label: "320x700-2p-focused", width: 320, height: 700, seats: 2, layout: "auto" },
+  { label: "320x700-4p-split", width: 320, height: 700, seats: 4, layout: "split" },
+  { label: "390x844-2p-focused", width: 390, height: 844, seats: 2, layout: "auto" },
+  { label: "390x844-3p-split", width: 390, height: 844, seats: 3, layout: "split" },
+  { label: "390x844-4p-focused", width: 390, height: 844, seats: 4, layout: "auto" },
+  { label: "390x844-6p-split", width: 390, height: 844, seats: 6, layout: "split" },
+  { label: "390x844-8p-focused", width: 390, height: 844, seats: 8, layout: "auto" },
+  { label: "430x932-3p-focused", width: 430, height: 932, seats: 3, layout: "auto" },
+  { label: "430x932-8p-split", width: 430, height: 932, seats: 8, layout: "split" },
+  { label: "844x390-2p-focused", width: 844, height: 390, seats: 2, layout: "auto" },
+  { label: "844x390-4p-split", width: 844, height: 390, seats: 4, layout: "split" },
+  { label: "844x390-6p-focused", width: 844, height: 390, seats: 6, layout: "auto" },
+  { label: "667x375-4p-focused", width: 667, height: 375, seats: 4, layout: "auto" },
+  { label: "667x375-6p-split", width: 667, height: 375, seats: 6, layout: "split" },
+  { label: "390x844-4p-focused-large", width: 390, height: 844, seats: 4, layout: "auto", largeText: true },
+  { label: "390x844-8p-split-large", width: 390, height: 844, seats: 8, layout: "split", largeText: true },
+];
+
+/** Every drawn badge and "+N" chip against every portrait and letter tile on the board. */
+async function measureBadges(page: Page, label: string, seats: number) {
+  return page.evaluate(({ label, seats }) => {
+    type Box = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+    type BadgeRecord = { seat: number; kind: "badge" | "more"; name: string; rect: DOMRect; box: Box };
+    type TileRecord = { seat: number; kind: string; name: string; rect: DOMRect; box: Box };
+
+    const round = (value: number) => Math.round(value * 10) / 10;
+    const boxOf = (rect: DOMRect): Box => ({
+      left: round(rect.left), top: round(rect.top), right: round(rect.right), bottom: round(rect.bottom),
+      width: round(rect.width), height: round(rect.height),
+    });
+    const isDrawn = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== "hidden";
+    };
+    const nameOf = (element: Element) =>
+      (element.getAttribute("aria-label") ?? element.getAttribute("title") ?? element.textContent ?? "")
+        .trim().replace(/\s+/g, " ").slice(0, 80);
+
+    const badges: Record<string, number> = {};
+    const more: Record<string, string[]> = {};
+    for (let seat = 0; seat < seats; seat += 1) {
+      badges[String(seat)] = 0;
+      more[String(seat)] = [];
+    }
+
+    const roots = Array.from(document.querySelectorAll<HTMLElement>("[data-player-hud]")).filter(isDrawn);
+    const recordedBadges: BadgeRecord[] = [];
+    const recordedTiles: TileRecord[] = [];
+    const seenTiles = new Set<Element>();
+    const addTile = (seat: number, kind: string, element: Element | null | undefined) => {
+      if (!element || seenTiles.has(element) || !isDrawn(element)) return;
+      seenTiles.add(element);
+      const rect = element.getBoundingClientRect();
+      recordedTiles.push({ seat, kind, name: nameOf(element), rect, box: boxOf(rect) });
+    };
+
+    for (const root of roots) {
+      const seat = Number(root.getAttribute("data-player-hud"));
+      if (!Number.isFinite(seat)) continue;
+      const key = String(seat);
+      badges[key] ??= 0;
+      more[key] ??= [];
+
+      const seenBadges = new Set<Element>();
+      for (const element of Array.from(root.querySelectorAll('[data-hud-badges] [role="img"], [data-plate-badges] [role="img"]'))) {
+        if (seenBadges.has(element) || !isDrawn(element)) continue;
+        seenBadges.add(element);
+        badges[key] += 1;
+        const rect = element.getBoundingClientRect();
+        recordedBadges.push({ seat, kind: "badge", name: nameOf(element), rect, box: boxOf(rect) });
+      }
+
+      const seenMore = new Set<Element>();
+      for (const element of Array.from(root.querySelectorAll(
+        '[data-hud-more] [role="button"], [role="button"][aria-label^="More badges"], [data-testid="bar-more-badges"]',
+      ))) {
+        if (seenMore.has(element) || !isDrawn(element)) continue;
+        seenMore.add(element);
+        const text = (element.textContent ?? "").trim();
+        if (text) more[key].push(text);
+        const rect = element.getBoundingClientRect();
+        recordedBadges.push({ seat, kind: "more", name: nameOf(element), rect, box: boxOf(rect) });
+      }
+
+      // Opponent tabs mark their portrait/letter tile directly.
+      for (const element of Array.from(root.querySelectorAll("[data-opponent-tab-tile]"))) {
+        addTile(seat, "opponent-tab", element);
+      }
+
+      // Split headers mark the identity block only; the tile is its first child beside the name.
+      const headers = root.matches('[data-testid^="opponent-seat-header-"]')
+        ? [root]
+        : Array.from(root.querySelectorAll('[data-testid^="opponent-seat-header-"]'));
+      for (const header of headers) {
+        const name = header.querySelector("[data-seat-name]");
+        if (!name) continue;
+        let block: Element = name;
+        while (block.parentElement && block.parentElement !== header) block = block.parentElement;
+        addTile(seat, "split-header", block.firstElementChild);
+      }
+
+      // HUD plates carry the avatar/letter tile as the direct `overflow-hidden` child (PlayerBar uses `.two-mains-avatar`).
+      const plates = root.matches("[data-hud-plate]") ? [root] : Array.from(root.querySelectorAll("[data-hud-plate]"));
+      for (const plate of plates) {
+        const barAvatar = plate.querySelector(".two-mains-avatar");
+        if (barAvatar) {
+          addTile(seat, "hud-plate", barAvatar);
+          continue;
+        }
+        const avatar = Array.from(plate.children).find((child) => child.classList.contains("overflow-hidden"));
+        addTile(seat, "hud-plate", avatar ?? null);
+      }
+    }
+
+    const tileOverlaps: Array<{
+      badgeSeat: number; badge: string; badgeKind: "badge" | "more"; badgeBox: Box;
+      tileSeat: number; tileKind: string; tile: string; tileBox: Box;
+    }> = [];
+    for (const badge of recordedBadges) {
+      for (const tile of recordedTiles) {
+        if (!(badge.rect.left < tile.rect.right - 0.5 && badge.rect.right > tile.rect.left + 0.5
+          && badge.rect.top < tile.rect.bottom - 0.5 && badge.rect.bottom > tile.rect.top + 0.5)) continue;
+        tileOverlaps.push({
+          badgeSeat: badge.seat, badge: badge.name, badgeKind: badge.kind, badgeBox: badge.box,
+          tileSeat: tile.seat, tileKind: tile.kind, tile: tile.name, tileBox: tile.box,
+        });
+      }
+    }
+    return { label, badges, more, tiledSeats: new Set(recordedTiles.map((tile) => tile.seat)).size, tileOverlaps };
+  }, { label, seats });
+}
+
+for (const item of CASES) {
+  test.describe(`badges ${item.label}`, () => {
+    test.use({ viewport: { width: item.width, height: item.height }, hasTouch: true, isMobile: true });
+    test("no badge lies over a portrait or letter tile", async ({ page }) => {
+      const seats = Array.from({ length: item.seats }, (_, seat) => seat);
+      await openSave(page, JSON.stringify(withBadges(sceneState("board", item.seats), seats, "many")), item.layout);
+      if (item.largeText) await page.addStyleTag({ content: "html { font-size: 24px; }" });
+      // Every seat draws badges and has its tile found, or the overlap list would be empty for nothing.
+      await expect.poll(async () => {
+        const drawn = await measureBadges(page, item.label, item.seats);
+        return {
+          bare: seats.filter((seat) => drawn.badges[seat] + drawn.more[seat].length === 0),
+          tiledSeats: drawn.tiledSeats,
+          over: drawn.tileOverlaps.map((over) => `${over.badgeSeat} ${over.badge} on ${over.tileSeat} ${over.tileKind}`),
+        };
+      }).toEqual({ bare: [], tiledSeats: item.seats, over: [] });
+    });
+  });
+}
