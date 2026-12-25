@@ -225,7 +225,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         />
       ) : null}
       <div
-        className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 has-[.hud-badges-own-row]:top-[calc(50%_-_0.625rem)] [[data-player-hud]:has([data-next-up])_&]:has-[.hud-badges-own-row]:top-[calc(50%_-_0.375rem)] ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"}`}
+        className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 has-[.hud-badges-own-row]:top-[calc(50%_-_0.625rem)] [[data-player-hud]:has([data-next-up])_&]:has-[.hud-badges-own-row]:top-[calc(50%_-_0.5rem)] ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"}`}
         data-turn-active={turnActive ? "true" : undefined}
         style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
       >
