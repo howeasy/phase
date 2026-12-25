@@ -2148,6 +2148,7 @@ function GamePageContent({
         <div className="fixed left-0 right-0 top-0 z-40 flex items-center justify-center gap-4 bg-red-700 px-4 py-2 text-sm font-semibold text-white">
           <span>{t("gamePage.reconnect.connectionLost")}</span>
           <button
+            data-connection-banner-button=""
             onClick={() => navigate(connectionLostLink.to)}
             className="rounded bg-white/20 px-3 py-1 text-xs font-semibold hover:bg-white/30"
           >

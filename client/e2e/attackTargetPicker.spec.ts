@@ -570,6 +570,14 @@ for (const height of [375, 240]) {
     await menu.click();
     await restore.click();
     await expect(page.getByRole("dialog", { name: "Choose Attack Target" })).toBeVisible();
+    const leave = page.getByRole("button", { name: "Return to Menu", exact: true });
+    expect(await leave.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return hit !== null && element.contains(hit);
+    })).toBe(true);
+    await leave.click();
+    await page.waitForURL((url) => url.pathname === "/", { timeout: 10_000 });
   });
 }
 

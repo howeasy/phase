@@ -286,9 +286,13 @@ export function PeekRestoreTab({
     // the fixed tab.
     const measure = () => {
       const bounds = panel.getBoundingClientRect();
-      const safeBottom = bounds.bottom - parseFloat(getComputedStyle(panel).paddingBottom);
+      // The sheet slides by a transform, so its live box is not where it rests.
+      // Measure from the untransformed clip wrapper that carries the sheet.
+      const resting = panel.closest("[data-log-sheet]")?.parentElement?.getBoundingClientRect();
+      const restTop = resting ? resting.top : bounds.top;
+      const safeBottom = (resting ? resting.bottom : bounds.bottom) - parseFloat(getComputedStyle(panel).paddingBottom);
       const buttons = actions.getBoundingClientRect();
-      const top = buttons.top + buttons.height / 2 + panel.scrollTop;
+      const top = restTop + buttons.top - bounds.top + buttons.height / 2 + panel.scrollTop;
       // The 36px square and a 4px gap on each side, inside the header's padding.
       const headerBox = header.getBoundingClientRect();
       const room = buttons.left - headerBox.left - parseFloat(getComputedStyle(header).paddingLeft);

@@ -4,7 +4,9 @@ import type { GameLogEntry, LogImportance } from "../../adapter/types";
 import {
   filterLogByView,
   importanceClass,
+  joinRows,
   logPresentation,
+  logRuns,
   timelineRows,
 } from "../logFormatting";
 
@@ -114,6 +116,27 @@ describe("game log presentation", () => {
     expect(timelineRows([{ ...firstBoundary, turn: 0 }], true)).toEqual([]);
   });
 
+
+  it("keeps a unique key per row when a category filter splits joined rows", () => {
+    const added = (seq: number) => entry("Context", {
+      seq,
+      category: "State",
+      segments: [{ type: "Text", value: "A counter is added" }],
+    });
+    const evolved = (seq: number, text: string) => entry("Detail", {
+      seq,
+      category: "State",
+      segments: [{ type: "Text", value: text }],
+    });
+    const history = [added(1), added(2), evolved(3, "Evolved"), added(4), evolved(5, "Evolved again")];
+    const runs = logRuns(filterLogByView(history, "timeline"));
+    const shown = joinRows(
+      timelineRows(filterLogByView(history, "timeline", new Set(["State"])), true),
+      runs,
+    );
+    expect(shown.map((row) => row.type === "entry" ? [row.key, row.count] : null))
+      .toEqual([[1, 2], [3, 1], [4, 1], [5, 1]]);
+  });
 
   it("uses typed importance for text hierarchy", () => {
     expect(importanceClass("Essential")).toBe("text-gray-100");

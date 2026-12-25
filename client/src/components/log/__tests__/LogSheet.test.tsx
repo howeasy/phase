@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,17 @@ const shade = () => document.querySelector<HTMLElement>("[data-log-sheet-shade]"
 
 function rect(left: number, top: number, right: number, bottom: number) {
   return { left, top, right, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}) };
+}
+
+function setScrollMetrics(
+  element: HTMLElement,
+  { clientHeight, scrollHeight, scrollTop }: { clientHeight: number; scrollHeight: number; scrollTop: number },
+) {
+  Object.defineProperties(element, {
+    clientHeight: { configurable: true, value: clientHeight },
+    scrollHeight: { configurable: true, value: scrollHeight },
+  });
+  element.scrollTop = scrollTop;
 }
 
 // jsdom has no layout: answer the one query the sheet asks from the set width.
@@ -296,6 +307,67 @@ describe("the game log sheet on a phone", () => {
 
     const wrapper = shade().nextElementSibling as HTMLElement;
     expect(812 - parseFloat(wrapper.style.right)).toBe(480 - 8);
+    expect(shade().style.clipPath).toContain("480px 300px");
+    expect(shade().style.clipPath).toContain("806px 330px");
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: viewportHeight });
+  });
+
+  it("leaves the connection-lost banner's action outside the shade", () => {
+    const viewportHeight = window.innerHeight;
+    setViewportWidth(812);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 375 });
+    render(
+      <>
+        <div data-corner-controls="" />
+        <div data-game-menu-anchor="" />
+        <button type="button" data-connection-banner-button="" />
+        <GameLogPanel />
+      </>,
+    );
+    vi.spyOn(document.querySelector("[data-corner-controls]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(520, 209, 806, 371));
+    vi.spyOn(document.querySelector("[data-game-menu-anchor]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(20, 30, 110, 100));
+    vi.spyOn(document.querySelector("[data-connection-banner-button]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(520, 8, 650, 40));
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+
+    expect(shade().style.clipPath).toContain("520px 8px");
+    expect(shade().style.clipPath).toContain("650px 40px");
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: viewportHeight });
+  });
+
+  it("reacts when Undo first appears beside an open sheet", async () => {
+    const viewportHeight = window.innerHeight;
+    setViewportWidth(812);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 375 });
+    render(
+      <>
+        <div data-corner-controls="" />
+        <div data-game-menu-anchor="" />
+        <div data-undo-host="" />
+        <GameLogPanel />
+      </>,
+    );
+    vi.spyOn(document.querySelector("[data-corner-controls]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(520, 209, 806, 371));
+    vi.spyOn(document.querySelector("[data-game-menu-anchor]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(20, 30, 110, 100));
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+    const edge = () => 812 - parseFloat((shade().nextElementSibling as HTMLElement).style.right);
+    expect(edge()).toBe(520 - 8);
+
+    const host = document.querySelector("[data-undo-host]")!;
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.setAttribute("data-undo-button", "");
+    vi.spyOn(undo, "getBoundingClientRect").mockReturnValue(rect(480, 300, 528, 330));
+    await act(async () => {
+      host.appendChild(undo);
+    });
+
+    await waitFor(() => expect(edge()).toBe(480 - 8));
+    expect(shade().style.clipPath).toContain("480px 300px");
     Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: viewportHeight });
   });
 
@@ -345,5 +417,30 @@ describe("the game log sheet on a phone", () => {
     expect(document.body.hasAttribute("data-log-sheet-open")).toBe(false);
     expect(document.body.style.getPropertyValue("--log-sheet-top")).toBe("");
     Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
+  });
+
+  it("opens the next game at the newest row, not the place left in the last game", () => {
+    useGameStore.setState({
+      gameState: { ...useGameStore.getState().gameState!, game_number: 1 },
+      logHistory: [{
+        seq: 1,
+        turn: 1,
+        phase: "PreCombatMain",
+        category: "Stack",
+        segments: [{ type: "Text", value: "Earlier event" }],
+        presentation: { importance: "Essential", tone: "Informational", boundary: "None", visibility: "Public" },
+      }],
+    });
+    openSheet();
+    const log = screen.getByRole("region", { name: "Game log" });
+    setScrollMetrics(log, { clientHeight: 100, scrollHeight: 300, scrollTop: 40 });
+    fireEvent.pointerDown(log);
+    fireEvent.scroll(log);
+    act(() => useUiStore.setState({ logPanelOpen: false }));
+    act(() => useGameStore.setState({
+      gameState: { ...useGameStore.getState().gameState!, game_number: 2 },
+    }));
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+    expect(screen.getByRole("region", { name: "Game log" }).scrollTop).toBe(300);
   });
 });

@@ -182,12 +182,12 @@ const attack: Scene = {
 
 /** Loads the scene and returns the engine's panic messages, which keep arriving while the page
  * runs: an engine panic can leave the dialog drawn and its tabs placed, so the tests fail on one. */
-async function load(page: Page, scene: Scene): Promise<string[]> {
+async function load(page: Page, scene: Scene, motion = false): Promise<string[]> {
   const panics: string[] = [];
   page.on("console", (message) => {
     if (message.text().startsWith("panicked at")) panics.push(message.text());
   });
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.emulateMedia({ reducedMotion: motion ? "no-preference" : "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: scene.database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
@@ -735,6 +735,33 @@ for (const height of [375, 498]) {
     });
   });
 }
+
+test.describe("coarse 812x375 game log sheet at normal motion", () => {
+  test.use({ viewport: { width: 812, height: 375 }, hasTouch: true });
+
+  test("Restore stands in the settled log header", async ({ page }) => {
+    await load(page, named4, true);
+    expect(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches)).toBe(false);
+    await page.getByLabel(PEEK).tap();
+    await page.getByRole("button", { name: "Game menu", exact: true }).tap();
+    await page.getByRole("button", { name: "Open Game Log", exact: true }).tap();
+    const log = page.getByRole("region", { name: "Game log panel", exact: true });
+    await expect(log).toBeVisible();
+    await expect.poll(() => log.evaluate((element) => {
+      const sheet = element.closest("[data-log-sheet]");
+      const transform = sheet ? getComputedStyle(sheet).transform : "none";
+      return Math.abs(new DOMMatrixReadOnly(transform === "none" ? undefined : transform).f);
+    })).toBeLessThan(0.5);
+    const tab = await probe(page, RESTORE);
+    const row = (await log.locator("[data-log-header]").boundingBox())!;
+    expect(inLogHeader(tab, row), "Restore answers the sheet's resting edge").toBe(true);
+    expect(tab.tall).toBeGreaterThanOrEqual(43);
+    expect(tab.reach.w, "touches still reach it").toBeGreaterThanOrEqual(43);
+    expect((await beneath(page)).controls).toEqual([]);
+    await page.touchscreen.tap(tab.drawn.left + tab.drawn.w / 2, tab.drawn.top + tab.drawn.h / 2);
+    await expect(page.getByLabel(RESTORE)).toHaveCount(0);
+  });
+});
 
 test.describe("short stacked log resize", () => {
   test.use({ viewport: { width: 568, height: 320 }, hasTouch: true });

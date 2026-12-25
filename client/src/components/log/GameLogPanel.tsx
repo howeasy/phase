@@ -371,6 +371,8 @@ export function GameLogPanel() {
     setTurnFilter(null);
     setCategoryFilter(new Set());
     setShowHiddenInformation(false);
+    nearBottomRef.current = true;
+    placeRef.current = null;
   }, [gameKey]);
 
   const reportCopyStatus = useCallback((status: "success" | "failure") => {

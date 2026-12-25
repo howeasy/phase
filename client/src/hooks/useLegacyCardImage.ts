@@ -59,6 +59,9 @@ interface UseCardImageOptions {
   size?: "small" | "normal" | "large" | "art_crop";
   faceIndex?: number;
   isToken?: boolean;
+  /** A token whose picture reference is authoritative (the engine's log row):
+   *  resolve only that reference, never a name or shape search. */
+  exactTokenImage?: boolean;
   tokenFilters?: TokenSearchFilters;
   tokenImageRef?: TokenImageRef | null;
   /** Canonical lookup id from `printed_ref.oracle_id`. When provided, the
@@ -331,6 +334,7 @@ function localCandidateGroups(
   tokenImageRef: TokenImageRef | null,
   explicitPrintingId: string,
   sourcePrinting: SourcePrinting | undefined,
+  exactTokenImage: boolean,
 ): VisualCandidateGroup[] {
   if (isToken && size === "art_crop") return [];
   const requestedRung: VisualImageRung | "large" = size;
@@ -391,7 +395,7 @@ function localCandidateGroups(
         rung,
       }).slice(0, 1), { requireUnambiguousAsset: true })
       : [];
-    const name = tokenFaceName
+    const name = !exactTokenImage && tokenFaceName
       ? groupsWithRungs((rung) => semanticCardCandidateGroups({
           cardName: tokenFaceName,
           faceName: tokenFaceName,
@@ -677,6 +681,7 @@ function imagePresentationKey(
   explicitPrintingId: string,
   artChainKey: string,
   effectiveOffline: boolean,
+  exactTokenImage: boolean,
 ): string {
   return [
     oracleId || cardName,
@@ -686,6 +691,7 @@ function imagePresentationKey(
     String(resolvedFaceIndex),
     size,
     isToken ? "token" : "card",
+    exactTokenImage ? "exact-token" : "",
     filterPower ?? "",
     filterToughness ?? "",
     filterColors,
@@ -725,6 +731,7 @@ function imageRequestKey(
   effectiveOffline: boolean,
   artLocaleKey: string,
   invalidationGeneration: string,
+  exactTokenImage: boolean,
 ): string {
   return `${imagePresentationKey(
     cardName,
@@ -747,6 +754,7 @@ function imageRequestKey(
     explicitPrintingId,
     artChainKey,
     effectiveOffline,
+    exactTokenImage,
   )}|${repositoryRevision}|${artLocaleKey}|${invalidationGeneration}`;
 }
 
@@ -775,6 +783,7 @@ async function acquireCachedImageSrc(
   oracleId: string,
   faceName: string,
   sourcePrinting: SourcePrinting | undefined,
+  exactTokenImage: boolean,
 ): Promise<CardImageAsset | null> {
   const existing = imageRequestCache.get(key);
   if (existing) {
@@ -804,20 +813,26 @@ async function acquireCachedImageSrc(
           remoteSrc = null;
         }
       }
-      remoteSrc ??= await fetchTokenImageUrl(cardName, size, {
-        power: filterPower,
-        toughness: filterToughness,
-        colors: filterColors ? filterColors.split(",") : undefined,
-        subtypes: filterSubtypes ? filterSubtypes.split(",") : undefined,
-        hasAbilities: filterHasAbilities ?? undefined,
-        keywords: filterKeywords
-          ? decodeTokenFilterKeywords(filterKeywords)
-          : undefined,
-      }).catch((error: unknown) => {
-        const own = ownTokenArt(cardName, filterPower, filterHasAbilities);
-        if (!own) throw error;
-        return own;
-      });
+      if (!remoteSrc) {
+        if (exactTokenImage) {
+          imageRequestCache.delete(key);
+          return null;
+        }
+        remoteSrc = await fetchTokenImageUrl(cardName, size, {
+          power: filterPower,
+          toughness: filterToughness,
+          colors: filterColors ? filterColors.split(",") : undefined,
+          subtypes: filterSubtypes ? filterSubtypes.split(",") : undefined,
+          hasAbilities: filterHasAbilities ?? undefined,
+          keywords: filterKeywords
+            ? decodeTokenFilterKeywords(filterKeywords)
+            : undefined,
+        }).catch((error: unknown) => {
+          const own = ownTokenArt(cardName, filterPower, filterHasAbilities);
+          if (!own) throw error;
+          return own;
+        });
+      }
       asset = remoteAsset(
         remoteSrc,
         size,
@@ -868,6 +883,7 @@ export function useCardImage(
   const size = options?.size ?? "normal";
   const faceIndex = options?.faceIndex ?? 0;
   const isToken = options?.isToken ?? false;
+  const exactTokenImage = options?.exactTokenImage ?? false;
   const tokenFilters = options?.tokenFilters;
   const tokenImageRef = options?.tokenImageRef ?? null;
   const tokenImageRefKey = tokenImageRef
@@ -1028,6 +1044,7 @@ export function useCardImage(
     explicitPrintingId,
     artChainKey,
     effectiveOffline,
+    exactTokenImage,
   );
 
   const requestKey = imageRequestKey(
@@ -1054,6 +1071,7 @@ export function useCardImage(
     effectiveOffline,
     artLocaleKey,
     currentArtInvalidationGeneration,
+    exactTokenImage,
   );
   const previousPresentationKeyRef = useRef(presentationKey);
   const presentationChanged = previousPresentationKeyRef.current !== presentationKey;
@@ -1237,6 +1255,7 @@ export function useCardImage(
               oracleId,
               faceName,
               artChain.length === 0 ? stableSourcePrinting : undefined,
+              exactTokenImage,
             );
           }
           if (!imageAsset) {
@@ -1281,6 +1300,7 @@ export function useCardImage(
         stableTokenImageRef,
         explicitPrintingId,
         stableSourcePrinting,
+        exactTokenImage,
       );
       const result = await visualPackRepository.resolve({
         groups,
@@ -1294,7 +1314,7 @@ export function useCardImage(
       const nextSources = viable.length > 0 ? viable : fallback;
       const installed = nextSources.some((source) => source.kind === "installed");
       // Offline, no lookup runs, and our own picture ships with the app.
-      const own = !installed && effectiveOffline && isToken ? ownTokenArt(cardName, filterPower, filterHasAbilities) : null;
+      const own = !installed && !exactTokenImage && effectiveOffline && isToken ? ownTokenArt(cardName, filterPower, filterHasAbilities) : null;
       if (own && !failedSources.current.values.has(own)) {
         const asset = remoteAsset(own, size, { faceIndex: resolvedFaceIndex, alias: cardName.toLowerCase() }, false);
         publish([asset.source, ...fallback], asset);
@@ -1343,6 +1363,7 @@ export function useCardImage(
     stableTokenImageRef,
     tokenImageRefKey,
     isToken,
+    exactTokenImage,
     language,
     oracleId,
     explicitPrintingId,

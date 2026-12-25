@@ -76,7 +76,7 @@ describe("log row art", () => {
     const token = { scryfall_id: "soldier-scry", preset_id: "soldier" };
     const { container } = render(<LogEntry entry={{ ...entry([card("Soldier")]), token_image_ref: token }} />);
     await waitFor(() => expect(art(container)?.querySelector("img")).toHaveAttribute("src", "Soldier-undefined.jpg"));
-    expect(images).toHaveBeenCalledWith("Soldier", { size: "art_crop", isToken: true, tokenImageRef: token });
+    expect(images).toHaveBeenCalledWith("Soldier", { size: "art_crop", isToken: true, tokenImageRef: token, exactTokenImage: true });
   });
 
   it("asks for a back face by that face", async () => {

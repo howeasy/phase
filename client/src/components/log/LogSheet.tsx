@@ -21,6 +21,10 @@ interface Bounds {
   free: Box | null;
   /** The Game Menu button, which the layer also leaves free. */
   menu: Box | null;
+  /** Undo, which can stand outside the action buttons' column. */
+  undo: Box | null;
+  /** The connection-lost banner's action, over the board column. */
+  banner: Box | null;
 }
 
 /** Upright, the sheet ends above the action buttons; sideways there is no room
@@ -36,22 +40,23 @@ function measure(rail: Element | null, menuButton: Element | null): Bounds {
   const { innerWidth: width, innerHeight: height } = window;
   const free = boxOf(rail);
   const menu = boxOf(menuButton);
+  const undo = boxOf(document.querySelector("[data-undo-button]"));
+  const banner = boxOf(document.querySelector("[data-connection-banner-button]"));
   // How tall the panel can be while staying below the game menu.
   const room = (bottom: number) => Math.max(0, bottom - (menu ? menu.bottom + GAP : 0));
   if (free && width > height && free.left >= width / 2) {
     // Undo can reach out of the buttons' column: the sheet ends left of it too.
-    const undo = boxOf(document.querySelector("[data-undo-button]"));
     const edge = undo && undo.left >= width / 2 ? Math.min(free.left, undo.left) : free.left;
-    return { height: Math.min(height * 0.6, MAX_HEIGHT, room(height)), right: width - edge + GAP, bottom: 0, free, menu };
+    return { height: Math.min(height * 0.6, MAX_HEIGHT, room(height)), right: width - edge + GAP, bottom: 0, free, menu, undo, banner };
   }
   const top = free ? Math.max(0, free.top - GAP) : height;
   if (room(top) >= MIN_HEIGHT) {
-    return { height: Math.min(height * 0.5, MAX_HEIGHT, top, room(top)), right: 0, bottom: height - top, free, menu };
+    return { height: Math.min(height * 0.5, MAX_HEIGHT, top, room(top)), right: 0, bottom: height - top, free, menu, undo, banner };
   }
   // No room between the Game Menu and the buttons for the grip and header. The side layout above
   // already claims the cases with room beside the rail; otherwise dock to the
   // viewport foot below the Game Menu, keeping the header usable over buttons.
-  return { height: Math.min(height * 0.5, MAX_HEIGHT, room(height)), right: 0, bottom: 0, free, menu };
+  return { height: Math.min(height * 0.5, MAX_HEIGHT, room(height)), right: 0, bottom: 0, free, menu, undo, banner };
 }
 
 /** The buttons' row changes width with its words. While the sheet is open its
@@ -63,7 +68,20 @@ function steady(before: Bounds, next: Bounds): Bounds {
     bottom: Math.max(before.bottom, next.bottom),
     free: next.free,
     menu: next.menu,
+    undo: next.undo,
+    banner: next.banner,
   };
+}
+
+function sameBox(a: Box | null, b: Box | null): boolean {
+  return a === b || (a !== null && b !== null
+    && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom);
+}
+
+function sameBounds(a: Bounds, b: Bounds): boolean {
+  return a.height === b.height && a.right === b.right && a.bottom === b.bottom
+    && sameBox(a.free, b.free) && sameBox(a.menu, b.menu)
+    && sameBox(a.undo, b.undo) && sameBox(a.banner, b.banner);
 }
 
 function useSheetBounds(): Bounds {
@@ -76,35 +94,72 @@ function useSheetBounds(): Bounds {
     const menu = document.querySelector("[data-game-menu-anchor]");
     // A turned or resized window starts over.
     const reset = () => setBounds(measure(rail, menu));
-    const settle = () => setBounds((before) => steady(before, measure(rail, menu)));
+    const settle = () => setBounds((before) => {
+      const next = steady(before, measure(rail, menu));
+      return sameBounds(before, next) ? before : next;
+    });
     reset();
     window.addEventListener("resize", reset);
-    const observer = typeof ResizeObserver !== "undefined" && (rail || menu)
+    const undo = document.querySelector("[data-undo-button]");
+    const banner = document.querySelector("[data-connection-banner-button]");
+    const observer = typeof ResizeObserver !== "undefined" && (rail || menu || undo || banner)
       ? new ResizeObserver(settle)
       : null;
     if (rail) observer?.observe(rail);
     if (menu) observer?.observe(menu);
+    if (undo) observer?.observe(undo);
+    if (banner) observer?.observe(banner);
     // The connection banner moves the game menu without resizing it.
     const board = menu?.closest("[data-game-board-column]");
     const mover = board && typeof MutationObserver !== "undefined"
       ? new MutationObserver(settle)
       : null;
     if (board) mover?.observe(board, { attributes: true, attributeFilter: ["style"] });
+    // Undo and the connection-lost action can appear while the sheet is open,
+    // and Undo can move out of the corner controls; the shade leaves both free
+    // and the sideways sheet ends left of Undo.
+    const additions = typeof MutationObserver !== "undefined"
+      ? new MutationObserver(settle)
+      : null;
+    additions?.observe(board ?? document.body, { childList: true, subtree: true });
+    const shifts = typeof MutationObserver !== "undefined"
+      ? new MutationObserver(settle)
+      : null;
+    shifts?.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
     return () => {
       window.removeEventListener("resize", reset);
       observer?.disconnect();
       mover?.disconnect();
+      additions?.disconnect();
+      shifts?.disconnect();
     };
   }, []);
   return bounds;
 }
 
-/** Everything but the action buttons and the game menu. */
-function holeClip(free: Bounds["free"], menu: Bounds["menu"]): string | undefined {
-  const holes = [free, menu].filter((box): box is Box => box !== null);
+/** Everything but the action buttons, the game menu, Undo and the connection-lost action. */
+function holeClip({ free, menu, undo, banner }: Pick<Bounds, "free" | "menu" | "undo" | "banner">): string | undefined {
+  const holes = [free, menu, undo, banner].filter((box): box is Box => box !== null);
   if (holes.length === 0) return undefined;
+  // Overlapping holes would cancel under even-odd, so describe their union in
+  // disjoint rows first.
+  const xs = [...new Set(holes.flatMap((box) => [box.left, box.right]))].sort((a, b) => a - b);
+  const ys = [...new Set(holes.flatMap((box) => [box.top, box.bottom]))].sort((a, b) => a - b);
+  const cells: Box[] = [];
+  for (let y = 0; y < ys.length - 1; y++) {
+    let start: number | null = null;
+    for (let x = 0; x < xs.length; x++) {
+      const covered = x < xs.length - 1
+        && holes.some((box) => box.left <= xs[x]! && box.right >= xs[x + 1]! && box.top <= ys[y]! && box.bottom >= ys[y + 1]!);
+      if (covered && start === null) start = xs[x]!;
+      if (!covered && start !== null) {
+        cells.push({ left: start, top: ys[y]!, right: xs[x]!, bottom: ys[y + 1]! });
+        start = null;
+      }
+    }
+  }
   const hole = ({ left, top, right, bottom }: Box) => `${left}px ${top}px, ${left}px ${bottom}px, ${right}px ${bottom}px, ${right}px ${top}px, ${left}px ${top}px`;
-  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${holes.map(hole).join(", ")})`;
+  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${cells.map(hole).join(", ")})`;
 }
 
 interface LogSheetProps {
@@ -157,7 +212,7 @@ function Sheet({ onClose, onEscape, children }: LogSheetProps) {
         data-log-sheet-shade=""
         aria-hidden="true"
         className={`fixed inset-0 touch-none ${present ? "" : "pointer-events-none"}`}
-        style={{ zIndex: GAME_Z.gameLog, clipPath: holeClip(bounds.free, bounds.menu) }}
+        style={{ zIndex: GAME_Z.gameLog, clipPath: holeClip(bounds) }}
         onPointerDown={(event) => event.stopPropagation()}
         onContextMenu={(event) => event.preventDefault()}
         onClick={onClose}

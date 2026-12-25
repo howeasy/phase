@@ -1838,6 +1838,11 @@ for (const dock of ["left", "right"] as const) {
       const trigger = page.locator(`[data-stack-entry="${triggerId}"]`);
       await expect(shock).toHaveAccessibleName("Shock");
       await expect(elder).toHaveAccessibleName("Elder Deep-Fiend");
+      // On a phone the log is a sheet over the board; a tap outside closes it,
+      // so close it before touching the stack it covers.
+      await expectLogState(page, "open");
+      await tap(page, gameLog(page).getByRole("button", { name: "Close game log", exact: true }));
+      await expectLogState(page, "closed");
       // 390px leaves no room for a bubble beside the panel, so none opens unasked:
       // a tap on the trigger opens its bubble (below or above the panel) without the inspector.
       const openTrigger = async () => {
@@ -1859,7 +1864,6 @@ for (const dock of ["left", "right"] as const) {
         { row: trigger, control: shownCallout(page).getByRole("button", { name: "Auto-pass this trigger", exact: true }), surface: "yield" },
         { row: trigger, control: trigger.getByTestId("stack-controller-name"), surface: "controller" },
       ];
-        await expectLogState(page, "open");
         await expectBoundedHeader(page, 0, "3");
         // Spell details intentionally overlap in the fan; the controller tag
         // raises a covered spell before its target button is used. Controller

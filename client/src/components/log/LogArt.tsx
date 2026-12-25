@@ -47,7 +47,7 @@ function frameColor(colors: string[]): string {
 
 function ArtImage({ name, faceIndex, token }: Pick<LogArtCard, "name" | "faceIndex"> & { token?: TokenImageRef }) {
   const { src } = useCardImage(name, token
-    ? { size: "art_crop", isToken: true, tokenImageRef: token }
+    ? { size: "art_crop", isToken: true, tokenImageRef: token, exactTokenImage: true }
     : { size: "art_crop", faceIndex });
   return src ? <img src={src} alt="" draggable={false} className="h-full w-full object-cover" /> : null;
 }
@@ -56,6 +56,7 @@ function ArtImage({ name, faceIndex, token }: Pick<LogArtCard, "name" | "faceInd
  * The small art beside a log row. It is looked up from the name the row prints,
  * never from the live object, so it cannot show more than the sentence says.
  * A token's picture is the one the engine put on the row.
+ * A token reference that does not resolve is never replaced by a name search.
  * A name that is unknown or could mean two cards leaves a plain grey tile.
  */
 export function LogArt({ name, token }: { name: string; token?: TokenImageRef }) {
