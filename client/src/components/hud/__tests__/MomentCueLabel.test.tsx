@@ -2,7 +2,10 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameState } from "../../../adapter/types.ts";
-import { type CueSlot, type Moment, type MomentCue, useMomentCues } from "../../../animation/momentCues.ts";
+import {
+  BIG_EMBLEM_MS, cancelMomentCues, holdMomentCues, placeCueLabel, useMomentCues,
+  type CueSlot, type Moment, type MomentCue,
+} from "../../../animation/momentCues.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -10,24 +13,27 @@ import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameState, buildPlayer } from "../../../test/factories/gameStateFactory.ts";
 import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
 import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
-import { HordeClockReadout } from "../../controls/HordeClockReadout.tsx";
 import { DayNightBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
-import { MomentCueLabel } from "../MomentCueLabel.tsx";
-import { momentSpot, placeAtTableBadge, placeInPlate, placeOnHandChip, placeUnderPlate } from "../momentPlacement.ts";
+import { BIG_PLACE_LIMIT_FRAMES, BIG_STABLE_FRAMES, MomentCueLabel, momentRestTarget } from "../MomentCueLabel.tsx";
+import {
+  BIG_SCALE, HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut, placeAtTableBadge,
+  placeBigMoment,
+} from "../momentPlacement.ts";
 
 vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({
   useDesignationTokenArt: () => null, preloadDesignationArt: () => undefined, isArtLoaded: () => false,
 }));
 
 // The test DOM lays nothing out: an element with `data-box="left top width height"` is drawn
-// there, and one without is not drawn. A label's words are 60px wide.
+// there, and one without is not drawn. A label's words are 60px wide; a big emblem's are 90x28.
 const original = {
   rect: Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect")!,
   offsetWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!,
   animate: HTMLElement.prototype.animate,
 };
-const animations: { frames: Keyframe[]; playbackRate: number; cancel: () => void }[] = [];
+interface FakeAnimation { target: Element; frames: Keyframe[]; duration: number; easing: string; playbackRate: number; cancel: () => void }
+const animations: FakeAnimation[] = [];
 let reduced = false;
 /** Frames wait here until a test draws one, so it can change the layout before that. */
 const frames = new Map<number, FrameRequestCallback>();
@@ -39,9 +45,15 @@ const drawFrame = () => act(() => {
     callback?.(0);
   }
 });
+const settle = () => { for (let frame = 0; frame < BIG_STABLE_FRAMES; frame += 1) drawFrame(); };
 
 beforeEach(() => {
-  const box = (element: Element) => (element.getAttribute("data-box") ?? "0 0 0 0").split(" ").map(Number);
+  const box = (element: Element) => {
+    const drawn = element.getAttribute("data-box");
+    if (drawn) return drawn.split(" ").map(Number);
+    if (element.matches("[data-moment-word]")) return [0, 0, 90, 28];
+    return [0, 0, 0, 0];
+  };
   Element.prototype.getBoundingClientRect = function drawn(this: Element) {
     const [left, top, width, height] = box(this);
     return new DOMRect(left, top, width, height);
@@ -51,8 +63,12 @@ beforeEach(() => {
     get(this: HTMLElement) { return this.classList.contains("truncate") ? 60 : box(this)[2]; },
   });
   animations.length = 0;
-  HTMLElement.prototype.animate = ((frames: Keyframe[]) => {
-    const animation = { frames, playbackRate: 1, cancel: vi.fn() };
+  HTMLElement.prototype.animate = (function animate(this: HTMLElement, keyframes: Keyframe[], options?: number | KeyframeAnimationOptions) {
+    const animation = {
+      target: this, frames: keyframes, playbackRate: 1, cancel: vi.fn(),
+      duration: typeof options === "number" ? options : Number(options?.duration ?? 0),
+      easing: String(typeof options === "number" ? "linear" : options?.easing ?? "linear"),
+    };
     animations.push(animation);
     return animation;
   }) as unknown as typeof original.animate;
@@ -67,11 +83,12 @@ beforeEach(() => {
     media, matches: media.includes("reduced-motion") && reduced, addEventListener: () => {}, removeEventListener: () => {},
   }));
   usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
-  useGameStore.setState({ gameState: buildGameState({ players: [0, 1].map((id) => buildPlayer({ id })), seat_order: [0, 1] }) });
+  useGameStore.setState({ gameState: buildGameState({ players: [0, 1].map((id) => buildPlayer({ id })), seat_order: [0, 1], monarch: 1 }) });
 });
 
 afterEach(() => {
   cleanup();
+  cancelMomentCues();
   document.body.replaceChildren();
   useMomentCues.setState({ cues: [], nightFade: null });
   useGameStore.setState(useGameStore.getInitialState(), true);
@@ -87,10 +104,13 @@ const mount = (...cues: Partial<MomentCue>[]) => act(() => useMomentCues.setStat
 }));
 const show = (cue: Partial<MomentCue>) => {
   mount(cue);
-  drawFrame();
+  settle();
 };
 const move = (selector: string, box: string) => document.querySelector(selector)!.setAttribute("data-box", box);
 const label = () => document.querySelector<HTMLElement>("[data-moment-cue]");
+const emblem = () => document.querySelector<HTMLElement>("[data-moment-emblem]");
+const word = () => document.querySelector<HTMLElement>("[data-moment-word]");
+const animationOn = (target: Element | null) => animations.filter((animation) => animation.target === target).at(-1);
 
 /** An opponent's plate, 300px wide, with the life total in the middle and the badge right of it. */
 function Plate({ onTarget, as: Tag = "div" }: { onTarget?: () => void; as?: "div" | "button" }) {
@@ -111,276 +131,239 @@ function el(html: string): HTMLElement {
   return holder.firstElementChild as HTMLElement;
 }
 
-describe("the label in an opponent's plate", () => {
-  it("says only what happened, right of the life total, and folds away", () => {
+describe("the big emblem", () => {
+  it("grows in softly, stands still, then glides straight to the badge while the word fades", () => {
     render(<Plate />);
-    expect(label()).toBeNull();
-    show({});
-    expect(label()).toHaveTextContent("Monarch");
-    expect(label()).toHaveAttribute("data-form", "pill");
-    expect(parseFloat(label()!.style.left)).toBeGreaterThanOrEqual(110);
-    const opening = animations.at(-1)!;
-    show({ phase: "fold" });
-    expect(opening.cancel).toHaveBeenCalled();
-    expect(animations.at(-1)!.frames.at(-1)).toMatchObject({ opacity: 0 });
-    act(() => useMomentCues.setState({ cues: [] }));
-    expect(label()).toBeNull();
+    show({ phase: "label" });
+    const big = label()!;
+    expect(big).toHaveAttribute("data-form", "big");
+    expect(big).toHaveTextContent("Monarch");
+    const grow = animationOn(big)!;
+    expect(grow.duration).toBe(BIG_EMBLEM_MS.appear);
+    expect(grow.easing).toBe("cubic-bezier(.22,1,.36,1)");
+    expect(grow.frames).toEqual([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "scale(1)" }]);
+    // No drop, squash or plate bump: nothing else animates on the plate or the emblem yet.
+    expect(animations.every((animation) => animation.target === big)).toBe(true);
+
+    act(() => useMomentCues.setState({ cues: useMomentCues.getState().cues.map((cue) => ({ ...cue, phase: "fold" })) }));
+    const glide = animationOn(emblem())!;
+    expect(glide.duration).toBe(BIG_EMBLEM_MS.glide);
+    expect(glide.frames).toHaveLength(2);
+    expect(glide.frames[0]).toEqual({ transform: "translate(0px, 0px) scale(1)" });
+    expect(String(glide.frames[1].transform)).toMatch(/^translate\(-?[\d.]+px, -?[\d.]+px\) scale\(0\.4\)$/);
+    const fade = animationOn(word())!;
+    expect(fade.duration).toBe(BIG_EMBLEM_MS.wordFade);
+    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    // Only the group's grow-in, the emblem's glide and the word's fade: no squash or plate bump.
+    expect(animations).toHaveLength(3);
+    expect(animations.filter((animation) => animation.target === big)).toHaveLength(1);
+    expect(animations.filter((animation) => animation.target === emblem())).toHaveLength(1);
+    expect(animations.filter((animation) => animation.target === word())).toHaveLength(1);
+  });
+
+  it("waits for the plate to stand still for a few frames, then freezes the placement", () => {
+    render(<Plate />);
+    mount({ phase: "label" });
+    drawFrame();
+    move("[data-player-hud='1']", "100 0 340 40");
+    drawFrame();
+    move("[data-player-hud='1']", "100 0 340 40");
+    drawFrame();
+    expect(label(), "only two unchanged frames so far").toBeNull();
+    drawFrame();
+    expect(label()).not.toBeNull();
+    const placed = label()!.getAttribute("style");
+    move("[data-player-hud='1']", "400 0 340 40");
+    drawFrame();
+    expect(label()!.getAttribute("style")).toBe(placed);
+  });
+
+  it("skips the cue and shows the badge when no placement settles in the limit", () => {
+    render(<Plate />);
+    mount({ phase: "label" });
+    for (let frame = 0; frame < BIG_PLACE_LIMIT_FRAMES + 1; frame += 1) {
+      move("[data-player-hud='1']", `100 ${frame} 300 40`);
+      drawFrame();
+    }
+    expect(useMomentCues.getState().cues).toEqual([]);
   });
 
   it("takes no taps and no focus: the badge and the target button below keep theirs", () => {
     const onTarget = vi.fn();
     render(<Plate onTarget={onTarget} />);
-    show({});
+    show({ phase: "label" });
     expect(label()).toHaveAttribute("aria-hidden", "true");
-    expect(label()).toHaveClass("pointer-events-none", "absolute");
+    expect(label()).toHaveClass("pointer-events-none", "fixed");
     expect(label()!.querySelector("button, a, [tabindex], [role='button']")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "target" }));
     expect(onTarget).toHaveBeenCalledOnce();
-    const badge = screen.getByRole("img", { name: "Monarch" }).closest(".group")!;
-    for (const step of [fireEvent.pointerEnter, fireEvent.pointerDown, fireEvent.pointerUp, fireEvent.pointerLeave]) step(badge, { pointerType: "touch" });
-    fireEvent.click(badge);
-    expect(screen.getByRole("tooltip")).toBeVisible();
   });
 
-  it("shows on one plate only when a seat has a board header and a tab", () => {
+  it("draws once when a seat has a board header and a tab", () => {
     render(<><Plate as="button" /><Plate /></>);
-    show({});
-    const shown = [...document.querySelectorAll<HTMLElement>("[data-moment-cue]")].filter((node) => node.style.visibility !== "hidden");
-    expect(shown).toHaveLength(1);
-    expect(shown[0].parentElement?.tagName).toBe("DIV");
+    show({ phase: "label" });
+    expect(document.querySelectorAll("[data-moment-cue]")).toHaveLength(1);
   });
 
-  it("is placed once the badge row has settled, and follows a row that moves again or a resize", () => {
-    render(<Plate />);
-    mount({});
-    expect(label()).not.toHaveAttribute("data-form");
-    // The new badge is cut, so the row goes elsewhere and the name and life move right.
-    move("[data-life-total]", "250 8 30 24");
-    drawFrame();
-    expect(parseFloat(label()!.style.left)).toBeGreaterThanOrEqual(180);
-    const opening = animations.at(-1)!;
-    move("[data-life-total]", "150 8 30 24");
-    drawFrame();
-    expect(parseFloat(label()!.style.left)).toBe(90);
-    // The window gets narrower: the pill no longer fits right of life, and the strip fits left of it.
-    move("[data-player-hud]", "100 0 150 40");
-    move("[data-life-total]", "180 8 30 24");
-    drawFrame();
-    expect(label()).toHaveAttribute("data-form", "strip");
-    expect(opening.cancel).toHaveBeenCalled();
-  });
-
-  it("is not lost to a layout that has not settled", () => {
-    render(<Plate as="button" />);
-    move("[data-life-total]", "102 8 30 24");
-    mount({});
-    move("[data-life-total]", "250 8 30 24");
-    drawFrame();
-    expect(label()).toHaveAttribute("data-form", "strip");
-    expect(useMomentCues.getState().cues[0].phase).toBe("label");
-  });
-
-  it("opens on the plate when the hand counter is only an invisible place in the status row", () => {
-    render(<>
-      <button data-hand-chip="" className="invisible" data-box="800 100 90 28"><MomentCueLabel slot={0} /></button>
-      <div data-player-hud="0" data-box="100 0 300 40"><span data-life-total="0" data-box="180 8 30 24" /><MomentCueLabel slot={0} /></div>
-    </>);
-    show({ slot: 0 });
-    const placed = [...document.querySelectorAll("[data-moment-cue][data-form]")];
-    expect(placed.map((node) => node.parentElement?.getAttribute("data-player-hud"))).toEqual(["0"]);
-  });
-
-  it("fades instead of opening under reduced motion", () => {
+  it("fades in and out at its rest spot under reduced motion, with no movement", () => {
     reduced = true;
     render(<Plate />);
-    show({});
-    expect(animations.at(-1)!.frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+    show({ phase: "label" });
+    const big = label()!;
+    const grow = animationOn(big)!;
+    expect(grow.frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+    act(() => useMomentCues.setState({ cues: useMomentCues.getState().cues.map((cue) => ({ ...cue, phase: "fold" })) }));
+    expect(animationOn(emblem())).toBeUndefined();
+    expect(animationOn(word())).toBeUndefined();
+    const fadeOut = animationOn(big)!;
+    expect(fadeOut.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
   });
 
-  it("follows a speed changed while it plays", () => {
+  it("fades out in place when the seat lost the designation by glide time", () => {
     render(<Plate />);
-    show({});
-    act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 2 }));
-    expect(animations.at(-1)!.playbackRate).toBe(0.5);
+    show({ phase: "label" });
+    act(() => {
+      useGameStore.setState({ gameState: buildGameState({ players: [0, 1].map((id) => buildPlayer({ id })), seat_order: [0, 1] }) });
+      useMomentCues.setState({ cues: useMomentCues.getState().cues.map((cue) => ({ ...cue, phase: "fold" })) });
+    });
+    const fade = animationOn(emblem())!;
+    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+  });
+
+  it("starts the label clock when the emblem is placed", () => {
+    render(<Plate />);
+    mount({ phase: "label" });
+    expect(useMomentCues.getState().cues[0].armed).toBeFalsy();
+    settle();
+    expect(useMomentCues.getState().cues[0].armed).toBe(true);
+    // Calling it again does not restart the clock.
+    const before = useMomentCues.getState().cues[0];
+    placeCueLabel(before.id);
+    expect(useMomentCues.getState().cues[0]).toBe(before);
   });
 });
 
-describe("where a label goes", () => {
-  const plate = (extra = "", box = "0 0 300 40") => el(
-    `<div data-box="${box}"><i data-life-total="1" data-box="100 6 30 24"></i>${extra}</div>`);
+describe("the badge handoff", () => {
+  it("hides only this seat's badge from the moment the cue is queued until the emblem arrives", () => {
+    render(<>
+      <Plate />
+      <div data-player-hud="2"><span data-designation="monarch" /></div>
+      <MomentCueLayer />
+    </>);
+    mount({ running: false, phase: "label" });
+    const layer = screen.getByTestId("moment-cue-layer");
+    expect(layer.querySelector("style")?.textContent).toBe('[data-player-hud="1"] [data-designation="monarch"]{opacity:0}');
+    expect(layer.querySelector("style")?.textContent).not.toContain('data-player-hud="2"');
 
-  it("starts at the badge and stays left of the button that removes a player", () => {
-    const badge = '<i data-designation="monarch" data-box="150 8 24 24"></i>';
-    expect(placeInPlate(plate(badge), "monarch", 60, false)).toMatchObject({ form: "pill", left: 146 });
-    const kick = '<button data-box="230 8 20 20"></button>';
-    const placed = placeInPlate(plate(badge + kick), "monarch", 40, false);
-    expect(placed).toMatchObject({ form: "pill", left: 230 - 4 - 91 });
+    mount({ running: true, phase: "fold", arrived: true });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
   });
 
-  it("is a strip along the lower edge where that is free below the life total", () => {
-    expect(placeInPlate(plate("", "0 0 300 56"), "monarch", 60, true)).toMatchObject({ form: "strip", left: 0, top: 42, width: 300, height: 14 });
-    expect(placeInPlate(plate("", "0 0 300 43"), "monarch", 60, true)).toMatchObject({ top: 31, height: 12 });
+  it("shows the badge while a dialog holds the cues, and leaves a glow's badge visible", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    mount({ running: false, phase: "label" });
+    expect(screen.getByTestId("moment-cue-layer")).toBeInTheDocument();
+    let release = () => {};
+    act(() => { release = holdMomentCues(); });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    act(() => release());
+    cancelMomentCues();
+
+    mount({ running: true, phase: "glow" });
+    const layer = screen.getByTestId("moment-cue-layer");
+    expect(layer.querySelector("style")).toBeNull();
   });
 
-  it("is a strip beside the life total, inside the plate, where a single row leaves nothing below", () => {
-    expect(placeInPlate(plate(), "monarch", 60, true)).toMatchObject({ form: "strip", left: 0, top: 26, width: 98, height: 14, zoom: 1 });
-    expect(placeInPlate(plate(), "cityBlessing", 150, false)).toMatchObject({ form: "strip", left: 132, top: 26, width: 164, height: 14 });
-    expect(placeInPlate(plate(), "cityBlessing", 300, true)).toBe("none");
-    // In a tab the button that removes the player is right of the life total.
-    const tab = el('<button data-box="0 0 300 30"><i data-life-total="1" data-box="50 6 30 20"></i></button>');
-    expect(placeInPlate(tab, "monarch", 60, true)).toBe("none");
+  it("does not hide the badge for a day/night cue", () => {
+    render(<MomentCueLayer />);
+    mount({ slot: "table", moment: "night", running: false, phase: "flip" });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+  });
+});
+
+describe("a travelling cue", () => {
+  it("lands at the big emblem's rest spot so the word fades in there", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    mount({ phase: "travel", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() });
+    settle();
+    drawFrame();
+    const target = momentRestTarget(1);
+    expect(target).not.toBeNull();
+    const flight = document.querySelector<HTMLElement>("[data-moment-flight='monarch']")!;
+    expect(flight).not.toBeNull();
+    const landing = animationOn(flight)!;
+    expect(landing.frames.at(-1)!.transform).toBe(`translate(${target!.x - target!.size / 2}px, ${target!.y - target!.size / 2}px) scale(1)`);
+    // The flight is drawn at the emblem's size, not the badge's 24px.
+    expect(parseFloat(flight.style.width)).toBe(target!.size);
+    expect(target!.size).toBeGreaterThan(24);
+    // The emblem and its word stay hidden while the flight is the one symbol.
+    expect(label()).toBeNull();
   });
 
-  it("shrinks its words to 9px and no further: it never cuts them", () => {
-    const zoomOf = (host: HTMLElement, textPx: number) => {
-      const placed = placeInPlate(host, "cityBlessing", textPx, true);
-      return placed && placed !== "none" ? placed.zoom : placed;
-    };
-    // Below the life total.
-    const tall = plate("", "0 0 300 56");
-    expect(11 * (zoomOf(tall, 451) as number)).toBeCloseTo(9, 1);
-    expect(zoomOf(tall, 451)).toBeGreaterThanOrEqual(9 / 11);
-    expect(zoomOf(tall, 452)).toBe("none");
-    // Beside it.
-    const tab = el('<button data-box="0 0 300 30"><i data-life-total="1" data-box="50 6 30 20"></i></button>');
-    expect(zoomOf(tab, 59)).toBeGreaterThanOrEqual(9 / 11);
-    expect(zoomOf(tab, 60)).toBe("none");
+  it("grows the word in and keeps the emblem on the spot when the flight arrives", () => {
+    render(<Plate />);
+    mount({ phase: "label", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() });
+    settle();
+    const big = label()!;
+    // The emblem is already at rest: only the word grows in.
+    expect(animationOn(big)).toBeUndefined();
+    const fadeIn = animationOn(word())!;
+    expect(fadeIn.duration).toBe(BIG_EMBLEM_MS.appear);
+    expect(fadeIn.frames).toEqual([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "scale(1)" }]);
   });
 
-  it("leaves the menu button over the first split header free", () => {
-    const seats = el('<div data-split-seats><section></section></div>');
-    const header = plate();
-    seats.firstElementChild!.append(header);
-    expect(placeInPlate(header, "monarch", 60, true)).toMatchObject({ left: 34, width: 64 });
+  it("opens the label in place when the old plate is missing", () => {
+    render(<MomentCueLayer />);
+    show({ phase: "travel", from: { seat: 0, spot: null } });
+    expect(useMomentCues.getState().cues[0].phase).toBe("label");
+    expect(useMomentCues.getState().cues[0].from).toBeUndefined();
   });
 
-  it("measures the drawn plate, inside its border, and shrinks words only where the plate is enlarged", () => {
-    const outer = el('<div data-box="0 0 300 44"><div data-hud-plate data-box="10 2 280 40"><i data-life-total="1" data-box="110 8 30 24"></i></div></div>');
-    expect(placeInPlate(outer, "monarch", 60, true)).toMatchObject({ left: 10, top: 28, width: 98, height: 14 });
-    const enlarged = plate();
-    Object.defineProperties(enlarged, { offsetWidth: { value: 150 }, clientLeft: { value: 1 }, clientTop: { value: 1 } });
-    const placed = placeInPlate(enlarged, "monarch", 60, true);
-    if (!placed || placed === "none") throw new Error("no place in the plate");
-    expect(placed).toMatchObject({ form: "strip", left: -1 });
-    expect(placed.zoom).toBeLessThan(9 / 11);
-    // Its lower edge is the plate's, 20px down in the plate's own px, less the border.
-    expect(placed.top + placed.height * placed.zoom).toBeCloseTo(19);
+  it("only lights the badge up when the same player gets it again", () => {
+    el('<div data-player-hud="1" data-box="100 0 100 40"></div>');
+    render(<MomentCueLayer />);
+    show({ phase: "glow" });
+    const glow = document.querySelector<HTMLElement>("[data-moment-glow='monarch']")!;
+    expect(glow.style.left).toBe("138px");
+    move("[data-player-hud='1']", "300 0 100 40");
+    drawFrame();
+    expect(glow.style.left).toBe("338px");
+    expect(label()).toBeNull();
   });
+});
 
-  it("treats the Horde's clock as its life total", () => {
-    useGameStore.setState({ gameState: buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1, has_no_life_total: true })], seat_order: [0, 1] }) });
-    render(<div data-player-hud="1" data-box="0 0 300 40"><HordeClockReadout playerId={1} /></div>);
-    move("[data-testid='horde-clock-1']", "100 6 60 24");
-    const host = document.querySelector<HTMLElement>("[data-player-hud]")!;
-    expect(placeInPlate(host, "monarch", 60, true)).toMatchObject({ form: "strip", left: 0, width: 98 });
-    expect(momentSpot(1, "monarch")).toMatchObject({ x: 174, y: 18 });
-  });
-
-  const bar = (height = 30, who = "520 2 60 14", badge = true) => {
-    const slot = el(`<div data-player-bar-slot data-box="0 0 1000 ${height}"><div data-player-hud="0" data-box="0 0 1000 ${height}">
-      <div data-two-mains><div data-hud-plate data-box="0 0 1000 ${height}"><div class="two-mains-left"><i data-hud-target data-box="28 0 60 30"></i>
-        ${badge ? '<i data-designation="cityBlessing" data-box="138 3 24 24"></i>' : ""}</div>
-        <i class="two-mains-who" data-box="${who}"></i><i class="two-mains-steps" data-box="660 0 200 30"></i></div></div></div></div>`);
-    return slot.firstElementChild as HTMLElement;
-  };
-
-  it("is still drawn when a badge is in the bar and nothing in the bar has room for it", () => {
-    el('<button data-hand-chip data-box="800 500 120 28"></button>');
-    // Before, this was "none" and the cue was skipped.
-    const placed = placeInPlate(bar(30, "520 4 60 22"), "cityBlessing", 100, false);
-    expect(placed).toMatchObject({ form: "pill", left: 800 });
-  });
-
-  it("fits at full size inside the bar at the docked heights, under the letters and inside the edges", () => {
-    for (const height of [43, 57]) {
-      const placed = placeInPlate(bar(height, "520 2 60 14"), "cityBlessing", 200, false);
-      if (!placed || placed === "none") throw new Error(`no place at ${height}px`);
-      expect(placed, `${height}px`).toMatchObject({ form: "strip", zoom: 1, height: 14 });
-      expect(placed.left + 200 * (11 / 14) + 12).toBeLessThanOrEqual(660 - 2);
-      expect(placed.top).toBeGreaterThanOrEqual(16 + 2);
-      expect(placed.top + 14).toBeLessThanOrEqual(height - 2);
+describe("desktop own hand clearance", () => {
+  it("lifts the resting spot above seven hand cards, with their raised/hover height", () => {
+    const holder = document.createElement("div");
+    document.body.append(holder);
+    for (let i = 0; i < 7; i += 1) {
+      holder.append(el(`<div data-hand-card data-box="${260 + i * 70} 600 90 130"></div>`));
     }
-  });
-
-  const tightBar = () => {
-    const slot = el(`<div data-player-bar-slot data-box="0 0 300 30"><div data-player-hud="0" data-box="0 0 300 30">
-      <div data-two-mains><div data-hud-plate data-box="0 0 200 30">
-        <div class="two-mains-left"><i data-hud-target data-box="28 0 60 30"></i></div>
-        <i class="two-mains-who" data-box="100 2 60 14"></i><i class="two-mains-steps" data-box="170 0 30 30"></i>
-      </div></div></div></div>`);
-    return slot.firstElementChild as HTMLElement;
-  };
-
-  it("falls back over the hand counter when the bar has no room", () => {
-    el('<button data-hand-chip data-box="800 500 120 28"></button>');
-    const placed = placeInPlate(tightBar(), "cityBlessing", 300, false);
-    if (!placed || placed === "none") throw new Error("no place over the hand counter");
-    expect(placed).toMatchObject({ form: "pill", left: 800, top: 500 });
-    expect(placed.left + placed.width! * placed.zoom).toBeCloseTo(920);
-    expect(placed.top + placed.height * placed.zoom).toBeCloseTo(528);
-  });
-
-  it("overhangs a hand counter too narrow for the words instead of cutting them", () => {
-    el('<button data-hand-chip data-box="900 500 90 28"></button>');
-    const placed = placeInPlate(tightBar(), "cityBlessing", 300, false);
-    if (!placed || placed === "none") throw new Error("no place over the hand counter");
-    expect(placed).toMatchObject({ form: "pill", zoom: 0.7, width: 351 });
-    expect(placed.left + 351 * 0.7).toBeCloseTo(990);
-  });
-
-  it("falls back above the action buttons only when neither the commander display nor Undo is shown", () => {
-    el('<div data-action-button-panel data-box="900 600 160 60"></div>');
-    const placed = placeInPlate(tightBar(), "cityBlessing", 300, false);
-    if (!placed || placed === "none") throw new Error("no place above the action buttons");
-    expect(placed).toMatchObject({ form: "pill", zoom: 1, top: 564 });
-    expect(placed.left + 351).toBeCloseTo(1060);
-  });
-
-  it.each([
-    ["commander display", '<div data-commander-home><button data-command-dock="player" data-box="940 560 48 48"></button></div>'],
-    ["Undo button", '<button data-undo-button data-box="940 560 40 24"></button>'],
-  ])("stays above the bar beside the action buttons when the %s is shown", (_name, extra) => {
-    el('<div data-action-button-panel data-box="900 600 160 60"></div>');
-    el(extra);
-    const placed = placeInPlate(tightBar(), "cityBlessing", 300, false);
-    if (!placed || placed === "none") throw new Error("no place above the bar");
-    expect(placed).toMatchObject({ form: "pill", zoom: 1, top: -36 });
-    expect(placed.left + 351).toBeCloseTo(896);
-  });
-
-  it("draws a label that leaves its plate on the page's top layer, where the action rail cannot cover it", () => {
-    el('<button data-hand-chip data-box="800 500 120 28"></button>');
-    // Your bar with no room for the words anywhere in it.
-    render(
-      <div data-player-bar-slot="" data-box="0 0 300 30">
-        <div data-player-hud="0" data-box="0 0 300 30">
-          <div data-two-mains="">
-            <div data-hud-plate="" data-box="0 0 200 30">
-              <div className="two-mains-left"><i data-hud-target="" data-box="28 0 60 30" /></div>
-              <i className="two-mains-who" data-box="100 2 60 14" /><i className="two-mains-steps" data-box="170 0 30 30" />
-            </div>
-          </div>
-          <MomentCueLabel slot={0} />
-        </div>
-      </div>,
+    const keeps = momentKeepsOut();
+    const table = momentTableKeepsOut();
+    const hand = table.filter((box) => Math.abs(box.width - 90) < 0.01);
+    expect(hand).toHaveLength(7);
+    expect(Math.min(...hand.map((box) => box.top))).toBe(600 - HAND_GAP_PX - HAND_HOVER_ALLOWANCE_PX);
+    const place = placeBigMoment(
+      { x: 350, y: 720, size: 24 }, new DOMRect(200, 700, 300, 40), { width: 80, height: 28 }, keeps, table, BIG_SCALE,
     );
-    show({ slot: 0, moment: "cityBlessing" });
-    const label = document.querySelector("[data-moment-cue][data-form]")!;
-    expect(label.parentElement).toBe(document.body);
-    expect(label).toHaveClass("fixed", "z-[45]");
+    expect(place).not.toBeNull();
+    expect(place!.top + place!.height).toBeLessThanOrEqual(600 - HAND_GAP_PX - HAND_HOVER_ALLOWANCE_PX);
+  });
+});
+
+describe("the day/night label", () => {
+  it("turns from the old face to the new one while it flips", () => {
+    useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
+    render(<DayNightBadge />);
+    show({ slot: "table", moment: "night", phase: "flip", turnsOver: true });
+    expect(screen.getByRole("img", { name: "Night" })).toHaveTextContent("🌙☀");
+    show({ slot: "table", moment: "night", phase: "label" });
+    expect(screen.getByRole("img", { name: "Night" })).toHaveTextContent(/^🌙$/);
+    expect(label()).toHaveTextContent("Night");
   });
 
-  it("puts a phone opponent's pill under their plate, inside the window", () => {
-    const placed = placeUnderPlate(el('<div data-box="0 0 90 30"></div>'), 60);
-    expect(placed).toMatchObject({ form: "pill", outside: true, left: 4, top: 34, art: "left" });
-  });
-
-  it("covers the hand counter on an upright phone", () => {
-    expect(placeOnHandChip(el('<button data-box="10 700 120 26"></button>'), 60)).toMatchObject({ form: "pill", width: 120, height: 32 });
-    expect(placeOnHandChip(el("<button></button>"), 60)).toBeNull();
-  });
-
-  it("day and night cover the hand counter beside their badge, and cover nothing else", () => {
+  it("covers the hand counter beside its badge, and covers nothing else", () => {
     const row = el(`<div data-corner-controls><div data-tap-through><button data-hand-chip data-box="800 100 90 28"></button><span data-box="896 102 24 24"></span></div></div>`);
     const badge = row.querySelector<HTMLElement>("span")!;
     expect(placeAtTableBadge(badge, 40)).toMatchObject({ form: "pill", art: "right", left: 28 - 125 });
@@ -394,108 +377,39 @@ describe("where a label goes", () => {
   });
 });
 
-describe("the table's badge", () => {
-  it("turns from the old face to the new one while it flips", () => {
-    useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
-    render(<DayNightBadge />);
-    show({ slot: "table", moment: "night", phase: "flip", turnsOver: true });
-    expect(screen.getByRole("img", { name: "Night" })).toHaveTextContent("🌙☀");
-    expect(animations).toHaveLength(2);
-    show({ slot: "table", moment: "night", phase: "label" });
-    expect(screen.getByRole("img", { name: "Night" })).toHaveTextContent(/^🌙$/);
-  });
-});
-
-describe("the layer between the plates", () => {
-  const plates = (...seats: number[]) => seats.forEach((seat) =>
-    el(`<div data-player-hud="${seat}" data-box="${seat * 200} 0 100 40"></div>`));
-
-  it("flies the art to the new holder, whose badge waits for it", () => {
-    plates(0, 1);
-    render(<MomentCueLayer />);
-    show({ phase: "travel", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() });
-    expect(document.querySelector("[data-moment-flight='monarch']")).not.toBeNull();
-    expect(screen.getByTestId("moment-cue-layer").querySelector("style")?.textContent).toContain('[data-designation="monarch"]{opacity:0}');
-    expect(String(animations.at(-1)!.frames.at(-1)!.transform)).toContain("translate(238px");
-    show({ phase: "label" });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-  });
-
-  it("flies to where the badge is once its row has settled", () => {
-    plates(0, 1);
-    render(<MomentCueLayer />);
-    mount({ phase: "travel", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() });
-    move('[data-player-hud="1"]', "300 0 100 40");
-    drawFrame();
-    expect(String(animations.at(-1)!.frames.at(-1)!.transform)).toContain("translate(338px");
-  });
-
-  it("hides the badge only once its move starts, and shows it at once when the move is dropped", () => {
-    plates(0, 1);
-    render(<MomentCueLayer />);
-    const waiting = { slot: 0, phase: "travel" as const, running: false, from: { seat: 1, spot: null } };
-    const hidden = () => document.querySelector('[data-testid="moment-cue-layer"] style');
-    mount({}, waiting);
-    expect(hidden(), "it stands at its holder while the move waits").toBeNull();
-    mount({ phase: "fold" }, { ...waiting, running: true });
-    expect(hidden()?.textContent).toContain('[data-designation="monarch"]{opacity:0}');
-    mount({});
-    expect(hidden()).toBeNull();
-  });
-
-  it.each([["the old", [1]], ["the new", [0]]])("opens the label in place when %s plate is missing", (_name, seats) => {
-    plates(...seats);
-    render(<MomentCueLayer />);
-    show({ phase: "travel", from: { seat: 0, spot: null } });
-    expect(useMomentCues.getState().cues[0].phase).toBe("label");
-  });
-
-  it("only lights the badge up when the same player gets it again", () => {
-    plates(1);
-    render(<MomentCueLayer />);
-    show({ phase: "glow" });
-    const glow = document.querySelector<HTMLElement>("[data-moment-glow='monarch']")!;
-    expect(glow.style.left).toBe("238px");
-    move('[data-player-hud="1"]', "300 0 100 40");
-    drawFrame();
-    expect(glow.style.left).toBe("338px");
-    expect(label()).toBeNull();
-  });
-});
-
 describe("a label in every host that draws a seat or the table", () => {
   const seatsState = (seats: number, overrides: Partial<GameState> = {}) => buildGameState({
     players: Array.from({ length: seats }, (_, id) => buildPlayer({ id })),
     seat_order: Array.from({ length: seats }, (_, id) => id),
     ...overrides,
   });
-  const hosts: { name: string; slot: CueSlot; moment: Moment; mount: () => { container: HTMLElement } }[] = [
+  const hosts: { name: string; slot: CueSlot; moment: Moment; mount: () => void }[] = [
     {
       name: "the two-player opponent plate", slot: 1, moment: "monarch",
       mount: () => {
         useGameStore.setState({ gameState: seatsState(2) });
-        return render(<OpponentHud />);
+        render(<OpponentHud />);
       },
     },
     {
       name: "the opponent tabs", slot: 1, moment: "monarch",
       mount: () => {
         useGameStore.setState({ gameState: seatsState(4) });
-        return render(<OpponentHud />);
+        render(<OpponentHud />);
       },
     },
     {
       name: "the split opponent header", slot: 1, moment: "monarch",
       mount: () => {
         useGameStore.setState({ gameState: seatsState(4) });
-        return render(<OpponentSeatHeader playerId={1} />);
+        render(<OpponentSeatHeader playerId={1} />);
       },
     },
     {
       name: "the day/night badge", slot: "table", moment: "night",
       mount: () => {
         useGameStore.setState({ gameState: seatsState(2, { day_night: "Night" }) });
-        return render(<DayNightBadge />);
+        render(<DayNightBadge />);
       },
     },
   ];
@@ -506,11 +420,12 @@ describe("a label in every host that draws a seat or the table", () => {
     useGameStore.setState({ gameMode: null, waitingFor: null });
   });
 
-  it.each(hosts)("$name holds one label for its slot", ({ slot, moment, mount }) => {
+  it.each(hosts)("$name carries a label for its slot", ({ slot, moment, mount: renderHost }) => {
     act(() => useMomentCues.setState({
-      cues: [{ id: 1, slot, moment, phase: "label", running: true, queuedAt: 0 }],
+      cues: [{ id: 1, slot, moment, phase: slot === "table" ? "label" : "travel", running: true, queuedAt: 0 }],
     }));
-    const { container } = mount();
-    expect(container.querySelectorAll("[data-moment-cue]")).toHaveLength(1);
+    renderHost();
+    if (slot === "table") expect(document.querySelector(`[data-moment-cue="${moment}"]`)).not.toBeNull();
+    else expect(document.querySelector("[data-moment-word]")).not.toBeNull();
   });
 });

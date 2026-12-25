@@ -53,7 +53,7 @@ function cardObject(key: Card, id: number, owner: number, zone: string): Json {
 const HAND = 10;
 const STACK = 20;
 
-export type BigMoment = "initiative" | "blessing" | "night";
+export type BigMoment = "initiative" | "blessing" | "blessingStack" | "night";
 
 interface Scene {
   seats: number;
@@ -69,6 +69,8 @@ const SCENES: Record<BigMoment, Scene> = {
   initiative: { seats: 4, stack: [0, "seasoned dungeoneer"], extra: { initiative: 3 } },
   // blessing-you: seat 0 plays a tenth permanent with Ascend.
   blessing: { seats: 2, play: "arch of orazca" },
+  // A tenth permanent resolves into play (Twilight Prophet has Ascend) so the cue can start from a stack press.
+  blessingStack: { seats: 2, stack: [0, "twilight prophet"] },
   // night-falls: seat 0 casts Into the Night while it is day.
   night: { seats: 2, play: "into the night", extra: { day_night: "Day" } },
 };

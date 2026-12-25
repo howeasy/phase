@@ -14,8 +14,8 @@ import { skipsDrawMotion, subscribeDrawMotion } from "./cardFlightTiming.ts";
  * a cue only plays when the change happens live, and losing one does no harm.
  * Nothing in the game waits for a cue.
  *
- * Cues of one plate play one after another, those of different plates at the
- * same time. Day and night belong to the table and have a slot of their own.
+ * Seat cues play strictly one after another across every plate (including the
+ * glide and tail). Day and night belong to the table and have a slot of their own.
  */
 
 /** Designations a player has. Their names are also their badges' art and locale keys. */
@@ -41,10 +41,20 @@ export interface MomentCue {
   turnsOver?: boolean;
   /** The day/night before this table cue. */
   previous?: DayNight | null;
+  /** A seat's label clock has started, after its emblem was placed. */
+  armed?: boolean;
+  /** The emblem has arrived at its badge: the badge shows beneath it during the fold tail. */
+  arrived?: boolean;
 }
 
-/** Phase lengths at speed 1, from the approved mock-up. */
+/** Phase lengths at speed 1, from the approved mock-up. Day/night keeps its label and fold. */
 export const CUE_PHASE_MS: Record<CuePhase, number> = { travel: 560, flip: 320, glow: 900, label: 1400, fold: 340 };
+/** The big emblem's own timings at speed 1. */
+export const BIG_EMBLEM_MS = { appear: 220, hold: 900, glide: 400, tail: 50, wordFade: 200 } as const;
+/** A seat's big-emblem cue: label is grow-in + hold, fold is glide + tail. */
+export const SEAT_CUE_MS = { label: BIG_EMBLEM_MS.appear + BIG_EMBLEM_MS.hold, fold: BIG_EMBLEM_MS.glide + BIG_EMBLEM_MS.tail } as const;
+/** How long a seat's label waits for its plate to settle before the cue is skipped and the badge shows. */
+export const SEAT_PLACE_LIMIT_MS = 600;
 const NEXT_PHASE: Record<CuePhase, CuePhase | null> = { travel: "label", flip: "label", glow: null, label: "fold", fold: null };
 
 /** How long the night background takes to come or go, and any fade under reduced motion. */
@@ -78,6 +88,8 @@ interface Clock {
   /** What is left of the phase, at speed 1. */
   leftMs: number;
   pace: number;
+  /** When the emblem lands, for a seat's fold tail. */
+  arrival?: { timer: ReturnType<typeof setTimeout>; since: number; leftMs: number };
 }
 
 const clocks = new Map<number, Clock>();
@@ -128,14 +140,50 @@ const isGameOver = (state: { type: string } | null | undefined) => state?.type =
 
 function stopClock(id: number): void {
   const clock = clocks.get(id);
-  if (clock) clearTimeout(clock.timer);
+  if (!clock) return;
+  clearTimeout(clock.timer);
+  if (clock.arrival) clearTimeout(clock.arrival.timer);
   clocks.delete(id);
 }
 
-function startClock(id: number, leftMs: number): void {
+/** The emblem of a seat's fold has reached its badge: reveal the badge beneath it for the tail. */
+function markArrived(id: number): void {
+  const clock = clocks.get(id);
+  if (clock) clock.arrival = undefined;
+  const { cues } = useMomentCues.getState();
+  const cue = cues.find((other) => other.id === id && other.running && other.phase === "fold");
+  if (!cue || cue.arrived) return;
+  useMomentCues.setState({ cues: cues.map((other) => (other.id === id ? { ...other, arrived: true } : other)) });
+}
+
+function startClock(id: number, leftMs: number, arrivalMs?: number): void {
   stopClock(id);
   const pace = cuePace();
-  clocks.set(id, { timer: setTimeout(() => endPhase(id), leftMs * pace), since: performance.now(), leftMs, pace });
+  const now = performance.now();
+  const clock: Clock = { timer: setTimeout(() => endPhase(id), leftMs * pace), since: now, leftMs, pace };
+  if (arrivalMs !== undefined) {
+    clock.arrival = { timer: setTimeout(() => markArrived(id), arrivalMs * pace), since: now, leftMs: arrivalMs };
+  }
+  clocks.set(id, clock);
+}
+
+/** Start the clock of the phase `cue` is in. A seat's label first waits for its emblem to be placed. */
+function armPhaseClock(cue: MomentCue): void {
+  if (cue.slot !== "table" && cue.phase === "label") {
+    startClock(cue.id, SEAT_PLACE_LIMIT_MS);
+    return;
+  }
+  let ms = CUE_PHASE_MS[cue.phase];
+  if (cue.slot !== "table" && (cue.phase === "label" || cue.phase === "fold")) ms = SEAT_CUE_MS[cue.phase];
+  const arrival = cue.slot !== "table" && cue.phase === "fold" && !skipsDrawMotion() ? BIG_EMBLEM_MS.glide : undefined;
+  startClock(cue.id, ms, arrival);
+}
+
+/** How much of cue `id`'s phase is left at speed 1; null when it has no clock. */
+export function cuePhaseLeftMs(id: number): number | null {
+  const clock = clocks.get(id);
+  if (!clock) return null;
+  return Math.max(0, clock.leftMs - (performance.now() - clock.since) / clock.pace);
 }
 
 /** A running cue waits again from its first phase while a dialog is open. */
@@ -147,7 +195,8 @@ function pauseRunningCues(): void {
   if (running.some((cue) => cue.slot === "table")) { stopClock(NIGHT_FADE_ID); useMomentCues.setState({ nightFade: null }); }
   const first = (cue: MomentCue): CuePhase =>
     cue.slot === "table" ? "flip" : cue.from ? "travel" : cue.phase === "glow" ? "glow" : "label";
-  useMomentCues.setState({ cues: cues.map((cue) => cue.running ? { ...cue, running: false, phase: first(cue) } : cue) });
+  useMomentCues.setState({ cues: cues.map((cue) => cue.running
+    ? { ...cue, running: false, phase: first(cue), armed: false, arrived: false } : cue) });
 }
 
 function dropCues(drop: (cue: MomentCue) => boolean): void {
@@ -161,9 +210,11 @@ function dropCues(drop: (cue: MomentCue) => boolean): void {
 
 function setPhase(id: number, phase: CuePhase): void {
   const { cues } = useMomentCues.getState();
-  if (!cues.some((cue) => cue.id === id && cue.running)) return;
-  useMomentCues.setState({ cues: cues.map((cue) => (cue.id === id ? { ...cue, phase } : cue)) });
-  startClock(id, CUE_PHASE_MS[phase]);
+  const cue = cues.find((other) => other.id === id && other.running);
+  if (!cue) return;
+  const next = { ...cue, phase, armed: false, arrived: false };
+  useMomentCues.setState({ cues: cues.map((other) => (other.id === id ? next : other)) });
+  armPhaseClock(next);
   startWaiting();
 }
 
@@ -176,6 +227,11 @@ function endPhase(id: number): void {
   }
   const cue = useMomentCues.getState().cues.find((other) => other.id === id && other.running);
   if (!cue) return;
+  // A seat's label waits for its emblem to be placed; if that never happens, skip the cue and show the badge.
+  if (cue.slot !== "table" && cue.phase === "label" && !cue.armed) {
+    dropCues((other) => other.id === id);
+    return;
+  }
   const next = NEXT_PHASE[cue.phase];
   if (next) setPhase(id, next);
   else dropCues((other) => other.id === id);
@@ -183,15 +239,25 @@ function endPhase(id: number): void {
 
 /** The art has nowhere to fly from or to: the label opens in place. */
 export function skipCueTravel(id: number): void {
-  if (useMomentCues.getState().cues.some((cue) => cue.id === id && cue.phase === "travel")) endPhase(id);
+  const { cues } = useMomentCues.getState();
+  if (!cues.some((cue) => cue.id === id && cue.phase === "travel")) return;
+  // Without a flight, the label grows in at the rest spot instead of treating the cue as travelled.
+  useMomentCues.setState({ cues: cues.map((cue) => (cue.id === id ? { ...cue, from: undefined } : cue)) });
+  endPhase(id);
 }
 
-/** No room for the label: the seat's badge glows instead, and a day/night badge has already turned. */
+/** No emblem can be placed (or the table's label has no room): skip the cue and show the badge. */
 export function skipCueLabel(id: number): void {
-  const cue = useMomentCues.getState().cues.find((other) => other.id === id && other.phase === "label");
-  if (!cue) return;
-  if (cue.slot === "table") dropCues((other) => other.id === id);
-  else setPhase(id, "glow");
+  dropCues((other) => other.id === id);
+}
+
+/** The big emblem is placed: start the seat's label clock now, not when the cue first ran. */
+export function placeCueLabel(id: number): void {
+  const { cues } = useMomentCues.getState();
+  const cue = cues.find((other) => other.id === id && other.running && other.phase === "label");
+  if (!cue || cue.slot === "table" || cue.armed) return;
+  useMomentCues.setState({ cues: cues.map((other) => (other.id === id ? { ...other, armed: true } : other)) });
+  startClock(id, SEAT_CUE_MS.label);
 }
 
 /** Where the art of a travelling cue takes off, or null when that place is gone. */
@@ -201,29 +267,37 @@ export function travelStart(cue: MomentCue): MomentSpot | null {
   return (fresh ? cue.from.spot : null) ?? momentSpot(cue.from.seat, cue.moment);
 }
 
-/** Start the first cue of every idle plate. A designation that changes hands
- *  twice moves in order: a move waits until the one before it folds away. */
+/**
+ * Start the next cue of the table and the first seat cue (only one runs at a
+ * time, across every plate, including its glide and tail). A table cue never
+ * waits for a seat cue.
+ */
 function startWaiting(): void {
   if (useCueHold.getState().held) return;
   const { cues } = useMomentCues.getState();
   const latest = performance.now() - LATE_CUE_MS * Math.max(1, cuePace());
   const kept = cues.filter((cue) => cue.running || cue.queuedAt >= latest);
-  const busy = new Set(kept.filter((cue) => cue.running).map((cue) => cue.slot));
+  const busyTable = new Set(kept.filter((cue) => cue.running && cue.slot === "table").map((cue) => cue.slot));
+  let busySeat = kept.some((cue) => cue.running && cue.slot !== "table");
   const started: number[] = [];
-  const next = kept.map((cue, index) => {
-    if (cue.running || busy.has(cue.slot)) return cue;
-    busy.add(cue.slot);
-    if (cue.moment !== "cityBlessing" && kept.slice(0, index).some((earlier) =>
-      earlier.moment === cue.moment && !(earlier.running && earlier.phase === "fold"))) return cue;
+  const next = kept.map((cue) => {
+    if (cue.running) return cue;
+    if (cue.slot === "table") {
+      if (busyTable.has(cue.slot)) return cue;
+      busyTable.add(cue.slot);
+    } else {
+      if (busySeat) return cue;
+      busySeat = true;
+    }
     started.push(cue.id);
     const still = skipsDrawMotion() && (cue.phase === "travel" || cue.phase === "flip");
-    return { ...cue, running: true, phase: still ? "label" as const : cue.phase };
+    return { ...cue, running: true, phase: still ? "label" as const : cue.phase, armed: false, arrived: false };
   });
   if (started.length === 0 && kept.length === cues.length) return;
   const table = next.some((cue) => started.includes(cue.id) && cue.slot === "table");
   const ms = skipsDrawMotion() ? REDUCED_FADE_MS : NIGHT_FADE_MS;
   useMomentCues.setState(table ? { cues: next, nightFade: { ms } } : { cues: next });
-  for (const cue of next) if (started.includes(cue.id)) startClock(cue.id, CUE_PHASE_MS[cue.phase]);
+  for (const cue of next) if (started.includes(cue.id)) armPhaseClock(cue);
   if (table) startClock(NIGHT_FADE_ID, ms);
 }
 
@@ -283,7 +357,7 @@ function releaseHeldCues(): void {
   const merged = new Map<number, MomentCue>();
   for (const { first, last } of groups.values()) {
     const cue = mergedCue(first, last, state);
-    if (cue) merged.set(first.id, { ...cue, queuedAt: closeAt });
+    if (cue) merged.set(first.id, { ...cue, queuedAt: closeAt, armed: false, arrived: false });
   }
   useMomentCues.setState({ cues: cues.flatMap((cue) => cue.running ? [cue] : merged.has(cue.id) ? [merged.get(cue.id)!] : []) });
   startWaiting();
@@ -449,8 +523,13 @@ export function startMomentCues(): () => void {
         cancelMomentCues();
         return;
       }
-      for (const [id, { since, leftMs, pace }] of [...clocks]) {
-        startClock(id, Math.max(0, leftMs - (performance.now() - since) / pace));
+      const now = performance.now();
+      for (const [id, clock] of [...clocks]) {
+        const leftMs = Math.max(0, clock.leftMs - (now - clock.since) / clock.pace);
+        const arrivalMs = clock.arrival
+          ? Math.max(0, clock.arrival.leftMs - (now - clock.arrival.since) / clock.pace)
+          : undefined;
+        startClock(id, leftMs, arrivalMs);
       }
     }),
     subscribeDrawMotion(() => {

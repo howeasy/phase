@@ -4,7 +4,6 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { useHandArea } from "../../hooks/useHandArea.ts";
-import { MomentCueLabel } from "../hud/MomentCueLabel.tsx";
 
 /**
  * Hand-size chip that opens the full hand. `compact` (short landscape screens)
@@ -57,7 +56,6 @@ export function HandBadge({
       </svg>
       {compact ? handSize : t("hand.handLabel", { count: handSize })}
       {wingCount > 0 && <span className="text-cyan-300">+{wingCount}</span>}
-      <MomentCueLabel slot={playerId} />
     </button>
   );
 }

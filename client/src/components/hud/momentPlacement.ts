@@ -10,10 +10,9 @@ export interface MomentSpot {
   size: number;
 }
 
-/** Where a label goes, in px of the box it is positioned in. */
+/** Where a day/night label goes, in px of the box it is positioned in. */
 export interface MomentPlacement {
-  /** `pill`: art and words. `strip`: words alone, along the lower edge of the plate. */
-  form: "pill" | "strip";
+  form: "pill";
   left: number;
   top: number;
   /** A fixed width where the label covers something of that width, in px before `zoom`. */
@@ -26,31 +25,115 @@ export interface MomentPlacement {
   outside?: true;
 }
 
-/** Sizes of the approved mock-up. */
+/** Where the big emblem and its words rest, in viewport px. */
+export interface BigPlacement {
+  left: number;
+  top: number;
+  size: number;
+  width: number;
+  height: number;
+  /** The emblem's centre inside its box, where scale and the glide pivot. */
+  originX: number;
+  originY: number;
+  /** The straight line from the rest centre to the badge centre. */
+  dx: number;
+  dy: number;
+  endScale: number;
+  nameOnLeft: boolean;
+  stacked: boolean;
+  showName: boolean;
+}
+
+interface BigBox { left: number; top: number; right: number; bottom: number }
+interface BigSize { width: number; height: number }
+
+interface BigLayout {
+  width: number;
+  height: number;
+  originX: number;
+  originY: number;
+  nameOnLeft: boolean;
+  stacked: boolean;
+  showName: boolean;
+  /** The resting box and the word must stay on free table (no cards, hand or stack). */
+  freeTable: boolean;
+}
+
+/** Sizes of the approved mock-up's day/night label. */
 export const PILL_HEIGHT_PX = 32;
-export const STRIP_HEIGHT_PX = 14;
-/** The lowest strip its words still fit in. */
-const MIN_STRIP_HEIGHT_PX = 12;
 /** What a pill adds to its words: art, gap, padding and border. */
 const PILL_EXTRA_PX = 51;
-const STRIP_EXTRA_PX = 12;
-/** Strip words are 11px, a pill's 14px. */
-const STRIP_TEXT_RATIO = 11 / 14;
-/** An opponent's strip may shrink until its words show at 9px. */
-const MIN_STRIP_ZOOM = 9 / 11;
-/** The art's centre, from the pill's end. */
-const PILL_ART_CENTRE_PX = 16;
 /** Below this the words are too small to read. */
 const MIN_ZOOM = 0.7;
 const GAP_PX = 4;
-/** The width the menu button takes of the first split header, which it is drawn over. */
-const MENU_BUTTON_PX = 34;
 /** A seat's life total, or the clock the Horde has instead. */
 const LIFE = "[data-life-total], [data-testid^='horde-clock-']";
+/** A seat's name: the HUD plate's name row, a split header's name, an opponent tab's, or the bar's turn owner. */
+const NAME = "[data-hud-name-row] > span[title], [data-seat-name], [data-opponent-tab-name], .two-mains-who";
+/** The docked bar: its own box, so the big emblem rests beside or above it, never on it. */
+const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
+/** Cards and the stack panel: table space the big emblem must not rest over. */
+const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-testid='stack-panel'], [data-stack-entry]";
+
+/** The big emblem's size against the badge it shrinks into. On a phone it is larger only when it still clears every name and life total. */
+export const BIG_SCALE = 2.5;
+export const BIG_PHONE_SCALE = 3;
+const BIG_EDGE_PX = 8;
+export const BIG_GAP_PX = 8;
+/** Clearance from the plate and from a name or life total. */
+const BIG_CLEAR_PX = 12;
+const BIG_KEEP_PX = 1;
+const BIG_SEARCH_STEPS = 12;
+
+/**
+ * Hand cards get extra clearance: a visible gap above them, plus the 50px the
+ * slim hand lifts when it is raised. Other table obstacles keep 1px.
+ */
+export const HAND_GAP_PX = 16;
+export const HAND_HOVER_ALLOWANCE_PX = 50;
+const HAND_LIFT_PX = HAND_GAP_PX + HAND_HOVER_ALLOWANCE_PX;
 
 const isShown = (node: Element | null | undefined): node is Element => !!node && node.getBoundingClientRect().width > 0;
+const shownIn = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].filter(isShown);
 
-const shownIn = (root: Element, selector: string) => [...root.querySelectorAll(selector)].filter(isShown);
+function visibleBoxes(selector: string): DOMRect[] {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  return [...shownIn(document, selector)]
+    .map((node) => node.getBoundingClientRect())
+    .filter((box) => box.width > 0 && box.height > 0 && box.right > 0 && box.left < width && box.bottom > 0 && box.top < height);
+}
+
+/** A hand card's keep box, lifted by the visible gap and the raise/hover height it can reach. */
+function liftedHandBox(box: DOMRect): DOMRect {
+  return new DOMRect(box.x, box.y - HAND_LIFT_PX, box.width, box.height + HAND_LIFT_PX);
+}
+
+/**
+ * The boxes of every visible player name and life total (or Horde clock) on the
+ * screen, in viewport px, plus every visible button, the docked bar, and the
+ * desktop own hand cards with their raised/hover allowance. The big emblem and
+ * its words are kept clear of all of them, so a raised plate never covers a
+ * neighbour's name or life total either.
+ */
+export function momentKeepsOut(): DOMRect[] {
+  return [
+    ...visibleBoxes(NAME), ...visibleBoxes(LIFE), ...visibleBoxes("button"), ...visibleBoxes(DOCKED_BAR),
+    ...visibleBoxes("[data-hand-card]").map(liftedHandBox),
+  ];
+}
+
+/** The table's occupied boxes: battlefield cards, hand cards and the stack panel. Hand cards carry their extra clearance. */
+export function momentTableKeepsOut(): DOMRect[] {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  return [...shownIn(document, TABLE_OBSTACLES)]
+    .map((node) => {
+      const box = node.getBoundingClientRect();
+      return node.matches("[data-hand-card]") ? liftedHandBox(box) : box;
+    })
+    .filter((box) => box.width > 0 && box.height > 0 && box.right > 0 && box.left < width && box.bottom > 0 && box.top < height);
+}
 
 /** The one plate that stands for a seat when it is drawn twice (a board header and a tab). */
 export function seatPlate(seat: PlayerId): HTMLElement | null {
@@ -78,8 +161,10 @@ export function momentSpot(seat: PlayerId, moment: Moment): MomentSpot | null {
   return { x: life ? box.right + 14 * scale : box.left + box.width / 2, y: box.top + box.height / 2, size };
 }
 
+interface Box { left: number; right: number; top: number; bottom: number }
+
 /** Reads boxes in px of `root`, whatever zoom or scale it is drawn at. */
-function boxesIn(root: HTMLElement) {
+function boxesIn(root: HTMLElement): (node: Element) => Box {
   const origin = root.getBoundingClientRect();
   const scale = origin.width / (root.offsetWidth || 1);
   return (node: Element) => {
@@ -92,204 +177,152 @@ function boxesIn(root: HTMLElement) {
     };
   };
 }
-type Box = ReturnType<ReturnType<typeof boxesIn>>;
 /** Neighbours that only touch, give or take rounding, do not overlap. */
 const overlap = (a: Box, b: Box) => a.left < b.right - 2 && a.right > b.left + 2 && a.top < b.bottom - 2 && a.bottom > b.top + 2;
 
-/** Clearance kept from the bar's edges and from other words in it. */
-const BAR_GAP_PX = 2;
-const ACTION_BUTTONS = "[data-action-button-panel]";
-const COMMANDER_DISPLAY = "[data-commander-home] [data-command-dock]";
-const UNDO_BUTTON = "[data-undo-button]";
-const HAND_CHIP = "[data-hand-chip]";
-const STATUS_ROW = "[data-testid='action-rail-status-row']";
+const hitsKeep = (box: BigBox, keep: DOMRect) =>
+  box.left < keep.right + BIG_KEEP_PX && box.right > keep.left - BIG_KEEP_PX
+  && box.top < keep.bottom + BIG_KEEP_PX && box.bottom > keep.top - BIG_KEEP_PX;
 
-let inkContext: CanvasRenderingContext2D | null | undefined;
+/**
+ * Where the big emblem and its words go. Tiers: (a) emblem and word beside it on free table,
+ * (b) word under the emblem on free table, (c) emblem only. A box covers none of `keeps`
+ * (names, life totals, buttons, the docked bar) at rest, and the straight glide line at
+ * badge size covers none of the keeps the final badge itself does not touch. The closest
+ * box to the plate wins.
+ */
+export function placeBigMoment(
+  spot: MomentSpot, plate: DOMRect, name: BigSize,
+  keeps: readonly DOMRect[], table: readonly DOMRect[], scale: number,
+): BigPlacement | null {
+  const viewW = window.innerWidth;
+  const viewH = window.innerHeight;
+  const size = spot.size * scale;
+  const endScale = spot.size / size;
+  const endHalf = spot.size / 2;
+  const finalBadge: BigBox = { left: spot.x - endHalf, top: spot.y - endHalf, right: spot.x + endHalf, bottom: spot.y + endHalf };
+  // A keep that the badge itself already sits on (the docked bar behind its badge, a name row
+  // it nests in) cannot veto the glide onto that badge.
+  const pathKeeps = keeps.filter((keep) => !hitsKeep(finalBadge, keep));
+  const inWindow = (box: BigBox) => box.left >= 0 && box.top >= 0 && box.right <= viewW && box.bottom <= viewH;
+  const touched = (box: BigBox, list: readonly DOMRect[]) => list.some((keep) => hitsKeep(box, keep));
+  const overPlate = (box: BigBox) => box.left < plate.right && box.right > plate.left && box.top < plate.bottom && box.bottom > plate.top;
+  const centerX = plate.left + plate.width / 2;
+  const centerY = plate.top + plate.height / 2;
+  const fits = (layout: BigLayout) => layout.width <= viewW - 2 * BIG_EDGE_PX && layout.height <= viewH - 2 * BIG_EDGE_PX;
+  const boxAt = (x: number, y: number, half: number): BigBox => ({ left: x - half, top: y - half, right: x + half, bottom: y + half });
 
-/** The box of an element's glyphs, not the line box it sits in. Falls back to the element's box without a canvas. */
-function inkIn(box: (node: Element) => Box) {
-  if (inkContext === undefined) {
-    try {
-      inkContext = document.createElement("canvas").getContext("2d");
-    } catch {
-      inkContext = null;
-    }
-  }
-  const ctx = inkContext;
-  return (el: Element): Box => {
-    const area = box(el);
-    const text = el.textContent?.trim();
-    if (!ctx || !text) return area;
-    const style = getComputedStyle(el);
-    ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    const m = ctx.measureText(text);
-    // Not in every DOM lib yet; absent where unsupported, so fall back to the font's nominal size.
-    const metrics = m as TextMetrics & { fontBoundingBoxAscent?: number; fontBoundingBoxDescent?: number };
-    const fontSize = parseFloat(style.fontSize) || 0;
-    const ascent = metrics.fontBoundingBoxAscent ?? fontSize * 0.8;
-    const descent = metrics.fontBoundingBoxDescent ?? fontSize * 0.2;
-    const baseline = (area.top + area.bottom) / 2 + (ascent - descent) / 2;
-    return {
-      left: area.left - m.actualBoundingBoxLeft,
-      right: area.left + m.actualBoundingBoxRight,
-      top: baseline - m.actualBoundingBoxAscent,
-      bottom: baseline + m.actualBoundingBoxDescent,
+  const search = (layout: BigLayout, checkPath: boolean): BigPlacement | null => {
+    if (!fits(layout)) return null;
+    const { width, height, originX, originY } = layout;
+    const resting = layout.freeTable ? [...keeps, ...table] : keeps;
+    const fit = (left: number, top: number): BigPlacement | null => {
+      const right = left + width;
+      const bottom = top + height;
+      if (left < BIG_EDGE_PX || top < BIG_EDGE_PX || right > viewW - BIG_EDGE_PX || bottom > viewH - BIG_EDGE_PX) return null;
+      const box = { left, top, right, bottom };
+      // Above or below the plate, never over it.
+      if (overPlate(box)) return null;
+      if (touched(box, keeps) || (layout.freeTable && touched(box, table))) return null;
+      const dx = spot.x - (left + originX);
+      const dy = spot.y - (top + originY);
+      if (checkPath) {
+        // One straight eased line: the centre moves to the badge while the emblem shrinks to badge size.
+        for (let step = 0; step <= BIG_SEARCH_STEPS; step += 1) {
+          const t = step / BIG_SEARCH_STEPS;
+          const half = (size + (spot.size - size) * t) / 2;
+          const along = boxAt(left + originX + dx * t, top + originY + dy * t, half);
+          if (touched(along, pathKeeps) || !inWindow(along)) return null;
+        }
+      }
+      return { left, top, size, width, height, originX, originY, dx, dy, endScale, nameOnLeft: layout.nameOnLeft, stacked: layout.stacked, showName: layout.showName };
     };
+    const xs = new Set<number>();
+    const ys = new Set<number>();
+    const addX = (value: number) => xs.add(Math.round(value));
+    const addY = (value: number) => ys.add(Math.round(value));
+    addX(BIG_EDGE_PX);
+    addX(viewW - BIG_EDGE_PX - width);
+    addX(plate.left);
+    addX(plate.right - width);
+    addX(centerX - width / 2);
+    addX(plate.right + BIG_CLEAR_PX);
+    addX(plate.left - BIG_CLEAR_PX - width);
+    const clearObstacles = layout.freeTable ? [...keeps, ...table] : keeps;
+    for (const keep of clearObstacles) {
+      addX(keep.left - BIG_CLEAR_PX - width);
+      addX(keep.right + BIG_CLEAR_PX);
+      addX((keep.left + keep.right) / 2 - width / 2);
+    }
+    for (const ex of [spot.x, spot.x - size / 2, spot.x + size / 2, spot.x + size / 2 + BIG_GAP_PX]) addX(ex - originX);
+    addY(BIG_EDGE_PX);
+    addY(viewH - BIG_EDGE_PX - height);
+    addY(plate.top);
+    addY(plate.bottom - height);
+    addY(centerY - height / 2);
+    addY(plate.top - BIG_CLEAR_PX - height);
+    addY(plate.bottom + BIG_CLEAR_PX);
+    for (const keep of clearObstacles) {
+      addY(keep.top - BIG_CLEAR_PX - height);
+      addY(keep.bottom + BIG_CLEAR_PX);
+      addY((keep.top + keep.bottom) / 2 - height / 2);
+    }
+    addY(spot.y - height / 2);
+    let best: { place: BigPlacement; cost: number } | null = null;
+    for (const top of ys) {
+      for (const left of xs) {
+        const place = fit(left, top);
+        if (!place) continue;
+        // Sit as close to the plate's centre as the clear space allows.
+        const cost = (left + place.originX - centerX) ** 2 + (top + place.originY - centerY) ** 2;
+        if (!best || cost < best.cost - 0.5) best = { place, cost };
+      }
+    }
+    return best?.place ?? null;
   };
-}
-
-/**
- * The label in a seat's plate. `"none"` when there is no room that keeps life,
- * turn and step readable; null when the plate is not laid out.
- */
-export function placeInPlate(root: HTMLElement, moment: Moment, textPx: number, phone: boolean): MomentPlacement | "none" | null {
-  if (!isShown(root)) return null;
-  if (root.querySelector("[data-two-mains]")) {
-    const inBar = placeInBar(root, moment, textPx);
-    return inBar === "none" ? placeOwnFallback(root, textPx) : inBar;
-  }
-  const box = boxesIn(root);
-  // A two-player plate is drawn smaller than the element that holds it.
-  const plate = box(shownIn(root, "[data-hud-plate]")[0] ?? root);
-  // An absolute child is placed inside the border.
-  const inRoot = (left: number, top: number) => ({ left: left - root.clientLeft, top: top - root.clientTop });
-  const life = shownIn(root, LIFE).map(box);
-  const lifeRight = Math.max(0, ...life.map((item) => item.right));
-  const kick = shownIn(root, ":scope > button:not([data-hud-target])").map(box);
-  const end = Math.min(plate.right, ...kick.map((item) => item.left)) - GAP_PX;
-  // A tab is too narrow for a pill beside its life total and kick mark.
-  if (!phone && root.tagName !== "BUTTON" && life.length > 0 && plate.bottom - plate.top >= PILL_HEIGHT_PX) {
-    const width = textPx + PILL_EXTRA_PX;
-    const badge = shownIn(root, `[data-designation="${moment}"]`).map(box)[0];
-    const left = Math.min(badge ? (badge.left + badge.right) / 2 - PILL_ART_CENTRE_PX : lifeRight + 10, end - width);
-    if (left >= lifeRight + 2) {
-      const top = Math.min(plate.bottom - PILL_HEIGHT_PX, Math.max(plate.top, (life[0].top + life[0].bottom) / 2 - PILL_HEIGHT_PX / 2));
-      return { form: "pill", ...inRoot(left, top), height: PILL_HEIGHT_PX, zoom: 1, art: "left" };
+  const bestOf = (layouts: readonly BigLayout[], checkPath: boolean): BigPlacement | null => {
+    let best: BigPlacement | null = null;
+    let bestCost = Infinity;
+    for (const layout of layouts) {
+      const place = search(layout, checkPath);
+      if (!place) continue;
+      const cost = (place.left + place.originX - centerX) ** 2 + (place.top + place.originY - centerY) ** 2;
+      if (cost < bestCost - 0.5) { best = place; bestCost = cost; }
     }
-  }
-  // A strip stays inside the plate: the line under it belongs to other notices.
-  const kept = [...life, ...shownIn(root, "[data-life-bar]").map(box)];
-  const start = root.closest("[data-split-seats] > :first-child") ? MENU_BUTTON_PX : plate.left;
-  // The limit is on the screen, so an enlarged plate allows more. Words are never cut: without room the badge only glows.
-  const minZoom = Math.min(1, (MIN_STRIP_ZOOM * root.offsetWidth) / root.getBoundingClientRect().width);
-  const zoomFor = (width: number) => Math.min(1, width / (textPx * STRIP_TEXT_RATIO + STRIP_EXTRA_PX));
-  const strip = (left: number, right: number, top: number, zoom: number): MomentPlacement => ({
-    form: "strip", ...inRoot(left, top), width: (right - left) / zoom, height: (plate.bottom - top) / zoom, zoom, art: "left",
-  });
-  const zoom = zoomFor(plate.right - start);
-  const top = Math.max(plate.bottom - STRIP_HEIGHT_PX * zoom, ...kept.map((item) => item.bottom + 1));
-  if (zoom >= minZoom && plate.bottom - top >= MIN_STRIP_HEIGHT_PX * zoom) return strip(start, plate.right, top, zoom);
-  // A single-row plate has no room under its life total: the strip goes beside it. In a tab the other side
-  // holds the button that removes the player.
-  const sides = [
-    [start, Math.min(...kept.map((item) => item.left)) - 2],
-    ...(root.tagName === "BUTTON" ? [] : [[Math.max(...kept.map((item) => item.right)) + 2, end]]),
-  ];
-  const side = sides.find(([left, right]) => zoomFor(right - left) >= minZoom);
-  if (!side) return "none";
-  const sideZoom = zoomFor(side[1] - side[0]);
-  return strip(side[0], side[1], plate.bottom - STRIP_HEIGHT_PX * sideZoom, sideZoom);
-}
+    return best;
+  };
 
-/**
- * Your own label in the docked bar, always at the full size of its form. Beside
- * the badge it would cover "Your turn", so it opens on the bar's empty run, left
- * of your portrait: a pill, or a strip where the bar is too low for one. Where
- * that run is too short it is a strip under the letters of "Your turn" and the
- * step name. `"none"` when none of these fits; the caller then goes outside the bar.
- */
-function placeInBar(root: HTMLElement, moment: Moment, textPx: number): MomentPlacement | "none" {
-  const box = boxesIn(root);
-  const bar = root.querySelector("[data-hud-plate]");
-  const slot = root.closest<HTMLElement>("[data-player-bar-slot]");
-  const identity = shownIn(root, ".two-mains-left [data-hud-target]").map(box)[0];
-  if (!bar || !slot || !identity) return "none";
-  const face = box(bar);
-  const scale = root.getBoundingClientRect().width / root.offsetWidth;
-  const start = box(slot).left + (parseFloat(getComputedStyle(slot).paddingLeft) || 0) / scale;
-  const room = face.bottom - face.top - 2 * BAR_GAP_PX;
-  const end = identity.left - 2 * GAP_PX;
-  const fitsRun = (width: number) => end - width >= start + 2 * GAP_PX;
-  const pill = textPx + PILL_EXTRA_PX;
-  if (room >= PILL_HEIGHT_PX && fitsRun(pill)) {
-    return {
-      form: "pill", left: end - pill, top: (face.top + face.bottom - PILL_HEIGHT_PX) / 2,
-      height: PILL_HEIGHT_PX, zoom: 1, art: "right",
-    };
-  }
-  if (room < STRIP_HEIGHT_PX) return "none";
-  const width = textPx * STRIP_TEXT_RATIO + STRIP_EXTRA_PX;
-  const strip = (left: number): MomentPlacement => ({
-    form: "strip", left, top: face.bottom - BAR_GAP_PX - STRIP_HEIGHT_PX, height: STRIP_HEIGHT_PX, zoom: 1, art: "left",
-  });
-  if (fitsRun(width)) return strip(end - width);
-  const words = shownIn(root, ".two-mains-who, .two-mains-step-slot").map(inkIn(box));
-  const badge = shownIn(root, `[data-designation="${moment}"]`).map(box)[0];
-  const steps = shownIn(root, ".two-mains-steps").map(box)[0];
-  const left = badge?.left ?? identity.right + GAP_PX;
-  const letters = Math.max(face.top, ...words.map((item) => item.bottom));
-  const clear = face.bottom - BAR_GAP_PX - STRIP_HEIGHT_PX >= letters + BAR_GAP_PX;
-  return clear && left + width <= (steps?.left ?? face.right) - BAR_GAP_PX ? strip(left) : "none";
-}
+  const besideW = size + BIG_GAP_PX + name.width;
+  const besideH = Math.max(size, name.height);
+  const beside: BigLayout[] = besideW <= viewW - 2 * BIG_EDGE_PX && besideH <= viewH - 2 * BIG_EDGE_PX
+    ? [false, true].map((nameOnLeft) => ({
+      width: besideW, height: besideH,
+      originX: nameOnLeft ? besideW - size / 2 : size / 2, originY: besideH / 2,
+      nameOnLeft, stacked: false, showName: true, freeTable: true,
+    }))
+    : [];
+  const stackedW = Math.max(size, name.width);
+  const stackedH = size + BIG_GAP_PX + name.height;
+  const stacked: BigLayout[] = stackedW <= viewW - 2 * BIG_EDGE_PX && stackedH <= viewH - 2 * BIG_EDGE_PX
+    ? [{ width: stackedW, height: stackedH, originX: stackedW / 2, originY: size / 2, nameOnLeft: false, stacked: true, showName: true, freeTable: true }]
+    : [];
+  const emblem: BigLayout = { width: size, height: size, originX: size / 2, originY: size / 2, nameOnLeft: false, stacked: false, showName: false, freeTable: false };
 
-/**
- * Never vanishing fallbacks: over the hand counter, above the action rail, or
- * above the bar beside it. The rail is painted above everything in the board, so
- * these are screen places, drawn on the page's top layer.
- */
-function placeOwnFallback(root: HTMLElement, textPx: number): MomentPlacement {
-  const rectOf = (node: Element) => node.getBoundingClientRect();
-  // The bar's own scale, so the words keep the size they have in the bar.
-  const zoom = rectOf(root).width / (root.offsetWidth || 1);
-  const width = (textPx + PILL_EXTRA_PX) * zoom;
-  const tall = PILL_HEIGHT_PX * zoom;
-  const pill = { form: "pill" as const, outside: true as const };
-  const chip = firstRendered(HAND_CHIP);
-  if (chip) {
-    const area = rectOf(chip);
-    const small = zoom * Math.max(MIN_ZOOM, Math.min(1, area.width / width));
-    const height = Math.max(PILL_HEIGHT_PX, area.height / small);
-    // Words are never cut: a counter too narrow for them is overhung on its left, where the board is.
-    const wide = Math.max(area.width / small, textPx + PILL_EXTRA_PX);
-    return {
-      ...pill, left: area.right - wide * small, top: (area.top + area.bottom) / 2 - (height * small) / 2,
-      width: wide, height, zoom: small, art: "left",
-    };
-  }
-  const panel = firstRendered(ACTION_BUTTONS);
-  const panelArea = panel && rectOf(panel);
-  if (panelArea && !firstRendered(COMMANDER_DISPLAY) && !firstRendered(UNDO_BUTTON)) {
-    // Above the chips over the buttons, so it covers none of them; ends where the buttons end.
-    const row = firstRendered(STATUS_ROW);
-    const above = Math.min(panelArea.top, row ? rectOf(row).top : panelArea.top);
-    return { ...pill, left: panelArea.right - width, top: above - GAP_PX - tall, height: PILL_HEIGHT_PX, zoom, art: "right" };
-  }
-  const bar = root.querySelector("[data-hud-plate]");
-  const surface = rectOf(bar && isShown(bar) ? bar : root);
-  const right = panelArea ? panelArea.left - GAP_PX : surface.right;
-  return { ...pill, left: right - width, top: surface.top - GAP_PX - tall, height: PILL_HEIGHT_PX, zoom, art: "right" };
-}
-
-/** An opponent's label on a phone, where their plate is too narrow for a pill: under the plate, over the board for a moment. */
-export function placeUnderPlate(root: HTMLElement, textPx: number): MomentPlacement {
-  const area = root.getBoundingClientRect();
-  const zoom = Math.max(MIN_ZOOM, Math.min(1, area.width / (root.offsetWidth || 1)));
-  const width = textPx + PILL_EXTRA_PX;
-  const centred = (area.left + area.right) / 2 - (width * zoom) / 2;
-  const left = Math.max(GAP_PX, Math.min(centred, window.innerWidth - width * zoom - GAP_PX));
-  return { form: "pill", outside: true, left, top: area.bottom + GAP_PX, height: PILL_HEIGHT_PX, zoom, art: "left" };
-}
-
-/** Your own label on an upright phone: over the hand counter, which it covers for a moment. */
-export function placeOnHandChip(chip: HTMLElement, textPx: number): MomentPlacement | null {
-  if (!isShown(chip)) return null;
-  const box = boxesIn(chip)(chip);
-  const zoom = Math.max(MIN_ZOOM, Math.min(1, box.right / (textPx + PILL_EXTRA_PX)));
-  const height = Math.max(PILL_HEIGHT_PX, box.bottom / zoom);
-  // The chip's border lies outside the box an absolute child is placed in.
+  // A phone puts the word under the emblem; elsewhere it goes beside it.
+  const narrow = window.matchMedia?.("(max-width: 640px)")?.matches ?? false;
+  const [first, second] = narrow ? [stacked, beside] : [beside, stacked];
+  const found = bestOf(first, true) ?? bestOf(second, true) ?? bestOf([emblem], true);
+  if (found) return found;
+  // Never nothing when the emblem alone can be shown: the emblem only, clear of every keep;
+  // where even its line is blocked, keep the resting place and glide straight to the badge.
+  const alone = bestOf([emblem], false);
+  if (alone) return alone;
+  const left = Math.min(Math.max(BIG_EDGE_PX, centerX - size / 2), viewW - BIG_EDGE_PX - size);
+  const top = Math.min(Math.max(BIG_EDGE_PX, plate.top - BIG_CLEAR_PX - size), viewH - BIG_EDGE_PX - size);
   return {
-    form: "pill", left: -chip.clientLeft, top: (box.bottom - height * zoom) / 2 - chip.clientTop,
-    width: Math.max(box.right / zoom, textPx + PILL_EXTRA_PX), height, zoom, art: "left",
+    left, top, size, width: size, height: size, originX: size / 2, originY: size / 2,
+    dx: spot.x - (left + size / 2), dy: spot.y - (top + size / 2),
+    endScale, nameOnLeft: false, stacked: false, showName: false,
   };
 }
 

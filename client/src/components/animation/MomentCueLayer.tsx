@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, skipCueTravel, startMomentCues, travelStart, useMomentCues, type MomentCue,
+  CUE_PHASE_MS, cuePhaseLeftMs, skipCueTravel, startMomentCues, travelStart, useMomentCueHeld, useMomentCues,
+  type MomentCue,
 } from "../../animation/momentCues.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
 import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
-import { MomentArt } from "../hud/MomentCueLabel.tsx";
+import { MomentArt, momentRestTarget } from "../hud/MomentCueLabel.tsx";
 import { momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
 
 const GLOW_COLOR: Record<string, string> = { initiative: "rgba(34,211,238,.6)" };
@@ -17,19 +18,25 @@ const glowOf = (cue: MomentCue) => GLOW_COLOR[cue.moment] ?? "rgba(251,191,36,.6
 const spotOf = (cue: MomentCue) => (cue.slot === "table" ? null : momentSpot(cue.slot, cue.moment));
 
 /** Runs the moment cues while the game is on screen, and draws what moves
- *  between the plates. The labels are drawn by the plates themselves. */
+ *  between the plates. The big emblems and day/night labels are drawn by the
+ *  plates themselves; this layer hides the queued badge until its emblem lands. */
 export function MomentCueLayer() {
   useEffect(() => startMomentCues(), []);
   useEffect(() => preloadDesignationArt(["monarch", "initiative", "cityBlessing", "day", "night"]), []);
-  const cues = useMomentCues((state) => state.cues).filter((cue) => cue.running);
+  const all = useMomentCues((state) => state.cues);
+  const held = useMomentCueHeld();
+  const cues = all.filter((cue) => cue.running);
   const travelling = cues.filter((cue) => cue.phase === "travel");
   const glowing = cues.filter((cue) => cue.phase === "glow");
-  if (travelling.length + glowing.length === 0) return null;
+  // The symbol is hidden from the moment its cue is queued, on that seat's plates only, until the emblem arrives.
+  // A dialog hold shows every badge.
+  const hidden = held ? [] : all.filter((cue) =>
+    cue.slot !== "table" && (cue.moment === "monarch" || cue.moment === "initiative" || cue.moment === "cityBlessing")
+    && cue.phase !== "glow" && !cue.arrived);
+  if (hidden.length + travelling.length + glowing.length === 0) return null;
   return createPortal(
     <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.handDrag}`}>
-      {/* The new holder's badge is already in place: it waits for its art to land. While a move waits its turn, the
-          badge stays, so some plate always shows who holds it. */}
-      {travelling.map((cue) => <style key={cue.id}>{`[data-designation="${cue.moment}"]{opacity:0}`}</style>)}
+      {hidden.map((cue) => <style key={cue.id}>{`[data-player-hud="${cue.slot}"] [data-designation="${cue.moment}"]{opacity:0}`}</style>)}
       {travelling.map((cue) => <CueFlight key={cue.id} cue={cue} />)}
       {glowing.map((cue) => <CueGlow key={cue.id} cue={cue} />)}
     </div>,
@@ -37,24 +44,29 @@ export function MomentCueLayer() {
   );
 }
 
-/** The badge's art on its way from the old holder's plate to the new one. */
+/** The badge's art on its way from the old holder's plate to the new holder's big emblem rest spot. */
 function CueFlight({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [path, setPath] = useState<{ size: number; frames: Keyframe[] } | null>(null);
+  const [path, setPath] = useState<{ size: number; frames: Keyframe[]; duration: number } | null>(null);
   useEachFrame(() => {
     if (path) return;
     const from = travelStart(cue);
-    const to = spotOf(cue);
-    if (!from || !to) {
+    if (!from) {
       skipCueTravel(cue.id);
       return;
     }
+    const to = momentRestTarget(cue.id);
+    if (!to) return;
     const at = ({ x, y }: Pick<MomentSpot, "x" | "y">, scale: number) =>
       ({ transform: `translate(${x - to.size / 2}px, ${y - to.size / 2}px) scale(${scale})` });
     const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-    flushSync(() => setPath({ size: to.size, frames: [at(from, from.size / to.size), at(middle, 1.25), at(to, 1)] }));
+    flushSync(() => setPath({
+      size: to.size,
+      frames: [at(from, from.size / to.size), at(middle, 1.25), at(to, 1)],
+      duration: Math.max(1, cuePhaseLeftMs(cue.id) ?? CUE_PHASE_MS.travel),
+    }));
   });
-  useCueAnimation(ref, path?.frames ?? null, { duration: CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)" });
+  useCueAnimation(ref, path?.frames ?? null, { duration: path?.duration ?? CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)" });
   return (
     <div
       ref={ref}
