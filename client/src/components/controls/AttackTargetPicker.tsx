@@ -832,9 +832,10 @@ export function AttackTargetPicker({
       </motion.div>
       {/* The column's box as a size container, so the tab can tell how tall the column is below the
           top safe-area inset and the connection banner (the padding keeps both out of the queried
-          height). */}
+          height). With the phone sheet open the box ends at its published top edge, so the query
+          measures the board above the sheet. */}
       {peeked && (
-        <div className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.floatingOverlay} pt-[calc(env(safe-area-inset-top,0px)_+_var(--game-top-overlay-offset,0px))] [container-type:size]`}>
+        <div className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.floatingOverlay} pt-[calc(env(safe-area-inset-top,0px)_+_var(--game-top-overlay-offset,0px))] [body:has([data-log-sheet-open])_&]:h-[var(--log-sheet-top,100dvh)] [container-type:size]`}>
           <RestoreTab onClick={() => setPeeked(false)} />
         </div>
       )}

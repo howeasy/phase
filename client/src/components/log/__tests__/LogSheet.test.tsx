@@ -284,4 +284,20 @@ describe("the game log sheet on a phone", () => {
     expect(document.querySelector(".game-menu-scroll")).not.toBeNull();
     act(() => useUiStore.setState({ gameMenuOpen: false }));
   });
+
+  it("publishes its top edge for the controls that stand in its header, and clears it on close", () => {
+    const height = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 700 });
+    openSheet();
+
+    const wrapper = shade().nextElementSibling as HTMLElement;
+    const top = 700 - parseFloat(wrapper.style.bottom) - parseFloat(wrapper.style.height);
+    expect(document.body.hasAttribute("data-log-sheet-open")).toBe(true);
+    expect(document.body.style.getPropertyValue("--log-sheet-top")).toBe(`${top}px`);
+
+    act(() => useUiStore.setState({ logPanelOpen: false }));
+    expect(document.body.hasAttribute("data-log-sheet-open")).toBe(false);
+    expect(document.body.style.getPropertyValue("--log-sheet-top")).toBe("");
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
+  });
 });

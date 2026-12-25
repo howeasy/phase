@@ -117,6 +117,20 @@ function Sheet({ onClose, onEscape, children }: LogSheetProps) {
   const reducedMotion = useReducedMotion();
   const dragControls = useDragControls();
   const bounds = useSheetBounds();
+  // The sheet's top edge at rest, in viewport pixels. The Un-actions launcher and the attack
+  // picker's restore tab stand against it while the sheet is there; the marker and the edge
+  // leave when the sheet does.
+  const top = window.innerHeight - bounds.bottom - bounds.height;
+  useLayoutEffect(() => {
+    if (!present) return;
+    const body = document.body;
+    body.setAttribute("data-log-sheet-open", "");
+    body.style.setProperty("--log-sheet-top", `${top}px`);
+    return () => {
+      body.removeAttribute("data-log-sheet-open");
+      body.style.removeProperty("--log-sheet-top");
+    };
+  }, [present, top]);
 
   // Before the game's own shortcuts. A menu or dialog keeps its own Escape.
   useEffect(() => {
