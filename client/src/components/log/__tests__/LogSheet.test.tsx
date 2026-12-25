@@ -253,6 +253,30 @@ describe("the game log sheet on a phone", () => {
     expect(screen.getByRole("button", { name: "Close game log" })).not.toBeNull();
   });
 
+  it("keeps a sheet when the game menu's foot is below the action buttons' top", () => {
+    const viewportHeight = window.innerHeight;
+    setViewportWidth(812);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 375 });
+    render(
+      <>
+        <div data-corner-controls="" />
+        <div data-game-menu-anchor="" />
+        <GameLogPanel />
+      </>,
+    );
+    vi.spyOn(document.querySelector("[data-corner-controls]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(197, 119, 797, 365));
+    vi.spyOn(document.querySelector("[data-game-menu-anchor]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(20, 30, 110, 120));
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+
+    const wrapper = shade().nextElementSibling as HTMLElement;
+    const height = parseFloat(wrapper.style.height);
+    expect(height).toBeGreaterThanOrEqual(64);
+    expect(375 - parseFloat(wrapper.style.bottom) - height).toBeGreaterThanOrEqual(120 + 8);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: viewportHeight });
+  });
+
   it("draws the game menu above the sheet and keeps a press inside it", () => {
     render(
       <MemoryRouter initialEntries={["/game/test-game"]}>

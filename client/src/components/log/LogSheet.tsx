@@ -42,10 +42,10 @@ function measure(rail: Element | null, menuButton: Element | null): Bounds {
     return { height: Math.min(height * 0.6, MAX_HEIGHT, room(height)), right: width - free.left + GAP, bottom: 0, free, menu };
   }
   const top = free ? Math.max(0, free.top - GAP) : height;
-  if (top >= MIN_HEIGHT) {
+  if (room(top) >= MIN_HEIGHT) {
     return { height: Math.min(height * 0.5, MAX_HEIGHT, top, room(top)), right: 0, bottom: height - top, free, menu };
   }
-  // No room above the buttons for the grip and header. The side layout above
+  // No room between the Game Menu and the buttons for the grip and header. The side layout above
   // already claims the cases with room beside the rail; otherwise dock to the
   // viewport foot below the Game Menu, keeping the header usable over buttons.
   return { height: Math.min(height * 0.5, MAX_HEIGHT, room(height)), right: 0, bottom: 0, free, menu };
