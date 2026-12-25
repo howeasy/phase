@@ -38,7 +38,7 @@ use crate::{
 };
 
 #[cfg(test)]
-type AiStepHook = Arc<dyn Fn(&GameSession) + Send + Sync>;
+type SessionHook = Arc<dyn Fn(&GameSession) + Send + Sync>;
 
 #[cfg(test)]
 type PublicationGate =
@@ -52,7 +52,9 @@ pub(crate) struct GameExecutor {
     permits: Arc<Semaphore>,
     persistence_io: Arc<Semaphore>,
     #[cfg(test)]
-    ai_step_hook: Option<AiStepHook>,
+    ai_step_hook: Option<SessionHook>,
+    #[cfg(test)]
+    departure_trial_hook: Option<SessionHook>,
     #[cfg(test)]
     historical_publication: PublicationGate,
     #[cfg(test)]
@@ -110,6 +112,8 @@ impl GameExecutor {
             persistence_io: Arc::new(Semaphore::new(1)),
             #[cfg(test)]
             ai_step_hook: None,
+            #[cfg(test)]
+            departure_trial_hook: None,
             #[cfg(test)]
             historical_publication: Arc::default(),
             #[cfg(test)]
@@ -248,9 +252,29 @@ impl GameExecutor {
     }
 
     #[cfg(test)]
-    fn with_ai_step_hook(mut self, hook: impl Fn(&GameSession) + Send + Sync + 'static) -> Self {
+    pub(crate) fn with_ai_step_hook(
+        mut self,
+        hook: impl Fn(&GameSession) + Send + Sync + 'static,
+    ) -> Self {
         self.ai_step_hook = Some(Arc::new(hook));
         self
+    }
+
+    /// Runs `hook` in the job that tries a lapsed departure, before the trial.
+    #[cfg(test)]
+    pub(crate) fn with_departure_trial_hook(
+        mut self,
+        hook: impl Fn(&GameSession) + Send + Sync + 'static,
+    ) -> Self {
+        self.departure_trial_hook = Some(Arc::new(hook));
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn before_departure_trial(&self, session: &GameSession) {
+        if let Some(hook) = &self.departure_trial_hook {
+            hook(session);
+        }
     }
 
     #[cfg(test)]

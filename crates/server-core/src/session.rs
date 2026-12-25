@@ -40,6 +40,7 @@ use engine::types::mana::ManaCost;
 use engine::types::match_config::MatchConfig;
 use engine::types::match_config::MatchForfeitCause;
 use engine::types::match_config::MatchPhase;
+use engine::types::match_config::MatchType;
 use engine::types::player::PlayerId;
 use lobby_broker::protocol::code_in_use_message;
 use phase_ai::config::{AiConfig, AiDifficulty, Platform};
@@ -147,6 +148,19 @@ pub struct HandledAction {
     pub result: ActionResult,
     pub takeback: Option<TakebackResolution>,
     pub action: GameAction,
+}
+
+/// What one batch of lapsed seats leaving did ([`GameSession::leave_lapsed_seats`]).
+#[derive(Debug, Default)]
+pub struct LapsedDeparture {
+    /// The seats whose own concession was applied, in order.
+    pub departed: Vec<PlayerId>,
+    /// The whole batch as one transition; `None` when nothing was applied.
+    pub applied: Option<RevisionedActionResult>,
+    /// How the batch ended an open takeback vote, and whose concession did.
+    pub takeback: Option<(TakebackResolution, PlayerId)>,
+    /// The concession that was refused, which ended the batch.
+    pub refusal: Option<SessionActionError>,
 }
 
 /// The atomic decision fields derived from one authoritative state.
@@ -667,6 +681,8 @@ pub struct GameSession {
     /// - phase-server's authoritative-state export, through
     ///   [`GameSession::hosting`], reached only through a registered session,
     ///   which `restore_session` has already stamped.
+    /// - [`GameSession::departs_lapsed_seats`], which phase-server's grace
+    ///   sweep and abandon route ask of registered sessions only.
     ///
     /// None of them runs during the lobby re-registration window in which a
     /// restored session still holds the `from_persisted` placeholder
@@ -2550,6 +2566,71 @@ impl GameSession {
         )
     }
 
+    /// Whether a seat whose reconnect grace lapses leaves this game, which goes
+    /// on without them: a started, shared-host game of three or more seats in
+    /// a single-game match. Any other game ends on a lapse.
+    pub fn departs_lapsed_seats(&self) -> bool {
+        self.game_started
+            && self.hosting == HostingMode::Shared
+            && self.player_count > 2
+            && self.state.match_config.match_type == MatchType::Bo1
+    }
+
+    /// CR 104.3a + CR 800.4a: each seat of `seats`, in order, leaves by its own
+    /// concession, until the game is over or one is refused. A seat already
+    /// out is passed over. The batch is one state revision.
+    pub fn leave_lapsed_seats(&mut self, seats: &[PlayerId]) -> LapsedDeparture {
+        let mut departure = LapsedDeparture::default();
+        let mut merged: Option<ActionResult> = None;
+        for &seat in seats {
+            if matches!(self.state.waiting_for, WaitingFor::GameOver { .. }) {
+                break;
+            }
+            if self
+                .state
+                .players
+                .get(usize::from(seat.0))
+                .is_none_or(|player| player.is_eliminated)
+            {
+                continue;
+            }
+            let token = self
+                .player_tokens
+                .get(usize::from(seat.0))
+                .cloned()
+                .unwrap_or_default();
+            match self.handle_action_with_card_db_outcome(
+                &token,
+                GameAction::Concede { player_id: seat },
+                None,
+            ) {
+                Ok(HandledAction {
+                    mut result,
+                    takeback,
+                    ..
+                }) => {
+                    departure.departed.push(seat);
+                    if departure.takeback.is_none() {
+                        departure.takeback = takeback.map(|resolution| (resolution, seat));
+                    }
+                    if let Some((_, mut events, _, mut log_entries, ..)) = merged.take() {
+                        events.append(&mut result.1);
+                        log_entries.append(&mut result.3);
+                        result.1 = events;
+                        result.3 = log_entries;
+                    }
+                    merged = Some(result);
+                }
+                Err(refusal) => {
+                    departure.refusal = Some(refusal);
+                    break;
+                }
+            }
+        }
+        departure.applied = merged.map(|result| (self.advance_state_revision(), result));
+        departure
+    }
+
     /// Whether `player` is out of a game that goes on without them: eliminated
     /// (CR 104.5: a player who loses leaves the game) while some human seat is still
     /// playing. Leaving such a seat's connection ends nothing, so its reconnect
@@ -3298,6 +3379,27 @@ impl SessionManager {
         for token in tokens {
             self.unindex_token(token);
         }
+    }
+
+    /// Move the disconnect records of `session`'s seats with their players after
+    /// a seat edit. `tokens_before` are the seats' tokens before it. A record is
+    /// kept by seat, so one left behind would time whoever sits there next; the
+    /// record of a player the edit put out is erased. Returns such a player's old
+    /// seat where that leaves the game with nobody to wait for.
+    pub fn move_absences(
+        &mut self,
+        session: &GameSession,
+        tokens_before: &[String],
+    ) -> Option<PlayerId> {
+        let erased = self.reconnect.reseat_game(&session.game_code, |seat| {
+            session.player_for_token(tokens_before.get(usize::from(seat.0))?)
+        });
+        let nobody_absent = self
+            .reconnect
+            .absent_seats()
+            .iter()
+            .all(|(game_code, _)| *game_code != session.game_code);
+        erased.first().copied().filter(|_| nobody_absent)
     }
 
     /// Drop a game from the registry and erase everything the registry indexes
@@ -12389,6 +12491,79 @@ mod tests {
                 difficulty: AiDifficulty::Easy,
                 deck: choice,
             }
+        );
+    }
+
+    /// The absent guests at seats 2 and 3 keep their own deadlines when seat 1 is
+    /// cleared and removed, and the connected guest who moves into seat 3 inherits
+    /// none.
+    #[test]
+    fn a_seat_edit_moves_each_absence_with_its_player() {
+        let mut mgr = SessionManager::new();
+        let (code, _) = mgr
+            .create_game_n_players(
+                make_deck(),
+                None,
+                "Host".to_string(),
+                None,
+                5,
+                MatchConfig::default(),
+                None,
+            )
+            .expect("a room of five");
+        for _ in 1..5 {
+            join_game(&mut mgr, &code, make_deck(), None).expect("joins");
+        }
+        let now = std::time::Instant::now();
+        let left = |seconds| now - std::time::Duration::from_secs(seconds);
+        mgr.record_disconnect(&code, PlayerId(1), left(10));
+        mgr.record_disconnect(&code, PlayerId(2), left(60));
+        mgr.record_disconnect(&code, PlayerId(3), left(30));
+        let left_at = |mgr: &SessionManager, seat| {
+            mgr.reconnect
+                .absence(&code, PlayerId(seat))
+                .map(|absence| absence.left_at)
+        };
+        let db = Arc::new(engine::database::CardDatabase::default());
+        for mutation in [
+            SeatMutation::SetKind {
+                seat_index: 1,
+                expected_kind: None,
+                kind: SeatKind::WaitingHuman,
+            },
+            SeatMutation::Remove { seat_index: 1 },
+        ] {
+            let tokens_before = mgr.try_session(&code).unwrap().player_tokens.clone();
+            run_seat_mutation(&mut mgr, &code, &db, mutation);
+            let handle = mgr.session(&code).expect("session");
+            let edited = handle.try_lock_owned().expect("free");
+            assert_eq!(
+                mgr.move_absences(&edited, &tokens_before),
+                None,
+                "the other two are still awaited"
+            );
+        }
+        let handle = mgr.session(&code).expect("session");
+        let mut edited = handle.try_lock_owned().expect("free");
+        assert_eq!(left_at(&mgr, 1), Some(left(60)));
+        assert_eq!(left_at(&mgr, 2), Some(left(30)));
+        assert_eq!(left_at(&mgr, 3), None);
+
+        // An edit that moves nobody moves no record.
+        let tokens_before = edited.player_tokens.clone();
+        mgr.move_absences(&edited, &tokens_before);
+        assert_eq!(left_at(&mgr, 1), Some(left(60)));
+
+        // A player who is put out takes the record along.
+        edited.player_tokens[1].clear();
+        mgr.move_absences(&edited, &tokens_before);
+        assert_eq!(left_at(&mgr, 1), None);
+        assert_eq!(left_at(&mgr, 2), Some(left(30)));
+        edited.player_tokens[2].clear();
+        assert_eq!(
+            mgr.move_absences(&edited, &tokens_before),
+            Some(PlayerId(2)),
+            "the last one awaited is put out"
         );
     }
 
