@@ -1743,7 +1743,8 @@ export function GameProvider({
           serverUrl,
           wsMode,
           deck,
-          wsMode === "join" ? joinCode : undefined,
+          // A watcher names the game too: the adapter sends it in `SpectatorJoin`.
+          wsMode === "host" ? undefined : joinCode,
           wsMode === "join" ? password : undefined,
           undefined,
           useMultiplayerStore.getState().displayName || "Player",
@@ -1811,9 +1812,12 @@ export function GameProvider({
             });
             useMultiplayerStore.getState().setConnectionStatus("connected");
             const wsState = event.snapshot.state;
+            // A watcher's active game is one of their own, not the one that ended here.
             if (
-              wsState.match_phase === "Completed"
-              || (!wsState.match_phase && wsState.waiting_for.type === "GameOver")
+              !isSpectate && (
+                wsState.match_phase === "Completed"
+                || (!wsState.match_phase && wsState.waiting_for.type === "GameOver")
+              )
             ) {
               clearActiveGame();
             }
