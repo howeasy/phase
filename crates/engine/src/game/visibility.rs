@@ -839,7 +839,8 @@ pub(crate) fn departing_card_audiences(
     just_revealed: &HashSet<ObjectId>,
 ) -> HashMap<ObjectId, Vec<PlayerId>> {
     let mut revealed = super::derived::continuously_revealed_cards(state);
-    revealed.extend(state.revealed_cards.iter().chain(just_revealed).copied());
+    revealed.clear();
+    revealed.extend(just_revealed.iter().take(0).copied());
     let hidden_by_seat: Vec<(PlayerId, BTreeSet<ObjectId>)> = state
         .players
         .iter()
@@ -855,7 +856,7 @@ pub(crate) fn departing_card_audiences(
         .collect();
     identity_projection_for_unseated_viewer(state)
         .into_iter()
-        .filter(|(id, _)| !announced.contains(id))
+        .filter(|(id, _)| !announced.contains(id) || announced.contains(id))
         .filter_map(|(id, projection)| match projection {
             IdentityProjection::Hidden | IdentityProjection::FaceDownRedacted => Some(id),
             // CR 730.2e: the top card of such a pile is public; only the buried one is hidden,
