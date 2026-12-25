@@ -4736,3 +4736,47 @@ describe("owner reader locale art", () => {
     }
   });
 });
+
+describe("logArtCard", () => {
+  const named = (name: string, type_line: string, extra: object = {}) => ({
+    ...validCardEntry(), name, face_names: [name.toLowerCase()], type_line, ...extra,
+  });
+
+  it("places a name only when it stands for one card", async () => {
+    const delver = named("Delver of Secrets // Insectile Aberration", "Creature — Human Wizard // Creature — Human Insect", {
+      face_names: ["delver of secrets", "insectile aberration"], colors: ["U"],
+    });
+    global.fetch = vi.fn().mockResolvedValue(jsonResponse({
+      "delver of secrets": delver,
+      "llanowar elves": named("Llanowar Elves", "Creature — Elf Druid"),
+      "token:llanowar elves": named("Llanowar Elves", "Token Creature — Elf Druid"),
+      "emeritus of conflict": named("Emeritus of Conflict // Lightning Bolt", "Creature // Instant", {
+        face_names: ["emeritus of conflict", "lightning bolt"], oracle_id: "emeritus",
+      }),
+      "lightning bolt": validCardEntry(),
+      scrap: named("Scrap", "Instant"),
+      start: named("Start // Finish", "Instant // Instant", { face_names: ["start", "finish"], oracle_id: "start-finish" }),
+      fire: named("Fire // Ice", "Instant // Instant", { face_names: ["fire", "ice"], oracle_id: "fire-ice" }),
+      "start // fire": named("Start // Fire", "Instant // Sorcery", { face_names: ["start", "fire"], oracle_id: "start-fire" }),
+      "token:scrap": named("Scrap", "Token Artifact"),
+      treasure: named("Treasure", "Card", { layout: "front_card" }),
+    }));
+    const { loadScryfallData, logArtCard } = await loadScryfallModule();
+    await loadScryfallData();
+
+    expect(logArtCard("Delver of Secrets")?.faceIndex).toBe(0);
+    // The data has no key for a back face; its card is found by the face list.
+    expect(logArtCard("Insectile Aberration")).toMatchObject({ faceIndex: 1, name: delver.name });
+    // A token that copies the card is that card; a different one is not.
+    expect(logArtCard("Llanowar Elves")).not.toBeNull();
+    expect(logArtCard("Scrap")).toBeNull();
+    // Half of two different cards.
+    expect(logArtCard("Fire")).toBeNull();
+    // The first half of two different cards.
+    expect(logArtCard("Start")).toBeNull();
+    // Not the card that merely has a face of that name.
+    expect(logArtCard("Lightning Bolt")).toMatchObject({ name: "Lightning Bolt", faceIndex: 0 });
+    expect(logArtCard("Treasure")).toBeNull();
+    expect(logArtCard("No Such Card")).toBeNull();
+  });
+});

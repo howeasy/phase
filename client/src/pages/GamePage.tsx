@@ -123,6 +123,7 @@ import { ReportCardNudge } from "../components/help/ReportCardNudge.tsx";
 import { SandboxToolsNudge } from "../components/help/SandboxToolsNudge.tsx";
 import { HelpSheet } from "../components/help/HelpSheet.tsx";
 import { GameLogPanel } from "../components/log/GameLogPanel.tsx";
+import { useIsLogSheet } from "../components/log/useIsLogSheet.ts";
 import { ChooseXValueUI } from "../components/mana/ChooseXValueUI.tsx";
 import { AssistPaymentUI } from "../components/mana/AssistPaymentUI.tsx";
 import { ManaPaymentUI, ManaSourceSelectionUI } from "../components/mana/ManaPaymentUI.tsx";
@@ -1185,6 +1186,7 @@ function GamePageContent({
   // upright included). Phones, either way up, keep the stacked HUD in the board.
   const slimBar = useIsSlimBar();
   const isCompactHeight = useIsCompactHeight();
+  const isLogSheet = useIsLogSheet();
   // The query the rail strip's CSS reads (`max-lg:landscape`), so the copy that shows is the one with the tick.
   const railStripShown = useMediaQuery("(width < 64rem) and (orientation: landscape)");
   const cardCarried = useUiStore((s) => s.isDragging || s.cardCarrySettleOwners.size > 0);
@@ -2069,12 +2071,13 @@ function GamePageContent({
   return (
     <div
       // The desktop hand fan and docked preview both need the log column's width (lg:w-80).
-      style={{ "--game-log-width": !isMobile && logPanelOpen ? "20rem" : "0px" } as CSSProperties}
+      style={{ "--game-log-width": !isMobile && logPanelOpen && !isLogSheet ? "20rem" : "0px" } as CSSProperties}
       className={`game-no-select flex h-[100dvh] w-full flex-col bg-gray-950 lg:flex-row${showDebugBounds ? " debug-bounds" : ""}`}
     >
       <div
         ref={containerRef}
-        data-log-open={logPanelOpen ? "" : undefined}
+        // A phone's log is a sheet over the board: nothing makes room for it.
+        data-log-open={logPanelOpen && !isLogSheet ? "" : undefined}
         // Where focus lands when an ability chooser closes and the control that
         // opened it is gone (a drawer or viewer that closed as it opened it).
         data-focus-fallback=""
@@ -2145,6 +2148,7 @@ function GamePageContent({
         <div className="fixed left-0 right-0 top-0 z-40 flex items-center justify-center gap-4 bg-red-700 px-4 py-2 text-sm font-semibold text-white">
           <span>{t("gamePage.reconnect.connectionLost")}</span>
           <button
+            data-connection-banner-button=""
             onClick={() => navigate(connectionLostLink.to)}
             className="rounded bg-white/20 px-3 py-1 text-xs font-semibold hover:bg-white/30"
           >

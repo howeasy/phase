@@ -73,16 +73,10 @@ export const PEEK_SQUARE_LOG_OPEN = [
   "max-lg:[body:has([data-log-open])_&]:left-auto!",
   "max-lg:[body:has([data-log-open])_&]:right-[calc(12px_+_env(safe-area-inset-right,0px))]",
 ].join(" ");
-/** Reserve 12px inset + 36px square + 4px touch extension + 4px gap. Scaling the gaps and
- * padding with the root font squeezed out the 10px labels. Let translated labels wrap
- * inside their buttons rather than pushing the count into the Restore slot. */
-export const PEEK_LOG_ROW_SLOT = [
-  "max-lg:[body:has([data-peek-tab=square])_&]:[&_button]:min-w-11",
-  "max-lg:[body:has([data-peek-tab=square])_&]:[&_button]:px-[clamp(2px,8px_-_env(safe-area-inset-right,0px),8px)]",
-  "max-lg:[body:has([data-peek-tab=square])_&]:[&_button]:[overflow-wrap:anywhere]",
-  "max-lg:[body:has([data-peek-tab=square])_&]:[&>span]:shrink-[99]",
-  "max-lg:[body:has([data-peek-tab=square])_&]:pr-[calc(56px_+_env(safe-area-inset-right,0px))]",
-].join(" ");
+/** The square Restore stands just left of the log header's buttons (`DialogHost`
+ * measures them). Room for its 36px and a 4px gap on each side comes out of the
+ * title, which truncates. */
+export const PEEK_LOG_TITLE_SLOT = "max-lg:[body:has([data-peek-tab=square])_&]:pr-12";
 const HIT_INWARD =
   "pointer-coarse:before:absolute pointer-coarse:before:inset-y-0 pointer-coarse:before:-left-[9px] pointer-coarse:before:-right-px pointer-coarse:before:content-['']";
 
@@ -168,7 +162,8 @@ export const PEEK_TAB_PLACEMENT: Record<PeekTabPlacement, string> = {
  *
  * Below `lg` the open game log takes the bottom half of the screen (`data-log-open`), so on a short
  * screen the board is under 250px tall and its land piles sit just above the log. There the tab
- * stands under the Game Menu button, clear of both.
+ * stands under the Game Menu button, clear of both. A phone's log is a sheet instead; `LogSheet`
+ * publishes its top edge (`--log-sheet-top`), and the tab is held above that edge the same way.
  *
  * The attack picker's tab is positioned in the board column, which the open log halves, so every
  * `top` here is also held inside its box, but never above the Game Menu button's foot (3rem, plus the top inset and the offset the
@@ -181,6 +176,8 @@ export const PEEK_RESTORE_TAB = [
   "pointer-coarse:min-w-[36px] pointer-coarse:min-h-[44px]",
   // The picker stays inside the board column when the log is stacked.
   "max-lg:[body:has([data-log-open])_&]:[--spacing:4px]",
+  // The phone sheet uses the same metrics, placed from its published top edge.
+  "max-lg:[body:has([data-log-sheet-open])_&]:[--spacing:4px]",
   `[@media(max-height:499px)]:top-[min(max(4rem,3rem_+_env(safe-area-inset-top,0px)_+_var(--game-top-overlay-offset,0px),calc(100%_-_12.5rem_-_env(safe-area-inset-bottom,0px))),max(3rem_+_env(safe-area-inset-top,0px)_+_var(--game-top-overlay-offset,0px),100%_-_2.75rem))]`,
   `[@media(max-height:499px)]:right-auto [@media(max-height:499px)]:left-[env(safe-area-inset-left,0px)]`,
   `[@media(max-height:499px)]:h-11 [@media(max-height:499px)]:translate-y-0 [@media(max-height:499px)]:[&>svg]:rotate-0`,
@@ -190,6 +187,8 @@ export const PEEK_RESTORE_TAB = [
   `[body:has([data-testid=stack-collapsed-tab][data-dock=left])_&]:[@media(max-height:499px)]:top-[min(max(4rem,3rem_+_env(safe-area-inset-top,0px)_+_var(--game-top-overlay-offset,0px),calc(100%_-_12.5rem)),max(3rem_+_env(safe-area-inset-top,0px)_+_var(--game-top-overlay-offset,0px),100%_-_2.75rem))]`,
   // Important, to outrank the stack tab's rule above.
   `max-lg:[body:has([data-log-open])_&]:[@media(max-height:499px)]:top-[min(max(4rem,3rem_+_env(safe-area-inset-top,0px)_+_var(--game-top-overlay-offset,0px)),50dvh_-_44px)]!`,
+  // A phone sheet publishes its top edge: the whole tab stays on the board above it.
+  `max-lg:[body:has([data-log-sheet-open])_&]:[@media(max-height:499px)]:top-[min(max(4rem,3rem_+_env(safe-area-inset-top,0px)_+_var(--game-top-overlay-offset,0px)),var(--log-sheet-top,100dvh)_-_44px)]!`,
   "pointer-coarse:before:absolute pointer-coarse:before:inset-y-0 pointer-coarse:before:content-['']",
   "[@media_not_all_and_(max-height:499px)]:pointer-coarse:before:-left-[9px] [@media_not_all_and_(max-height:499px)]:pointer-coarse:before:-right-px",
   `[@media(max-height:499px)]:pointer-coarse:before:-left-px [@media(max-height:499px)]:pointer-coarse:before:-right-[9px]`,
@@ -198,8 +197,11 @@ export const PEEK_RESTORE_TAB = [
 /** For a restore tab inside a size container as tall as the board column (the attack picker's): where
  * the open log leaves the column too short for the Game Menu button's foot (3rem) with 44px under it,
  * the tab stands beside the button, at the column's bottom. `[data-peek-tab]` outranks the log-open
- * `top` above. */
+ * `top` above. With the phone sheet open its published top edge is the foot the tab stands above,
+ * and the picker's container is cut to that edge. */
 export const PEEK_RESTORE_BESIDE_MENU = [
   "[body:has([data-log-open])_&[data-peek-tab]]:[@container(max-height:calc(3rem_+_44px))]:left-[calc(3rem_+_2px_+_env(safe-area-inset-left,0px))]!",
   "[body:has([data-log-open])_&[data-peek-tab]]:[@container(max-height:calc(3rem_+_44px))]:top-[max(env(safe-area-inset-top,0px),100%_-_44px)]!",
+  "[body:has([data-log-sheet-open])_&[data-peek-tab]]:[@container(max-height:calc(3rem_+_44px))]:left-[calc(3rem_+_2px_+_env(safe-area-inset-left,0px))]!",
+  "[body:has([data-log-sheet-open])_&[data-peek-tab]]:[@container(max-height:calc(3rem_+_44px))]:top-[calc(var(--log-sheet-top,100dvh)_-_44px)]!",
 ].join(" ");

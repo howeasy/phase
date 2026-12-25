@@ -548,10 +548,15 @@ for (const height of [375, 240]) {
     await menu.click();
     await page.getByRole("button", { name: "Open Game Log", exact: true }).click();
     await page.setViewportSize({ width: 812, height });
+    // At phone size the log is a sheet, which gives way to the pending prompt. Open it again.
+    const log = page.getByRole("region", { name: "Game log panel", exact: true });
+    await expect(log).toHaveCount(0);
+    await menu.click();
+    await page.getByRole("button", { name: "Open Game Log", exact: true }).click();
+    await expect(log).toBeVisible();
     await sockets[0]!.close();
     await expect(page.getByRole("button", { name: "Return to Menu", exact: true })).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(700);
-    const log = page.getByRole("region", { name: "Game log panel", exact: true });
     await expect(log, "the log is still open").toBeVisible();
     const restore = page.getByLabel("Restore dialog");
     const tab = (await restore.boundingBox())!;
@@ -565,6 +570,14 @@ for (const height of [375, 240]) {
     await menu.click();
     await restore.click();
     await expect(page.getByRole("dialog", { name: "Choose Attack Target" })).toBeVisible();
+    const leave = page.getByRole("button", { name: "Return to Menu", exact: true });
+    expect(await leave.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return hit !== null && element.contains(hit);
+    })).toBe(true);
+    await leave.click();
+    await page.waitForURL((url) => url.pathname === "/", { timeout: 10_000 });
   });
 }
 
@@ -603,20 +616,18 @@ test.describe("short log behind a connection banner", () => {
     await expect(restore).toHaveCount(1);
     await page.getByRole("button", { name: "Close Un-actions menu" }).tap();
     await expect(restore).toBeVisible();
-    // The view row can scroll up into the same strip. Its buttons must
-    // still take their own taps beside the fixed launcher and Restore.
+    // The header's buttons take their own taps beside the fixed launcher and
+    // Restore, and the views are in the menu behind them.
     const log = page.getByRole("region", { name: "Game log panel", exact: true });
-    const timeline = log.getByRole("button", { name: "Timeline", exact: true });
-    await log.getByRole("button", { name: "Details", exact: true }).tap();
-    await expect(timeline).toHaveAttribute("aria-pressed", "false");
-    await log.evaluate((panel) => { panel.scrollTop = 61; });
-    const view = (await timeline.boundingBox())!;
-    const y = height / 2 + 15;
-    expect(view.y).toBeLessThan(y);
-    expect(view.y + view.height).toBeGreaterThan(y);
-    expect(view.x).toBeGreaterThanOrEqual(108);
-    await page.touchscreen.tap(view.x + 12, y);
-    await expect(timeline).toHaveAttribute("aria-pressed", "true");
+    const options = log.getByRole("button", { name: "Log options", exact: true });
+    expect((await options.boundingBox())!.x).toBeGreaterThanOrEqual(108);
+    await options.tap();
+    const views = page.getByRole("dialog", { name: "Log options", exact: true });
+    const details = views.getByRole("button", { name: "Details", exact: true });
+    await details.tap();
+    await expect(details).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(views).toHaveCount(0);
     const box = (await restore.boundingBox())!;
     const button = (await launcher.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(button.x + button.width);

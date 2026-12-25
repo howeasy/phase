@@ -1151,6 +1151,8 @@ describe("owner printing remaining carrier surfaces (group 2)", () => {
       "components/menu/MyDecks.tsx": 1,
       "components/menu/home/HomeDashboard.tsx": 1, "pages/GameSetupPage.tsx": 1,
       "hooks/usePlayerAvatarImage.ts": 1,
+      // A log row knows only the card's name: no object, so no owner printing.
+      "components/log/LogArt.tsx": 1,
     };
     const draftHooks = { "components/draft/DraftCardFace.tsx": 1 };
     const expectedDraftCarriers = {

@@ -1421,6 +1421,53 @@ function lookupEntryByName(
   return data?.[resolveNameLookupKey(name, data, foldedIndex)];
 }
 
+export interface LogArtCard {
+  /** A name the image lookup resolves: the data has no key for a back face. */
+  name: string;
+  faceIndex: number;
+  colors: string[];
+}
+
+/**
+ * The card a log row's name stands for, or null when the name is unknown or
+ * could mean two cards. A token that copies the card of the same name is that
+ * card; a front card is a deck divider, not a card. Null until data loads.
+ */
+export function logArtCard(cardName: string): LogArtCard | null {
+  const name = normalizeCardName(cardName).toLowerCase();
+  const named = lookupEntryByName(cardName);
+  // A card's own full name wins: some cards carry another card's name on a
+  // face. A face name two cards carry could mean either.
+  const own = named && normalizeCardName(named.name).toLowerCase() === name;
+  const faced = faceNames().get(name);
+  if (!own && (faced === null || (named && faced && faced.oracle_id !== named.oracle_id))) return null;
+  const entry = named ?? faced;
+  if (!entry || entry.layout === "front_card") return null;
+  const token = scryfallDataResolved?.[`token:${name}`];
+  if (token && token.type_line !== `Token ${entry.type_line}`) return null;
+  return { name: entry.name, faceIndex: Math.max(0, entry.face_names.indexOf(name)), colors: entry.colors };
+}
+
+let faceIndexCache: { data: ScryfallDataMap; names: Map<string, ScryfallDataEntry | null> } | null = null;
+
+/** Face name to its card; null when two cards share that face name. */
+function faceNames(): Map<string, ScryfallDataEntry | null> {
+  const data = scryfallDataResolved;
+  if (!data) return new Map();
+  if (faceIndexCache?.data !== data) {
+    const names = new Map<string, ScryfallDataEntry | null>();
+    for (const [key, entry] of Object.entries(data)) {
+      if (key.startsWith("token:")) continue;
+      for (const face of entry.face_names) {
+        const known = names.get(face);
+        names.set(face, known === undefined || known?.oracle_id === entry.oracle_id ? entry : null);
+      }
+    }
+    faceIndexCache = { data, names };
+  }
+  return faceIndexCache.names;
+}
+
 export async function fetchCardData(cardName: string): Promise<ScryfallCard> {
   await loadScryfallData();
   const entry = lookupEntryByName(cardName);

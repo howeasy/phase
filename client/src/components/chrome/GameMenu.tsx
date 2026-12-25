@@ -1,9 +1,13 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
+  useState,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -19,6 +23,8 @@ import { displayedBuildHash } from "../../services/buildInfo.ts";
 import { useCardDataMeta } from "../../hooks/useCardDataMeta.ts";
 import { useExitAfterConcede, useConcedeHandler } from "../../hooks/useConcedeHandler.ts";
 import type { ResolvedMultiplayerBoardLayout } from "../../stores/preferencesStore.ts";
+import { GAME_Z } from "../../constants/ui.ts";
+import { useIsLogSheet } from "../log/useIsLogSheet.ts";
 
 /**
  * Who a rollback request is addressed to. A string union rather than a boolean
@@ -117,9 +123,16 @@ export function GameMenu({
   // board (the game-over review banner) can step out of the dropdown's way.
   const open = useUiStore((s) => s.gameMenuOpen);
   const setOpen = useUiStore((s) => s.setGameMenuOpen);
+  const isLogSheet = useIsLogSheet();
+  // The phone sheet paints over the board column, whose paint containment
+  // keeps the menu's own z-index below it. The dropdown moves to the page's
+  // top layer while that sheet is open.
+  const logSheetOpen = logPanelOpen && isLogSheet;
   // A menu left open must not outlive this game page.
   useEffect(() => () => setOpen(false), [setOpen]);
   const menuRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [dropdownPlace, setDropdownPlace] = useState<{ left: number; top: number; topOffset: string } | null>(null);
   const ownedMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const resolvedMenuTriggerRef = menuTriggerRef ?? ownedMenuTriggerRef;
   const cardDataMeta = useCardDataMeta();
@@ -154,13 +167,43 @@ export function GameMenu({
   useEffect(() => {
     if (!open) return;
     function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (!menuRef.current?.contains(target) && !dropdownRef.current?.contains(target)) {
         setOpen(false);
       }
     }
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
   }, [open, setOpen]);
+
+  useLayoutEffect(() => {
+    if (!open || !logSheetOpen) {
+      setDropdownPlace(null);
+      return;
+    }
+    const place = () => {
+      const anchor = menuRef.current;
+      if (!anchor) return;
+      const box = anchor.getBoundingClientRect();
+      setDropdownPlace({
+        left: box.left,
+        top: box.bottom + 4,
+        topOffset: getComputedStyle(anchor).getPropertyValue("--game-top-overlay-offset").trim(),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    // The connection banner moves the button without resizing it.
+    const board = menuRef.current?.closest("[data-game-board-column]");
+    const mover = board && typeof MutationObserver !== "undefined"
+      ? new MutationObserver(place)
+      : null;
+    if (board) mover?.observe(board, { attributes: true, attributeFilter: ["style"] });
+    return () => {
+      window.removeEventListener("resize", place);
+      mover?.disconnect();
+    };
+  }, [open, logSheetOpen]);
 
   return (
     <div
@@ -213,11 +256,11 @@ export function GameMenu({
       </div>
       <EngineModeBadge />
       {open && (
-        <div
-          aria-label={t("gameMenu.menu")}
-          // A moved-aside dialog's restore tab yields while this is open (`PEEK_RESTORE_TAB`).
-          data-peek-yields=""
-          className="game-menu-scroll thin-scrollbar absolute left-0 top-full mt-1 w-72 max-w-[calc(100vw-1rem)] touch-pan-y overflow-y-auto overscroll-contain rounded-lg border border-gray-700 bg-gray-900/95 py-1 shadow-xl backdrop-blur-sm"
+        <MenuDropdown
+          above={logSheetOpen}
+          place={dropdownPlace}
+          panelRef={dropdownRef}
+          label={t("gameMenu.menu")}
         >
           <div className="mb-1 flex items-center gap-1 border-b border-gray-700/80 px-2 pb-1">
             <VolumeControl variant="game" />
@@ -436,10 +479,48 @@ export function GameMenu({
               </>
             )}
           </div>
-        </div>
+        </MenuDropdown>
       )}
     </div>
   );
+}
+
+function MenuDropdown({
+  above,
+  place,
+  panelRef,
+  label,
+  children,
+}: {
+  /** The phone sheet is up, so the dropdown leaves the board column's paint containment. */
+  above: boolean;
+  place: { left: number; top: number; topOffset: string } | null;
+  panelRef: RefObject<HTMLDivElement | null>;
+  label: string;
+  children: ReactNode;
+}) {
+  if (above && !place) return null;
+  const panel = (
+    <div
+      ref={panelRef}
+      aria-label={label}
+      // A moved-aside dialog's restore tab yields while this is open (`PEEK_RESTORE_TAB`).
+      data-peek-yields=""
+      className={`game-menu-scroll thin-scrollbar w-72 max-w-[calc(100vw-1rem)] touch-pan-y overflow-y-auto overscroll-contain rounded-lg border border-gray-700 bg-gray-900/95 py-1 shadow-xl backdrop-blur-sm ${
+        above ? "game-no-select" : "absolute left-0 top-full mt-1"
+      }`}
+      style={above && place ? {
+        position: "fixed",
+        left: place.left,
+        top: place.top,
+        zIndex: GAME_Z.gameLog + 1,
+        "--game-top-overlay-offset": place.topOffset,
+      } as CSSProperties : undefined}
+    >
+      {children}
+    </div>
+  );
+  return above && place ? createPortal(panel, document.body) : panel;
 }
 
 function MenuSectionLabel({ label }: { label: string }) {
