@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import type { TokenImageRef } from "../../adapter/types.ts";
 import { useCardImage } from "../../hooks/useCardImage.ts";
 import { loadScryfallData, logArtCard, type LogArtCard } from "../../services/scryfall.ts";
 
@@ -44,17 +45,20 @@ function frameColor(colors: string[]): string {
   return FRAME_COLORS[colors[0]] ?? NO_COLOR;
 }
 
-function ArtImage({ name, faceIndex }: Pick<LogArtCard, "name" | "faceIndex">) {
-  const { src } = useCardImage(name, { size: "art_crop", faceIndex });
+function ArtImage({ name, faceIndex, token }: Pick<LogArtCard, "name" | "faceIndex"> & { token?: TokenImageRef }) {
+  const { src } = useCardImage(name, token
+    ? { size: "art_crop", isToken: true, tokenImageRef: token }
+    : { size: "art_crop", faceIndex });
   return src ? <img src={src} alt="" draggable={false} className="h-full w-full object-cover" /> : null;
 }
 
 /**
  * The small art beside a log row. It is looked up from the name the row prints,
  * never from the live object, so it cannot show more than the sentence says.
+ * A token's picture is the one the engine put on the row.
  * A name that is unknown or could mean two cards leaves a plain grey tile.
  */
-export function LogArt({ name }: { name: string }) {
+export function LogArt({ name, token }: { name: string; token?: TokenImageRef }) {
   const tileRef = useRef<HTMLSpanElement>(null);
   const [card, setCard] = useState<LogArtCard | null>(null);
 
@@ -63,6 +67,10 @@ export function LogArt({ name }: { name: string }) {
     if (!name) return;
     let live = true;
     const stop = onceNearScreen(tileRef.current!, () => {
+      if (token) {
+        setCard({ name, faceIndex: 0, colors: [] });
+        return;
+      }
       void loadScryfallData().then(() => {
         if (live) setCard(logArtCard(name));
       });
@@ -71,7 +79,7 @@ export function LogArt({ name }: { name: string }) {
       live = false;
       stop();
     };
-  }, [name]);
+  }, [name, token]);
 
   return (
     <span
@@ -83,7 +91,7 @@ export function LogArt({ name }: { name: string }) {
       className="mt-0.5 block h-9 w-11 shrink-0 overflow-hidden rounded-md border-2 bg-slate-700 [@container_game-log_(height<260px)]:mt-0 [@container_game-log_(height<260px)]:h-6 [@container_game-log_(height<260px)]:w-8"
       style={{ borderColor: card ? frameColor(card.colors) : "transparent" }}
     >
-      {card && <ArtImage name={card.name} faceIndex={card.faceIndex} />}
+      {card && <ArtImage name={card.name} faceIndex={card.faceIndex} token={token} />}
     </span>
   );
 }

@@ -7,6 +7,7 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import { LogDividerRow } from "../LogDividerRow.tsx";
 import { LogEntry } from "../LogEntry.tsx";
+import { logRuns } from "../../../viewmodel/logFormatting.ts";
 import { filterLogEntries } from "../../../viewmodel/logSearch.ts";
 
 const images = vi.hoisted(() => vi.fn());
@@ -71,6 +72,13 @@ describe("log row art", () => {
     expect(art(container)?.querySelector("img")).toBeNull();
   });
 
+  it("shows the token picture the engine put on the row, for a name it could not place", async () => {
+    const token = { scryfall_id: "soldier-scry", preset_id: "soldier" };
+    const { container } = render(<LogEntry entry={{ ...entry([card("Soldier")]), token_image_ref: token }} />);
+    await waitFor(() => expect(art(container)?.querySelector("img")).toHaveAttribute("src", "Soldier-undefined.jpg"));
+    expect(images).toHaveBeenCalledWith("Soldier", { size: "art_crop", isToken: true, tokenImageRef: token });
+  });
+
   it("asks for a back face by that face", async () => {
     const { container } = render(<LogEntry entry={entry([card("Insectile Aberration")])} />);
     await waitFor(() => expect(art(container)?.querySelector("img")).toHaveAttribute("src", "Delver // Insectile-1.jpg"));
@@ -100,6 +108,19 @@ describe("log row art", () => {
     const { container } = render(<LogEntry entry={row} />);
     expect(art(container)).toBeNull();
     expect(images).not.toHaveBeenCalled();
+  });
+});
+
+describe("joined rows", () => {
+  const made = (seq: number, preset: string) => ({
+    ...entry([card("Soldier"), { type: "Text", value: " token is created" }]),
+    seq,
+    token_image_ref: { scryfall_id: "", preset_id: preset },
+  });
+
+  it("joins tokens of one picture and keeps another picture apart", () => {
+    const runs = logRuns([made(1, "white"), made(2, "white"), made(3, "red")]);
+    expect([...runs.values()]).toEqual([1, 1, 3]);
   });
 });
 

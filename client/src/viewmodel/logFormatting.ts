@@ -86,6 +86,8 @@ function sameSentence(a: GameLogEntry, b: GameLogEntry): boolean {
   if (
     a.game_number !== b.game_number || a.turn !== b.turn || a.phase !== b.phase || a.category !== b.category
     || a.segments.length !== b.segments.length
+    // Two tokens can share a name and not a picture.
+    || a.token_image_ref?.preset_id !== b.token_image_ref?.preset_id
     || logPresentation(a).boundary !== "None" || logPresentation(b).boundary !== "None"
   ) {
     return false;
