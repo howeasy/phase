@@ -1628,8 +1628,9 @@ export type WsAdapterEvent =
   | { type: "passwordRequired"; gameCode: string }
   | { type: "waitingForOpponent" }
   | { type: "opponentJoined"; opponentName?: string }
-  | { type: "opponentDisconnected"; graceSeconds: number }
+  | { type: "opponentDisconnected" }
   | { type: "opponentReconnected" }
+  | { type: "awaitedSeats"; seats: { playerId: PlayerId; graceSeconds: number }[] }
   | { type: "playerDisconnected"; playerId: PlayerId; graceSeconds: number }
   | { type: "playerReconnected"; playerId: PlayerId }
   | { type: "gamePaused"; disconnectedPlayer: PlayerId; timeoutSeconds: number }
@@ -5060,13 +5061,26 @@ export class WebSocketAdapter implements EngineAdapter {
         break;
       }
 
-      case "OpponentDisconnected": {
-        const data = msg.data as { grace_seconds: number; full_key?: FullSessionKey };
+      case "AwaitedSeats": {
+        const data = msg.data as {
+          full_key?: FullSessionKey;
+          seats: { player: PlayerId; grace_seconds: number }[];
+        };
         if (!this.acceptFollowUpFullSessionKey(data.full_key)) break;
         this.emit({
-          type: "opponentDisconnected",
-          graceSeconds: data.grace_seconds,
+          type: "awaitedSeats",
+          seats: data.seats.map(({ player, grace_seconds }) => ({
+            playerId: player,
+            graceSeconds: grace_seconds,
+          })),
         });
+        break;
+      }
+
+      case "OpponentDisconnected": {
+        const data = (msg.data ?? {}) as { full_key?: FullSessionKey };
+        if (!this.acceptFollowUpFullSessionKey(data.full_key)) break;
+        this.emit({ type: "opponentDisconnected" });
         break;
       }
 

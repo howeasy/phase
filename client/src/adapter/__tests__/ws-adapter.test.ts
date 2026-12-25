@@ -600,6 +600,17 @@ describe("WebSocketAdapter", () => {
       }),
     },
     {
+      label: "AwaitedSeats",
+      acceptedEvent: "awaitedSeats",
+      frame: (fullKey?: { game_code: string; generation: number }) => ({
+        type: "AwaitedSeats",
+        data: {
+          seats: [{ player: 1, grace_seconds: 30 }],
+          ...(fullKey ? { full_key: fullKey } : {}),
+        },
+      }),
+    },
+    {
       label: "OpponentDisconnected",
       acceptedEvent: "opponentDisconnected",
       frame: (fullKey?: { game_code: string; generation: number }) => ({
@@ -672,6 +683,34 @@ describe("WebSocketAdapter", () => {
     } else {
       expect(ws.close).not.toHaveBeenCalled();
     }
+  });
+
+  it("passes on each awaited seat with its grace seconds", () => {
+    const full_key = { game_code: "GAME01", generation: 1 };
+    ws.dispatchSynthetic(
+      "message",
+      JSON.stringify({
+        type: "GameCreated",
+        data: { game_code: "GAME01", player_token: "player-token", full_key },
+      }),
+    );
+    const listener = vi.fn();
+    adapter.onEvent(listener);
+
+    ws.dispatchSynthetic("message", JSON.stringify({
+      type: "AwaitedSeats",
+      data: { full_key, seats: [{ player: 2, grace_seconds: 57 }] },
+    }));
+    expect(listener).toHaveBeenCalledWith({
+      type: "awaitedSeats",
+      seats: [{ playerId: 2, graceSeconds: 57 }],
+    });
+
+    ws.dispatchSynthetic("message", JSON.stringify({
+      type: "AwaitedSeats",
+      data: { full_key, seats: [] },
+    }));
+    expect(listener).toHaveBeenLastCalledWith({ type: "awaitedSeats", seats: [] });
   });
 
   it("stays silent on a late socket error after rejecting the session identity", () => {
