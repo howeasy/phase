@@ -20,10 +20,13 @@ import { CardArtFallback } from "./CardArtFallback.tsx";
 import { useObjectBack } from "../../hooks/useObjectBack.ts";
 import { CardBackFallback } from "./CardBackFallback.tsx";
 import { frameNeedsLightText, getCardDisplayColors, getFrameGradient } from "./cardFrame.ts";
+import { tileFaceOf, useTileFace } from "./useTileFace.ts";
 
 interface ArtCropCardProps {
   objectId: number;
   foilHidden?: boolean;
+  /** The board tile: it marks the face it has painted, for a card turning over. */
+  keepsFace?: boolean;
 }
 
 const PT_COLORS: Record<PTColor, string> = {
@@ -39,7 +42,7 @@ export function artCropNameFontSize(isCompactHeight: boolean): string {
     : "clamp(6.5px, calc(var(--art-crop-h) * 0.105), calc(11.5px * var(--screen-scale)))";
 }
 
-export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: ArtCropCardProps) {
+export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden, keepsFace = false }: ArtCropCardProps) {
   const { t } = useTranslation("game");
   const obj = useGameStore((s) => s.gameState?.objects[objectId]);
   const counterDisplay = useCounterDisplay(objectId);
@@ -69,7 +72,7 @@ export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: A
   const sleeve = useObjectBack(obj?.id);
   const faceDownMarker = faceDownMarkerRef(obj?.face_down ?? false, obj?.face_down_cause);
   const imageIsToken = renderCardBack ? faceDownMarker !== null : isToken;
-  const { src, advanceFailedSource, ownerFace } = useCardImage(renderCardBack ? "" : imageLookup.name, {
+  const { src, isLoading, advanceFailedSource, ownerFace } = useCardImage(renderCardBack ? "" : imageLookup.name, {
     size: imageIsToken ? "normal" : "art_crop",
     faceIndex: imageLookup.faceIndex,
     isToken: renderCardBack ? faceDownMarker !== null : isToken,
@@ -95,10 +98,18 @@ export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: A
     };
   }, [obj, controllerIdentity]);
 
-  if (!obj) return null;
-
   // A face-down tile without a marker is its back; anything else is its art once that has a source.
   const artSrc = renderCardBack && !faceDownMarker ? null : src;
+  const tileFace = useTileFace(
+    keepsFace && obj ? tileFaceOf(obj) : undefined,
+    artSrc,
+    undefined,
+    obj !== undefined && !artSrc && (renderCardBack || !isLoading),
+    advanceFailedSource,
+  );
+
+  if (!obj) return null;
+
   // CR 712 vs CR 710: `back_face != null` is NOT "has a second face" — a
   // Kamigawa flip card stores its alternative half in the same slot and has no
   // face 1 to inspect. Use the engine-provided layout discriminant.
@@ -150,7 +161,7 @@ export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: A
   } as CSSProperties;
 
   return (
-    <div className="relative select-none drop-shadow-[0_4px_6px_rgba(0,0,0,0.6)]" style={{ width: "var(--art-crop-w)", height: "var(--art-crop-h)" }}>
+    <div className="relative select-none drop-shadow-[0_4px_6px_rgba(0,0,0,0.6)]" style={{ width: "var(--art-crop-w)", height: "var(--art-crop-h)" }} data-painted-face={tileFace.painted}>
 
       {/* 1. OUTER BLACK BORDER */}
       <div className="absolute inset-0 rounded-[6px] bg-[#151515] p-[3px] border border-black">
@@ -209,8 +220,10 @@ export const ArtCropCard = memo(function ArtCropCard({ objectId, foilHidden }: A
                   src={artSrc}
                   alt={cardName}
                   draggable={false}
+                  onLoad={tileFace.onLoad}
                   onError={() => advanceFailedSource?.(artSrc)}
                   className="absolute inset-0 w-full h-full object-cover"
+                  style={tileFace.hidePicture ? { opacity: 0 } : undefined}
                 />
               )}
 

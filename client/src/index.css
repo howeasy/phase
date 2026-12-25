@@ -741,6 +741,64 @@ html.game-viewport-lock #root {
   overflow: hidden;
 }
 
+/* A tile turning over (animation/cardTurn.ts): the copy of its old side lies on
+   top while what it covers is transparent, yet keeps focus and hits. Live marks,
+   such as a target outline, are seen above the copy. */
+[data-card-turning] > :not(.card-turn-copy, .card-turn-ring, [data-attach-peek], [data-exile-ghost], [data-attack-arrow], [data-tap-flash], [data-live-mark]) {
+  opacity: 0 !important;
+}
+
+/* A tile whose picture is still loading behind a meld's finished card
+   (MeldForgeAnimation): only its live marks are seen, such as its legal-choice
+   outline, yet it keeps focus and hits. */
+[data-tile-unpainted] > :not([data-live-mark]) {
+  opacity: 0 !important;
+}
+
+/* The melded tile once its picture is there: a copy of the picture slides in from
+   the forge, markers included, over the other cards, to the tile, which stands in
+   its place with its live marks. */
+[data-tile-landing] {
+  z-index: 60 !important;
+}
+
+[data-tile-landing] > :not(.card-turn-copy, [data-live-mark], [data-attack-arrow], [data-tap-flash]) {
+  opacity: 0 !important;
+}
+
+/* The turning tile's own glow and outline move to a part of it, which turns.
+   `!important` also beats the animations that paint them. */
+[data-card-turn-ring] {
+  /* Keeps the ring behind the tile's content and above what is behind the tile. */
+  isolation: isolate;
+  box-shadow: none !important;
+  outline-color: transparent !important;
+}
+
+.card-turn-ring {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* A copied picture is a canvas; size it as the base styles size an `img`. */
+@layer base {
+  :where(.card-turn-canvas) {
+    max-width: 100%;
+    height: auto;
+  }
+}
+
+.card-turn-copy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  z-index: 10;
+  pointer-events: none;
+}
+
 /* Hidden tab (attribute owned by animation/hiddenDocumentMotion.ts): no CSS
    animation or transition may start. A hidden tab renders no frames, so
    Chromium holds every CSSAnimation/CSSTransition created by a forced style
@@ -1394,8 +1452,17 @@ button.permanent-count-badge:hover {
 
 /* Scope anchors to each face, including members of fans, attached cards and
    the still copies that don't carry lookup attributes. */
-.permanent-card-face {
+.permanent-card-face,
+.card-turn-copy {
   anchor-scope: --status-pt, --status-keywords;
+}
+
+.card-turn-markers {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  transform-origin: 0 0;
 }
 
 .permanent-pt-anchor { anchor-name: --status-pt; }

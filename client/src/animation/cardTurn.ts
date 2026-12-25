@@ -1,0 +1,311 @@
+/**
+ * A card that transforms or is turned face up turns over on its board tile:
+ * what the tile painted before the update closes edge-on, and the tile's new
+ * face opens from the other side.
+ */
+import type { GameEvent, GameObject, GameState, ObjectId } from "../adapter/types.ts";
+import { cardImageLookup, tokenFiltersForObject } from "../services/cardImageLookup.ts";
+import { combatCardCopy } from "../components/animation/CardSlamAnimation.tsx";
+import { usePreferencesStore, type BattlefieldCardDisplay } from "../stores/preferencesStore.ts";
+import { skipsDrawMotion } from "./cardFlightTiming.ts";
+
+export const TURN_CLOSE_MS = 170;
+export const TURN_OPEN_MS = 190;
+/** The longest the old side waits for the new picture, in real time. */
+export const TURN_PICTURE_WAIT_MS = 1500;
+const LIFT = "1.08";
+const PERSPECTIVE = "700px";
+
+export const TURN_COPY_CLASS = "card-turn-copy";
+/** Set on a tile while the copy lies over it; `index.css` hides what it covers. */
+export const TURNING_ATTRIBUTE = "data-card-turning";
+/** What the player may do with the card now, and what is chosen or attacked: a
+ *  direct part of the tile that `PermanentCard` marks. It is about the card on
+ *  the board, not the face, so no copy holds it, and it neither hides nor turns. */
+const LIVE_MARK = "[data-live-mark]";
+/** Parts that stay live during a turn: their own cards, passing effects and live marks. */
+const LIVE_PARTS = `[data-attach-peek], [data-exile-ghost], [data-attack-arrow], [data-tap-flash], ${LIVE_MARK}`;
+/** Keyword and status markers: styles that name their place in the tile, and
+ *  measured fits in data attributes, decide how they look. */
+const MARKERS = ".permanent-keyword-trigger, .counted-keyword-strip, .permanent-status-lane";
+export const TURN_RING_CLASS = "card-turn-ring";
+/** Set on a tile whose ring paints its shadow and outline; `index.css` stops
+ *  the tile's own box from painting them. */
+export const RING_ATTRIBUTE = "data-card-turn-ring";
+/** Marks a tile that something else paints for. Unlike a veiled one it takes hits. */
+export const UNPAINTED_ATTRIBUTE = "data-tile-unpainted";
+/** Marks a tile whose picture still slides in from a meld; see `copyTileFace`. */
+export const LANDING_ATTRIBUTE = "data-tile-landing";
+export const TURN_CANVAS_CLASS = "card-turn-canvas";
+
+export interface TurningObject {
+  id: ObjectId;
+  incarnation: number;
+}
+
+/** What the board tile shows of an object. Equal keys paint the same face. */
+export function faceKey(object: GameObject): string {
+  if (object.face_down) return "face-down";
+  const { name, faceName, oracleId, faceIndex } = cardImageLookup(object);
+  return JSON.stringify([name, faceName, oracleId, faceIndex]);
+}
+
+/** Whether a transform changes a face everyone may see, before and after. */
+export function transformsInView(before: GameObject, after: GameObject): boolean {
+  return !before.face_down && !after.face_down && faceKey(before) !== faceKey(after);
+}
+
+/** The permanents whose shown face this update turns over. */
+export function turningObjects(
+  before: GameState,
+  after: GameState,
+  events: readonly GameEvent[],
+): TurningObject[] {
+  const turning = new Map<ObjectId, TurningObject>();
+  for (const event of events) {
+    if (event.type !== "Transformed" && event.type !== "TurnedFaceUp") continue;
+    const id = event.data.object_id;
+    const old = before.objects[id];
+    const now = after.objects[id];
+    if (old?.zone !== "Battlefield" || now?.zone !== "Battlefield") continue;
+    const incarnation = now.incarnation ?? 0;
+    if ((old.incarnation ?? 0) !== incarnation) continue;
+    if (event.type === "Transformed") {
+      if (!transformsInView(old, now)) continue;
+    } else {
+      const { zone, incarnation: named } = event.data;
+      if (!old.face_down || now.face_down) continue;
+      if ((zone !== undefined && zone !== "Battlefield") || (named !== undefined && named !== incarnation)) continue;
+    }
+    turning.set(id, { id, incarnation });
+  }
+  return [...turning.values()];
+}
+
+/** The lookup the board tile will make for this object's picture. */
+export function tilePictureRequest(object: GameObject, display: BattlefieldCardDisplay) {
+  const { name, faceIndex, oracleId, faceName, ownerPrinting } = cardImageLookup(object);
+  const isToken = object.display_source === "Token";
+  const size: "art_crop" | "normal" | "small" =
+    display === "art_crop" ? (isToken ? "normal" : "art_crop") : "small";
+  return {
+    cardName: name,
+    options: {
+      size,
+      faceIndex,
+      isToken,
+      tokenFilters: isToken ? tokenFiltersForObject(object) : undefined,
+      // The full-card tile passes the ref for any object; art crop for tokens only.
+      tokenImageRef: display === "art_crop" && !isToken ? undefined : object.token_image_ref,
+      oracleId,
+      faceName,
+      ownerPrinting,
+    },
+  };
+}
+
+export type TilePictureRequest = ReturnType<typeof tilePictureRequest>;
+
+/** How long one turn's halves last, or null when nothing may turn now. */
+export function turnTiming(): { closeMs: number; openMs: number } | null {
+  const { animationSpeedMultiplier, pacingMultipliers } = usePreferencesStore.getState();
+  const pace = animationSpeedMultiplier * pacingMultipliers.effects;
+  if (!(pace > 0) || skipsDrawMotion() || document.visibilityState === "hidden") return null;
+  return { closeMs: TURN_CLOSE_MS * pace, openMs: TURN_OPEN_MS * pace };
+}
+
+/** The object's own tile, or the pile card standing in for it. */
+export function findTurnTile({ id, incarnation }: TurningObject): HTMLElement | null {
+  return document.querySelector<HTMLElement>(
+    `[data-permanent-card="${id}"][data-object-incarnation="${incarnation}"]`,
+  ) ?? document.querySelector<HTMLElement>(
+    `[data-permanent-card][data-grouped-occurrences~="${id}:${incarnation}"]`,
+  );
+}
+
+export function occurrenceKey({ id, incarnation }: TurningObject): string {
+  return `${id}:${incarnation}`;
+}
+
+/** The occurrences under a tile: a pile's members, or its own card. */
+export function tileMembers(tile: HTMLElement): string[] {
+  return tile.dataset.groupedOccurrences?.split(" ")
+    ?? [`${tile.dataset.permanentCard}:${tile.dataset.objectIncarnation ?? 0}`];
+}
+
+/** Holds a copied picture to the very file the original painted. A `srcset`
+ *  would be chosen afresh, and could leave the copy blank behind a download. */
+function pinPaintedSource(copy: HTMLImageElement, original: HTMLImageElement): void {
+  const painted = original.currentSrc || original.getAttribute("src");
+  if (!painted) return;
+  for (const name of ["srcset", "sizes", "loading"]) copy.removeAttribute(name);
+  copy.setAttribute("src", painted);
+  copy.decoding = "sync";
+}
+
+/** The original's decoded pixels, painted at once: a new `img` is blank until
+ *  the browser has loaded it again. The canvas is never read back. */
+function paintedCopy(clone: HTMLImageElement, original: HTMLImageElement): HTMLCanvasElement | null {
+  const { complete, naturalWidth, naturalHeight } = original;
+  if (!complete || !(naturalWidth > 0) || !(naturalHeight > 0)) return null;
+  // A `srcset` picture reports its size in CSS pixels, not the file's.
+  const density = original.srcset ? window.devicePixelRatio || 1 : 1;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(naturalWidth * density);
+  canvas.height = Math.round(naturalHeight * density);
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.drawImage(original, 0, 0, canvas.width, canvas.height);
+  canvas.className = `${clone.className} ${TURN_CANVAS_CLASS}`;
+  canvas.style.cssText = clone.style.cssText;
+  return canvas;
+}
+
+/** An inert picture of what the tile paints now. It reads only the DOM, so it
+ *  cannot hold anything that was not already on screen. */
+export function copyTileFace(tile: HTMLElement): HTMLElement {
+  const copy = document.createElement("div");
+  copy.className = TURN_COPY_CLASS;
+  copy.setAttribute("aria-hidden", "true");
+  copy.setAttribute("inert", "");
+  // Markers are copied in pixels, so they keep a box of the tile's size as it is now.
+  const markers = document.createElement("div");
+  markers.className = "card-turn-markers";
+  markers.style.width = `${tile.offsetWidth}px`;
+  markers.style.height = `${tile.offsetHeight}px`;
+  for (const child of tile.children) {
+    if (child.matches(LIVE_PARTS) || child.classList.contains(TURN_COPY_CLASS)
+      || child.classList.contains(TURN_RING_CLASS)) continue;
+    if (child instanceof HTMLElement && child.matches(MARKERS)) {
+      const marker = combatCardCopy(child);
+      // Hidden with the tile or the forge that shows the copy, like the rest of it.
+      for (const part of [marker, ...marker.querySelectorAll<HTMLElement>("*")]) part.style.removeProperty("visibility");
+      markers.append(marker);
+      continue;
+    }
+    let clone = child.cloneNode(true) as Element;
+    const originals = [child, ...child.querySelectorAll("*")];
+    for (const [index, element] of [clone, ...clone.querySelectorAll("*")].entries()) {
+      for (const { name } of [...element.attributes]) {
+        // The foil layers over a picture are styled by their data attributes.
+        if (name === "data-card-foil" || name === "data-foil-motion") continue;
+        if (name === "id" || name.startsWith("data-")) element.removeAttribute(name);
+      }
+      if (!(element instanceof HTMLImageElement)) continue;
+      const original = originals[index] as HTMLImageElement;
+      const canvas = paintedCopy(element, original);
+      if (!canvas) pinPaintedSource(element, original);
+      else if (element === clone) clone = canvas;
+      else element.replaceWith(canvas);
+    }
+    copy.append(clone);
+  }
+  copy.append(markers);
+  return copy;
+}
+
+/** A second copy of a pile's old side, for a card that left it. A cloned canvas
+ *  is blank, so its pixels are painted again. */
+export function cloneTileCopy(copy: HTMLElement): HTMLElement {
+  const clone = copy.cloneNode(true) as HTMLElement;
+  const painted = copy.querySelectorAll<HTMLCanvasElement>(`.${TURN_CANVAS_CLASS}`);
+  for (const [index, canvas] of [...clone.querySelectorAll<HTMLCanvasElement>(`.${TURN_CANVAS_CLASS}`)].entries()) {
+    canvas.getContext("2d")?.drawImage(painted[index], 0, 0);
+  }
+  return clone;
+}
+
+/** Sizes the copied markers to the tile the copy lies on: another row's tiles
+ *  can be larger or smaller than the one it was taken from. */
+export function fitMarkers(copy: HTMLElement, tile: HTMLElement): void {
+  const markers = copy.querySelector<HTMLElement>(".card-turn-markers");
+  const width = Number.parseFloat(markers?.style.width ?? "");
+  if (markers && width > 0) markers.style.scale = `${tile.offsetWidth / width}`;
+}
+
+/**
+ * Gives the ring what the tile's own box would paint now: its glow and outline
+ * come from animations on the tile, which only the tile's computed style knows.
+ */
+export function mirrorTilePaint(tile: HTMLElement, ring: HTMLElement): void {
+  tile.removeAttribute(RING_ATTRIBUTE);
+  const paint = window.getComputedStyle(tile);
+  for (const name of ["boxShadow", "outlineStyle", "outlineColor", "outlineWidth", "outlineOffset", "borderRadius"] as const) {
+    ring.style[name] = paint[name];
+  }
+  tile.setAttribute(RING_ATTRIBUTE, "");
+}
+
+/** A part of the tile that paints its glow and outline, so they turn with it. */
+export function ringTile(tile: HTMLElement): HTMLElement {
+  const ring = document.createElement("div");
+  ring.className = TURN_RING_CLASS;
+  ring.setAttribute("aria-hidden", "true");
+  ring.setAttribute("inert", "");
+  tile.append(ring);
+  mirrorTilePaint(tile, ring);
+  return ring;
+}
+
+/** A card that left its pile must not keep a status that only some of the pile had. */
+export function dropPileParts(copy: HTMLElement): void {
+  for (const count of copy.querySelectorAll(".permanent-status-count")) count.closest(".permanent-status-pill")?.remove();
+}
+
+/** Whether the tile's own card has painted this face. A copy carries no mark,
+ *  and the marks of attached cards and exile ghosts are their own. */
+export function tilePaintsFace(tile: HTMLElement, face: string): boolean {
+  return [...tile.querySelectorAll<HTMLElement>("[data-painted-face]")].some((card) => {
+    const other = card.closest("[data-exile-ghost], [data-attach-peek]");
+    return card.dataset.paintedFace === face
+      && card.closest("[data-permanent-card]") === tile
+      && (other === null || !tile.contains(other));
+  });
+}
+
+/** A child's own `translate`, which `offsetLeft` and `offsetTop` leave out. */
+function ownTranslate(element: HTMLElement): [number, number] {
+  const [x = "0", y = "0"] = (window.getComputedStyle(element).translate || "").split(" ");
+  const px = (value: string, size: number) => {
+    const number = Number.parseFloat(value) || 0;
+    return value.endsWith("%") ? (number / 100) * size : number;
+  };
+  return [px(x, element.offsetWidth), px(y, element.offsetHeight)];
+}
+
+/**
+ * Animates what is inside the tile, every part around the tile's own centre,
+ * but not its live marks: a target outline must not go edge-on with the card.
+ * The tile's box never moves, so a resting pointer stays on the card and the
+ * board's measurements stay true. The individual `rotate` and `scale`
+ * properties compose with whatever `transform` a part already has.
+ */
+export function animateTileParts(
+  tile: HTMLElement,
+  property: "rotate" | "scale",
+  values: readonly string[],
+  options: KeyframeAnimationOptions,
+): Animation[] {
+  return Array.from(tile.children).flatMap((child) => {
+    if (!(child instanceof HTMLElement) || typeof child.animate !== "function" || child.matches(LIVE_MARK)) return [];
+    const [x, y] = ownTranslate(child);
+    // Markers undo the board's zoom: their offsets and their origin count in their own pixels.
+    const zoom = (child.currentCSSZoom || 1) / (tile.currentCSSZoom || 1);
+    const transformOrigin =
+      `${tile.offsetWidth / 2 / zoom - child.offsetLeft - x}px ${tile.offsetHeight / 2 / zoom - child.offsetTop - y}px`;
+    return [child.animate(values.map((value) => ({ [property]: value, transformOrigin })), options)];
+  });
+}
+
+export function liftTileParts(tile: HTMLElement, durationMs: number): Animation[] {
+  return animateTileParts(tile, "scale", ["1", LIFT, "1"], { duration: durationMs, easing: "ease-in-out" });
+}
+
+/** Depth for the parts' rotation; an animation, so cancelling removes it. */
+export function giveDepth(tile: HTMLElement, durationMs: number): Animation[] {
+  if (typeof tile.animate !== "function") return [];
+  return [tile.animate(
+    [{ perspective: PERSPECTIVE }, { perspective: PERSPECTIVE }],
+    { duration: durationMs },
+  )];
+}
