@@ -94,7 +94,7 @@ async function resolveDesignationArt(kind: DesignationArtKind): Promise<string |
 const knownArt = new Map<DesignationArtKind, string>();
 
 /** Kept so the pictures stay decoded for the rest of the page's life. */
-const warmed: HTMLImageElement[] = [];
+const warmed = new Map<string, HTMLImageElement>();
 
 /** Fetch these pictures before anything wants them, so a moment does not open on its glyph. */
 export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): void {
@@ -103,19 +103,19 @@ export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): voi
       .then((url) => {
         if (!url) return;
         knownArt.set(kind, url);
+        if (warmed.has(url)) return;
         const image = new Image();
         image.src = url;
-        warmed.push(image);
+        warmed.set(url, image);
       })
       .catch(() => undefined);
   }
 }
 
-/** Whether the browser can draw `url` at once. */
+/** Whether the preloaded picture for `url` has arrived. */
 export function isArtLoaded(url: string): boolean {
-  const image = new Image();
-  image.src = url;
-  return image.complete && image.naturalWidth > 0;
+  const image = warmed.get(url);
+  return !!image && image.complete && image.naturalWidth > 0;
 }
 
 /**
