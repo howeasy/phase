@@ -6,6 +6,8 @@ import { GAME_Z } from "../../constants/ui.ts";
 const GAP = 8;
 /** 28rem, the height the half-height panel stops growing at. */
 const MAX_HEIGHT = 448;
+/** Room for the grip and the header's 44px controls. */
+const MIN_HEIGHT = 64;
 const SWIPE_OFFSET = 80;
 const SWIPE_VELOCITY = 600;
 
@@ -39,8 +41,14 @@ function measure(rail: Element | null, menuButton: Element | null): Bounds {
   if (free && width > height && free.left >= width / 2) {
     return { height: Math.min(height * 0.6, MAX_HEIGHT, room(height)), right: width - free.left + GAP, bottom: 0, free, menu };
   }
-  const top = free ? free.top - GAP : height;
-  return { height: Math.min(height * 0.5, MAX_HEIGHT, top, room(top)), right: 0, bottom: height - top, free, menu };
+  const top = free ? Math.max(0, free.top - GAP) : height;
+  if (top >= MIN_HEIGHT) {
+    return { height: Math.min(height * 0.5, MAX_HEIGHT, top, room(top)), right: 0, bottom: height - top, free, menu };
+  }
+  // No room above the buttons for the grip and header. The side layout above
+  // already claims the cases with room beside the rail; otherwise dock to the
+  // viewport foot below the Game Menu, keeping the header usable over buttons.
+  return { height: Math.min(height * 0.5, MAX_HEIGHT, room(height)), right: 0, bottom: 0, free, menu };
 }
 
 /** The buttons' row changes width with its words. While the sheet is open its
