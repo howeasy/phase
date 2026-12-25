@@ -764,9 +764,11 @@ pub fn resolve(
                     // exception: the three lapse prunes (control swap, source
                     // leave-play, host leave-play) remove this def on every
                     // CR 611.2b lapse, so base never accumulates a stale runtime
-                    // rider. printed_cards.rs is the only intrinsic base-write
-                    // precedent, and this is the only additive-runtime base push in
-                    // the tree, so the exception is documented here.
+                    // rider. This is the only place that installs a runtime entry in
+                    // base; the load refresh
+                    // (`printed_cards::restore_runtime_base_replacements`) puts the
+                    // same entries back after it rewrites base. The exception is
+                    // documented here.
                     //
                     // Everything that is NOT one of these base-resident classes goes
                     // through `GameObject::install_resolution_replacement` instead
@@ -796,14 +798,9 @@ pub fn resolve(
                     // base+live replacement defs, CR 708.2a) would end the lock
                     // early — an under-prune, strictly safer than a revival; rare
                     // corner, out of scope.
-                    let host_lifetime =
-                        crate::game::printed_cards::is_runtime_host_lifetime_replacement(
+                    let install_to_base =
+                        crate::game::printed_cards::is_runtime_base_resident_replacement(
                             &replacement,
-                        );
-                    let install_to_base = host_lifetime
-                        || matches!(
-                            replacement.condition,
-                            Some(ReplacementCondition::ControllerControlsSource { .. })
                         );
                     if let Some(obj) = state.objects.get_mut(&obj_id) {
                         if install_to_base {
