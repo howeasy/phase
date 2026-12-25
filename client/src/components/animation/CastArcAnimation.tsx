@@ -9,6 +9,7 @@ import type { BackPresentation } from "../../services/sleeves.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 import type { BoardFlightLayer } from "../../animation/boardMotion.ts";
 import { CardBackFallback } from "../card/CardBackFallback.tsx";
+import { cardImageDecoded } from "../card/DecodedCardImage.tsx";
 import type { CardPose } from "./cardVfx/cardAnchors.ts";
 import { opponentRowStripProgress, useOpponentRowFlight } from "./opponentRowFlight.ts";
 
@@ -55,18 +56,25 @@ function boardFlightZIndex(layer: BoardFlightLayer | undefined): number {
   return 46;
 }
 
-export function CastCardImage({ snapshot, sleeve }: { snapshot: AnimationImageSnapshot | null; sleeve?: BackPresentation }) {
+export function CastCardImage({ snapshot, sleeve, size = "normal" }: {
+  snapshot: AnimationImageSnapshot | null; sleeve?: BackPresentation; size?: "normal" | "art_crop";
+}) {
   if (!snapshot) return <CardBackFallback sleeve={sleeve} style={fill} />;
   return (
     <ResolvedAnimationImage
       snapshot={snapshot}
-      size="normal"
+      size={size}
       alt={snapshot.cardName}
-      fallback={<CardTileFallback cardName={snapshot.cardName} />}
+      fallback={snapshot.faceDownMarker
+        ? <CardBackFallback sleeve={sleeve} style={fill} />
+        : <CardTileFallback cardName={snapshot.cardName} />}
       style={fill}
     />
   );
 }
+
+/** How much of the flight's length the fade to another arriving picture takes. */
+const ARRIVAL_FADE_SHARE = 0.4;
 
 export function CastArcAnimation({
   snapshot,
@@ -86,8 +94,20 @@ export function CastArcAnimation({
     const origin = board.from;
     const duration = boardFlightMs(mode) * timeScale;
     const pressMs = mode === "resolve-permanent" ? BOARD_LAND_PRESS_MS * timeScale : 0;
+    const departureSize = board.imageSize ?? "normal";
+    // A flight that names its arriving picture's size may arrive as another picture: it keeps the face it
+    // left with until that one has decoded, and fades across to it.
+    const waitsForArrival = board.arrivalImageSize !== undefined
+      && (board.arrivalImageSize !== departureSize || board.endFace !== snapshot);
+    const fadeMs = duration * ARRIVAL_FADE_SHARE;
+    let fadeFrom: number | undefined;
+    let fading = false;
     let began = board.timing?.startedAtMs;
+    // A flight with no given timing starts its clock on the tick after its first paint. A frame's
+    // timestamp is when it began, which after a long task is well before anything was shown.
+    let painted = board.timing !== undefined;
     let lastDestination: CardPose | null = null;
+    let landedShown = false;
     let frame: number;
     const paint = (destination: CardPose, elapsed: number, now: number) => {
       const { t, x, y, w, h, angleDeg, scaleX, scaleY, alpha } = boardFlightFrame(mode, origin, destination, elapsed, duration, pressMs);
@@ -103,8 +123,17 @@ export function CastArcAnimation({
         const hue = wash.look === "water" ? amount * 160 : 0;
         node.style.filter = `grayscale(${amount * 0.8}) brightness(${1 + amount * 0.25}) sepia(${amount * 0.2}) hue-rotate(${hue}deg)`;
       }
-      if (arrivalRef.current) arrivalRef.current.style.visibility = t >= 0.5 ? "inherit" : "hidden";
-      if (departureRef.current) departureRef.current.style.visibility = t < 0.5 ? "inherit" : "hidden";
+      const arrivalImage = waitsForArrival ? arrivalRef.current?.querySelector("img") : null;
+      const arrivalDecoded = arrivalImage ? cardImageDecoded(arrivalImage) : false;
+      const showArrival = t >= 0.5 && (!waitsForArrival || arrivalDecoded);
+      // The arriving face lies under the leaving one, so fading the upper one never shows the table through.
+      const faded = !showArrival ? 0 : !waitsForArrival ? 1 : Math.min(1, (now - (fadeFrom ??= now)) / fadeMs);
+      fading = showArrival && faded < 1;
+      if (arrivalRef.current) arrivalRef.current.style.visibility = showArrival ? "inherit" : "hidden";
+      if (departureRef.current) {
+        departureRef.current.style.visibility = faded >= 1 ? "hidden" : "inherit";
+        departureRef.current.style.opacity = String(1 - faded);
+      }
     };
     const tick = (now: number) => {
       if (board.signal?.aborted || !(duration > 0)) {
@@ -125,16 +154,28 @@ export function CastArcAnimation({
         onComplete();
         return;
       }
+      if (!painted) {
+        painted = true;
+        paint(destination, 0, now);
+        lastDestination = destination;
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       began ??= Math.max(now, board.timing?.leaveAtMs ?? now);
       const elapsed = Math.max(0, now - began);
       paint(destination, elapsed, now);
       lastDestination = destination;
-      if (elapsed >= duration + pressMs) onComplete();
-      else frame = requestAnimationFrame(tick);
+      const landed = elapsed >= duration + pressMs;
+      // A self-timed flight stays one more frame after painting its landing, so that the landing is shown.
+      if (landed && !fading && (board.timing || landedShown) && board.holdLanding?.() !== true) onComplete();
+      else {
+        landedShown = landed;
+        frame = requestAnimationFrame(tick);
+      }
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [board, mode, onComplete, paintOpponentRow, timeScale]);
+  }, [board, mode, onComplete, paintOpponentRow, snapshot, timeScale]);
 
   const zIndex = boardFlightZIndex(board.layer);
   return createPortal(
@@ -147,10 +188,10 @@ export function CastArcAnimation({
       <div style={fill}>
       {/* The stack face leaves upright; only the face that arrives turns as the resting cards do. */}
       <div ref={arrivalRef} style={{ position: "absolute", inset: 0, visibility: "hidden", transform: turn }}>
-        <CastCardImage snapshot={board.endFace} sleeve={board.endBack} />
+        <CastCardImage snapshot={board.endFace} sleeve={board.endBack} size={board.arrivalImageSize ?? board.imageSize} />
       </div>
       <div ref={departureRef} style={{ position: "absolute", inset: 0 }}>
-        <CastCardImage snapshot={snapshot} sleeve={board.startBack} />
+        <CastCardImage snapshot={snapshot} sleeve={board.startBack} size={board.imageSize} />
       </div>
       </div>
     </div>
@@ -175,7 +216,7 @@ export function BoardFlightStill({
       borderRadius: 8, overflow: "hidden",
       transform: `translate(${pose.x - pose.w / 2}px, ${pose.y - pose.h / 2}px) rotate(${pose.angleDeg}deg)`,
     }}>
-      <CastCardImage snapshot={snapshot} sleeve={board.startBack} />
+      <CastCardImage snapshot={snapshot} sleeve={board.startBack} size={board.imageSize} />
     </div>, document.body,
   );
 }
