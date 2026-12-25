@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WaitingFor } from "../../../adapter/types.ts";
@@ -6,7 +7,12 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameState, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
+import { GameMenu } from "../../chrome/GameMenu.tsx";
 import { GameLogPanel } from "../GameLogPanel.tsx";
+
+vi.mock("../../../hooks/useCardDataMeta.ts", () => ({
+  useCardDataMeta: () => null,
+}));
 
 function setViewportWidth(width: number) {
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
@@ -23,6 +29,10 @@ function openSheet() {
 
 const isOpen = () => useUiStore.getState().logPanelOpen;
 const shade = () => document.querySelector<HTMLElement>("[data-log-sheet-shade]")!;
+
+function rect(left: number, top: number, right: number, bottom: number) {
+  return { left, top, right, bottom, width: right - left, height: bottom - top, x: left, y: top, toJSON: () => ({}) };
+}
 
 // jsdom has no layout: answer the one query the sheet asks from the set width.
 function answerStackedQuery() {
@@ -184,5 +194,62 @@ describe("the game log sheet on a phone", () => {
     ask({ type: "DeclareAttackers", data: { player: 1, valid_attacker_ids: [], valid_attack_targets: [] } } as unknown as WaitingFor);
 
     expect(isOpen()).toBe(true);
+  });
+
+  it("leaves the game menu free of the shade and stops the panel below it", () => {
+    const height = window.innerHeight;
+    setViewportWidth(812);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 200 });
+    render(
+      <>
+        <div data-corner-controls="" />
+        <div data-game-menu-anchor="" />
+        <GameLogPanel />
+      </>,
+    );
+    vi.spyOn(document.querySelector("[data-corner-controls]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(640, 20, 800, 190));
+    vi.spyOn(document.querySelector("[data-game-menu-anchor]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(20, 30, 110, 100));
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+
+    expect(shade().style.clipPath).toContain("20px 30px");
+    expect(shade().style.clipPath).toContain("110px 100px");
+    const wrapper = shade().nextElementSibling as HTMLElement;
+    const panelTop = 200 - parseFloat(wrapper.style.bottom) - parseFloat(wrapper.style.height);
+    expect(panelTop).toBeGreaterThanOrEqual(100 + 8);
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
+  });
+
+  it("draws the game menu above the sheet and keeps a press inside it", () => {
+    render(
+      <MemoryRouter initialEntries={["/game/test-game"]}>
+        <GameMenu
+          gameId="test-game"
+          isAiMode={false}
+          isOnlineMode={false}
+          showAiHand={false}
+          onToggleAiHand={vi.fn()}
+          logPanelOpen
+          onToggleGameLog={vi.fn()}
+          onSettingsClick={vi.fn()}
+          onHelpClick={vi.fn()}
+        />
+        <GameLogPanel />
+      </MemoryRouter>,
+    );
+    vi.spyOn(document.querySelector("[data-game-menu-anchor]")!, "getBoundingClientRect")
+      .mockReturnValue(rect(20, 12, 64, 48));
+    act(() => useUiStore.setState({ logPanelOpen: true }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Game menu" }));
+
+    const dropdown = document.querySelector<HTMLElement>(".game-menu-scroll")!;
+    expect(dropdown).not.toBeNull();
+    expect(dropdown.style.position).toBe("fixed");
+    expect(Number(dropdown.style.zIndex)).toBeGreaterThan(Number(shade().style.zIndex));
+    fireEvent.mouseDown(screen.getByRole("button", { name: "Settings" }));
+    expect(document.querySelector(".game-menu-scroll")).not.toBeNull();
+    act(() => useUiStore.setState({ gameMenuOpen: false }));
   });
 });

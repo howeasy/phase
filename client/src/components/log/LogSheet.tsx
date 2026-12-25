@@ -9,27 +9,38 @@ const MAX_HEIGHT = 448;
 const SWIPE_OFFSET = 80;
 const SWIPE_VELOCITY = 600;
 
+type Box = { left: number; top: number; right: number; bottom: number };
+
 interface Bounds {
   height: number;
   right: number;
   bottom: number;
   /** The action buttons, which the layer that closes the sheet leaves free. */
-  free: { left: number; top: number; right: number; bottom: number } | null;
+  free: Box | null;
+  /** The Game Menu button, which the layer also leaves free. */
+  menu: Box | null;
 }
 
 /** Upright, the sheet ends above the action buttons; sideways there is no room
- *  above them, so it ends beside them. */
-function measure(rail: Element | null): Bounds {
-  const { innerWidth: width, innerHeight: height } = window;
-  const box = rail?.getBoundingClientRect();
-  const free = box && box.width > 0 && box.height > 0
+ *  above them, so it ends beside them. Either way it ends below the game menu. */
+function boxOf(element: Element | null): Box | null {
+  const box = element?.getBoundingClientRect();
+  return box && box.width > 0 && box.height > 0
     ? { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
     : null;
+}
+
+function measure(rail: Element | null, menuButton: Element | null): Bounds {
+  const { innerWidth: width, innerHeight: height } = window;
+  const free = boxOf(rail);
+  const menu = boxOf(menuButton);
+  // How tall the panel can be while staying below the game menu.
+  const room = (bottom: number) => Math.max(0, bottom - (menu ? menu.bottom + GAP : 0));
   if (free && width > height && free.left >= width / 2) {
-    return { height: Math.min(height * 0.6, MAX_HEIGHT), right: width - free.left + GAP, bottom: 0, free };
+    return { height: Math.min(height * 0.6, MAX_HEIGHT, room(height)), right: width - free.left + GAP, bottom: 0, free, menu };
   }
   const top = free ? free.top - GAP : height;
-  return { height: Math.min(height * 0.5, MAX_HEIGHT, top), right: 0, bottom: height - top, free };
+  return { height: Math.min(height * 0.5, MAX_HEIGHT, top, room(top)), right: 0, bottom: height - top, free, menu };
 }
 
 /** The buttons' row changes width with its words. While the sheet is open its
@@ -40,34 +51,49 @@ function steady(before: Bounds, next: Bounds): Bounds {
     right: Math.max(before.right, next.right),
     bottom: Math.max(before.bottom, next.bottom),
     free: next.free,
+    menu: next.menu,
   };
 }
 
 function useSheetBounds(): Bounds {
-  const [bounds, setBounds] = useState(() => measure(document.querySelector("[data-corner-controls]")));
+  const [bounds, setBounds] = useState(() => measure(
+    document.querySelector("[data-corner-controls]"),
+    document.querySelector("[data-game-menu-anchor]"),
+  ));
   useLayoutEffect(() => {
     const rail = document.querySelector("[data-corner-controls]");
+    const menu = document.querySelector("[data-game-menu-anchor]");
     // A turned or resized window starts over.
-    const reset = () => setBounds(measure(rail));
+    const reset = () => setBounds(measure(rail, menu));
+    const settle = () => setBounds((before) => steady(before, measure(rail, menu)));
     reset();
     window.addEventListener("resize", reset);
-    const observer = rail && typeof ResizeObserver !== "undefined"
-      ? new ResizeObserver(() => setBounds((before) => steady(before, measure(rail))))
+    const observer = typeof ResizeObserver !== "undefined" && (rail || menu)
+      ? new ResizeObserver(settle)
       : null;
     if (rail) observer?.observe(rail);
+    if (menu) observer?.observe(menu);
+    // The connection banner moves the game menu without resizing it.
+    const board = menu?.closest("[data-game-board-column]");
+    const mover = board && typeof MutationObserver !== "undefined"
+      ? new MutationObserver(settle)
+      : null;
+    if (board) mover?.observe(board, { attributes: true, attributeFilter: ["style"] });
     return () => {
       window.removeEventListener("resize", reset);
       observer?.disconnect();
+      mover?.disconnect();
     };
   }, []);
   return bounds;
 }
 
-/** Everything but the action buttons. */
-function holeClip(free: Bounds["free"]): string | undefined {
-  if (!free) return undefined;
-  const { left, top, right, bottom } = free;
-  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${left}px ${top}px, ${left}px ${bottom}px, ${right}px ${bottom}px, ${right}px ${top}px, ${left}px ${top}px)`;
+/** Everything but the action buttons and the game menu. */
+function holeClip(free: Bounds["free"], menu: Bounds["menu"]): string | undefined {
+  const holes = [free, menu].filter((box): box is Box => box !== null);
+  if (holes.length === 0) return undefined;
+  const hole = ({ left, top, right, bottom }: Box) => `${left}px ${top}px, ${left}px ${bottom}px, ${right}px ${bottom}px, ${right}px ${top}px, ${left}px ${top}px`;
+  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${holes.map(hole).join(", ")})`;
 }
 
 interface LogSheetProps {
@@ -106,7 +132,7 @@ function Sheet({ onClose, onEscape, children }: LogSheetProps) {
         data-log-sheet-shade=""
         aria-hidden="true"
         className={`fixed inset-0 touch-none ${present ? "" : "pointer-events-none"}`}
-        style={{ zIndex: GAME_Z.gameLog, clipPath: holeClip(bounds.free) }}
+        style={{ zIndex: GAME_Z.gameLog, clipPath: holeClip(bounds.free, bounds.menu) }}
         onPointerDown={(event) => event.stopPropagation()}
         onContextMenu={(event) => event.preventDefault()}
         onClick={onClose}
