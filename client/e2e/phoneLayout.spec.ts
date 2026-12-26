@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectReach44 } from "./hitTargetReach";
-import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges, withCurseOn, withPlayableBolt } from "./phoneLayoutState";
+import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges, withCopyEnchantmentChoice, withCurseOn, withPlayableBolt } from "./phoneLayoutState";
 
 // Phone layout at the four phone gate sizes, touch, real WASM engine and real layout. Two things are checked:
 // - what a phone player must reach is on screen and is at least 44x44 to a finger (a control's hit area may reach past
@@ -1170,3 +1170,66 @@ for (const item of CASES) {
     });
   });
 }
+
+/** The Aura badge in the row must advertise the engine's legal copy choice, stay clear of "+N", and
+ *  open the player's Enchantments dialog on a real touchscreen tap at its centre. */
+async function expectAuraBadgeTaps(page: Page, row: Locator, more: Locator, where: string): Promise<void> {
+  const aura = row.getByRole("button", { name: "2 enchantments on this player", exact: true });
+  await expect(aura, `${where}: the Aura badge is in the row`).toBeVisible();
+  await expect(aura, `${where}: the Aura badge is actionable`).toHaveAttribute("data-actionable", "true");
+  await expect(more, `${where}: the +N chip is shown`).toBeVisible();
+  const [auraBox, moreBox] = await Promise.all([aura.boundingBox(), more.boundingBox()]);
+  expect(auraBox, `${where}: the Aura badge has a box`).not.toBeNull();
+  expect(moreBox, `${where}: the +N chip has a box`).not.toBeNull();
+  const overlaps = auraBox!.x < moreBox!.x + moreBox!.width - 0.5
+    && auraBox!.x + auraBox!.width > moreBox!.x + 0.5
+    && auraBox!.y < moreBox!.y + moreBox!.height - 0.5
+    && auraBox!.y + auraBox!.height > moreBox!.y + 0.5;
+  expect(overlaps, `${where}: the Aura badge box does not overlap the +N chip`).toBe(false);
+  const centre = { x: auraBox!.x + auraBox!.width / 2, y: auraBox!.y + auraBox!.height / 2 };
+  const hitsAura = await page.evaluate(({ x, y }) => {
+    const hit = document.elementFromPoint(x, y);
+    const badge = Array.from(document.querySelectorAll('[data-player-hud="0"] button[aria-label="2 enchantments on this player"]'))
+      .find((candidate) => candidate.getBoundingClientRect().width > 0);
+    return hit !== null && badge !== undefined && badge.contains(hit);
+  }, centre);
+  expect(hitsAura, `${where}: the Aura badge's centre hits the Aura badge`).toBe(true);
+  await page.touchscreen.tap(centre.x, centre.y);
+  const dialog = page.getByRole("dialog", { name: "You", exact: true });
+  await expect(dialog, `${where}: the Aura dialog opens`).toBeVisible();
+  await expect(dialog.getByRole("img", { name: "Curse of Bloodletting", exact: true })).toHaveCount(2);
+}
+
+// CR 707.9: Copy Enchantment's copy choice names the player's Auras (a CopyTargetChoice). The Aura badge
+// is their only battlefield entry point, so it must stay in the row with "+N" up and open the dialog on a tap.
+test.describe("an actionable player Aura stays in the row", () => {
+  async function openCopyChoice(page: Page, preferences: object = {}): Promise<void> {
+    const state = withCopyEnchantmentChoice(withBadges(sceneState("board", 2), [0], "many"), 0, 2);
+    await openSave(page, JSON.stringify(state), "auto", preferences);
+    await settled(page);
+  }
+
+  test.describe("docked bar", () => {
+    // 1024x768 is not a phone, so PlayerHud renders PlayerBar; the open log narrows the bar enough for "+N".
+    test.use({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+    test("keeps the Aura badge in the docked bar and opens the Aura dialog on a touchscreen tap", async ({ page }) => {
+      await openCopyChoice(page, { logPanelLastChoice: "open" });
+      const bar = page.locator('[data-player-hud="0"] [data-player-bar-layout]');
+      await expect(bar, "the own bar is the docked PlayerBar").toBeVisible();
+      await expect(page.locator('[data-player-hud="0"] [data-hud-badges]')).toHaveCount(0);
+      await expectAuraBadgeTaps(page, bar.locator("[data-plate-badges]"), bar.getByTestId("bar-more-badges").filter({ visible: true }), "docked bar");
+    });
+  });
+
+  test.describe("phone plate", () => {
+    // 390x844 is a phone, so PlayerHud renders the compact HudPlate with its HudBadgeRow.
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    test("keeps the Aura badge in the phone plate and opens the Aura dialog on a touchscreen tap", async ({ page }) => {
+      await openCopyChoice(page);
+      const hud = page.locator('[data-player-hud="0"]').filter({ visible: true }).first();
+      await expect(hud.locator("[data-hud-plate]"), "the own bar is the phone plate").toBeVisible();
+      await expect(page.locator("[data-player-bar-layout]")).toHaveCount(0);
+      await expectAuraBadgeTaps(page, hud.locator("[data-hud-badges]"), hud.locator('[data-hud-more] [role="button"]'), "phone plate");
+    });
+  });
+});

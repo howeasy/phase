@@ -43,6 +43,11 @@ const curse = (JSON.parse(readFileSync(new URL("../../crates/engine/tests/fixtur
   card: { name: string; mana_cost: object; card_type: { core_types: string[] }; oracle_text: string; keywords: object[]; replacements: object[] };
 }).card;
 
+const copyEnchantment = (JSON.parse(readFileSync(new URL("../../crates/engine/tests/fixtures/integration_cards/c.jsonl", import.meta.url), "utf8")
+  .split("\n").find((line) => line.startsWith('{"key":"copy enchantment",'))!) as {
+  card: { name: string; mana_cost: object; card_type: { supertypes: string[]; core_types: string[]; subtypes: string[] }; oracle_text: string; keywords: object[]; replacements: object[] };
+}).card;
+
 const noAbilities = { abilities: [], triggers: [], static_abilities: [], replacements: [], keywords: [] };
 const land = (name: string, subtypes: string[], oracle_text: string) => ({
   name, mana_cost: { type: "NoCost" }, card_type: { supertypes: ["Basic"], core_types: ["Land"], subtypes },
@@ -72,6 +77,7 @@ export const database = {
   "cryptic command": spell("Cryptic Command", "Instant", 1, ["Blue", "Blue", "Blue"], "Choose two —\n• Counter target spell.\n• Return target permanent to its owner's hand.\n• Tap all creatures your opponents control.\n• Draw a card."),
   "sol ring": spell("Sol Ring", "Artifact", 1, [], "{T}: Add {C}{C}."),
   "courser of kruphix": courser,
+  "copy enchantment": copyEnchantment,
   "curse of bloodletting": curse,
 };
 type Key = keyof typeof database;
@@ -221,9 +227,12 @@ export function sceneState(scene: PhoneScene, seats: number): Record<string, unk
   }
 }
 
+const FIRST_CURSE_AURA_ID = 946;
+const COPY_ENCHANTMENT_ID = 945;
+
 /** Seat 0's copies of Curse of Bloodletting on `player`: the engine lists a player's Auras from their attachments. */
 export function withCurseOn(state: Record<string, unknown>, player: number, count = 1): Record<string, unknown> {
-  const auras = Array.from({ length: count }, (_, index) => objectFor("curse of bloodletting", 946 + index, 0, "Battlefield", {
+  const auras = Array.from({ length: count }, (_, index) => objectFor("curse of bloodletting", FIRST_CURSE_AURA_ID + index, 0, "Battlefield", {
     attached_to: { type: "Player", data: player }, keywords: curse.keywords, base_keywords: curse.keywords,
     replacement_definitions: curse.replacements, base_replacement_definitions: curse.replacements,
   }));
@@ -231,6 +240,25 @@ export function withCurseOn(state: Record<string, unknown>, player: number, coun
     ...state, objects: { ...(state.objects as object), ...Object.fromEntries(auras.map((aura) => [aura.id, aura])) },
     battlefield: [...(state.battlefield as number[]), ...auras.map((aura) => aura.id)],
   };
+}
+
+/** Seat 0's Copy Enchantment asking which enchantment to copy (CR 707.9): `count` Curse of Bloodletting Auras
+ *  on `player` are the engine's legal copy sources, and the Copy Enchantment itself is on the battlefield. */
+export function withCopyEnchantmentChoice(state: Record<string, unknown>, player: number, count = 2): Record<string, unknown> {
+  const withAuras = withCurseOn(state, player, count);
+  const copy = objectFor("copy enchantment", COPY_ENCHANTMENT_ID, player, "Battlefield", {
+    replacement_definitions: copyEnchantment.replacements, base_replacement_definitions: copyEnchantment.replacements,
+  });
+  return waiting({
+    ...withAuras,
+    objects: { ...(withAuras.objects as object), [COPY_ENCHANTMENT_ID]: copy },
+    battlefield: [...(withAuras.battlefield as number[]), COPY_ENCHANTMENT_ID],
+    active_player: player, priority_player: player, turn_decision_controller: player,
+  }, "CopyTargetChoice", {
+    player, source_id: COPY_ENCHANTMENT_ID,
+    valid_targets: Array.from({ length: count }, (_, index) => FIRST_CURSE_AURA_ID + index),
+    purpose: { type: "BecomeCopy" },
+  });
 }
 
 /** Give the target scene the Bolt and provisional stack entry its pending cast refers to. */
