@@ -231,7 +231,9 @@ export function courtState(seats: number): Record<string, unknown> {
   const { state } = buildState(seats);
   const objects = state.objects as Record<number, ReturnType<typeof objectFor>>;
   const triggers = { trigger_definitions: court.triggers, base_trigger_definitions: court.triggers };
-  objects[960] = objectFor("court of cunning", 960, 0, "Hand", triggers);
+  objects[960] = objectFor("court of cunning", 960, 0, "Hand", {
+    ...triggers, color: ["Blue"], base_color: ["Blue"],
+  });
   const islands = [961, 962, 963];
   for (const id of islands) objects[id] = objectFor("island", id, 0, "Battlefield", { abilities: island.abilities, base_abilities: island.abilities });
   const players = (state.players as Array<{ id: number; hand: number[] }>)

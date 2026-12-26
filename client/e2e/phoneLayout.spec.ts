@@ -297,7 +297,9 @@ for (const { width, height } of PHONES) {
 
     test("becoming the monarch shows a label that covers no life total and no button, then only the badge", async ({ page }) => {
       // The slowest animation speed leaves the most time to look at the label.
-      await openSave(page, JSON.stringify(courtState(4)), "auto", { animationSpeedMultiplier: 2 });
+      const state = courtState(4);
+      expect(state.objects).toMatchObject({ 960: { color: ["Blue"], base_color: ["Blue"] } });
+      await openSave(page, JSON.stringify(state), "auto", { animationSpeedMultiplier: 2 });
       // It was night when the game was loaded: the board is dark, and nothing announces it.
       await expect(page.getByTestId("night-tint")).toHaveCSS("opacity", "0.5");
       await expect(page.locator("[data-moment-cue]")).toHaveCount(0);

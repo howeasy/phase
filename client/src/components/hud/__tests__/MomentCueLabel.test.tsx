@@ -260,6 +260,22 @@ describe("the big emblem", () => {
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
   });
 
+  it("pauses a running glide at its current transform and fades the emblem there", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    show({ phase: "label" });
+    mount({ phase: "fold", reducedFold: false });
+    const glide = animationOn(emblem())!;
+    expect(glide.frames[0]).toHaveProperty("transform");
+
+    reduced = true;
+    mount({ phase: "fold", reducedFold: true });
+    expect(glide.pause).toHaveBeenCalledOnce();
+    expect(glide.cancel).not.toHaveBeenCalled();
+    expect(animationOn(emblem())).toMatchObject({
+      duration: REDUCED_FADE_MS, frames: [{ opacity: 1 }, { opacity: 0 }],
+    });
+  });
+
   it("fades out in place when the seat lost the designation by glide time", () => {
     render(<><Plate /><MomentCueLayer /></>);
     show({ phase: "label" });
@@ -533,6 +549,41 @@ describe("big emblem placement", () => {
 });
 
 describe("the day/night big emblem", () => {
+  it("keeps the previous face while nightfall waits behind a seat cue", () => {
+    useGameStore.setState({ gameState: buildGameState({ day_night: "Day" }) });
+    render(<><DayNightBadge /><MomentCueLayer /></>);
+    act(() => {
+      const night: MomentCue = {
+        id: 2, slot: "table", moment: "night", phase: "flip", previous: "Day", turnsOver: true, running: false, queuedAt: 0,
+      };
+      useMomentCues.setState({
+        cues: [{ id: 1, slot: 1, moment: "monarch", phase: "glow", running: true, queuedAt: 0 }, night],
+      });
+      useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
+    });
+    expect(screen.getByRole("img", { name: "Day" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Night" })).toBeNull();
+
+    mount({ slot: "table", moment: "night", phase: "flip", previous: "Day", turnsOver: true });
+    expect(screen.getByRole("img", { name: "Night" }).children).toHaveLength(2);
+  });
+
+  it("keeps the first Day badge hidden from its queued flip until handoff", () => {
+    useGameStore.setState({ gameState: buildGameState({ day_night: "Day" }) });
+    render(<><DayNightBadge /><MomentCueLayer /></>);
+    const firstDay = { slot: "table", moment: "day", previous: null, badgeNew: true } as const;
+    mount({ ...firstDay, phase: "flip", running: false });
+    expect(screen.queryByRole("img", { name: "Day" })).toBeNull();
+
+    mount({ ...firstDay, phase: "flip" });
+    const badge = screen.getByRole("img", { name: "Day" });
+    expect(getComputedStyle(badge).opacity).toBe("0");
+    mount({ ...firstDay, phase: "label" });
+    expect(getComputedStyle(badge).opacity).toBe("0");
+    mount({ ...firstDay, phase: "fold", arrived: true });
+    expect(getComputedStyle(badge).opacity).not.toBe("0");
+  });
+
   it("takes the rendered badge when a hidden copy mounts first", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
     render(<>

@@ -16,7 +16,7 @@ import {
   buildGameState, buildLegalActionsResult, buildPlayer, waitingForFactory,
 } from "../../test/factories/gameStateFactory.ts";
 import {
-  BIG_CUE_MS, BIG_PLACE_LIMIT_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, LATE_CUE_MS, placeCueLabel, startMomentCues, useMomentCueHeld, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, LATE_CUE_MS, placeCueLabel, startMomentCues, useMomentCueHeld, useMomentCues,
 } from "../momentCues.ts";
 import { ModalPanelShell } from "../../components/ui/ModalPanelShell.tsx";
 
@@ -256,7 +256,7 @@ describe("only what still holds after the wait", () => {
     expect(cues()).toEqual([]);
   });
 
-  it("plays nothing when day returns or the table ends as it was before", () => {
+  it("plays both table transitions and suppresses a designation that returns to its original holder", () => {
     commit(board({ monarch: 0 }), [monarch(0)]);
     seatLabel();
     vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
@@ -269,8 +269,61 @@ describe("only what still holds after the wait", () => {
 
     setPrompt(false);
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
+    expect(shown()).toEqual([["table", "night", "flip"]]);
+    vi.advanceTimersByTime(TABLE_CUE);
+    expect(shown()).toEqual([["table", "day", "flip"]]);
+    vi.advanceTimersByTime(TABLE_CUE);
     expect(cues()).toEqual([]);
-    expect(useMomentCues.getState().nightFade).toBeNull();
+  });
+
+  it("plays each Ring, dungeon and speed event in order after a dialog", () => {
+    commit(board({ players: SEATS.map((id) => buildPlayer({ id, speed: id === 1 ? 1 : undefined })) }));
+    render(<PromptHarness />);
+    setPrompt(true);
+    play([
+      { type: "RingTemptsYou", data: { player_id: 1 } },
+      { type: "DungeonCompleted", data: { player_id: 1, dungeon: "LostMineOfPhandelver" } },
+      { type: "SpeedChanged", data: { player: 1, old_speed: 1, new_speed: 2 } },
+      { type: "RingTemptsYou", data: { player_id: 1 } },
+      { type: "DungeonCompleted", data: { player_id: 1, dungeon: "Undercity" } },
+      { type: "SpeedChanged", data: { player: 1, old_speed: 2, new_speed: 3 } },
+    ], {
+      ring_level: { "1": 2 },
+      dungeon_progress: { "1": { current_dungeon: null, current_room: 0, completed: ["LostMineOfPhandelver", "Undercity"] } },
+      players: SEATS.map((id) => buildPlayer({ id, speed: id === 1 ? 3 : undefined })),
+    });
+    expect(shown()).toEqual([]);
+
+    setPrompt(false);
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
+    for (const [moment, phase, level] of [
+      ["ringTemptsYou", "label", 1],
+      ["dungeonCompleted", "label", undefined],
+      ["speed", "glow", undefined],
+      ["ringTemptsYou", "label", 2],
+      ["dungeonCompleted", "label", undefined],
+      ["speed", "glow", undefined],
+    ] as const) {
+      expect(shown()).toEqual([[1, moment, phase]]);
+      expect(cues()[0].level).toBe(level);
+      seatLabel();
+      vi.advanceTimersByTime(phase === "glow" ? CUE_PHASE_MS.glow : BIG_CUE_MS.label + BIG_CUE_MS.fold);
+    }
+    expect(cues()).toEqual([]);
+  });
+
+  it("discards a landed cue's tail when a dialog opens and never replays it", () => {
+    render(<PromptHarness />);
+    play([monarch(1), initiative(1)], { monarch: 1, initiative: 1 });
+    seatLabel();
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_EMBLEM_MS.glide);
+    expect(cues()[0]).toMatchObject({ moment: "monarch", phase: "fold", arrived: true });
+
+    setPrompt(true);
+    expect(cues().map((cue) => cue.moment)).toEqual(["initiative"]);
+    setPrompt(false);
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
+    expect(shown()).toEqual([[1, "initiative", "label"]]);
   });
 
   it("counts the late drop from the close, not from the queueing", () => {

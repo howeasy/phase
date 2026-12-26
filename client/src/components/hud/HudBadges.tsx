@@ -6,7 +6,7 @@ import { HordeRulesPopover } from "./HordeRulesPopover.tsx";
 import { DungeonMapPopover } from "./DungeonMapPopover.tsx";
 import { RingBenefitsPopover } from "./RingBenefitsPopover.tsx";
 import { ManaFontIcon } from "../icons/ManaFontIcon.tsx";
-import { CUE_PHASE_MS, useMomentCue } from "../../animation/momentCues.ts";
+import { CUE_PHASE_MS, tableMomentFace, useTableMomentCue } from "../../animation/momentCues.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { GameplayTooltip, type TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import type {
@@ -196,19 +196,19 @@ export function CityBlessingBadge({ touch }: BadgeTouchProps) {
 }
 
 /**
- * Game-global day/night indicator (CR 731). Unlike the per-player badges
- * above, this reads `gameState.day_night` directly — day/night is a shared
- * designation, so it mounts once in the action rail, not per HUD. Self-hides
+ * Game-global day/night indicator (CR 731). The queued transition controls
+ * when the action rail changes faces. The badge self-hides
  * when neither is in effect. Art is the matching face of the MID Day //
  * Night token; the sun/moon glyph covers loading and offline.
  */
 export function DayNightBadge() {
   const { t } = useTranslation("game");
-  const dayNight = useGameStore((s) => s.gameState?.day_night ?? null);
-  const cue = useMomentCue("table");
+  const committed = useGameStore((s) => s.gameState?.day_night ?? null);
+  const cue = useTableMomentCue();
+  const dayNight = tableMomentFace(cue, committed);
   if (dayNight == null) return null;
   const isDay = dayNight === "Day";
-  const flip = cue?.phase === "flip" ? cue : null;
+  const flip = cue?.running && cue.phase === "flip" ? cue : null;
   return (
     <BadgeTip text={isDay ? t("badges.dayTooltip") : t("badges.nightTooltip")} touch="toggle">
       <span role="img" data-designation="dayNight" aria-label={isDay ? t("badges.day") : t("badges.night")} className="relative inline-flex shrink-0">

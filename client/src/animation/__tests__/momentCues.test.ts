@@ -96,6 +96,15 @@ describe("reading a batch", () => {
     expect(follows).toBe(true);
   });
 
+  it("reads both faces before advancing the day/night view for the next event", () => {
+    const before = board();
+    const { moves, follows } = readMoments(before, [dayNight("Day"), dayNight("Night"), dayNight("Day")], board({ day_night: "Day" }));
+    expect(moves.map(({ moment, previous }) => [moment, previous])).toEqual([
+      ["day", null], ["night", "Day"], ["day", "Night"],
+    ]);
+    expect(follows).toBe(true);
+  });
+
   it("tells a replaced board from an ordinary update without events", () => {
     const before = board({ monarch: 1, turn_number: 5, next_timestamp: 40 });
     expect(readMoments(before, [], { ...before, next_timestamp: 41 }).follows).toBe(true);
@@ -526,6 +535,32 @@ describe("stopping", () => {
     expect(cues()).toHaveLength(3);
   });
 
+  it.each([
+    {
+      name: "speed",
+      prior: { players: SEATS.map((id) => buildPlayer({ id, speed: id === 1 ? 3 : undefined })) },
+      newer: { players: SEATS.map((id) => buildPlayer({ id, speed: id === 1 ? 4 : undefined })) },
+      event: speed(1, 3, 4),
+    },
+    { name: "Ring level", prior: { ring_level: { "1": 1 } }, newer: { ring_level: { "1": 2 } }, event: ringTempts(1) },
+    { name: "enduring story", prior: { enduring_story: [] }, newer: { enduring_story: [1] }, event: enduring(1) },
+    {
+      name: "dungeon progress",
+      prior: { dungeon_progress: { "1": { current_dungeon: "LostMineOfPhandelver", current_room: 1, completed: [] } } },
+      newer: { dungeon_progress: { "1": { current_dungeon: null, current_room: 0, completed: ["LostMineOfPhandelver"] } } },
+      event: dungeonDone(1),
+    },
+  ] satisfies { name: string; prior: Partial<GameState>; newer: Partial<GameState>; event: GameEvent }[])(
+    "cancels a $name cue after an eventless spectator takeback",
+    ({ prior, newer, event }) => {
+      commit(board(prior), []);
+      play([event], newer);
+      expect(cues()).toHaveLength(1);
+      play([], prior);
+      expectNothingLeft();
+    },
+  );
+
   it("a late call for a cue that is gone does not touch the newer one", () => {
     play([monarch(1)], { monarch: 1 });
     const { id } = cues()[0];
@@ -607,6 +642,23 @@ describe("speed and reduced motion", () => {
     placeLabels();
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     expect(shown()).toEqual([["table", "night", "label"]]);
+  });
+
+  it("hands off after the reduced-motion fade when motion is disabled during a glide", () => {
+    play([monarch(1)], { monarch: 1 });
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label + 50);
+    expect(cues()[0]).toMatchObject({ phase: "fold", reducedFold: false, arrived: false });
+
+    reduced = true;
+    motionListeners.forEach((listener) => listener());
+    expect(cues()[0]).toMatchObject({ phase: "fold", reducedFold: true, arrived: false });
+    vi.advanceTimersByTime(REDUCED_FADE_MS - 1);
+    expect(cues()[0].arrived).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(cues()[0].arrived).toBe(true);
+    vi.advanceTimersByTime(BIG_EMBLEM_MS.tail);
+    expect(cues()).toEqual([]);
   });
 });
 

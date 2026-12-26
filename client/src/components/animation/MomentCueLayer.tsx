@@ -29,9 +29,10 @@ export function MomentCueLayer() {
   const cues = all.filter((cue) => cue.running);
   const travelling = cues.filter((cue) => cue.phase === "travel");
   const glowing = cues.filter((cue) => cue.phase === "glow");
-  // A dialog hold shows every badge. Only a newly gained badge is hidden, and a cue queued behind
-  // another cue for the same home badge leaves it revealed once that one has landed.
-  const hidden = held ? [] : all.filter((cue) => hidesNewBadge(cue) && !cue.arrived && !cue.keepBadgeWhileQueued
+  // Dialogs reveal seat badges. A newly gained table badge waits for its first handoff.
+  // A cue queued for the same home badge leaves it revealed once its predecessor lands.
+  const hidden = all.filter((cue) => (!held || cue.slot === "table")
+    && hidesNewBadge(cue) && !cue.arrived && !cue.keepBadgeWhileQueued
     && !cues.some((running) => running.arrived && sameHomeBadge(running, cue)));
   const hasLayer = hidden.length + travelling.length + glowing.length > 0;
   return (
