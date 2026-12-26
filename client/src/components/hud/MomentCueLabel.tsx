@@ -3,7 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_EMBLEM_MS, REDUCED_FADE_MS, cuePhaseLeftMs, pauseCueLabel, placeCueLabel,
+  BIG_EMBLEM_MS, REDUCED_FADE_MS, cuePhaseLeftMs, pauseCueLabel, placeCueLabel, setMomentStackClearance, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
@@ -17,7 +17,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentPocketOverlaps, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  phoneTableMomentBlocked, placeBigMoment, placeClearBigMoment, placePhoneSeatMoment, placeTableMoment, placeTableMomentAtPlate,
+  phoneStackMomentBlocked, placeBigMoment, placeClearBigMoment, placePhoneSeatMoment, placeTableMoment, placeTableMomentAtPlate,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -97,7 +97,10 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const [fadeMs, setFadeMs] = useState<number | null>(null);
   const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
 
-  useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
+  useLayoutEffect(() => () => {
+    restTargets.delete(id);
+    setMomentStackClearance(id, null);
+  }, [id]);
   useLayoutEffect(() => { stable.current = null; }, [phase]);
 
   useEachFrame(() => {
@@ -110,6 +113,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const blockPocket = () => {
       stable.current = null;
       restTargets.delete(id);
+      setMomentStackClearance(id, null);
       if (place && !blocked) flushSync(() => setBlocked(true));
     };
     const host = momentRestAnchor(slot, phone);
@@ -146,7 +150,14 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       : phone ? placePhoneSeatMoment(anchor, name, host.side)
       : ring ? placeClearBigMoment(spot, anchor, name, ring.keeps, ring.table)
       : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut());
-    const next = phone && host.side === "hand" && candidate && phoneTableMomentBlocked(candidate, name) ? null : candidate;
+    const stackBlocked = phone && candidate !== null && phoneStackMomentBlocked(candidate, name);
+    // Hold the request once the stack moves, so it cannot jump back into the
+    // pocket on the next frame. Keep waiting until the drawn controls clear it.
+    const reserved = useMomentCues.getState().stackClearance?.id === id;
+    const stackTop = phone && host.side === "opponent" && candidate && (stackBlocked || reserved)
+      ? Math.ceil(candidate.top + candidate.height) + 1 : null;
+    setMomentStackClearance(id, stackTop);
+    const next = stackBlocked ? null : candidate;
     blockedRingGeometry.current = next ? null : ringGeometry;
     if (!next) {
       restTargets.delete(id);

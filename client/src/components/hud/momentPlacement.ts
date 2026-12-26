@@ -259,7 +259,7 @@ export function placePhoneSeatMoment(
   }
   const { left, top, width, height } = place;
   if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
-  return phoneMomentOverlaps(place, name, `${PHONE_CONTROLS}, ${PHONE_STACK_KEEPS}`) ? null : place;
+  return phoneMomentOverlaps(place, name, PHONE_CONTROLS) ? null : place;
 }
 
 /** Only the emblem and word occupy the stacked phone pocket. */
@@ -274,8 +274,8 @@ function phoneMomentOverlaps(place: BigPlacement, name: BigSize, keeps: string):
       && box.top < control.bottom && box.bottom > control.top));
 }
 
-/** The table cue pins to the hand strip once placed, but the stack may move into that pocket. */
-export function phoneTableMomentBlocked(place: BigPlacement, name: BigSize): boolean {
+/** The stack can move into a phone cue's rest spot after it has been placed. */
+export function phoneStackMomentBlocked(place: BigPlacement, name: BigSize): boolean {
   return phoneMomentOverlaps(place, name, PHONE_STACK_KEEPS);
 }
 

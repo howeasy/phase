@@ -384,9 +384,10 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
-  const arrivals = frames.flatMap(({ arrivalLayers }) => arrivalLayers ? [arrivalLayers] : []);
+  const arrivals = frames.flatMap(({ arrivalLayers }) => arrivalLayers);
   if (row.kind === "dungeonCompleted") {
-    expect(arrivals.some(({ surface }) => surface === "label"), "Grizzly Bears overlaps the visible Dungeon Completed cue").toBe(true);
+    expect(arrivals.some(({ surface }) => surface === "emblem" || surface === "word"),
+      "Grizzly Bears overlaps the visible Dungeon Completed emblem or word").toBe(true);
   }
   for (const { cue, card, surface } of arrivals) {
     expect(cue, `the ${surface} paints above the arriving card where they overlap`).toBeGreaterThan(card);
@@ -508,12 +509,35 @@ test("arrival sampling checks the transfer portal only where its visible flight 
     await startRecording(page, spec);
     return (await stopRecording(page))[0]?.arrivalLayers;
   };
-  expect(await sampleArrival()).toBeUndefined();
+  expect(await sampleArrival()).toEqual([]);
   const flight = page.locator("[data-moment-flight]");
   await flight.evaluate((node) => { node.style.left = "40px"; });
-  expect(await sampleArrival()).toEqual({ cue: 47, card: 46, surface: "transfer" });
+  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "transfer" }]);
   await flight.evaluate((node) => { node.style.visibility = "hidden"; });
-  expect(await sampleArrival()).toBeUndefined();
+  expect(await sampleArrival()).toEqual([]);
+});
+
+test("arrival sampling records the visible emblem and word independently", async ({ page }) => {
+  await page.setContent(`
+    <div style="position:fixed; inset:0; z-index:46">
+      <div data-board-card-flight="resolve-permanent" style="position:absolute; left:60px; top:20px; width:40px; height:40px; background:blue"></div>
+    </div>
+    <div data-moment-cue="dungeonCompleted" style="position:fixed; inset:0; z-index:47">
+      <span data-moment-emblem style="position:absolute; left:40px; top:20px; width:40px; height:40px; background:gold"></span>
+      <span data-moment-word style="position:absolute; left:80px; top:20px; opacity:0">Dungeon Completed</span>
+    </div>
+  `);
+  const spec = { moment: "dungeonCompleted", word: "Dungeon Completed", slot: 0, designation: null, phone: false };
+  const sampleArrival = async () => {
+    await startRecording(page, spec);
+    return (await stopRecording(page))[0]?.arrivalLayers;
+  };
+  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "emblem" }]);
+  await page.locator("[data-moment-word]").evaluate((node) => { node.style.opacity = "1"; });
+  expect(await sampleArrival()).toEqual([
+    { cue: 47, card: 46, surface: "emblem" },
+    { cue: 47, card: 46, surface: "word" },
+  ]);
 });
 
 test("every row of the moment table has a scene", () => {

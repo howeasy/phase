@@ -39,7 +39,7 @@ export interface FrameSample {
   glow: Drawn | null;
   flight: Drawn | null;
   /** Root stacking levels where a resolving permanent overlaps painted cue art or words. */
-  arrivalLayers?: { cue: number; card: number; surface: "label" | "transfer" };
+  arrivalLayers: { cue: number; card: number; surface: "emblem" | "word" | "transfer" }[];
   /** The rendered seat plate on the other side of the cue's resting gap. */
   plate: Box | null;
   /** The hand strip the table cue stands above. */
@@ -196,21 +196,26 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         emblem.box.left + emblem.box.width / 2, emblem.box.top + emblem.box.height / 2,
       ) : null;
       let pocketSurfaces: FrameSample["pocketSurfaces"];
-      let arrivalLayers: FrameSample["arrivalLayers"];
-      const labelInk = cue && phase === "label" && emblem?.onScreen && emblem.opacity > 0 && word?.onScreen && word.opacity > 0
-        ? { node: cue, boxes: [emblem.box, word.box] } : null;
-      const transferInk = flightNode && flight?.onScreen && flight.opacity > 0 ? { node: flightNode, box: flight.box } : null;
-      if (labelInk || transferInk) {
+      const arrivalLayers: FrameSample["arrivalLayers"] = [];
+      const visibleInk: { node: HTMLElement; box: Box; surface: FrameSample["arrivalLayers"][number]["surface"] }[] = [];
+      if (emblemNode && emblem?.onScreen && emblem.opacity > 0) {
+        visibleInk.push({ node: emblemNode, box: emblem.box, surface: "emblem" });
+      }
+      if (wordNode && word?.onScreen && word.opacity > 0) {
+        visibleInk.push({ node: wordNode, box: word.box, surface: "word" });
+      }
+      if (flightNode && flight?.onScreen && flight.opacity > 0) {
+        visibleInk.push({ node: flightNode, box: flight.box, surface: "transfer" });
+      }
+      if (visibleInk.length > 0) {
         for (const card of Array.from(document.querySelectorAll("[data-board-card-flight='resolve-permanent']:not([data-board-card-still])"))) {
           if (!laidOut(card) || opacityOf(card) <= 0) continue;
           const box = clippedBoxOf(card);
           if (!intersectsViewport(box)) continue;
-          if (labelInk?.boxes.some((part) => overlaps(box, part))) {
-            arrivalLayers = { cue: rootLayer(labelInk.node), card: rootLayer(card), surface: "label" };
-          } else if (transferInk && overlaps(box, transferInk.box)) {
-            arrivalLayers = { cue: rootLayer(transferInk.node), card: rootLayer(card), surface: "transfer" };
+          const cardLayer = rootLayer(card);
+          for (const ink of visibleInk) {
+            if (overlaps(box, ink.box)) arrivalLayers.push({ cue: rootLayer(ink.node), card: cardLayer, surface: ink.surface });
           }
-          if (arrivalLayers) break;
         }
       }
       const fullyDrawn = emblem?.onScreen && emblem.opacity >= 0.99 && word?.onScreen && word.opacity >= 0.9;
