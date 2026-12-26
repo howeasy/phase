@@ -667,6 +667,8 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
   const row = ROWS.find(({ kind }) => kind === scene.kind)!;
   const expected = expectationOf(scene, row);
   const { width, height } = page.viewportSize()!;
+  const forceFallback = mode === "owner-rule" && scene.board.seats === 4
+    && scene.slot === 3 && width === 390 && height === 844;
   await loadScene(page, scene);
   const tab = page.locator(`[data-opponent-strip] button[data-player-hud="${scene.slot}"]`);
   if (scene.board.seats === 4) {
@@ -698,16 +700,17 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
       }
     });
   } else if (mode === "owner-rule") {
-    const dock = await tab.evaluate((owner) => {
+    const dock = await tab.evaluate((owner, fillWidth) => {
       const tabs = Array.from(document.querySelectorAll("[data-opponent-strip] button[data-player-hud]"));
       const rightmost = owner === tabs.at(-1);
       const plate = (owner.querySelector("[data-hud-plate]") ?? owner).getBoundingClientRect();
-      const left = rightmost ? innerWidth * 0.39 : 0;
+      const left = !fillWidth && rightmost ? innerWidth * 0.39 : 0;
+      const width = fillWidth ? innerWidth : innerWidth * 0.61;
       const center = Math.max(36, Math.min(plate.left + plate.width / 2, innerWidth - 36));
-      return { left, width: innerWidth * 0.61, top: plate.bottom + 26, buttonLeft: center - left - 22 };
-    });
-    // Keep a real collapse button under the normal emblem. The panel reaches
-    // the bottom edge and its inward side leaves room in a different seat's region.
+      return { left, width, top: plate.bottom + 26, buttonLeft: center - left - 22 };
+    }, forceFallback);
+    // Keep a real collapse button under the normal emblem. In the right-tab
+    // phone still, fill the width and extend past the bottom to force fallback.
     const openStack = '[data-flex-zone="stackPanel"]:has([aria-label="Collapse stack panel"])';
     await page.addStyleTag({ content: `
       ${openStack} { left: ${dock.left}px !important; right: auto !important; top: ${dock.top}px !important; }
@@ -739,7 +742,8 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
   }
   await startRecording(page, { moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: true });
   const takeStill = width === 390 && height === 844
-    && (mode === "blocked" || mode === "clear" || (mode === "owner-rule" && scene.slot === 3));
+    && (mode === "blocked" || mode === "clear" || forceFallback);
+  const tapCollapse = mode === "blocked" || mode === "owner-rule";
   const recordHold = async () => {
     await resolveMomentScene(page, mode === "closed" ? { ...scene, followUp: undefined } : scene);
     const settled = await page.waitForFunction(() => {
@@ -747,39 +751,53 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
       return frame?.settled && frame.emblem?.onScreen && frame.emblem.opacity >= 0.99
         && frame.word?.onScreen && frame.word.opacity >= 0.99 ? frame : null;
     });
+    const frame = mode === "owner-rule" ? await settled.jsonValue() : null;
+    await settled.dispose();
+    let tapPoint: Point | undefined;
     if (mode === "owner-rule") {
-      const frame = await settled.jsonValue();
       if (!frame) throw new Error("The opponent cue did not settle");
       const block = cueBlock(frame);
+      const openPanel = frame.stackPanel;
+      const controls = frame.pocketSurfaces?.filter(({ stackControl }) => stackControl);
+      const button = controls?.find(({ surface }) => surface === "Collapse stack panel")?.box;
+      if (!openPanel || !controls || !button) throw new Error("The staged open stack was not sampled");
       expect(frame.opponentTabs).toHaveLength(3);
       expect(nearestOpponentTab(frame, block), "the open stack leaves the cue with its owner").toBe(scene.slot);
-      expectPhoneRest(frame, true, width);
-      expect(allowsOpponentStackPocket({ ...frame, opponentTabs: undefined }, block, width, height, scene.slot),
-        "without tab ownership the open stack would leave a free pocket by a different seat").toBe(false);
+      const ink = [frame.emblem!.box, frame.word!.box].find((box) => overlapsBox(box, button));
+      const panelRight = openPanel.left + openPanel.width;
+      const panelBottom = openPanel.top + openPanel.height;
+      if (forceFallback) {
+        expect(Math.max(openPanel.left, width - panelRight), "there is no room beside the staged panel").toBeLessThan(block.width);
+        expect(height - panelBottom, "there is no room below the staged panel").toBeLessThan(block.height);
+        expect(ink, "the forced fallback covers the collapse button").toBeDefined();
+        expectPhoneRest(frame, true, width);
+      }
+      if (ink) {
+        tapPoint = {
+          x: (Math.max(button.left, ink.left) + Math.min(button.left + button.width, ink.left + ink.width)) / 2,
+          y: (Math.max(button.top, ink.top) + Math.min(button.top + button.height, ink.top + ink.height)) / 2,
+        };
+      } else {
+        const beside = centerOf(openPanel).x >= width / 2
+          ? block.left + block.width <= openPanel.left + 0.5
+          : block.left >= panelRight - 0.5;
+        const below = block.top >= panelBottom - 0.5;
+        expect(beside || below, "the owner's free spot is beside or below the open stack").toBe(true);
+        expect(controls.filter(({ box }) => overlapsBox(box, block)), "the owner's free spot clears stack controls").toEqual([]);
+      }
     }
-    await settled.dispose();
     if (takeStill) {
       const filename = mode === "owner-rule" ? "still-owner-rule.png" : mode === "blocked" ? "still-blocked.png" : "still-normal.png";
       await page.screenshot({ path: test.info().outputPath(filename) });
     }
-    if (mode === "blocked" || mode === "owner-rule") {
-      const point = await collapse.evaluate((button, throughEmblem) => {
-        const rect = button.getBoundingClientRect();
-        if (!throughEmblem) return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-        const emblem = document.querySelector('[data-moment-phase="label"] [data-moment-emblem]')!.getBoundingClientRect();
-        const left = Math.max(rect.left, emblem.left);
-        const top = Math.max(rect.top, emblem.top);
-        const right = Math.min(rect.right, emblem.right);
-        const bottom = Math.min(rect.bottom, emblem.bottom);
-        if (left >= right || top >= bottom) throw new Error("The collapse button is outside the resting emblem");
-        return { x: (left + right) / 2, y: (top + bottom) / 2 };
-      }, mode === "owner-rule");
-      await page.touchscreen.tap(point.x, point.y);
+    if (tapCollapse) {
+      if (tapPoint) await page.touchscreen.tap(tapPoint.x, tapPoint.y);
+      else await collapse.tap();
       await expect(panel.getByTestId("stack-collapsed-tab")).toBeVisible();
       await expect(page.locator(`[data-moment-cue="${row.kind}"][data-moment-phase="label"]`)).toBeVisible();
     }
   };
-  if (takeStill) await withHeldLabelClock(page, row.kind, recordHold);
+  if (takeStill || tapCollapse) await withHeldLabelClock(page, row.kind, recordHold);
   else await recordHold();
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
   const frames = await stopRecording(page);
