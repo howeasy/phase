@@ -474,12 +474,12 @@ for (const { width, height } of PHONES) {
         const width = tab.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         const selectors = {
           name: "[data-opponent-tab-name]", portrait: "[data-opponent-tab-tile]", life: "[data-life-total] > span",
-          aura: "[data-hud-corner-aura]", kick: '[title="Kick player (forfeit)"]', connection: '[title="Connected"], [title="Disconnected"]',
+          aura: "[data-hud-corner-aura]", kick: '[title="Kick player (forfeit)"]',
         };
         const boxes = Object.entries(selectors).map(([name, selector]) => {
           const { left, top, right, bottom } = tab.querySelector(selector)!.getBoundingClientRect();
-          // Include the painted rings of the Aura, Kick and connection dot.
-          const ring = name === "aura" ? 2 : name === "kick" || name === "connection" ? 1 : 0;
+          // Include the painted rings of the Aura and Kick.
+          const ring = name === "aura" ? 2 : name === "kick" ? 1 : 0;
           return { name, left: left - ring, top: top - ring, right: right + ring, bottom: bottom + ring };
         });
         const overlaps = boxes.flatMap((a, i) => boxes.slice(i + 1).filter((b) =>
@@ -1102,7 +1102,12 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 320, heig
       expect(nameWidth, "the outer tab has room to draw its name").toBeGreaterThan(0);
       expect(insideTab && insideViewport, "all three digits are in the tab and within the viewport").toBe(true);
 
+      // This tab's board is focused from the start: look away first, so the portrait tap has to work.
+      const focused = page.locator("[data-focused-opponent] [data-play-surface]");
+      await page.locator('[data-opponent-strip] > button[data-player-hud="2"] [data-opponent-tab-name]').tap();
+      await expect(focused).toHaveAttribute("data-play-surface", "2");
       await tab.locator("[data-opponent-tab-tile]").tap();
+      await expect(focused).toHaveAttribute("data-play-surface", String(seat));
       await poison.tap();
       await expect(page.getByRole("tooltip").filter({ hasText: "Poison counters: 3" })).toBeVisible();
       await aura.tap();

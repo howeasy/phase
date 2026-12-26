@@ -1054,21 +1054,15 @@ function OpponentTab({
         className={`absolute left-1/2 z-20 -translate-x-1/2 -translate-y-1/2 ${splitOverview ? "top-0.5" : "-top-0.5"}`}
       />
       {compact ? (
-        wrapStatus ? (
-          <div className={`contents @max-[6rem]:flex @max-[6rem]:w-full @max-[6rem]:min-w-0 @max-[6rem]:flex-col @max-[6rem]:gap-0.5 group-has-[[data-next-up]]/tab:@max-[6rem]:pt-2 ${hasIncoming ? "@max-[6rem]:pt-4" : ""}`}>
-            <div className="contents @max-[6rem]:order-last @max-[6rem]:flex @max-[6rem]:items-center @max-[6rem]:gap-0.5 @max-[6rem]:pr-[var(--opponent-aura-room)]">
-              {avatar}
-              {nameSpan}
-            </div>
-            {statusCluster}
-          </div>
-        ) : (
-          <>
+        // Same elements with and without wrapping, so a change in the Aura count
+        // does not remount the badge row and close an open menu.
+        <div className={wrapStatus ? `contents @max-[6rem]:flex @max-[6rem]:w-full @max-[6rem]:min-w-0 @max-[6rem]:flex-col @max-[6rem]:gap-0.5 group-has-[[data-next-up]]/tab:@max-[6rem]:pt-2 ${hasIncoming ? "@max-[6rem]:pt-4" : ""}` : "contents"}>
+          <div className={wrapStatus ? "contents @max-[6rem]:order-last @max-[6rem]:flex @max-[6rem]:items-center @max-[6rem]:gap-0.5 @max-[6rem]:pr-[var(--opponent-aura-room)]" : "contents"}>
             {avatar}
             {nameSpan}
-            {statusCluster}
-          </>
-        )
+          </div>
+          {statusCluster}
+        </div>
       ) : (
         // Comfortable: name + life own the top row so the name never competes
         // with the board stats for width (the source of both the varying empty
