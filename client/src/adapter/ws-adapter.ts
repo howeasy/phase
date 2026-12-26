@@ -56,7 +56,7 @@ import {
   type SetupConfirmationOutcome,
   type SetupFrameMessage,
 } from "../services/setupConfirmation";
-import { retrySpectatorHandshake } from "../services/spectatorHandshake";
+import { spectatorHandshakeBackoff } from "../services/spectatorHandshake";
 import i18n from "i18next";
 import { isValidWebSocketUrl, mixedContentBlockReason } from "../services/serverDetection";
 import type { FullSessionKey, WsSessionData } from "../services/multiplayerSession";
@@ -2526,19 +2526,8 @@ export class WebSocketAdapter implements EngineAdapter {
     // then the previous socket (if still current) keeps its own binding, and
     // this attachment's supersession is tracked by `preparation` alone.
     const bootstrap = this.stateCodec.begin();
-    const open = async () => {
-      // Only explicit providers prepare before dialing. The shared default
-      // races capability discovery without delaying socket creation.
-      const provider = this.stateCodec.selectProvider(this.stateCodecProvider);
-      const prepared = provider
-        ? await this.prepareStateCodecSession(provider, preparation.signal)
-        : { kind: "session" as const, session: null };
-      if (this.disposed || this.stateCodecPreparation !== preparation || prepared.kind === "aborted") {
-        if (prepared.kind === "session") prepared.session?.close();
-        if (this.stateCodecPreparation === preparation) this.socketOpening = false;
-        return null;
-      }
-      return openPhaseSocket(this.serverUrl, {
+    const open = (provider: StateCodecSessionProvider | null | undefined, session: StateCodecSession | null) =>
+      openPhaseSocket(this.serverUrl, {
         requireFull: true,
         socketFactory: this.nativeSocketOptions()?.socketFactory,
         signal: this.disposeAbort.signal,
@@ -2546,7 +2535,7 @@ export class WebSocketAdapter implements EngineAdapter {
         stateCodecSession: provider === undefined
           ? getSharedAdapter().openStateCodecSession("ifReady")
             .then((session) => this.stateCodec.selectLease(session))
-          : this.stateCodec.selectLease(prepared.session),
+          : this.stateCodec.selectLease(session),
         stateCodecBootstrap: () => this.stateCodec.status(bootstrap, this.ws, this.disposed),
         onStateCodecRecovery: (state) => this.stateCodec.handleRecovery(
           bootstrap, state, this.ws, this.disposed,
@@ -2569,13 +2558,31 @@ export class WebSocketAdapter implements EngineAdapter {
         },
         onFrameSent: () => diagnostics?.didSend(),
       });
-    };
+    const backoff = this.mode === "spectate" && !this.reconnectInFlight
+      ? spectatorHandshakeBackoff(preparation.signal)
+      : undefined;
     try {
-      const opened = this.mode === "spectate" && !this.reconnectInFlight
-        ? await retrySpectatorHandshake(open, preparation.signal)
-        : await open();
-      if (!opened) return;
-      socket = opened;
+      while (true) {
+        // Only explicit providers prepare before dialing. The shared default
+        // races capability discovery without delaying socket creation.
+        const provider = this.stateCodec.selectProvider(this.stateCodecProvider);
+        const prepared = provider
+          ? await this.prepareStateCodecSession(provider, preparation.signal)
+          : { kind: "session" as const, session: null };
+        if (this.disposed || this.stateCodecPreparation !== preparation || prepared.kind === "aborted") {
+          if (prepared.kind === "session") prepared.session?.close();
+          if (this.stateCodecPreparation === preparation) this.socketOpening = false;
+          return;
+        }
+        try {
+          // Adopt the handshake without an extra promise-resolution turn.
+          socket = await open(provider, prepared.session);
+          break;
+        } catch (error) {
+          if (!backoff) throw error;
+          await backoff(error);
+        }
+      }
     } catch (err) {
       // A newer attachment owns the opening latch, the pending initialization
       // and the reconnect episode: this older handshake's failure is not theirs.

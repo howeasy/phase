@@ -638,12 +638,16 @@ describe("Watching a game from the lobby", () => {
     FakeSocket.refuseNextDialTo = LISTING_URL;
     await watchByCode(user, `${oldCode}@listed.example`);
     await waitFor(() => expect(lookupCodes()).toEqual([oldCode]));
+    const dialCount = FakeSocket.instances.length;
     FakeSocket.refuseNextDialTo = LISTING_URL;
     await watchByCode(user, CODE);
-    await waitFor(() => expect(lookupCodes()).toEqual([oldCode, CODE]));
+    await socketWhere((socket) => socket.url === LISTING_URL
+      && socket.readyState === FakeSocket.CLOSED && FakeSocket.instances.indexOf(socket) >= dialCount);
+    expect(lookupCodes()).toEqual([oldCode]);
 
     const passwordRequired = { type: "PasswordRequired", data: { game_code: oldCode } };
     await reply(lobby, passwordRequired);
+    await waitFor(() => expect(lookupCodes()).toEqual([oldCode, CODE]));
     expect(screen.queryByPlaceholderText("Enter password")).not.toBeInTheDocument();
     expect(showToast).not.toHaveBeenCalledWith("Password Required");
 
