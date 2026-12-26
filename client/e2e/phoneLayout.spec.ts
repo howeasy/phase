@@ -431,68 +431,6 @@ for (const { width, height } of PHONES) {
       })).toEqual([]);
     });
 
-    if (width === 375) test("a narrow host tab keeps its online controls clear of life and two Auras", async ({ page }) => {
-      const seat = 2;
-      const state = withLifeTotal(withCurseOn(sceneState("board", 4), seat, 2), seat, 104);
-      await openSave(page, JSON.stringify(state));
-      // Resume the real P2P host tab from the imported save. Only signaling is stubbed.
-      await page.routeWebSocket(/peerjs/, (socket) => {
-        socket.send(JSON.stringify({ type: "OPEN" }));
-        socket.onMessage(() => {});
-      });
-      const gameId = await page.evaluate(async () => {
-        const { id } = JSON.parse(localStorage.getItem("phase-active-game")!) as { id: string };
-        const { promise, resolve, reject } = Promise.withResolvers<void>();
-        const request = indexedDB.open("phase-game-state", 1);
-        request.onerror = () => reject(request.error);
-        request.onsuccess = () => {
-          const db = request.result;
-          const transaction = db.transaction("phase-game-state", "readwrite");
-          transaction.objectStore("phase-game-state").put({
-            gameId: id, roomCode: "AURAS", sessionKey: "phone-host-fixture",
-            useBroker: false, playerTokens: { 0: "phone-host" }, guestDecks: {},
-            kickedTokens: [], eliminatedSeats: [], playerCount: 4,
-            hostDeckData: { main_deck: Array(60).fill("Forest"), sideboard: [], commander: [] },
-            gameStarted: true,
-          }, `phase-p2p-host:${id}`);
-          transaction.oncomplete = () => { db.close(); resolve(); };
-          transaction.onabort = () => { db.close(); reject(transaction.error); };
-        };
-        await promise;
-        localStorage.setItem("phase-active-game", JSON.stringify({ id, mode: "p2p-host", difficulty: "" }));
-        return id;
-      });
-      await page.goto(`/game/${gameId}?mode=p2p-host&players=4`);
-      const tab = page.locator(`[data-opponent-strip] > button[data-player-hud="${seat}"]`);
-      const kick = tab.getByRole("button", { name: `Kick player ${seat + 1}`, exact: true });
-      await expect(kick).toBeVisible();
-      await expect(tab.getByTestId(`opponent-aura-badge-${seat}`)).toHaveAccessibleName("2 enchantments on this player");
-      await expect(tab.locator("[data-life-total]")).toHaveText("104");
-      await settled(page);
-      const geometry = await tab.evaluate((tab) => {
-        const style = getComputedStyle(tab);
-        const width = tab.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        const selectors = {
-          name: "[data-opponent-tab-name]", portrait: "[data-opponent-tab-tile]", life: "[data-life-total] > span",
-          aura: "[data-hud-corner-aura]", kick: '[title="Kick player (forfeit)"]',
-        };
-        const boxes = Object.entries(selectors).map(([name, selector]) => {
-          const { left, top, right, bottom } = tab.querySelector(selector)!.getBoundingClientRect();
-          // Include the painted rings of the Aura and Kick.
-          const ring = name === "aura" ? 2 : name === "kick" ? 1 : 0;
-          return { name, left: left - ring, top: top - ring, right: right + ring, bottom: bottom + ring };
-        });
-        const overlaps = boxes.flatMap((a, i) => boxes.slice(i + 1).filter((b) =>
-          a.right - a.left > 0 && b.right - b.left > 0 && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top,
-        ).map((b) => `${a.name} / ${b.name}`));
-        return { width, rootFontSize: parseFloat(getComputedStyle(document.documentElement).fontSize), overlaps };
-      });
-      expect(geometry.width).toBeLessThan(6 * geometry.rootFontSize);
-      expect(geometry.overlaps).toEqual([]);
-      await kick.tap();
-      await expect(page.getByRole("alertdialog", { name: /Kick/i })).toBeVisible();
-    });
-
     test("+N on a split header opens the badges behind it, each with its explanation", async ({ page }) => {
       await openSave(page, JSON.stringify(withBadges(sceneState("board", 8), [2], "many")), "split");
       const header = page.getByTestId("opponent-seat-header-2");
@@ -1077,6 +1015,72 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 320, heig
         expect(insideTab, "the whole life number stays within the tab").toBe(true);
       });
     }
+
+    if (width === 320) test("a narrow host tab keeps its online controls clear of life and two Auras", async ({ page }) => {
+      const seat = 2;
+      const state = withLifeTotal(withCurseOn(sceneState("board", 4), seat, 2), seat, 104);
+      await openSave(page, JSON.stringify(state));
+      // Resume the real P2P host tab from the imported save. Only signaling is stubbed.
+      await page.routeWebSocket(/peerjs/, (socket) => {
+        socket.send(JSON.stringify({ type: "OPEN" }));
+        socket.onMessage(() => {});
+      });
+      const gameId = await page.evaluate(async () => {
+        const { id } = JSON.parse(localStorage.getItem("phase-active-game")!) as { id: string };
+        const { promise, resolve, reject } = Promise.withResolvers<void>();
+        const request = indexedDB.open("phase-game-state", 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const transaction = db.transaction("phase-game-state", "readwrite");
+          transaction.objectStore("phase-game-state").put({
+            gameId: id, roomCode: "AURAS", sessionKey: "phone-host-fixture",
+            useBroker: false, playerTokens: { 0: "phone-host" }, guestDecks: {},
+            kickedTokens: [], eliminatedSeats: [], playerCount: 4,
+            hostDeckData: { main_deck: Array(60).fill("Forest"), sideboard: [], commander: [] },
+            gameStarted: true,
+          }, `phase-p2p-host:${id}`);
+          transaction.oncomplete = () => { db.close(); resolve(); };
+          transaction.onabort = () => { db.close(); reject(transaction.error); };
+        };
+        await promise;
+        localStorage.setItem("phase-active-game", JSON.stringify({ id, mode: "p2p-host", difficulty: "" }));
+        return id;
+      });
+      await page.goto(`/game/${gameId}?mode=p2p-host&players=4`);
+      const tab = page.locator(`[data-opponent-strip] > button[data-player-hud="${seat}"]`);
+      const kick = tab.getByRole("button", { name: `Kick player ${seat + 1}`, exact: true });
+      await expect(kick).toBeVisible();
+      await expect(tab.getByTestId(`opponent-aura-badge-${seat}`)).toHaveAccessibleName("2 enchantments on this player");
+      await expect(tab.locator("[data-life-total]")).toHaveText("104");
+      await settled(page);
+      const geometry = await tab.evaluate((tab) => {
+        const style = getComputedStyle(tab);
+        const width = tab.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const selectors = {
+          name: "[data-opponent-tab-name]", portrait: "[data-opponent-tab-tile]", life: "[data-life-total] > span",
+          aura: "[data-hud-corner-aura]", kick: '[title="Kick player (forfeit)"]',
+        };
+        const boxes = Object.entries(selectors).map(([name, selector]) => {
+          const { left, top, right, bottom } = tab.querySelector(selector)!.getBoundingClientRect();
+          // Include the painted rings of the Aura and Kick.
+          const ring = name === "aura" ? 2 : name === "kick" ? 1 : 0;
+          return { name, left: left - ring, top: top - ring, right: right + ring, bottom: bottom + ring };
+        });
+        const overlaps = boxes.flatMap((a, i) => boxes.slice(i + 1).filter((b) =>
+          a.right - a.left > 0 && b.right - b.left > 0 && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top,
+        ).map((b) => `${a.name} / ${b.name}`));
+        // The wrapped readout and controls sit above the portrait and name.
+        const box = (name: string) => boxes.find((entry) => entry.name === name)!;
+        const belowTheirRow = ["life", "kick"].filter((name) => box(name).bottom > Math.min(box("portrait").top, box("name").top));
+        return { width, belowTheirRow, rootFontSize: parseFloat(getComputedStyle(document.documentElement).fontSize), overlaps };
+      });
+      expect(geometry.width).toBeLessThan(6 * geometry.rootFontSize);
+      expect(geometry.overlaps).toEqual([]);
+      expect(geometry.belowTheirRow).toEqual([]);
+      await kick.tap();
+      await expect(page.getByRole("alertdialog", { name: /Kick/i })).toBeVisible();
+    });
 
     if (width === 320) test("the corner Aura stays clear of the life number on a poisoned outer tab with two Auras", async ({ page }) => {
       const seat = 1;
