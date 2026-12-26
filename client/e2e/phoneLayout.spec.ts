@@ -969,6 +969,28 @@ test.describe("phone 320x568", () => {
   });
 });
 
+async function readCornerAuraLayout(number: Locator) {
+  return number.evaluate((element) => {
+    const tab = element.closest("button")!;
+    const tabBox = tab.getBoundingClientRect();
+    const auraBox = tab.querySelector("[data-hud-corner-aura]")!.getBoundingClientRect();
+    const numberBox = element.getBoundingClientRect();
+    const nameWidth = tab.querySelector("[data-opponent-tab-name]")!.getBoundingClientRect().width;
+    // The Aura's ring-2 is painted outside its border box.
+    const ring = 2;
+    return {
+      clearance: Math.max(
+        auraBox.left - numberBox.right, numberBox.left - auraBox.right,
+        auraBox.top - numberBox.bottom, numberBox.top - auraBox.bottom,
+      ) - ring,
+      insideTab: numberBox.left >= tabBox.left && numberBox.right <= tabBox.right,
+      insideViewport: numberBox.left >= 0 && numberBox.right <= window.innerWidth
+        && numberBox.top >= 0 && numberBox.bottom <= window.innerHeight,
+      nameWidth,
+    };
+  });
+}
+
 for (const { width, height } of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
   test.describe(`phone ${width}x${height} opponent tabs`, () => {
     test.use({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
@@ -988,23 +1010,45 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 320, heig
         await expect(number).toHaveText(String(life));
         await settled(page);
 
-        const { clearance, insideTab } = await number.evaluate((element) => {
-          const tab = element.closest("button")!;
-          const tabBox = tab.getBoundingClientRect();
-          const auraBox = tab.querySelector("[data-hud-corner-aura]")!.getBoundingClientRect();
-          const numberBox = element.getBoundingClientRect();
-          return {
-            clearance: Math.max(
-              auraBox.left - numberBox.right, numberBox.left - auraBox.right,
-              auraBox.top - numberBox.bottom, numberBox.top - auraBox.bottom,
-            ),
-            insideTab: numberBox.left >= tabBox.left && numberBox.right <= tabBox.right,
-          };
-        });
-        expect(clearance, "the corner Aura and the life number have a positive gap").toBeGreaterThan(0);
+        const { clearance, insideTab } = await readCornerAuraLayout(number);
+        expect(clearance, "the Aura ring and the life number have a positive gap").toBeGreaterThan(0);
         expect(insideTab, "the whole life number stays within the tab").toBe(true);
       });
     }
+
+    if (width === 320) test("the corner Aura stays clear of the life number on a poisoned outer tab with two Auras", async ({ page }) => {
+      const seat = 1;
+      const state = withCurseOn(withLifeTotal(sceneState("board", 4), seat, 100), seat, 2);
+      const players = (state.players as Array<{ id: number }>).map((player) =>
+        player.id === seat ? { ...player, poison_counters: 3 } : player);
+      await openSave(page, JSON.stringify({ ...state, players }), "auto", { multiplayerBoardLayout: "focused" });
+
+      const tab = page.locator("[data-opponent-strip] > button[data-player-hud]").first();
+      await expect(tab).toHaveAttribute("data-player-hud", String(seat));
+      const aura = tab.locator("[data-hud-corner-aura]");
+      const name = tab.locator("[data-opponent-tab-name]");
+      const number = tab.locator("[data-life-total] > span");
+      const poison = tab.getByRole("img", { name: /^3 poison counters/ });
+      await expect(aura).toHaveAccessibleName("2 enchantments on this player");
+      await expect(number).toBeVisible();
+      await expect(number).toHaveText("100");
+      await settled(page);
+
+      const { clearance, insideTab, insideViewport, nameWidth } = await readCornerAuraLayout(number);
+      expect(clearance, "the Aura ring and all three digits have a positive gap").toBeGreaterThan(0);
+      await expect(name).toBeVisible();
+      expect(nameWidth, "the outer tab has room to draw its name").toBeGreaterThan(0);
+      expect(insideTab && insideViewport, "all three digits are in the tab and within the viewport").toBe(true);
+
+      await tab.locator("[data-opponent-tab-tile]").tap();
+      await poison.tap();
+      await expect(page.getByRole("tooltip").filter({ hasText: "Poison counters: 3" })).toBeVisible();
+      await aura.tap();
+      const cards = page.getByRole("img", { name: "Curse of Bloodletting", exact: true });
+      const dialog = page.getByRole("dialog").filter({ has: cards });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("img", { name: "Curse of Bloodletting", exact: true })).toHaveCount(2);
+    });
   });
 }
 

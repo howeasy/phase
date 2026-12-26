@@ -848,10 +848,20 @@ function OpponentTab({
   // A legal-target tab keeps its dashed lime affordance even on the active
   // turn; the seat fill is a turn mark, not a target mark.
   const showTurnFill = turnActive && !isValidTarget;
+  const hasPhoneCornerAura = isPhone && auraIds.length > 0 && !isEliminated;
+  // A counted chip leaves only one narrow column beside the avatar. On the
+  // tightest tabs, give the name and number separate lines in that column.
+  const stackNameAndLife = hasPhoneCornerAura && compact && !splitOverview && auraIds.length > 1 && !player.has_no_life_total;
+  const stackedColumn = stackNameAndLife ? [
+    "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:absolute",
+    "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:left-[1.875rem]",
+    "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:right-[calc(var(--opponent-aura-room)_+_0.375rem)]",
+    "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:leading-none",
+  ].join(" ") : "";
   // Shared pieces so the comfortable (two-row) and compact (single-row) layouts
   // render identical content without duplication — only their arrangement differs.
   const nameSpan = (
-    <span className="flex min-w-0 flex-1 items-center justify-center gap-1">
+    <span className={`flex min-w-0 flex-1 items-center justify-center gap-1 ${stackedColumn} ${stackNameAndLife ? "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:bottom-3" : ""}`}>
       <span
         data-opponent-tab-name=""
         className={`min-w-0 truncate text-center text-[9px] font-semibold uppercase tracking-[0.1em] @min-[11rem]:text-[10px] @min-[11rem]:tracking-[0.18em] ${showTurnFill ? "font-bold @min-[11rem]:text-[11px]" : ""}`}
@@ -908,17 +918,16 @@ function OpponentTab({
     ? "left-0 top-full justify-end"
     : `${compact ? "left-8 -bottom-2" : "left-[2.375rem] @min-[11rem]:left-[2.875rem] -bottom-3"} right-1 [justify-content:safe_center]`;
 
-  // The corner overlaps the tab by 0.875rem before the ring and any Aura count.
-  // Give it that room from the name and gaps, leaving the life readout at full size.
-  const hasPhoneCornerAura = isPhone && auraIds.length > 0;
-  const tabGap = hasPhoneCornerAura ? "gap-0" : splitOverview ? "gap-1" : "gap-1.5";
+  // The inline badges already separate the number from the corner. The fit probe
+  // also uses their inline class, so only the painted layout can reserve space.
   // Allow 7px at the default root size for each character of the 10px ×count label.
   const auraCountWidth = auraIds.length > 1 ? (String(auraIds.length).length + 1) * 0.4375 : 0;
+  const tabStyle = showTurnFill ? turnPlateStyle(seatColor) : undefined;
+  const auraStyle = hasPhoneCornerAura
+    ? { ...tabStyle, "--opponent-aura-room": `${(splitOverview ? 0.8125 : 0.6875) + auraCountWidth}rem` } as CSSProperties
+    : tabStyle;
   const statusCluster = (
-    <div
-      className="flex shrink-0 items-center gap-1"
-      style={hasPhoneCornerAura ? { paddingRight: `${(splitOverview ? 0.8125 : 0.6875) + auraCountWidth}rem` } : undefined}
-    >
+    <div className={`flex shrink-0 items-center gap-1 ${hasPhoneCornerAura ? "group-not-has-[.opponent-tab-badges-inline]/tab:pr-[var(--opponent-aura-room)]" : ""} ${stackNameAndLife ? "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:ml-auto" : ""}`}>
       {/* Tabbed layout: the active player's tab names the step. A narrow tab
           drops it (the mock-up hides the chip on narrow panes too), as does one
           where it would shorten the name; the strip on the shown board still
@@ -947,7 +956,9 @@ function OpponentTab({
         // (labeled deck count) instead.
         <HordeClockReadout playerId={playerId} size="sm" />
       ) : (
-        <span data-life-total={playerId} className={`flex items-center gap-0.5 text-xs font-semibold tabular-nums @min-[10rem]:text-sm ${tabNumberClass}`}>
+        <span data-life-total={playerId} className={`flex items-center gap-0.5 text-xs font-semibold tabular-nums @min-[10rem]:text-sm ${tabNumberClass} ${stackedColumn} ${stackNameAndLife
+          ? "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:bottom-0 group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:justify-end group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:[&>svg]:hidden"
+          : ""}`}>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className="h-2.5 w-2.5 text-rose-400/90">
             <path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z" />
           </svg>
@@ -964,7 +975,7 @@ function OpponentTab({
       {!isPhone ? badges : !isEliminated && badgeList(badges).length > 0 ? (
         <HudBadgeRow
           badges={badges}
-          className="flex shrink-0 items-center gap-1"
+          className="opponent-tab-badges-inline flex shrink-0 items-center gap-1"
           // Moving the badges out of flow keeps the tab at its original height.
           refitClassName={`absolute z-10 flex items-center gap-0.5 ${refitPlacement}`}
           scale={0.75}
@@ -1015,7 +1026,7 @@ function OpponentTab({
       data-phased-out={isPhasedOut ? "true" : undefined}
       data-badge-slot={isPhone && compact ? "" : undefined}
       data-turn-active={turnActive ? "true" : undefined}
-      style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
+      style={auraStyle}
       onMouseEnter={hoverEnabled ? openPopover : undefined}
       onMouseLeave={hoverEnabled ? scheduleClosePopover : undefined}
       onFocus={hoverEnabled ? openPopover : undefined}
@@ -1033,7 +1044,7 @@ function OpponentTab({
       // ~14rem (~227px at the default 16px root, verified in-browser). Cap at
       // 16rem gives headroom; the reveal is gated at 15rem so a tab too narrow
       // to fit the breakdown collapses to the HAND-only tier (tap to focus).
-      className={`phone-hit touch-phone:z-[1] @container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${tabGap} ${splitOverview ? "px-1 py-0" : "px-1.5"} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
+      className={`phone-hit touch-phone:z-[1] @container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${hasPhoneCornerAura ? "group/tab not-has-[.opponent-tab-badges-inline]:gap-0" : ""} ${splitOverview ? "gap-1 px-1 py-0" : "gap-1.5 px-1.5"} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
     >
       {isUnderAttack && (
         <>
