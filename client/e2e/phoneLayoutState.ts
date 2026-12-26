@@ -48,6 +48,11 @@ const copyEnchantment = (JSON.parse(readFileSync(new URL("../../crates/engine/te
   card: { name: string; mana_cost: object; card_type: { supertypes: string[]; core_types: string[]; subtypes: string[] }; oracle_text: string; keywords: object[]; replacements: object[] };
 }).card;
 
+const platinumAngel = (JSON.parse(readFileSync(new URL("../../crates/engine/tests/fixtures/integration_cards/p.jsonl", import.meta.url), "utf8")
+  .split("\n").find((line) => line.startsWith('{"key":"platinum angel",'))!) as {
+  card: typeof courser & { keywords: object[] };
+}).card;
+
 const noAbilities = { abilities: [], triggers: [], static_abilities: [], replacements: [], keywords: [] };
 const land = (name: string, subtypes: string[], oracle_text: string) => ({
   name, mana_cost: { type: "NoCost" }, card_type: { supertypes: ["Basic"], core_types: ["Land"], subtypes },
@@ -79,6 +84,7 @@ export const database = {
   "courser of kruphix": courser,
   "copy enchantment": copyEnchantment,
   "curse of bloodletting": curse,
+  "platinum angel": platinumAngel,
 };
 type Key = keyof typeof database;
 const BOARD_CREATURES: Key[] = ["serra angel", "grizzly bears", "llanowar elves", "savannah lions", "mother of runes", "birds of paradise"];
@@ -232,7 +238,7 @@ const COPY_ENCHANTMENT_ID = 945;
 
 /** Seat 0's copies of Curse of Bloodletting on `player`: the engine lists a player's Auras from their attachments. */
 export function withCurseOn(state: Record<string, unknown>, player: number, count = 1): Record<string, unknown> {
-  const auras = Array.from({ length: count }, (_, index) => objectFor("curse of bloodletting", FIRST_CURSE_AURA_ID + index, 0, "Battlefield", {
+  const auras = Array.from({ length: count }, (_, index) => objectFor("curse of bloodletting", FIRST_CURSE_AURA_ID + 1000 * player + index, 0, "Battlefield", {
     attached_to: { type: "Player", data: player }, keywords: curse.keywords, base_keywords: curse.keywords,
     replacement_definitions: curse.replacements, base_replacement_definitions: curse.replacements,
   }));
@@ -242,21 +248,33 @@ export function withCurseOn(state: Record<string, unknown>, player: number, coun
   };
 }
 
-/** Seat 0's Copy Enchantment asking which enchantment to copy (CR 707.9): `count` Curse of Bloodletting Auras
+/** CR 101.2 and 704.5c: Platinum Angel keeps its controller in play even at ten poison. */
+export function withPlatinumAngel(state: Record<string, unknown>, player: number): Record<string, unknown> {
+  const angel = objectFor("platinum angel", 944, player, "Battlefield", {
+    keywords: platinumAngel.keywords, base_keywords: platinumAngel.keywords,
+    static_definitions: platinumAngel.static_abilities, base_static_definitions: platinumAngel.static_abilities,
+  });
+  return {
+    ...state, objects: { ...(state.objects as object), [angel.id]: angel },
+    battlefield: [...(state.battlefield as number[]), angel.id],
+  };
+}
+
+/** Seat 0's Copy Enchantment asking which enchantment to copy as it enters (CR 707.5): `count` Curse of Bloodletting Auras
  *  on `player` are the engine's legal copy sources, and the Copy Enchantment itself is on the battlefield. */
 export function withCopyEnchantmentChoice(state: Record<string, unknown>, player: number, count = 2): Record<string, unknown> {
   const withAuras = withCurseOn(state, player, count);
-  const copy = objectFor("copy enchantment", COPY_ENCHANTMENT_ID, player, "Battlefield", {
+  const copy = objectFor("copy enchantment", COPY_ENCHANTMENT_ID, 0, "Battlefield", {
     replacement_definitions: copyEnchantment.replacements, base_replacement_definitions: copyEnchantment.replacements,
   });
   return waiting({
     ...withAuras,
     objects: { ...(withAuras.objects as object), [COPY_ENCHANTMENT_ID]: copy },
     battlefield: [...(withAuras.battlefield as number[]), COPY_ENCHANTMENT_ID],
-    active_player: player, priority_player: player, turn_decision_controller: player,
+    active_player: 0, priority_player: 0, turn_decision_controller: 0,
   }, "CopyTargetChoice", {
-    player, source_id: COPY_ENCHANTMENT_ID,
-    valid_targets: Array.from({ length: count }, (_, index) => FIRST_CURSE_AURA_ID + index),
+    player: 0, source_id: COPY_ENCHANTMENT_ID,
+    valid_targets: Array.from({ length: count }, (_, index) => FIRST_CURSE_AURA_ID + 1000 * player + index),
     purpose: { type: "BecomeCopy" },
   });
 }

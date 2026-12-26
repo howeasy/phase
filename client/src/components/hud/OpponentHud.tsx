@@ -18,6 +18,7 @@ import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useLifeBarFits } from "../../hooks/useLifeBarFits.ts";
 import { formatLifeReadout, lifeReadoutTitle, lifeTierClass, useDisplayedLife } from "../../hooks/useDisplayedLife.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useHordeDeckMeta } from "../../hooks/useHordeDeckMeta.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
@@ -643,6 +644,7 @@ function OpponentTab({
 }: OpponentTabProps) {
   const { t } = useTranslation("game");
   const isMobile = useIsMobile();
+  const isPhone = useIsPhoneScreen();
   const gameState = useGameStore((s) => s.gameState);
   const hordeMeta = useHordeDeckMeta();
   // CR 805.4a: every seat of a shared turn is marked. The tone says whose side:
@@ -842,7 +844,6 @@ function OpponentTab({
   // and not a target (the no-op above), so only then does a tap on a badge
   // show its explanation.
   const badgeTouch = isFocused && !isValidTarget ? "toggle" : "ignore";
-  const countedAura = auraIds.length > 1;
 
   // A legal-target tab keeps its dashed lime affordance even on the active
   // turn; the seat fill is a turn mark, not a target mark.
@@ -898,15 +899,14 @@ function OpponentTab({
     </>
   );
 
-  const hasBadges = !isEliminated && badgeList(badges).length > 0;
-  // Keep room for the portrait, poison and "+N" before the counted Aura's inset. Compact tabs only: a full-size
-  // tab keeps its width.
-  const minWidthClass = compact && countedAura && hasBadges
-    ? "min-w-[7rem]"
-    : splitOverview ? "min-w-[4.75rem]" : "min-w-[5.5rem]";
-  const liveSizeClass = `${splitOverview ? "max-w-[12rem]" : "max-w-[16rem]"} ${minWidthClass} flex-1`;
-  // Allow 32px inside the tab for the glyph, count, gap and padding beyond the 6px overhang.
-  const badgeInset = countedAura ? "right-8" : auraIds.length > 0 ? "right-4" : "right-1";
+  const liveSizeClass = splitOverview
+    ? "max-w-[12rem] min-w-[4.75rem] flex-1"
+    : "max-w-[16rem] min-w-[5.5rem] flex-1";
+  // With an Aura at the corner, use the space under the portrait and align to
+  // the Aura's left edge. This leaves the width of the tab and its rail alone.
+  const refitPlacement = auraIds.length > 0
+    ? "left-0 top-full justify-end"
+    : `${compact ? "left-8 -bottom-2" : "left-[2.375rem] @min-[11rem]:left-[2.875rem] -bottom-3"} right-1 [justify-content:safe_center]`;
 
   const statusCluster = (
     <div className="flex shrink-0 items-center gap-1">
@@ -952,15 +952,12 @@ function OpponentTab({
         </span>
       )}
       {/* An out player's tab is too narrow for any badge to stay off the portrait, and nothing on it matters. */}
-      {hasBadges ? (
+      {!isPhone ? badges : !isEliminated && badgeList(badges).length > 0 ? (
         <HudBadgeRow
           badges={badges}
           className="flex shrink-0 items-center gap-1"
-          // A tab has no room beside its life total for a badge and "+N", and no height for a second row. The
-          // badges then sit on the tab's lower edge, as its Aura badge does, so the tab keeps its height. They
-          // start right of the portrait tile (its padding plus its width), never over it: a row too wide for its
-          // room spills to the right only.
-          refitClassName={`absolute ${compact ? "left-8" : "left-[2.375rem] @min-[11rem]:left-[2.875rem]"} z-10 flex items-center [justify-content:safe_center] gap-0.5 ${badgeInset} ${compact ? "-bottom-2" : "-bottom-3"}`}
+          // Moving the badges out of flow keeps the tab at its original height.
+          refitClassName={`absolute z-10 flex items-center gap-0.5 ${refitPlacement}`}
           scale={0.75}
           ownRow
           touch={badgeTouch}
@@ -1007,7 +1004,7 @@ function OpponentTab({
       title={titleTooltip}
       data-player-hud={String(playerId)}
       data-phased-out={isPhasedOut ? "true" : undefined}
-      data-badge-slot={compact ? "" : undefined}
+      data-badge-slot={isPhone && compact ? "" : undefined}
       data-turn-active={turnActive ? "true" : undefined}
       style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
       onMouseEnter={hoverEnabled ? openPopover : undefined}
@@ -1062,7 +1059,7 @@ function OpponentTab({
         // truncate; `overflow-hidden` is a structural guard against spill.
         // With a bar, the column reaches into the tab's own padding by the bar
         // plus its gap, so the tab keeps the height it has without one.
-        <div data-badge-slot="" className={`flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden leading-none ${tabBarShown ? "-my-[calc(2.5px+0.0625rem)]" : ""}`}>
+        <div data-badge-slot={isPhone ? "" : undefined} className={`flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden leading-none ${tabBarShown ? "-my-[calc(2.5px+0.0625rem)]" : ""}`}>
           <div className="flex w-full items-center justify-center gap-1">
             {nameSpan}
             {statusCluster}
@@ -1116,6 +1113,7 @@ function OpponentTab({
           role="button"
           tabIndex={0}
           data-testid={`opponent-aura-badge-${playerId}`}
+          data-hud-corner-aura=""
           data-actionable={hasActionableAura || undefined}
           aria-label={t("enchantmentsBadge.ariaLabel", { count: auraIds.length })}
           title={t("enchantmentsBadge.tooltip", { count: auraIds.length })}

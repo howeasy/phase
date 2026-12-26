@@ -32,13 +32,13 @@ export const morePx = (hidden: number): number => (hidden > 9 ? 30 : 24);
 
 /**
  * The badges a row shows, as ascending indices into `widths`. All of them when
- * they fit; otherwise the pinned one, and then each in `order` that still fits
+ * they fit; otherwise the required badges, and then each in `order` that still fits
  * whole beside a "+N" chip. A badge with no width draws nothing and takes no room.
  */
 export function chooseBadges(
   widths: number[],
   order: number[],
-  pinned: number,
+  pinned: readonly number[],
   room: number,
   gap: number,
   moreScale: number,
@@ -48,12 +48,13 @@ export function chooseBadges(
   if (all <= room) return [...order].sort((a, b) => a - b);
   const shown = new Set(order.filter((index) => !(widths[index] > 0)));
   let left = room - morePx(drawn.length) * moreScale;
-  if (pinned >= 0) {
-    shown.add(pinned);
-    left -= widths[pinned] + gap;
+  for (const index of pinned) {
+    if (!(widths[index] > 0)) continue;
+    shown.add(index);
+    left -= widths[index] + gap;
   }
   for (const index of drawn) {
-    if (index === pinned || widths[index] + gap > left) continue;
+    if (shown.has(index) || widths[index] + gap > left) continue;
     shown.add(index);
     left -= widths[index] + gap;
   }

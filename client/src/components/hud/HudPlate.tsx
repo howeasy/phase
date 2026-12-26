@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
+import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { AvatarHoverPreview } from "./AvatarHoverPreview.tsx";
@@ -89,6 +90,7 @@ export function HudPlate({
   lifeBar,
 }: HudPlateProps) {
   const { t } = useTranslation("game");
+  const isPhone = useIsPhoneScreen();
   const avatar = usePlayerAvatarImage(avatarIdentity ?? null);
   const hasAvatarIdentity = avatarIdentity != null;
   const Component = onClick ? "button" : "div";
@@ -192,7 +194,7 @@ export function HudPlate({
           {children}
         </div>
       </div>
-      {trailing ? (
+      {isPhone && trailing ? (
         <HudBadgeRow
           badges={trailing}
           status={trailingStatus}
@@ -204,6 +206,11 @@ export function HudPlate({
           touch={onClick ? "ignore" : "toggle"}
           moreClassName="phone-hit touch-hit"
         />
+      ) : trailing || trailingStatus ? (
+        <div className={trailingClass} data-hud-plate-trailing="">
+          {trailing}
+          {trailingStatus}
+        </div>
       ) : null}
     </Component>
   );

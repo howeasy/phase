@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
+import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
@@ -46,6 +47,7 @@ interface OpponentSeatHeaderProps {
 
 export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: OpponentSeatHeaderProps) {
   const { t } = useTranslation("game");
+  const isPhone = useIsPhoneScreen();
   const [kickOpen, setKickOpen] = useState(false);
   const gameState = useGameStore((s) => s.gameState);
   const waitingFor = useGameStore((s) => s.waitingFor);
@@ -105,6 +107,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   // as wide as the header, clear of the kick button and, in the first seat, of the menu button drawn over it.
   const ownRowWidth = compact ? "w-[calc(100%/0.72_-_2px)]" : "w-[calc(100%/0.64_-_2px)]";
   const badgePointer = isValidPlayerTarget ? "pointer-events-none" : "pointer-events-auto";
+  const badgeClass = `flex min-w-0 max-w-[9rem] shrink items-center justify-end gap-0.5 overflow-hidden ${badgeScale} [&>*]:origin-right ${badgePointer}`;
   const rootTargetChrome = isValidPlayerTarget
     ? "cursor-pointer hover:border-lime-300/70 hover:bg-lime-950/45 hover:shadow-[0_0_24px_rgba(163,230,53,0.22)]"
     : "";
@@ -112,6 +115,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   // seat keeps the rose opponent border as its secondary cue. A legal target
   // keeps its dashed lime affordance instead of the fill.
   const showTurnFill = turnActive && !isValidPlayerTarget;
+  const nameSize = `${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`;
   // The root color treatment is one mutually exclusive selection, mirroring
   // OpponentHud's borderClass: target > turn > teammate > default. The
   // valid-target ring and hover/cursor affordances stay orthogonal (appended
@@ -271,7 +275,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
           <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
           {/* A name with too little room for a few letters wraps under the empty first item and is clipped,
               instead of showing a sliver of its first letter. */}
-          <div className={`flex h-[1lh] min-w-0 flex-wrap overflow-hidden ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}>
+          {isPhone ? <div className={`flex h-[1lh] min-w-0 flex-wrap overflow-hidden ${nameSize}`}>
             <span aria-hidden className="h-full w-0" />
             <span
               data-seat-name=""
@@ -281,7 +285,15 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
             >
               {label}
             </span>
-          </div>
+          </div> : (
+            <span
+              className={`min-w-0 truncate text-center font-bold uppercase tracking-[0.16em] ${nameSize}`}
+              title={label}
+              style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
+            >
+              {label}
+            </span>
+          )}
           {isTeammate ? (
             <span className="shrink-0 rounded-sm border border-emerald-300/50 bg-emerald-400/15 px-1 py-px text-[8px] font-black uppercase tracking-[0.14em] text-emerald-200">
               {t("opponentHud.ally")}
@@ -310,15 +322,15 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
               enchantments badge is hoverable/clickable and the counter/condition
               tooltips fire — except while targeting, where the target button
               must win. Mirrors the avatar's pointer-events gating above. */}
-          <HudBadgeRow
+          {isPhone ? <HudBadgeRow
             badges={badges}
-            className={`flex min-w-0 max-w-[9rem] shrink items-center justify-end gap-0.5 overflow-hidden ${badgeScale} [&>*]:origin-right ${badgePointer}`}
+            className={badgeClass}
             refitClassName={`hud-badges-own-row absolute left-1/2 top-full mt-px flex -translate-x-1/2 items-center justify-center gap-0.5 ${ownRowWidth} [[data-split-seats]>:first-child_&]:pl-[clamp(0px,calc(100%/0.64_-_2.5rem),2.125rem)] ${onKickPlayer ? "pr-7" : ""} ${badgePointer}`}
             scale={compact ? 0.62 : 0.75}
             ownRow
             touch={isValidPlayerTarget ? "ignore" : "toggle"}
             moreClassName="phone-hit touch-hit"
-          />
+          /> : <div className={badgeClass}>{badges}</div>}
         </div>
       </div>
 

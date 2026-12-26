@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import type { TooltipTouch } from "../../ui/GameplayTooltip.tsx";
 import { badgeOrder, chooseBadges, pinnedBadge } from "../badgeFit.ts";
@@ -96,23 +97,21 @@ describe("chooseBadges", () => {
   const order = [1, 2, 0, 3, 4];
 
   it("keeps every badge while they fit, gaps included", () => {
-    expect(chooseBadges([24, 24, 24, 24, 24], order, 4, 128, 2, 1)).toEqual([0, 1, 2, 3, 4]);
-    expect(chooseBadges([24, 24, 24, 24, 24], order, 4, 127, 2, 1)).not.toContain(3);
+    expect(chooseBadges([24, 24, 24, 24, 24], order, [4], 128, 2, 1)).toEqual([0, 1, 2, 3, 4]);
+    expect(chooseBadges([24, 24, 24, 24, 24], order, [4], 127, 2, 1)).not.toContain(3);
   });
 
   it("fills the room beside +N in order, with the pinned badge's place taken first", () => {
     // 24 for +N, 26 for the pinned badge, 26 for each of the first two.
-    expect(chooseBadges([24, 24, 24, 24, 24], order, 4, 102, 2, 1)).toEqual([1, 2, 4]);
-    expect(chooseBadges([24, 24, 24, 24, 24], order, -1, 102, 2, 1)).toEqual([0, 1, 2]);
+    expect(chooseBadges([24, 24, 24, 24, 24], order, [4], 102, 2, 1)).toEqual([1, 2, 4]);
+    expect(chooseBadges([24, 24, 24, 24, 24], order, [], 102, 2, 1)).toEqual([0, 1, 2]);
   });
 
   it("never drops the pinned badge, however little room there is", () => {
-    expect(chooseBadges([24, 24, 24, 24, 24], order, 4, 0, 2, 1)).toEqual([4]);
-    // The docked bar counts places rather than px, down to none.
-    for (const places of [3, 2, 1, 0]) expect(chooseBadges([1, 1, 1, 1, 1], order, 4, places, 0, 0)).toContain(4);
+    expect(chooseBadges([24, 24, 24, 24, 24], order, [4], 0, 2, 1)).toEqual([4]);
   });
 
-  it("keeps the Aura badge beside poison when only two badges fit with +N", () => {
+  it("keeps a required Aura beside poison even when the width budget fits only poison", () => {
     const badges = [
       <EnchantmentsBadge playerId={1} />,
       <MonarchBadge />,
@@ -120,15 +119,17 @@ describe("chooseBadges", () => {
       <CityBlessingBadge />,
       <PoisonCounterBadge playerId={1} value={4} />,
     ];
-    expect(chooseBadges([24, 24, 24, 24, 24], badgeOrder(badges), pinnedBadge(badges), 76, 2, 1)).toEqual([0, 4]);
+    const poison = pinnedBadge(badges);
+    expect(chooseBadges([24, 24, 24, 24, 24], badgeOrder(badges), [poison], 50, 2, 1)).toEqual([4]);
+    expect(chooseBadges([24, 24, 24, 24, 24], badgeOrder(badges), [poison, 0], 50, 2, 1)).toEqual([0, 4]);
   });
 
   it("passes over a badge too wide to be whole and shows the next one", () => {
-    expect(chooseBadges([24, 150, 24], [1, 0, 2], -1, 80, 2, 1)).toEqual([0, 2]);
+    expect(chooseBadges([24, 150, 24], [1, 0, 2], [], 80, 2, 1)).toEqual([0, 2]);
   });
 
   it("does not count a badge that draws nothing", () => {
-    expect(chooseBadges([0, 24, 24], [0, 1, 2], -1, 50, 2, 1)).toEqual([0, 1, 2]);
+    expect(chooseBadges([0, 24, 24], [0, 1, 2], [], 50, 2, 1)).toEqual([0, 1, 2]);
   });
 });
 
@@ -147,6 +148,33 @@ describe("HudBadgeRow", () => {
     expect(row().className).toBe("flex refitted");
     expect(row().style.minWidth).toBe("130px");
     expect(more()).toHaveTextContent("+3");
+  });
+
+  it("reserves a place for an Aura only while the engine offers it", () => {
+    room = 50;
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
+    useGameStore.setState({
+      gameState: buildGameState({ derived: { auras_attached_to_player: { "1": [946] } } }),
+      gameMode: null,
+      waitingFor: { type: "CopyTargetChoice", data: { player: 0, source_id: 945, valid_targets: [946] } },
+    });
+    render(
+      <HudBadgeRow
+        badges={<><EnchantmentsBadge playerId={1} /><MonarchBadge /><PoisonCounterBadge playerId={1} value={4} /></>}
+        className="flex"
+        refitClassName="flex refitted"
+        scale={1}
+        touch="toggle"
+      />,
+    );
+    const aura = () => within(row()).queryByRole("button", { name: "1 enchantment on this player" });
+    expect(aura()).toHaveAttribute("data-actionable", "true");
+    expect(more()).toHaveTextContent("+1");
+    act(() => useGameStore.setState({
+      waitingFor: { type: "CopyTargetChoice", data: { player: 0, source_id: 945, valid_targets: [947] } },
+    }));
+    expect(aura()).toBeNull();
+    expect(more()).toHaveTextContent("+2");
   });
 
   it("opens the rest from +N, each with the explanation it has in the row", () => {

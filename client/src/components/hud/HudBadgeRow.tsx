@@ -1,4 +1,5 @@
 import {
+  isValidElement,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -10,18 +11,25 @@ import {
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
+import type { PlayerId } from "../../adapter/types.ts";
+import { useHasActionableAura } from "../../hooks/useHasActionableAura.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
 import type { TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import { badgeList, badgeOrder, chooseBadges, morePx, pinnedBadge } from "./badgeFit.ts";
+import { EnchantmentsBadge } from "./EnchantmentsBadge.tsx";
 
 /** Space between two badges of a refitted row, in the row's own px (`gap-0.5`). */
 const GAP_PX = 2;
+const NO_AURAS: number[] = [];
 
 interface Fit {
   /** Badges drawn in the row, as indices into the host's list. */
   shown: number[];
   /** The width the untouched row had, kept so its plate does not change size. */
   width?: number;
+  /** Room inside a tab's right edge taken by its separate Aura control. */
+  right?: number;
 }
 
 interface HudBadgeRowProps {
@@ -67,7 +75,7 @@ function measureFit(
   row: HTMLElement,
   { className, refitClassName, scale, ownRow }: HudBadgeRowProps,
   order: number[],
-  pinned: number,
+  pinned: readonly number[],
 ): Fit | null {
   if (order.length === 0) return null;
   const items = Array.from(row.children) as HTMLElement[];
@@ -83,6 +91,7 @@ function measureFit(
   try {
     row.className = className;
     row.style.minWidth = "";
+    row.style.right = "";
     for (const badge of badges) {
       badge.style.display = "";
       badge.style.zoom = "";
@@ -113,15 +122,22 @@ function measureFit(
     }
     const statusWidth = statuses.reduce((sum, { offsetWidth }) => sum + (offsetWidth > 0 ? offsetWidth * scale + GAP_PX : 0), 0);
     let width: number | undefined;
+    let right: number | undefined;
     let room: number;
     if (ownRow) {
       row.className = refitClassName;
+      const corner = host?.querySelector<HTMLElement>("[data-hud-corner-aura]");
+      if (host && corner) {
+        // offsetLeft and clientWidth use the same unscaled coordinate space.
+        right = host.clientWidth - corner.offsetLeft + 3;
+        row.style.right = `${right}px`;
+      }
       room = contentWidth(row);
     } else {
       width = row.clientWidth - lifeOverhang(host);
       room = width;
     }
-    return { shown: chooseBadges(widths, order, pinned, room - statusWidth, GAP_PX, scale), width };
+    return { shown: chooseBadges(widths, order, pinned, room - statusWidth, GAP_PX, scale), width, right };
   } finally {
     row.className = savedClass;
     touched.forEach((node, index) => { node.style.cssText = saved[index]; });
@@ -129,7 +145,7 @@ function measureFit(
 }
 
 const sameFit = (a: Fit | null, b: Fit | null) =>
-  a === b || (a !== null && b !== null && a.width === b.width && a.shown.join() === b.shown.join());
+  a === b || (a !== null && b !== null && a.width === b.width && a.right === b.right && a.shown.join() === b.shown.join());
 
 /**
  * One player's badges, in every place that shows a player on a phone. While all
@@ -143,6 +159,14 @@ export function HudBadgeRow(props: HudBadgeRowProps) {
   const [fit, setFit] = useState<Fit | null>(null);
   const list = badgeList(badges);
   const order = badgeOrder(list);
+  const aura = list.findIndex((badge) => badge.type === EnchantmentsBadge);
+  const auraBadge = list[aura];
+  const auraPlayer = isValidElement<{ playerId: PlayerId }>(auraBadge) ? auraBadge.props.playerId : undefined;
+  const auraIds = useGameStore((s) => auraPlayer === undefined
+    ? NO_AURAS
+    : s.gameState?.derived?.auras_attached_to_player?.[String(auraPlayer)] ?? NO_AURAS);
+  const hasActionableAura = useHasActionableAura(auraIds);
+  const pinned = hasActionableAura ? [pinnedBadge(list), aura] : [pinnedBadge(list)];
   const shown = fit?.shown ?? null;
   const hidden = shown ? order.filter((index) => !shown.includes(index)) : [];
   const zoom = fit ? scale : undefined;
@@ -150,7 +174,7 @@ export function HudBadgeRow(props: HudBadgeRowProps) {
   const refit = () => {
     const row = rowRef.current;
     if (!row) return;
-    const next = measureFit(row, props, order, pinnedBadge(list));
+    const next = measureFit(row, props, order, pinned);
     if (!sameFit(fit, next)) setFit(next);
   };
   const refitRef = useRef(refit);
@@ -185,7 +209,7 @@ export function HudBadgeRow(props: HudBadgeRowProps) {
       ref={rowRef}
       data-hud-badges=""
       className={fit ? refitClassName : className}
-      style={fit?.width === undefined ? undefined : { minWidth: fit.width }}
+      style={fit ? { minWidth: fit.width, right: fit.right } : undefined}
     >
       {(fit ? order : list.map((_, index) => index)).map((index) => (
         <span
