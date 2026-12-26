@@ -1167,7 +1167,12 @@ function OpponentTab({
       )}
       {!isPhone && auraBadge}
       {!isMobile && auraHoverOpen && auraBadgeRef.current && (
-        <AurasHoverPreview anchorEl={auraBadgeRef.current} attachmentIds={auraIds} />
+        // A hanging badge is CSS-zoomed, and older Safari and Chromium report a zoomed element's
+        // box in the wrong coordinates, so the preview hangs from the unzoomed row instead.
+        <AurasHoverPreview
+          anchorEl={auraBadgeRef.current.closest<HTMLElement>(".hud-tab-badges-hanging") ?? auraBadgeRef.current}
+          attachmentIds={auraIds}
+        />
       )}
       {hoverPopover === "incoming" && tabRef.current && (
         <PortaledPopover anchorEl={tabRef.current}>
