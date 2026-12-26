@@ -728,10 +728,12 @@ describe("OpponentHud", () => {
     });
   });
 
-  it("keeps compact-mode aura badge inside the tab for mobile-reachable hit area", () => {
+  it("puts the phone Aura in a badge row and leaves an eliminated tab bare", () => {
+    setViewportWidth(500);
     const gameState = createGameState({
+      eliminated_players: [3],
       derived: {
-        auras_attached_to_player: { "1": [101] },
+        auras_attached_to_player: { "1": [101], "3": [103] },
       },
     });
     act(() => {
@@ -743,8 +745,9 @@ describe("OpponentHud", () => {
     render(<OpponentHud />);
 
     const badge = screen.getByTestId("opponent-aura-badge-1");
-    expect(badge.className).toContain("-bottom-1.5");
-    expect(badge.className).not.toContain("-bottom-5");
+    expect(badge.closest("[data-hud-badges]")).toBeInTheDocument();
+    expect(badge).toHaveAccessibleName("1 enchantment on this player");
+    expect(screen.queryByTestId("opponent-aura-badge-3")).toBeNull();
   });
 
   it("does not open the desktop aura hover preview on mobile", () => {

@@ -1095,6 +1095,53 @@ select.select-dark option {
   zoom: var(--screen-scale);
 }
 
+.hud-tab-badges-hanging > [data-hud-tab-aura] {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  min-width: var(--tab-aura-width, 0px);
+}
+
+.hud-tab-badges-hanging [data-hud-corner-aura] {
+  position: relative;
+  inset: auto;
+  height: calc(var(--spacing) * 6);
+  min-width: calc(var(--spacing) * 6);
+  font-size: 13px;
+  line-height: 1;
+  zoom: var(--tab-badge-scale, 1);
+}
+
+/* The old corner button was 20px high. Keep its full width and height
+   available to a finger by extending below the painted chip. */
+.hud-tab-badges-hanging [data-hud-corner-aura]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: max(100%, calc(var(--tab-aura-width) / var(--tab-badge-scale)));
+  height: max(100%, calc(var(--spacing) * 5 / var(--tab-badge-scale)));
+  transform: translateX(-50%);
+}
+
+/* As the chips shrink, extend their tooltip targets down to retain the area
+   they had at 0.75 scale. Every extension stays within its chip's column. */
+.hud-tab-badges-hanging > [data-hud-badge] > [data-owns-tap] {
+  isolation: isolate;
+}
+
+.hud-tab-badges-hanging > [data-hud-badge] > [data-owns-tap]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: max(100%, calc(13.5px / var(--tab-badge-scale) / var(--tab-badge-scale)));
+}
+
+.hud-tab-badges-hanging [data-hud-more] .phone-hit::before {
+  height: max(100%, calc(24.75px / var(--tab-badge-scale) / var(--tab-badge-scale)));
+}
+
 /* Decorations that protrude past a permanent's face (attachment and keyword
    badges, peeks, exile ghosts). A fitted opponent row sets --deco-scale so they
    grow with the screen only into room the row has to spare; the faces keep the

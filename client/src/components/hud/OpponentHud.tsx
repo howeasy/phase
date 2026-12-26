@@ -749,15 +749,7 @@ function OpponentTab({
   // Hoisted above the early return (rules-of-hooks).
   const designations = usePlayerDesignations(playerId);
 
-  // Player-attached Auras (Curses, Paradox Haze — anything with `Enchant player`).
-  // Surfaced as a corner badge so it stays visible in both density modes and
-  // never competes with the inline `statusCluster` for width on 3-4 player
-  // rails. Hover → portaled `AurasHoverPreview`
-  // (same component the 1v1 EnchantmentsBadge uses); click → opens the
-  // full `PlayerEnchantmentsDialog` via `setEnchantmentsDialogPlayer`.
-  // The badge is a `role="button"` span — `OpponentTab` is itself a
-  // `<button>`, so a real nested `<button>` would be invalid HTML.
-  // Mirrors the kick-affordance pattern (lines ~640).
+  // The tab shares one Aura control between its corner and hanging badge row.
   const auraIds = useGameStore(
     (s) => s.gameState?.derived?.auras_attached_to_player?.[String(playerId)] ?? EMPTY_OBJECT_IDS,
   );
@@ -848,10 +840,6 @@ function OpponentTab({
   // A legal-target tab keeps its dashed lime affordance even on the active
   // turn; the seat fill is a turn mark, not a target mark.
   const showTurnFill = turnActive && !isValidTarget;
-  const hasPhoneCornerAura = isPhone && auraIds.length > 0 && !isEliminated;
-  // A counted Aura takes the end of the portrait row. On narrow tabs, put
-  // the readout and status above that row, where the controls can wrap.
-  const wrapStatus = hasPhoneCornerAura && compact && !splitOverview && auraIds.length > 1;
   // Shared pieces so the comfortable (two-row) and compact (single-row) layouts
   // render identical content without duplication — only their arrangement differs.
   const nameSpan = (
@@ -902,26 +890,49 @@ function OpponentTab({
       ))}
     </>
   );
+  const hasBadges = badgeList(badges).length > 0;
 
   const liveSizeClass = splitOverview
     ? "max-w-[12rem] min-w-[4.75rem] flex-1"
     : "max-w-[16rem] min-w-[5.5rem] flex-1";
-  // With an Aura at the corner, use the space under the portrait and align to
-  // the Aura's left edge. This leaves the width of the tab and its rail alone.
-  const refitPlacement = auraIds.length > 0
-    ? "left-0 top-full justify-end"
-    : `${compact ? "left-8 -bottom-2" : "left-[2.375rem] @min-[11rem]:left-[2.875rem] -bottom-3"} right-1 [justify-content:safe_center]`;
+  const auraBadge = auraIds.length > 0 && (!isPhone || !isEliminated) ? (
+    <span
+      ref={auraBadgeRef}
+      role="button"
+      tabIndex={0}
+      data-testid={`opponent-aura-badge-${playerId}`}
+      data-hud-corner-aura=""
+      data-actionable={hasActionableAura || undefined}
+      aria-label={t("enchantmentsBadge.ariaLabel", { count: auraIds.length })}
+      title={t("enchantmentsBadge.tooltip", { count: auraIds.length })}
+      onClick={(e) => {
+        e.stopPropagation();
+        setEnchantmentsDialogPlayer(playerId);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.stopPropagation();
+          e.preventDefault();
+          setEnchantmentsDialogPlayer(playerId);
+        }
+      }}
+      onMouseEnter={isMobile ? undefined : onAuraEnter}
+      onMouseLeave={isMobile ? undefined : onAuraLeave}
+      onFocus={isMobile ? undefined : onAuraEnter}
+      onBlur={isMobile ? undefined : onAuraLeave}
+      className={`absolute -right-1.5 -bottom-1.5 z-10 flex h-5 min-w-5 cursor-pointer items-center justify-center rounded-full bg-gradient-to-b from-violet-500 to-violet-700 px-1 text-[10px] font-bold text-violet-50 ring-2 ${isPhone ? "transition-shadow" : "transition-all"} hover:from-violet-400 hover:to-violet-600 ${
+        hasActionableAura
+          ? "ring-lime-300 shadow-[0_0_16px_5px_rgba(190,242,100,0.7)]"
+          : "shadow ring-violet-300/70"
+      }`}
+    >
+      <span aria-hidden className="text-[11px] leading-none">✧</span>
+      {auraIds.length > 1 ? <span className="ml-0.5 tabular-nums">×{auraIds.length}</span> : null}
+    </span>
+  ) : null;
 
-  // The inline badges already separate the number from the corner. The fit probe
-  // also uses their inline class, so only the painted layout can reserve space.
-  // Allow 7px at the default root size for each character of the 10px ×count label.
-  const auraCountWidth = auraIds.length > 1 ? (String(auraIds.length).length + 1) * 0.4375 : 0;
-  const tabStyle = showTurnFill ? turnPlateStyle(seatColor) : undefined;
-  const auraStyle = hasPhoneCornerAura
-    ? { ...tabStyle, "--opponent-aura-room": `${(splitOverview ? 0.8125 : 0.6875) + auraCountWidth}rem` } as CSSProperties
-    : tabStyle;
   const statusCluster = (
-    <div className={`flex shrink-0 items-center gap-1 ${hasPhoneCornerAura ? "group-not-has-[.opponent-tab-badges-inline]/tab:pr-[var(--opponent-aura-room)]" : ""} ${wrapStatus ? "@max-[6rem]:w-full @max-[6rem]:flex-wrap @max-[6rem]:justify-center @max-[6rem]:!pr-0" : ""}`}>
+    <div data-opponent-tab-status="" className={`flex shrink-0 items-center gap-1 ${isPhone ? "@max-[6rem]:gap-0.5" : ""}`}>
       {/* Tabbed layout: the active player's tab names the step. A narrow tab
           drops it (the mock-up hides the chip on narrow panes too), as does one
           where it would shorten the name; the strip on the shown board still
@@ -939,7 +950,7 @@ function OpponentTab({
       {waitingReasonText && (
         <span
           title={waitingReasonText}
-          className={`max-w-[6.5rem] shrink-0 truncate rounded-sm border border-amber-200/50 bg-amber-300/18 px-1 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-amber-100 ${wrapStatus ? "@max-[6rem]:max-w-full" : ""}`}
+          className={`max-w-[6.5rem] shrink-0 truncate rounded-sm border border-amber-200/50 bg-amber-300/18 px-1 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-amber-100 ${isPhone ? "hidden @min-[10rem]:block" : ""}`}
         >
           {waitingReasonText}
         </span>
@@ -950,7 +961,7 @@ function OpponentTab({
         // (labeled deck count) instead.
         <HordeClockReadout playerId={playerId} size="sm" />
       ) : (
-        <span data-life-total={playerId} className={`flex items-center gap-0.5 text-xs font-semibold tabular-nums @min-[10rem]:text-sm ${tabNumberClass} ${wrapStatus ? "@max-[6rem]:min-w-0 @max-[6rem]:[overflow-wrap:anywhere] @max-[6rem]:[&>svg]:hidden" : ""}`}>
+        <span data-life-total={playerId} className={`flex items-center gap-0.5 text-xs font-semibold tabular-nums @min-[10rem]:text-sm ${isPhone ? "whitespace-nowrap" : ""} ${tabNumberClass}`}>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className="h-2.5 w-2.5 text-rose-400/90">
             <path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z" />
           </svg>
@@ -964,14 +975,14 @@ function OpponentTab({
         </span>
       )}
       {/* An out player's tab is too narrow for any badge to stay off the portrait, and nothing on it matters. */}
-      {!isPhone ? badges : !isEliminated && badgeList(badges).length > 0 ? (
+      {!isPhone ? badges : !isEliminated && (auraBadge || hasBadges) ? (
         <HudBadgeRow
           badges={badges}
-          className="opponent-tab-badges-inline flex shrink-0 items-center gap-1"
+          className={hasBadges ? "flex shrink-0 items-center gap-1" : "contents"}
           // Moving the badges out of flow keeps the tab at its original height.
-          refitClassName={`absolute z-10 flex items-center gap-0.5 ${refitPlacement}`}
+          refitClassName="hud-tab-badges-hanging absolute top-full z-10 mt-px flex w-max items-center gap-0.5"
+          opponentTab={{ aura: auraBadge }}
           scale={0.75}
-          ownRow
           touch={badgeTouch}
           // Downward only: the life total is just above the chip and the next tab a few px to the side.
           moreClassName="phone-hit touch-phone:before:!inset-x-0 touch-phone:before:!top-0 touch-phone:before:!bottom-[min(0px,calc(100%_-_44px))]"
@@ -1021,7 +1032,7 @@ function OpponentTab({
       data-phased-out={isPhasedOut ? "true" : undefined}
       data-badge-slot={isPhone && compact ? "" : undefined}
       data-turn-active={turnActive ? "true" : undefined}
-      style={auraStyle}
+      style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
       onMouseEnter={hoverEnabled ? openPopover : undefined}
       onMouseLeave={hoverEnabled ? scheduleClosePopover : undefined}
       onFocus={hoverEnabled ? openPopover : undefined}
@@ -1039,7 +1050,7 @@ function OpponentTab({
       // ~14rem (~227px at the default 16px root, verified in-browser). Cap at
       // 16rem gives headroom; the reveal is gated at 15rem so a tab too narrow
       // to fit the breakdown collapses to the HAND-only tier (tap to focus).
-      className={`phone-hit touch-phone:z-[1] @container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${hasPhoneCornerAura ? "group/tab not-has-[.opponent-tab-badges-inline]:gap-0" : ""} ${splitOverview ? "gap-1 px-1 py-0" : "gap-1.5 px-1.5"} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
+      className={`phone-hit touch-phone:z-[1] @container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${splitOverview ? "gap-1 px-1 py-0" : "gap-1.5 px-1.5"} ${isPhone && compact && !splitOverview ? "max-[390px]:gap-0 max-[390px]:px-[3px]" : ""} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
     >
       {isUnderAttack && (
         <>
@@ -1047,22 +1058,17 @@ function OpponentTab({
           <span className="sr-only">{t("opponentHud.underAttack", { name: label })}</span>
         </>
       )}
-      {!compact && avatar}
+      {avatar}
       <NextUpBadge
         playerId={playerId}
         compact={compact}
         className={`absolute left-1/2 z-20 -translate-x-1/2 -translate-y-1/2 ${splitOverview ? "top-0.5" : "-top-0.5"}`}
       />
       {compact ? (
-        // Same elements with and without wrapping, so a change in the Aura count
-        // does not remount the badge row and close an open menu.
-        <div className={wrapStatus ? `contents @max-[6rem]:flex @max-[6rem]:w-full @max-[6rem]:min-w-0 @max-[6rem]:flex-col @max-[6rem]:gap-0.5 group-has-[[data-next-up]]/tab:@max-[6rem]:pt-2 ${hasIncoming ? "@max-[6rem]:pt-4" : ""}` : "contents"}>
-          <div className={wrapStatus ? "contents @max-[6rem]:order-last @max-[6rem]:flex @max-[6rem]:items-center @max-[6rem]:gap-0.5 @max-[6rem]:pr-[var(--opponent-aura-room)]" : "contents"}>
-            {avatar}
-            {nameSpan}
-          </div>
+        <>
+          {nameSpan}
           {statusCluster}
-        </div>
+        </>
       ) : (
         // Comfortable: name + life own the top row so the name never competes
         // with the board stats for width (the source of both the varying empty
@@ -1119,41 +1125,7 @@ function OpponentTab({
           ⚔×{incomingAttackerIds.length}
         </span>
       )}
-      {auraIds.length > 0 && (
-        <span
-          ref={auraBadgeRef}
-          role="button"
-          tabIndex={0}
-          data-testid={`opponent-aura-badge-${playerId}`}
-          data-hud-corner-aura=""
-          data-actionable={hasActionableAura || undefined}
-          aria-label={t("enchantmentsBadge.ariaLabel", { count: auraIds.length })}
-          title={t("enchantmentsBadge.tooltip", { count: auraIds.length })}
-          onClick={(e) => {
-            e.stopPropagation();
-            setEnchantmentsDialogPlayer(playerId);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.stopPropagation();
-              e.preventDefault();
-              setEnchantmentsDialogPlayer(playerId);
-            }
-          }}
-          onMouseEnter={isMobile ? undefined : onAuraEnter}
-          onMouseLeave={isMobile ? undefined : onAuraLeave}
-          onFocus={isMobile ? undefined : onAuraEnter}
-          onBlur={isMobile ? undefined : onAuraLeave}
-          className={`absolute -right-1.5 -bottom-1.5 z-10 flex h-5 min-w-5 cursor-pointer items-center justify-center rounded-full bg-gradient-to-b from-violet-500 to-violet-700 px-1 text-[10px] font-bold text-violet-50 ring-2 transition-all hover:from-violet-400 hover:to-violet-600 ${
-            hasActionableAura
-              ? "ring-lime-300 shadow-[0_0_16px_5px_rgba(190,242,100,0.7)]"
-              : "shadow ring-violet-300/70"
-          }`}
-        >
-          <span aria-hidden className="text-[11px] leading-none">✧</span>
-          {auraIds.length > 1 ? <span className="ml-0.5 tabular-nums">×{auraIds.length}</span> : null}
-        </span>
-      )}
+      {!isPhone && auraBadge}
       {!isMobile && auraHoverOpen && auraBadgeRef.current && (
         <AurasHoverPreview anchorEl={auraBadgeRef.current} attachmentIds={auraIds} />
       )}

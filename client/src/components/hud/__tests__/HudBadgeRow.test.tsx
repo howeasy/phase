@@ -141,6 +141,49 @@ describe("HudBadgeRow", () => {
     expect(more()).toBeNull();
   });
 
+  it("keeps a phone tab's Aura last and its open overflow menu mounted when the count changes", () => {
+    // Seven badges force overflow in the 94px strip.
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    stub(HTMLElement.prototype, "getBoundingClientRect", {
+      value: function sized(this: HTMLElement) {
+        if (this.hasAttribute("data-test-strip") || this.hasAttribute("data-player-hud")) return new DOMRect(0, 0, 94, 30);
+        if (this.hasAttribute("data-hud-corner-aura")) return new DOMRect(75, 10, 24, 20);
+        return rect.call(this);
+      },
+    });
+    function Tab({ count }: { count: number }) {
+      return (
+        <div data-test-strip="">
+          <button data-player-hud="1" data-badge-slot="" style={{ width: 94 }}>
+            <div>
+              <HudBadgeRow
+                badges={<><MonarchBadge /><InitiativeBadge /><CityBlessingBadge /><EnduringStoryBadge />
+                  <CounterBadge kind="rad" value={3} /><CounterBadge kind="speed" value={2} />
+                  <PoisonCounterBadge playerId={1} value={4} /></>}
+                className="flex"
+                refitClassName="hud-tab-badges-hanging"
+                scale={0.75}
+                opponentTab={{ aura: <span role="button" data-hud-corner-aura="" aria-label={`Aura count ${count}`} /> }}
+                touch="toggle"
+              />
+            </div>
+          </button>
+        </div>
+      );
+    }
+    const { rerender } = render(<Tab count={1} />);
+    const originalRow = row();
+    const originalAura = within(originalRow).getByRole("button", { name: "Aura count 1" });
+    expect(originalRow.lastElementChild).toContainElement(originalAura);
+    tap(screen.getByRole("button", { name: /^More badges/ }));
+    const openMenu = screen.getByRole("dialog", { name: /^More badges/ });
+    rerender(<Tab count={2} />);
+    expect(row()).toBe(originalRow);
+    expect(within(originalRow).getByRole("button", { name: "Aura count 2" })).toBe(originalAura);
+    expect(screen.getByRole("dialog", { name: /^More badges/ })).toBe(openMenu);
+    expect(within(openMenu).queryByRole("button", { name: /^Aura count/ })).toBeNull();
+  });
+
   it("shows the first badges and poison, and counts the rest on +N", () => {
     room = 130;
     render(<Row />);
