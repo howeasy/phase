@@ -723,6 +723,62 @@ describe("big emblem placement", () => {
     expect(place()).toMatchObject({ left: 274, top: 301 });
   });
 
+  it.each([
+    { scenario: "overlapping the badges", control: "", left: 300, top: 192 },
+    {
+      scenario: "above the priority line", left: 300, top: 177,
+      control: '<div data-testid="turn-status-line" data-box="0 285 390 15">Your priority</div>',
+    },
+    {
+      scenario: "above a full-width action panel", left: 300, top: 177,
+      control: '<div data-action-button-panel data-box="0 285 390 15"></div>',
+    },
+    {
+      scenario: "beside a narrower action panel", left: 260, top: 192,
+      control: '<div data-action-button-panel data-box="350 295 40 5"></div>',
+    },
+  ])("keeps the short-screen hanging-row cue visible $scenario", ({ control, left, top }) => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 300);
+    el(`<div data-opponent-strip>
+      <button data-player-hud="1" data-box="300 140 90 40">
+        <span class="hud-tab-badges-hanging" data-box="310 181 70 24"></span>
+      </button>
+      <button data-player-hud="2" data-box="0 140 90 40">Left</button>
+    </div>${control}`);
+    render(<MomentCueLayer />);
+    show({});
+
+    expect(label()).toBeVisible();
+    expect(label()).toHaveStyle({ left: `${left}px`, top: `${top}px`, height: "108px" });
+    expect(label()).toHaveClass("pointer-events-none");
+  });
+
+  it.each([
+    { rowClass: "hud-tab-badges-hanging", glideSize: 15.5 },
+    { rowClass: "", glideSize: 20 },
+  ])("glides to $glideSize px for a 15.5 px badge in a row with class '$rowClass'", ({ rowClass, glideSize }) => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el(`<div data-opponent-strip>
+      <button data-player-hud="1" data-box="300 104 90 40">
+        <span class="${rowClass}" data-box="310 145 70 24">
+          <span data-designation="monarch" data-box="337.25 146.25 15.5 15.5"></span>
+        </span>
+      </button>
+    </div>`);
+    render(<MomentCueLayer />);
+    show({});
+    const rest = momentRestTarget(1)!;
+    expect(momentSpot(1, "monarch")).toEqual({ x: 345, y: 154, size: 20 });
+    mount({ phase: "fold" });
+
+    expect(animationOn(emblem())?.frames.at(-1)?.transform)
+      .toBe(`translate(${345 - rest.x}px, ${154 - rest.y}px) scale(${glideSize / rest.size})`);
+    mount({ phase: "fold", arrived: true });
+    expect(emblem()!.style.visibility).toBe("");
+  });
+
   it("allows the fixed opponent spot over stack title, count and cards", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);

@@ -62,6 +62,7 @@ const STACK_PANEL = "[data-testid='stack-panel']";
 const STACK_CONTROLS = `${STACK_PANEL} :is(button, [role='button'], [data-testid='stack-next-badge'])`;
 const PHONE_STACK_KEEPS = `${STACK_CONTROLS}, ${STACK_PANEL} :is([data-stack-count], [data-stack-pile-scroller])`;
 const OPPONENT_TABS = "[data-opponent-strip] button[data-player-hud]";
+const HANGING_BADGE_ROW = ".hud-tab-badges-hanging";
 
 export const BIG_SCALE = 2.5;
 const BIG_PHONE_SCALE = 3;
@@ -177,7 +178,7 @@ export function momentRestAnchor(slot: CueSlot, phone: boolean): RestAnchor | nu
 }
 
 /** Where `slot`'s badge for `moment` is: its home badge, the "+N" it is behind, or the place beside the life total it would take. */
-export function momentSpot(slot: CueSlot, moment: Moment): MomentSpot | null {
+export function momentSpot(slot: CueSlot, moment: Moment, purpose: "cue" | "glide" = "cue"): MomentSpot | null {
   const home = MOMENTS[moment].home;
   if (slot === "table") {
     if (!home) return null;
@@ -192,7 +193,8 @@ export function momentSpot(slot: CueSlot, moment: Moment): MomentSpot | null {
   const drawn = isShown(badge) ? badge : home ? shownIn(plate, "[data-hud-more], [data-testid='bar-more-badges']")[0] : null;
   if (drawn) {
     const box = drawn.getBoundingClientRect();
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
+    const size = purpose === "glide" && drawn.closest(HANGING_BADGE_ROW) ? box.height : Math.max(box.height, 20);
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, size };
   }
   const plateBox = plate.getBoundingClientRect();
   if (plateBox.width <= 0 || plateBox.height <= 0) return null;
@@ -257,15 +259,25 @@ export function placePhoneSeatMoment(
 ): BigPlacement | null {
   const place = aboveAnchor(plate, name, PHONE_SEAT_SIZE_PX, BIG_CLEAR_PX, true);
   if (side === "opponent") {
+    const viewport = { left: 0, top: 0, right: window.innerWidth - place.width, bottom: window.innerHeight - place.height };
     // The fitted row hangs outside the tab button's box, but remains part of its chrome.
     const [badges] = seat === undefined ? [] : drawnBoxes(
-      `${OPPONENT_TABS}[data-player-hud="${seat}"] .hud-tab-badges-hanging`,
+      `${OPPONENT_TABS}[data-player-hud="${seat}"] ${HANGING_BADGE_ROW}`,
     );
     const minTop = badges ? Math.max(plate.bottom, badges.bottom) + BIG_CLEAR_PX : 0;
-    if (minTop + place.height > window.innerHeight) return null;
     place.top = Math.max(plate.bottom + BIG_CLEAR_PX, minTop);
     // A tab can be narrower than the word. Shift only the overflow at the window edge.
-    place.left = Math.max(0, Math.min(place.left, window.innerWidth - place.width));
+    place.left = Math.max(0, Math.min(place.left, viewport.right));
+    if (badges && minTop > viewport.bottom) {
+      // Let the pointer-transparent cue overlap the hanging row to fit on screen.
+      const controls = drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect);
+      place.top = viewport.bottom;
+      const lowest = nearestPhonePocket(place, viewport, controls, [], "lowest");
+      if (!lowest) return null;
+      // At that height, prefer a position that still belongs to this tab.
+      const sameHeight = { ...viewport, top: lowest.top, bottom: lowest.top };
+      return nearestPhonePocket(lowest, sameHeight, controls, opponentPocketEdges(place, seat)) ?? lowest;
+    }
     return placePhoneOpponentMoment(place, seat, minTop);
   }
   const { left, top, width, height } = place;
@@ -391,6 +403,7 @@ function phoneBlockOverlaps({ left, top, width, height }: BigPlacement, keeps: r
 /** Bounds are for the block's top-left. Free pockets are bounded by obstacle edges, the viewport and tab bisectors. */
 function nearestPhonePocket(
   fixed: BigPlacement, bounds: BigBox, keeps: readonly DOMRect[], ownerEdges: readonly PocketEdge[] = [],
+  order: "nearest" | "lowest" = "nearest",
 ): BigPlacement | null {
   if (bounds.left > bounds.right || bounds.top > bounds.bottom) return null;
   const xs = new Set([Math.max(bounds.left, Math.min(fixed.left, bounds.right))]);
@@ -406,8 +419,13 @@ function nearestPhonePocket(
   const consider = (left: number, top: number) => {
     if (left < bounds.left || left > bounds.right || top < bounds.top || top > bounds.bottom) return;
     const place = { ...fixed, left, top };
-    if ((!best || phoneShiftSquared(fixed, place) < phoneShiftSquared(fixed, best))
-      && pocketBelongsToOwner(place, ownerEdges) && !phoneBlockOverlaps(place, keeps)) best = place;
+    if (best) {
+      const better = order === "lowest" && top !== best.top
+        ? top > best.top
+        : phoneShiftSquared(fixed, place) < phoneShiftSquared(fixed, best);
+      if (!better) return;
+    }
+    if (pocketBelongsToOwner(place, ownerEdges) && !phoneBlockOverlaps(place, keeps)) best = place;
   };
   for (const left of xs) for (const top of ys) consider(left, top);
   if (ownerEdges.length === 0) return best;
