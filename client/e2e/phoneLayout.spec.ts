@@ -1024,6 +1024,7 @@ for (const { width, height, touch } of [{ width: 1024, height: 768, touch: true 
       const header = page.getByTestId("opponent-seat-header-1");
       await expect(header.locator("[data-next-up]")).toBeVisible();
       await expect(header.locator("span.truncate[title]")).toBeVisible();
+      await expect(header.locator("[data-seat-name]"), "the phone name box is not drawn here").toHaveCount(0);
       await expect(header.getByRole("img", { name: /^3 poison counters/ })).toHaveCount(1);
       await expect(header.locator("[data-hud-badges]")).toHaveCount(0);
     });
