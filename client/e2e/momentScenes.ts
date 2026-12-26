@@ -34,14 +34,15 @@ function staged(kind: string, name: string, slot: number | "table", board: Board
 
 // The film's scenes the row tests reuse: each reaches its row's event on a Resolve press or an activation.
 const MONARCH_YOU: BoardScene = { seats: 2, stack: [0, "court of cunning"] };
-// Birthday Escape resolves with no creature to choose, so the Ring temptation needs no Ring-bearer prompt.
-const RING_TEMPTED: BoardScene = { seats: 2, stack: [0, "birthday escape"], creatures: [] };
+// Cast Birthday Escape so the stack carries its draw and temptation instructions. With no creatures, there is no
+// Ring-bearer prompt after it resolves.
+const RING_TEMPTED: BoardScene = { seats: 2, play: "birthday escape", battlefield: ["island"], creatures: [] };
 // A step that is neither the first nor the last: seat 0 at speed 1, Bolt deals 3 to seat 1, the trigger raises speed to
 // 2. The target keeps its 20 life: a lethal Bolt would end the 2-player game before the trigger resolves.
 const SPEED_STEP: BoardScene = { seats: 2, play: "lightning bolt", target: 1, speed: 1 };
 // Endrider Catalyzer enters with Start your engines!, so the state-based action sets seat 0's speed to 1.
 const SPEED_STARTED: BoardScene = { seats: 2, stack: [0, "endrider catalyzer"] };
-// Seat 0 starts at speed 3; Lightning Bolt deals 3 to seat 1, so the speed trigger raises it to max speed 4.
+// Seat 0 starts at speed 3. Seat 1 survives Bolt at 17 life, so there's still a game in which to resolve the speed trigger.
 const SPEED_MAX: BoardScene = { seats: 2, play: "lightning bolt", target: 1, speed: 3 };
 // Two legendary Storied creatures are on the battlefield; The Celestus enters as the third historic permanent.
 const ENDURING_STORY: BoardScene = {

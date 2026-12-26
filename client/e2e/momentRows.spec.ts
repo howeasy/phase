@@ -12,7 +12,7 @@ import {
   expectationOf, MOMENT_ART, MOMENT_ART_URLS, MOMENT_SCENES, readMomentTable,
   type MomentExpectation, type MomentScene, type TableRow,
 } from "./momentScenes";
-import { openSave } from "./phoneLayoutState";
+import { openSave, savedGame } from "./phoneLayoutState";
 
 // The slowest pace the app offers: the label, fold and glow last twice as long, so frames land on every part.
 const ANIMATION_SPEED = 2;
@@ -229,6 +229,20 @@ async function runRow(page: Page, row: TableRow, touch: boolean): Promise<void> 
   else if (expected.landing === "fade") expectFade(frames, expected);
   else expectGlide(frames, expected);
   await expectAfterwards(page, frames, scene, expected);
+
+  if (row.kind === "ringTemptsYou") {
+    await expect.poll(async () => {
+      const state = await savedGame(page);
+      return state.players.find((player) => player.id === 0)?.library.length;
+    }, { message: "Birthday Escape has drawn one card as well as tempting seat 0" }).toBe(5);
+  }
+  if (row.kind === "speedMax") {
+    await expect.poll(async () => {
+      const state = await savedGame(page);
+      const opponent = state.players.find((player) => player.id === 1);
+      return { life: opponent?.life, eliminated: opponent?.is_eliminated };
+    }, { message: "seat 1 survived Lightning Bolt so the speed trigger could resolve" }).toEqual({ life: 17, eliminated: false });
+  }
 }
 
 for (const layout of LAYOUTS) {
