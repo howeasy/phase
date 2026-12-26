@@ -899,7 +899,7 @@ function OpponentTab({
   );
 
   const hasBadges = !isEliminated && badgeList(badges).length > 0;
-  // Keep room for the portrait, poison and "+N" before the counted Aura's inset. Phone tabs only: a full-size
+  // Keep room for the portrait, poison and "+N" before the counted Aura's inset. Compact tabs only: a full-size
   // tab keeps its width.
   const minWidthClass = compact && countedAura && hasBadges
     ? "min-w-[7rem]"

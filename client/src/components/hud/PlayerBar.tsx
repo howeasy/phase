@@ -13,6 +13,7 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { ManaUnit, Phase, PlayerId } from "../../adapter/types.ts";
+import { useHasActionableAura } from "../../hooks/useHasActionableAura.ts";
 import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
@@ -33,6 +34,7 @@ import { useRowGlide } from "./useRowGlide.ts";
 
 /** Badges shown in the row before the rest moves behind "+N", widest first. */
 const BADGE_CAPS = [Infinity, 3, 2, 1, 0] as const;
+const NO_AURAS: number[] = [];
 
 /** Scratch strip mock-ups: the densest step of the fit ladder (five step groups). */
 const STRIP_MAX_DENSITY = 5;
@@ -211,7 +213,11 @@ export function PlayerBar({
   const badges = badgeList(trailing);
   const badgeCount = badges.length;
   const order = badgeOrder(badges);
-  const shown = badgeCount <= badgeCap ? order : chooseBadges(badges.map(() => 1), order, pinnedBadge(badges), badgeCap, 0, 0);
+  // An Aura the engine offers as a choice has no other entry point: it keeps its place beside poison on the tightest rungs.
+  const auraIds = useGameStore((s) => s.gameState?.derived?.auras_attached_to_player?.[String(playerId)] ?? NO_AURAS);
+  const pinned = pinnedBadge(badges);
+  const places = useHasActionableAura(auraIds) ? Math.max(badgeCap, pinned >= 0 ? 2 : 1) : badgeCap;
+  const shown = badgeCount <= places ? order : chooseBadges(badges.map(() => 1), order, pinned, places, 0, 0);
   const behindMore = order.filter((index) => !shown.includes(index));
   const hiddenBadges = behindMore.length;
   // Past the tightest density rung, the mana pips fold behind one count chip (1).
