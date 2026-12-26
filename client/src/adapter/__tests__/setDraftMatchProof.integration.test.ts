@@ -438,8 +438,10 @@ describe("Set draft to real bot match", () => {
         guestSessions: Map<number, unknown>; picksThisRound: Set<number>;
         startPickTimer: (pickNumber?: number, durationOverride?: number) => void;
         mutationQueue: Promise<void>;
+        ensureLobbyMetadata: () => Promise<unknown>;
       };
       priv.adapter = adapter;
+      await priv.ensureLobbyMetadata();
       priv.draftStarted = true;
       priv.activePodSize = 2;
       priv.guestSessions.set(1, { send: vi.fn(async () => {}), close: vi.fn() });
