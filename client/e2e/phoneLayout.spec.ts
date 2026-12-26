@@ -996,11 +996,18 @@ async function readOpponentHud(hud: Locator) {
     };
     const badges = Array.from(hud.querySelectorAll(badgeSelector)).filter(visible);
     const controlNames: string[] = [];
+    let readableName = false;
     for (const [name, selector] of Object.entries(controls)) {
       const el = hud.querySelector(selector);
       if (!el || !visible(el)) continue;
       controlNames.push(name);
       const face = el.getBoundingClientRect();
+      if (name === "name" && el instanceof HTMLElement) {
+        // A short name can fit in full. A longer one needs room for letters and an ellipsis.
+        const style = getComputedStyle(el);
+        readableName = style.visibility === "visible"
+          && el.clientWidth >= Math.min(el.scrollWidth, Math.ceil(2 * parseFloat(style.fontSize)));
+      }
       if (tab && (face.left < box.left || face.right > box.right || face.top < box.top || face.bottom > box.bottom)) {
         problems.push(name + " is outside the tab");
       }
@@ -1025,7 +1032,7 @@ async function readOpponentHud(hud: Locator) {
         }
       }
     }
-    return { height: box.height, controls: controlNames, problems };
+    return { height: box.height, controls: controlNames, problems, readableName };
   });
 }
 
@@ -1084,6 +1091,9 @@ for (const { width, height } of TAB_PHONES) {
         const readings = await Promise.all((await huds.all()).map(readOpponentHud));
         for (const reading of readings) {
           expect(reading.problems, `with ${count} Auras`).toEqual([]);
+          if (width === 390 && (seats === 2 || count > 0)) {
+            expect(reading.readableName, `390px opponent name with ${count} Auras`).toBe(true);
+          }
           if (seats === 4) {
             expect(reading.height).toBe(30);
             expect(reading.controls).toEqual(expect.arrayContaining(["portrait", "heart", "life"]));
@@ -1106,6 +1116,54 @@ for (const { width, height } of TAB_PHONES) {
       for (const snapshot of snapshots.slice(1)) expect(snapshot).toEqual(snapshots[0]);
     });
 
+    if (width === 390) test("all three opponent names are readable on the four-player board", async ({ page }) => {
+      await openScene(page, "board", 4, "auto", { multiplayerBoardLayout: "focused" });
+      await expect(phoneTabs(page)).toHaveCount(3);
+      await settled(page);
+      for (const tab of await phoneTabs(page).all()) {
+        const geometry = await readOpponentHud(tab);
+        expect(geometry.readableName).toBe(true);
+        expect(geometry.problems).toEqual([]);
+      }
+    });
+
+    if (width === 320) test("a hanging monarch has its inline hit area in clear space", async ({ page }) => {
+      const state = sceneState("board", 4);
+      // An empty focused battlefield provides clear space for the full target extension.
+      const objects = state.objects as Record<number, { controller: number }>;
+      const original = state.battlefield as number[];
+      const removed = new Set(original.filter((id) => objects[id].controller === 1));
+      const battlefield = original.filter((id) => !removed.has(id));
+      const remaining = Object.fromEntries(Object.entries(objects).filter(([id]) => !removed.has(Number(id))));
+      const save = withCurseOn({ ...state, objects: remaining, battlefield, initiative: 1 }, 1, 2);
+      await openSave(page, JSON.stringify(save), "auto", { multiplayerBoardLayout: "focused", followActiveOpponent: false });
+      const row = seatTab(page, 1).locator(".hud-tab-badges-hanging");
+      const crown = row.getByRole("img", { name: "Monarch", exact: true });
+      await expect(crown).toBeVisible();
+      await settled(page);
+      const hit = await crown.evaluate((chip) => {
+        const target = chip.closest("[data-owns-tap]")!;
+        const box = chip.getBoundingClientRect();
+        let area = 0;
+        let stolen = 0;
+        for (let x = box.left + 0.125; x < box.right; x += 0.25) {
+          for (let y = box.top + 0.25; y < box.top + 48; y += 0.5) {
+            const [first, ...behind] = document.elementsFromPoint(x, y);
+            if (!first || !target.contains(first)) continue;
+            area += 0.125;
+            if (behind.some((el) => el.closest("[data-object-id]"))) stolen++;
+          }
+        }
+        return { area, stolen, x: box.left + box.width / 2, y: box.bottom + 1, faceHeight: box.height };
+      });
+      expect(hit.faceHeight).toBeLessThan(17);
+      // Sampling can lose an edge cell. The main inline target is 24 × 24 CSS pixels.
+      expect(hit.area, "reachable square pixels").toBeGreaterThanOrEqual(572);
+      expect(hit.stolen).toBe(0);
+      await page.touchscreen.tap(hit.x, hit.y);
+      await expect(page.getByRole("tooltip").filter({ hasText: /monarch/i })).toBeVisible();
+    });
+
     test("an Aura-only row and the portrait each own their tap", async ({ page }) => {
       await openSave(page, JSON.stringify(withCurseOn(sceneState("board", 4), 2, 2)), "auto", {
         multiplayerBoardLayout: "focused", followActiveOpponent: false,
@@ -1121,9 +1179,7 @@ for (const { width, height } of TAB_PHONES) {
       await settled(page);
       await tab.locator("[data-opponent-tab-tile]").tap();
       await expect(focused).toHaveAttribute("data-play-surface", "2");
-      // Tap just below the painted chip, inside the preserved corner-size hit area.
-      const box = (await aura.boundingBox())!;
-      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height + 2);
+      await aura.tap();
       const cards = page.getByRole("img", { name: "Curse of Bloodletting", exact: true });
       const dialog = page.getByRole("dialog").filter({ has: cards });
       await expect(dialog).toBeVisible();

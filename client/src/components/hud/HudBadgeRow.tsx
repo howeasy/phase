@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import type { PlayerId } from "../../adapter/types.ts";
 import { useHasActionableAura } from "../../hooks/useHasActionableAura.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { visibleRect } from "../../utils/visibleRect.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
 import type { TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import { badgeList, badgeOrder, chooseBadges, morePx, pinnedBadge } from "./badgeFit.ts";
@@ -29,7 +30,7 @@ interface Fit {
   shown: number[];
   /** The width the untouched row had, kept so its plate does not change size. */
   width?: number;
-  tab?: { left: number; zoom: number; auraWidth: number };
+  tab?: { left: number; zoom: number; auraWidth: number; hitDepths: Record<string, number> };
 }
 
 interface HudBadgeRowProps {
@@ -117,13 +118,37 @@ function measureTabRow(
     room - (aura ? auraRoom + GAP_PX : 0), GAP_PX, scale,
   );
   const hidden = order.length - shown.length;
-  const visibleWidths = shown.map((index) => widths[index] * scale).filter((width) => width > 0);
-  if (hidden) visibleWidths.push(morePx(hidden) * scale);
-  if (aura) visibleWidths.push(auraRoom);
-  const width = visibleWidths.reduce((total, item) => total + item, GAP_PX * (visibleWidths.length - 1));
+  const columns: [string, number][] = order.filter((index) => shown.includes(index) && widths[index] > 0)
+    .map((index) => [String(index), widths[index] * scale]);
+  if (hidden) columns.push(["more", morePx(hidden) * scale]);
+  if (aura) columns.push(["aura", auraRoom]);
+  const width = columns.reduce((total, [, item]) => total + item, GAP_PX * (columns.length - 1));
   const idealLeft = (tab.left + tab.right - width * zoom) / 2;
   const placedLeft = Math.max(left, Math.min(idealLeft, right - width * zoom));
-  return { shown, tab: { left: (placedLeft - tab.left) / zoom - host.clientLeft, zoom: scale, auraWidth } };
+  // Extra target area may use the gap beneath the row, up to the first card.
+  // Limit the scan to the depth of the largest extension (+N) and this row's columns.
+  const rowRight = placedLeft + width * zoom;
+  const hitLimit = tab.bottom + Math.max(tallest, 24.75) * zoom / scale;
+  const nearby: DOMRect[] = [];
+  const battlefield = host.closest("[data-focused-opponent]");
+  for (const card of battlefield?.querySelectorAll("[data-object-id]") ?? []) {
+    const box = card.getBoundingClientRect();
+    if (box.bottom <= tab.bottom || box.top >= hitLimit || box.right <= placedLeft || box.left >= rowRight) continue;
+    const visible = visibleRect(card, box);
+    if (visible.width > 0 && visible.height > 0) nearby.push(visible);
+  }
+  const hitDepths: Record<string, number> = {};
+  let x = placedLeft;
+  for (const [key, width] of columns) {
+    const end = x + width * zoom;
+    const bottom = nearby.reduce((limit, box) => box.right > x && box.left < end ? Math.min(limit, box.top) : limit,
+      Math.min(window.innerHeight, hitLimit));
+    hitDepths[key] = Math.max(0, (bottom - tab.bottom) / zoom);
+    x = end + GAP_PX * zoom;
+  }
+  return { shown, tab: {
+    left: (placedLeft - tab.left) / zoom - host.clientLeft, zoom: scale, auraWidth, hitDepths,
+  } };
 }
 
 /**
@@ -170,7 +195,8 @@ function measureFit(
     // The slot that cuts: a marked box around the row, or the row itself.
     const slot = row.closest<HTMLElement>("[data-badge-slot]") ?? row;
     const edge = slot.getBoundingClientRect();
-    const drawn = slot === row ? items : [row.parentElement!];
+    const parent = row.parentElement!;
+    const drawn = slot === row ? items : opponentTab ? [parent, ...Array.from(parent.children)] : [parent];
     // Painted boxes, both sides: a row aligned to its end overflows at its start, which `scrollWidth` leaves out.
     const cut = drawn.some((node) => {
       const box = node.getBoundingClientRect();
@@ -215,7 +241,9 @@ function measureFit(
 
 const sameFit = (a: Fit | null, b: Fit | null) =>
   a === b || (a !== null && b !== null && a.width === b.width && a.tab?.left === b.tab?.left
-    && a.tab?.zoom === b.tab?.zoom && a.tab?.auraWidth === b.tab?.auraWidth && a.shown.join() === b.shown.join());
+    && a.tab?.zoom === b.tab?.zoom && a.tab?.auraWidth === b.tab?.auraWidth
+    && Object.values(a.tab?.hitDepths ?? {}).join() === Object.values(b.tab?.hitDepths ?? {}).join()
+    && a.shown.join() === b.shown.join());
 
 /**
  * One player's badges, in every place that shows a player on a phone. While all
@@ -241,6 +269,8 @@ export function HudBadgeRow(props: HudBadgeRowProps) {
   const shown = fit?.shown ?? null;
   const hidden = shown ? order.filter((index) => !shown.includes(index)) : [];
   const zoom = fit ? fit.tab?.zoom ?? scale : undefined;
+  const hitDepth = (key: string): CSSProperties | undefined => fit?.tab
+    ? { "--tab-badge-hit-depth": `${fit.tab.hitDepths[key] ?? 0}px` } as CSSProperties : undefined;
 
   const refit = () => {
     const row = rowRef.current;
@@ -269,10 +299,18 @@ export function HudBadgeRow(props: HudBadgeRowProps) {
     content.observe(isOpponentTab && host.parentElement ? host.parentElement : host, {
       childList: true, characterData: true, subtree: true,
     });
+    const battlefield = isOpponentTab ? host.closest("[data-focused-opponent]") : null;
+    if (battlefield) {
+      // Refit when the focused board changes, resizes, or scrolls underneath the row.
+      sizes?.observe(battlefield);
+      content.observe(battlefield, { childList: true, subtree: true });
+      battlefield.addEventListener("scroll", run, true);
+    }
     window.addEventListener("resize", run);
     return () => {
       sizes?.disconnect();
       content.disconnect();
+      battlefield?.removeEventListener("scroll", run, true);
       window.removeEventListener("resize", run);
     };
   }, [isOpponentTab]);
@@ -293,13 +331,13 @@ export function HudBadgeRow(props: HudBadgeRowProps) {
           key={list[index].key}
           data-hud-badge={index}
           className={`flex shrink-0 empty:hidden ${fit ? "relative z-[1]" : ""}`}
-          style={{ zoom, display: hidden.includes(index) ? "none" : undefined }}
+          style={{ zoom, display: hidden.includes(index) ? "none" : undefined, ...hitDepth(String(index)) }}
         >
           {list[index]}
         </span>
       ))}
       {hidden.length > 0 ? (
-        <span data-hud-more="" className="flex shrink-0" style={{ zoom }}>
+        <span data-hud-more="" className="flex shrink-0" style={{ zoom, ...hitDepth("more") }}>
           <MoreBadges badges={hidden.map((index) => list[index])} touch={touch} className={moreClassName} />
         </span>
       ) : null}
@@ -308,7 +346,7 @@ export function HudBadgeRow(props: HudBadgeRowProps) {
           {item}
         </span>
       ))}
-      {opponentTab?.aura ? <span data-hud-tab-aura="" className="contents">{opponentTab.aura}</span> : null}
+      {opponentTab?.aura ? <span data-hud-tab-aura="" className="contents" style={hitDepth("aura")}>{opponentTab.aura}</span> : null}
     </div>
   );
 }

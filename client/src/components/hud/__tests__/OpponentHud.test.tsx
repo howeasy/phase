@@ -750,6 +750,18 @@ describe("OpponentHud", () => {
     expect(screen.queryByTestId("opponent-aura-badge-3")).toBeNull();
   });
 
+  it("keeps the waiting reason inline on an unbadged narrow phone tab", () => {
+    setViewportWidth(320);
+    const waitingFor = buildPriorityWaitingFor({ data: { player: 2 } });
+    useGameStore.setState({ gameState: createGameState({ phase: "PreCombatMain" }), waitingFor });
+    const { container } = render(<OpponentHud />);
+    const tab = container.querySelector<HTMLElement>('button[data-player-hud="2"]')!;
+    const reason = within(tab).getByTitle("Main phase");
+    expect(reason).toBeVisible();
+    expect(reason).not.toHaveClass("hidden");
+    expect(tab.querySelector("[data-hud-badges]")).toBeNull();
+  });
+
   it("does not open the desktop aura hover preview on mobile", () => {
     setViewportWidth(500);
     const gameState = createGameState({

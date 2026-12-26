@@ -1120,12 +1120,13 @@ select.select-dark option {
   top: 0;
   left: 50%;
   width: max(100%, calc(var(--tab-aura-width) / var(--tab-badge-scale)));
-  height: max(100%, calc(var(--spacing) * 5 / var(--tab-badge-scale)));
+  height: min(calc(var(--tab-badge-hit-depth) / var(--tab-badge-scale)),
+    calc(var(--spacing) * 5 / var(--tab-badge-scale)));
   transform: translateX(-50%);
 }
 
-/* As the chips shrink, extend their tooltip targets down to retain the area
-   they had at 0.75 scale. Every extension stays within its chip's column. */
+/* Keep the inline badge's area at the new width, using only clear space
+   below the row. Each target is confined to its chip's column. */
 .hud-tab-badges-hanging > [data-hud-badge] > [data-owns-tap] {
   isolation: isolate;
 }
@@ -1135,11 +1136,13 @@ select.select-dark option {
   position: absolute;
   z-index: -1;
   inset: 0 0 auto;
-  height: max(100%, calc(13.5px / var(--tab-badge-scale) / var(--tab-badge-scale)));
+  height: min(calc(var(--tab-badge-hit-depth) / var(--tab-badge-scale)),
+    calc(var(--spacing) * 6 / var(--tab-badge-scale) / var(--tab-badge-scale)));
 }
 
 .hud-tab-badges-hanging [data-hud-more] .phone-hit::before {
-  height: max(100%, calc(24.75px / var(--tab-badge-scale) / var(--tab-badge-scale)));
+  height: min(calc(var(--tab-badge-hit-depth) / var(--tab-badge-scale)),
+    calc(24.75px / var(--tab-badge-scale) / var(--tab-badge-scale)));
 }
 
 /* Decorations that protrude past a permanent's face (attachment and keyword

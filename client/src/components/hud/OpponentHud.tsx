@@ -932,7 +932,9 @@ function OpponentTab({
   ) : null;
 
   const statusCluster = (
-    <div data-opponent-tab-status="" className={`flex shrink-0 items-center gap-1 ${isPhone ? "@max-[6rem]:gap-0.5" : ""}`}>
+    <div data-opponent-tab-status="" className={`flex items-center gap-1 ${
+      isPhone && waitingReasonText ? "min-w-0 [&>:not([data-opponent-tab-waiting])]:shrink-0" : "shrink-0"
+    } ${isPhone ? "@max-[6rem]:gap-0.5" : ""}`}>
       {/* Tabbed layout: the active player's tab names the step. A narrow tab
           drops it (the mock-up hides the chip on narrow panes too), as does one
           where it would shorten the name; the strip on the shown board still
@@ -949,8 +951,9 @@ function OpponentTab({
       ) : null}
       {waitingReasonText && (
         <span
+          data-opponent-tab-waiting=""
           title={waitingReasonText}
-          className={`max-w-[6.5rem] shrink-0 truncate rounded-sm border border-amber-200/50 bg-amber-300/18 px-1 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-amber-100 ${isPhone ? "hidden @min-[10rem]:block" : ""}`}
+          className={`max-w-[6.5rem] truncate rounded-sm border border-amber-200/50 bg-amber-300/18 px-1 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-amber-100 ${isPhone ? "min-w-0" : "shrink-0"}`}
         >
           {waitingReasonText}
         </span>
@@ -985,7 +988,7 @@ function OpponentTab({
           scale={0.75}
           touch={badgeTouch}
           // Downward only: the life total is just above the chip and the next tab a few px to the side.
-          moreClassName="phone-hit touch-phone:before:!inset-x-0 touch-phone:before:!top-0 touch-phone:before:!bottom-[min(0px,calc(100%_-_44px))]"
+          moreClassName="phone-hit touch-phone:before:!inset-x-0 touch-phone:before:!top-0"
         />
       ) : null}
       {isOnline && <ConnectionDotInline disconnected={isDisconnected} />}
