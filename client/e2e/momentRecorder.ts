@@ -34,6 +34,10 @@ export interface FrameSample {
   emblem: EmblemSample | null;
   word: WordSample | null;
   glow: Drawn | null;
+  /** The rendered seat plate or table badge that anchors the cue. */
+  plate: Box | null;
+  /** Nearby painted surfaces, captured when the phone cue first opens. */
+  pocketSurfaces?: { surface: string; box: Box }[];
   /** The row's home badge, when one is laid out (even while the cue still hides it). */
   badge: Drawn | null;
   /** Home badges drawn visibly on screen this frame. */
@@ -49,6 +53,7 @@ export interface RecordSpec {
   slot: number | "table";
   /** The home badge's data-designation, or null when the row has no badge. */
   designation: string | null;
+  phone?: boolean;
 }
 
 interface MomentRecorder {
@@ -67,6 +72,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
   await page.evaluate((spec) => {
     const frames: FrameSample[] = [];
     let running = true;
+    let sampledPocket = false;
     const boxOf = (node: Element): Box => {
       const box = node.getBoundingClientRect();
       return { left: box.left, top: box.top, width: box.width, height: box.height };
@@ -133,6 +139,25 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       }
       const drawnBadges = drawn(badgeNodes());
       const badgeNode = drawnBadges[0] ?? badgeNodes().find(laidOut) ?? null;
+      const plateNodes = spec.slot === "table" ? [] : Array.from(document.querySelectorAll<HTMLElement>(`[data-player-hud="${spec.slot}"]`));
+      const plates = drawn(plateNodes);
+      const plate = spec.slot === "table" ? badgeNode : plates.find((node) => node.tagName === "DIV") ?? plates[0];
+      const plateBox = plate ? boxOf(plate) : null;
+      let pocketSurfaces: FrameSample["pocketSurfaces"];
+      if (spec.phone && cue && plateBox && !sampledPocket) {
+        sampledPocket = true;
+        const selector = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-testid='stack-panel'], [data-stack-entry], button, [data-player-bar-slot]";
+        pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap((node) => {
+          const box = boxOf(node);
+          if (!laidOut(node) || opacityOf(node) === 0 || box.width <= 0 || box.height <= 0
+            || box.left + box.width <= 0 || box.left >= innerWidth
+            || box.top + box.height < plateBox.top - 160 || box.top > plateBox.top + plateBox.height + 160) return [];
+          const marker = node.getAttributeNames().find((name) => /^data-(permanent-card|hand-card|drawer-card|opponent-hand-card|stack-entry|player-bar-slot)$/.test(name));
+          const surface = node.getAttribute("aria-label") || node.title || node.dataset.testid
+            || (marker ? `${marker} ${node.getAttribute(marker) || node.dataset.objectId || ""}`.trim() : node.tagName);
+          return [{ surface, box }];
+        });
+      }
       let badge: Drawn | null = null;
       if (badgeNode) {
         const box = boxOf(badgeNode);
@@ -144,6 +169,8 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         emblem,
         word,
         glow,
+        plate: plateBox,
+        pocketSurfaces,
         badge,
         badges: drawnBadges.length,
         designations: drawn(Array.from(document.querySelectorAll<HTMLElement>("[data-designation]"))).length,

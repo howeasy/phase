@@ -494,6 +494,67 @@ describe("a travelling cue", () => {
 });
 
 describe("big emblem placement", () => {
+  it("waits for a resolved phone stack to clear the plate pocket before freezing the cue", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el('<div data-player-hud="1" data-box="65 754 240 40"></div>');
+    el('<div data-hand-card data-box="0 800 390 44"></div>');
+    render(<MomentCueLayer />);
+    const leaving = el('<div inert><div data-testid="stack-panel" data-box="0 580 390 174"></div></div>');
+    mount({ moment: "speedStarted" });
+    settle();
+    expect(label()).toBeNull();
+    leaving.remove();
+    drawFrame();
+    expect(label()).toHaveAttribute("data-moment-cue", "speedStarted");
+    expect(word()).toBeVisible();
+    const rest = label()!.getAttribute("style");
+    drawFrame();
+    expect(label()!.getAttribute("style")).toBe(rest);
+  });
+
+  it("keeps the word in a compact pocket above the phone plate when the full-size label will not fit", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    const plate = new DOMRect(65, 754, 240, 40);
+    const creatures = new DOMRect(0, 400, 250, 354);
+    const lands = new DOMRect(250, 400, 140, 662 - 400);
+    const hand = new DOMRect(0, 758, 390, 86);
+    const place = placeBigMoment(
+      { x: 235, y: 774, size: 24 }, plate, { width: 116, height: 28 }, [hand], [creatures, lands], true,
+    );
+    expect(place).toMatchObject({ stacked: true, showName: true, size: 48 });
+    expect(place!.left).toBeGreaterThan(creatures.right);
+    const bottom = place!.top + place!.height;
+    expect(bottom).toBeLessThanOrEqual(plate.top);
+    expect(plate.top - bottom).toBeLessThanOrEqual(12);
+  });
+
+  it("prefers the adjacent named phone rest spot when a control only blocks the glide", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    const plate = new DOMRect(80, 750, 230, 44);
+    const button = new DOMRect(0, 733, 390, 12);
+    const place = placeBigMoment(
+      { x: 232, y: 772, size: 24 }, plate, { width: 120, height: 28 }, [button], [], true,
+    );
+    expect(place).toMatchObject({ stacked: true, showName: true });
+    const bottom = place!.top + place!.height;
+    expect(bottom).toBeLessThan(button.top);
+    expect(plate.top - bottom).toBeLessThanOrEqual(24);
+  });
+
+  it("reserves the veiled landing tile and the drawn hand's gap on a phone", () => {
+    const landing = el('<div style="visibility:visible"><div data-permanent-card class="invisible" style="visibility:hidden" data-box="40 440 80 100"></div></div>');
+    const hand = el('<div data-hand-card data-box="100 700 90 130"></div>');
+    vi.stubGlobal("innerHeight", 844);
+    expect(momentTableKeepsOut(true)).toEqual([
+      landing.firstElementChild!.getBoundingClientRect(),
+      new DOMRect(100, hand.getBoundingClientRect().top - HAND_GAP_PX, 90, 130 + HAND_GAP_PX),
+    ]);
+    expect(momentKeepsOut(true)).toEqual([new DOMRect(100, 700 - HAND_GAP_PX, 90, 130 + HAND_GAP_PX)]);
+  });
+
   it("rests just below a top plate when the intervening controls are invisible", () => {
     el('<button style="visibility:hidden" data-box="100 40 600 90"></button>');
     el('<div style="opacity:0"><button data-box="100 40 600 90"></button></div>');

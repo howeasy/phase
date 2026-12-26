@@ -88,6 +88,29 @@ function firstSteady(frames: FrameSample[], label: FrameSample): number {
   return steady < 0 ? labelIndex : steady;
 }
 
+function expectPhoneRest(frames: FrameSample[], expected: MomentExpectation, slot: MomentScene["slot"]): void {
+  const label = labelledFrame(frames, expected);
+  const rest = frames[firstSteady(frames, label)]!;
+  const plate = rest.plate;
+  expect(plate, "the cue's plate is drawn at rest").not.toBeNull();
+  if (!plate) return;
+  const emblem = rest.emblem!.box;
+  const word = rest.word!.box;
+  const left = Math.min(emblem.left, word.left);
+  const right = Math.max(emblem.left + emblem.width, word.left + word.width);
+  const top = Math.min(emblem.top, word.top);
+  const bottom = Math.max(emblem.top + emblem.height, word.top + word.height);
+  const gap = Math.hypot(
+    Math.max(0, plate.left - right, left - plate.left - plate.width),
+    Math.max(0, plate.top - bottom, top - plate.top - plate.height),
+  );
+  expect(gap, "the big label rests within a small gap of its plate").toBeLessThanOrEqual(26);
+  if (slot === 0) {
+    expect(word.top, "the word sits below the emblem").toBeGreaterThanOrEqual(emblem.top + emblem.height - 1);
+    expect(bottom, "the cue sits above the player's plate").toBeLessThanOrEqual(plate.top + 1);
+  }
+}
+
 function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const label = labelledFrame(frames, expected);
   const restIndex = firstSteady(frames, label);
@@ -219,12 +242,21 @@ async function runRow(page: Page, row: TableRow, touch: boolean): Promise<void> 
   const expected = expectationOf(scene, row);
   await loadScene(page, scene);
   await prepareScene(page, scene.board, touch);
-  await startRecording(page, { moment: row.kind, slot: scene.slot, designation: expected.designation });
+  await startRecording(page, { moment: row.kind, slot: scene.slot, designation: expected.designation, phone: touch });
   await resolveUntilCue(page, row.kind);
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
+  if (touch && expected.landing !== "glow") {
+    try {
+      expectPhoneRest(frames, expected, scene.slot);
+    } catch (error) {
+      const opening = frames.find((frame) => frame.pocketSurfaces);
+      if (opening) await test.info().attach("cue pocket at opening", { body: JSON.stringify(opening, null, 2), contentType: "application/json" });
+      throw error;
+    }
+  }
   if (expected.landing === "glow") expectGlow(frames, expected);
   else if (expected.landing === "fade") expectFade(frames, expected);
   else expectGlide(frames, expected);

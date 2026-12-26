@@ -15,7 +15,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
-  BIG_GAP_PX, momentKeepsOut, momentPlate, momentSpot, momentTableKeepsOut,
+  BIG_GAP_PX, momentKeepsOut, momentPlate, momentSpot, momentStackIsLeaving, momentTableKeepsOut,
   placeBigMoment, type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -56,6 +56,8 @@ const WORD_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
 const EMBLEM_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
 /** Consecutive unchanged plate frames before placement is frozen. */
 export const BIG_STABLE_FRAMES = 3;
+/** Leave time to place and arm the cue even if the stack is slow to exit. */
+const STACK_EXIT_PLACEMENT_RESERVE_MS = 150;
 
 const sameRect = (a: DOMRect, b: DOMRect) =>
   Math.abs(a.left - b.left) <= 0.5 && Math.abs(a.top - b.top) <= 0.5
@@ -121,9 +123,13 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     if (!spot || !word) return;
     const wordBox = word.getBoundingClientRect();
     if (wordBox.width <= 0 || wordBox.height <= 0) return;
-    const next = placeBigMoment(
-      spot, plate, { width: wordBox.width, height: wordBox.height }, momentKeepsOut(), momentTableKeepsOut(), phone,
-    );
+    const name = { width: wordBox.width, height: wordBox.height };
+    const waitForStack = phone && phase === "label"
+      && (cuePhaseLeftMs(id) ?? BIG_PLACE_LIMIT_MS - (now - placementStarted.current)) > STACK_EXIT_PLACEMENT_RESERVE_MS
+      && momentStackIsLeaving();
+    // Try the adjacent pocket while the stack is still drawn. If it is blocked,
+    // give the departing panel a chance to clear it before freezing a farther spot.
+    const next = placeBigMoment(spot, plate, name, momentKeepsOut(phone), momentTableKeepsOut(phone), phone, waitForStack);
     if (!next) return;
     restTargets.set(id, { x: next.left + next.originX, y: next.top + next.originY, size: next.size });
     flushSync(() => setPlace(next));
