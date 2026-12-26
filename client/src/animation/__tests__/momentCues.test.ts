@@ -15,6 +15,11 @@ const initiative = (player_id: PlayerId): GameEvent => ({ type: "InitiativeTaken
 const blessing = (player_id: PlayerId): GameEvent => ({ type: "CityBlessingGained", data: { player_id } });
 const dayNight = (new_state: "Day" | "Night"): GameEvent => ({ type: "DayNightChanged", data: { new_state } });
 const lost = (player_id: PlayerId): GameEvent => ({ type: "PlayerLost", data: { player_id, reasons: [] } });
+const ringTempts = (player_id: PlayerId): GameEvent => ({ type: "RingTemptsYou", data: { player_id } });
+const enduring = (player_id: PlayerId): GameEvent => ({ type: "EnduringStoryGained", data: { player_id } });
+const dungeonDone = (player_id: PlayerId): GameEvent => ({ type: "DungeonCompleted", data: { player_id, dungeon: "LostMineOfPhandelver" } });
+const speed = (player: PlayerId, old_speed: number | null, new_speed: number | null): GameEvent =>
+  ({ type: "SpeedChanged", data: { player, old_speed, new_speed } });
 
 const SEATS = [0, 1, 2, 3];
 const board = (overrides: Partial<GameState> = {}, out: PlayerId[] = []) => buildGameState({
@@ -202,6 +207,58 @@ describe("one cue", () => {
     expect(cues()).toEqual([]);
     skipCueTravel(id);
     expect(cues()).toEqual([]);
+  });
+});
+
+describe("the new moments", () => {
+  it("reads the Ring's level from the committed state", () => {
+    play([ringTempts(1)], { ring_level: { "1": 2 } });
+    expect(shown()).toEqual([[1, "ringTemptsYou", "label"]]);
+    expect(cues()[0].level).toBe(2);
+  });
+
+  it("announces a new enduring story and a completed dungeon", () => {
+    play([enduring(2)], { enduring_story: [2] });
+    expect(shown()).toEqual([[2, "enduringStory", "label"]]);
+    placeSeatLabels();
+    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    play([dungeonDone(1)], { dungeon_progress: { "1": { current_dungeon: null, current_room: 0, completed: ["LostMineOfPhandelver"] } } });
+    expect(shown()).toEqual([[1, "dungeonCompleted", "label"]]);
+  });
+
+  it("gives speed a big emblem only when it starts and when it reaches max speed", () => {
+    const seats = (speedBySeat: Partial<Record<PlayerId, number>>) => ({
+      players: SEATS.map((id) => buildPlayer({ id, speed: speedBySeat[id] })),
+    });
+    play([speed(1, null, 1)], seats({ 1: 1 }));
+    expect(shown()).toEqual([[1, "speedStarted", "label"]]);
+    placeSeatLabels();
+    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+
+    play([speed(1, 1, 2)], seats({ 1: 2 }));
+    expect(shown()).toEqual([[1, "speed", "glow"]]);
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+
+    play([speed(1, 2, 3)], seats({ 1: 3 }));
+    expect(shown()).toEqual([[1, "speed", "glow"]]);
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+
+    play([speed(1, 3, 4)], seats({ 1: 4 }));
+    expect(shown()).toEqual([[1, "speedMax", "label"]]);
+  });
+
+  it("queues two new moments one after the other", () => {
+    play([enduring(1), dungeonDone(2)], {
+      enduring_story: [1],
+      dungeon_progress: { "2": { current_dungeon: null, current_room: 0, completed: ["LostMineOfPhandelver"] } },
+    });
+    expect(shown()).toEqual([[1, "enduringStory", "label"]]);
+    expect(cues().find((cue) => cue.slot === 2)?.running).toBe(false);
+    placeSeatLabels();
+    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD - 1);
+    expect(shown()).toEqual([[1, "enduringStory", "fold"]]);
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([[2, "dungeonCompleted", "label"]]);
   });
 });
 

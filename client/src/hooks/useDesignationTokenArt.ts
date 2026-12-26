@@ -124,10 +124,14 @@ export function isArtLoaded(url: string): boolean {
  * render their glyph fallback on `null` — art is decoration; the badge's
  * accessible name never depends on it.
  */
-export function useDesignationTokenArt(kind: DesignationArtKind): string | null {
-  const [src, setSrc] = useState<string | null>(() => knownArt.get(kind) ?? null);
+export function useDesignationTokenArt(kind: DesignationArtKind | null): string | null {
+  const [src, setSrc] = useState<string | null>(() => (kind ? knownArt.get(kind) ?? null : null));
 
   useEffect(() => {
+    if (!kind) {
+      setSrc(null);
+      return;
+    }
     let cancelled = false;
     setSrc(knownArt.get(kind) ?? null);
     void resolveDesignationArt(kind)

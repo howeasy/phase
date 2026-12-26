@@ -18,7 +18,7 @@ import { OpponentHud } from "../OpponentHud.tsx";
 import { BIG_STABLE_FRAMES } from "../MomentCueLabel.tsx";
 import { momentRestTarget } from "../momentPlacement.ts";
 import {
-  HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut, placeAtTableBadge,
+  HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut,
   placeBigMoment,
 } from "../momentPlacement.ts";
 
@@ -220,6 +220,17 @@ describe("the big emblem", () => {
     settle();
     expect(label()).toBe(big);
     expect(animations).toHaveLength(1);
+  });
+
+  it("fades out in place when the moment has no home badge", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    show({ moment: "dungeonCompleted", phase: "label" });
+    expect(label()).toHaveTextContent("Dungeon Completed");
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    mount({ moment: "dungeonCompleted", phase: "fold" });
+    const fade = animationOn(emblem())!;
+    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    expect(fade.frames.some((frame) => "transform" in frame)).toBe(false);
   });
 
   it("fades in and out at its rest spot under reduced motion, with no movement", () => {
@@ -469,28 +480,19 @@ describe("big emblem placement", () => {
   });
 });
 
-describe("the day/night label", () => {
-  it("turns from the old face to the new one while it flips", () => {
+describe("the day/night big emblem", () => {
+  it("turns the badge's face while it flips, then shows the emblem at its badge", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
-    render(<DayNightBadge />);
+    render(<><DayNightBadge /><MomentCueLayer /></>);
     show({ slot: "table", moment: "night", phase: "flip", turnsOver: true });
-    expect(screen.getByRole("img", { name: "Night" })).toHaveTextContent("🌙☀");
+    const badge = screen.getByRole("img", { name: "Night" });
+    badge.setAttribute("data-box", "800 100 24 24");
+    expect(badge).toHaveTextContent("🌙☀");
     show({ slot: "table", moment: "night", phase: "label" });
+    settle();
     expect(screen.getByRole("img", { name: "Night" })).toHaveTextContent(/^🌙$/);
     expect(label()).toHaveTextContent("Night");
-  });
-
-  it("covers the hand counter beside its badge, and covers nothing else", () => {
-    const row = el(`<div data-corner-controls><div data-tap-through><button data-hand-chip data-box="800 100 90 28"></button><span data-box="896 102 24 24"></span></div></div>`);
-    const badge = row.querySelector<HTMLElement>("span")!;
-    expect(placeAtTableBadge(badge, 40)).toMatchObject({ form: "pill", art: "right", left: 28 - 125 });
-
-    row.querySelector("button")!.classList.add("invisible");
-    expect(placeAtTableBadge(badge, 40), "an empty hand's counter keeps its place").toMatchObject({ left: 28 - 125 });
-
-    const watching = el(`<section><div data-corner-controls><div data-tap-through><div role="status" data-box="700 100 180 28"></div><span data-box="896 102 24 24"></span></div></div></section>`);
-    const above = placeAtTableBadge(watching.querySelector<HTMLElement>("span")!, 40);
-    expect(above).toMatchObject({ form: "pill", top: -36 });
+    expect(label()).toHaveAttribute("data-form", "big");
   });
 });
 
@@ -545,17 +547,17 @@ describe("a label in every host that draws a seat or the table", () => {
     if (slot === "table") {
       const badge = document.querySelector('[role="img"]');
       expect(badge?.parentElement, "day/night badge host").not.toBeNull();
-      badge!.parentElement!.setAttribute("data-box", "800 100 24 24");
+      badge!.setAttribute("data-box", "800 100 24 24");
     } else {
       const plate = document.querySelector(`[data-player-hud="${slot}"]`);
       expect(plate, "seat plate").not.toBeNull();
       plate!.setAttribute("data-box", "100 20 300 40");
-      render(<MomentCueLayer />);
     }
+    render(<MomentCueLayer />);
     settle();
     const placed = document.querySelector<HTMLElement>(`[data-moment-cue="${moment}"]`);
     expect(placed, `${slot} placed its label`).not.toBeNull();
-    expect(placed).toHaveAttribute("data-form", slot === "table" ? "pill" : "big");
+    expect(placed).toHaveAttribute("data-form", "big");
     expect(placed!.style.visibility, "visible once placed").not.toBe("hidden");
   });
 });

@@ -1,5 +1,5 @@
 import type { PlayerId } from "../../adapter/types.ts";
-import type { Moment } from "../../animation/momentCues.ts";
+import { MOMENTS, type CueSlot, type Moment } from "../../animation/momentTable.ts";
 import { playerAnchorSelectors } from "../../utils/objectAnchorSelector.ts";
 import { firstRendered } from "../animation/cardVfx/cardAnchors.ts";
 
@@ -8,21 +8,6 @@ export interface MomentSpot {
   x: number;
   y: number;
   size: number;
-}
-
-/** Where a day/night label goes, in px of the box it is positioned in. */
-export interface MomentPlacement {
-  form: "pill";
-  left: number;
-  top: number;
-  /** A fixed width where the label covers something of that width, in px before `zoom`. */
-  width?: number;
-  height: number;
-  zoom: number;
-  /** The end the art sits at, which the label opens from and folds into. */
-  art: "left" | "right";
-  /** `left` and `top` are screen px and the label is drawn on the page's top layer, not inside its host. */
-  outside?: true;
 }
 
 /** Where the big emblem and its words rest, in viewport px. */
@@ -55,13 +40,6 @@ interface BigLayout {
   freeTable: boolean;
 }
 
-/** Sizes of the approved mock-up's day/night label. */
-export const PILL_HEIGHT_PX = 32;
-/** What a pill adds to its words: art, gap, padding and border. */
-const PILL_EXTRA_PX = 51;
-/** Below this the words are too small to read. */
-const MIN_ZOOM = 0.7;
-const GAP_PX = 4;
 /** A seat's life total, or the clock the Horde has instead. */
 const LIFE = "[data-life-total], [data-testid^='horde-clock-']";
 /** A seat's name: the HUD plate's name row, a split header's name, an opponent tab's, or the bar's turn owner. */
@@ -147,12 +125,27 @@ export function seatPlate(seat: PlayerId): HTMLElement | null {
   return null;
 }
 
-/** Where `seat`'s badge for `moment` is: its badge, the "+N" it is behind, or the place beside the life total it would take. */
-export function momentSpot(seat: PlayerId, moment: Moment): MomentSpot | null {
-  const plate = seatPlate(seat);
+/** The element a cue rests beside: a seat's plate, or the table's own badge. */
+export function momentPlate(slot: CueSlot, moment: Moment): HTMLElement | null {
+  if (slot !== "table") return seatPlate(slot);
+  const home = MOMENTS[moment].home;
+  return home ? document.querySelector<HTMLElement>(`[data-designation="${home.designation}"]`) : null;
+}
+
+/** Where `slot`'s badge for `moment` is: its home badge, the "+N" it is behind, or the place beside the life total it would take. */
+export function momentSpot(slot: CueSlot, moment: Moment): MomentSpot | null {
+  const home = MOMENTS[moment].home;
+  if (slot === "table") {
+    if (!home) return null;
+    const badge = document.querySelector(`[data-designation="${home.designation}"]`);
+    if (!isShown(badge)) return null;
+    const box = badge.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
+  }
+  const plate = seatPlate(slot);
   if (!plate) return null;
-  const badge = plate.querySelector(`[data-designation="${moment}"]`);
-  const drawn = isShown(badge) ? badge : shownIn(plate, "[data-hud-more], [data-testid='bar-more-badges']")[0];
+  const badge = home ? plate.querySelector(`[data-designation="${home.designation}"]`) : null;
+  const drawn = isShown(badge) ? badge : home ? shownIn(plate, "[data-hud-more], [data-testid='bar-more-badges']")[0] : null;
   if (drawn) {
     const box = drawn.getBoundingClientRect();
     return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
@@ -163,25 +156,6 @@ export function momentSpot(seat: PlayerId, moment: Moment): MomentSpot | null {
   const size = 24 * scale;
   return { x: life ? box.right + 14 * scale : box.left + box.width / 2, y: box.top + box.height / 2, size };
 }
-
-interface Box { left: number; right: number; top: number; bottom: number }
-
-/** Reads boxes in px of `root`, whatever zoom or scale it is drawn at. */
-function boxesIn(root: HTMLElement): (node: Element) => Box {
-  const origin = root.getBoundingClientRect();
-  const scale = origin.width / (root.offsetWidth || 1);
-  return (node: Element) => {
-    const box = node.getBoundingClientRect();
-    return {
-      left: (box.left - origin.left) / scale,
-      right: (box.right - origin.left) / scale,
-      top: (box.top - origin.top) / scale,
-      bottom: (box.bottom - origin.top) / scale,
-    };
-  };
-}
-/** Neighbours that only touch, give or take rounding, do not overlap. */
-const overlap = (a: Box, b: Box) => a.left < b.right - 2 && a.right > b.left + 2 && a.top < b.bottom - 2 && a.bottom > b.top + 2;
 
 const hitsKeep = (box: BigBox, keep: DOMRect) =>
   box.left < keep.right + BIG_KEEP_PX && box.right > keep.left - BIG_KEEP_PX
@@ -350,47 +324,6 @@ function findBigMoment(
   const narrow = window.matchMedia?.("(max-width: 640px)")?.matches ?? false;
   const [first, second] = narrow ? [stacked, beside] : [beside, stacked];
   return bestOf(first, true) ?? bestOf(second, true);
-}
-
-/**
- * The day/night label at the table's badge. Beside the hand counter it covers
- * the counter; without one it goes where it covers no other chip or button.
- */
-export function placeAtTableBadge(badge: HTMLElement, textPx: number): MomentPlacement | "none" | null {
-  if (!isShown(badge)) return null;
-  const box = boxesIn(badge);
-  const own = box(badge);
-  const width = textPx + PILL_EXTRA_PX;
-  const middle = own.bottom / 2;
-  const pill = { form: "pill" as const, height: PILL_HEIGHT_PX, zoom: 1 };
-  const top = middle - PILL_HEIGHT_PX / 2;
-  const right = own.right + GAP_PX;
-  const chip = [...(badge.parentElement?.children ?? [])].find((node) => node.matches("[data-hand-chip]") && isShown(node));
-  const counter = chip && box(chip);
-  if (counter && counter.right <= own.left && Math.abs((counter.top + counter.bottom) / 2 - middle) < 8) {
-    const span = right - counter.left + 1;
-    const zoom = Math.max(MIN_ZOOM, Math.min(1, span / width));
-    const height = Math.max(PILL_HEIGHT_PX, (counter.bottom - counter.top) / zoom);
-    const covered = Math.max(span, width * zoom);
-    return { form: "pill", left: right - covered, top: middle - (height * zoom) / 2, width: covered / zoom, height, zoom, art: "right" };
-  }
-  const rail = badge.closest("[data-corner-controls], [data-mobile-action-left]")?.parentElement;
-  const taken = rail
-    ? [...shownIn(rail, "button, [role='status'], [data-tap-through] > :not([data-tap-through])")]
-      .filter((node) => !badge.contains(node) && !node.contains(badge)).map(box)
-    : [];
-  const middleX = badge.getBoundingClientRect().left + badge.getBoundingClientRect().width / 2;
-  const spots = middleX < window.innerWidth / 2
-    ? [{ left: -GAP_PX, top, art: "left" as const }]
-    : [
-      { left: right - width, top, art: "right" as const },
-      { left: right - width, top: -PILL_HEIGHT_PX - GAP_PX, art: "right" as const },
-    ];
-  const free = spots.find((spot) => {
-    const area = { left: spot.left, right: spot.left + width, top: spot.top, bottom: spot.top + PILL_HEIGHT_PX };
-    return !taken.some((item) => overlap(area, item));
-  });
-  return free ? { ...pill, ...free } : "none";
 }
 
 /** The rest centre and size of a travelling cue's big emblem, published by its plate's label. */

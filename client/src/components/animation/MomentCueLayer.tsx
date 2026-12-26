@@ -5,6 +5,7 @@ import {
   CUE_PHASE_MS, cuePhaseLeftMs, skipCueTravel, startMomentCues, travelStart, useMomentCueHeld, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
+import { MOMENTS } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
@@ -13,24 +14,24 @@ import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
 import { momentRestTarget, momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
 
-const GLOW_COLOR: Record<string, string> = { initiative: "rgba(34,211,238,.6)" };
-const glowOf = (cue: MomentCue) => GLOW_COLOR[cue.moment] ?? "rgba(251,191,36,.6)";
-const spotOf = (cue: MomentCue) => (cue.slot === "table" ? null : momentSpot(cue.slot, cue.moment));
+const glowOf = (cue: MomentCue) => `${MOMENTS[cue.moment].color}b3`;
+const spotOf = (cue: MomentCue) => momentSpot(cue.slot, cue.moment);
 
 /** Runs the moment cues while the game is on screen, and draws what moves
  *  between the plates. Owns the seat emblem and hides its badge until it lands. */
 export function MomentCueLayer() {
   useEffect(() => startMomentCues(), []);
-  useEffect(() => preloadDesignationArt(["monarch", "initiative", "cityBlessing", "day", "night"]), []);
+  useEffect(() => preloadDesignationArt(
+    [...new Set(Object.values(MOMENTS).flatMap((spec) => (spec.art.token ? [spec.art.token] : [])))],
+  ), []);
   const all = useMomentCues((state) => state.cues);
   const held = useMomentCueHeld();
   const cues = all.filter((cue) => cue.running);
   const travelling = cues.filter((cue) => cue.phase === "travel");
   const glowing = cues.filter((cue) => cue.phase === "glow");
   // A dialog hold shows every badge. A waiting cue also leaves a badge alone if a previous cue has revealed it.
-  const hidden = held ? [] : all.filter((cue) =>
-    cue.slot !== "table" && (cue.moment === "monarch" || cue.moment === "initiative" || cue.moment === "cityBlessing")
-    && cue.phase !== "glow" && !cue.arrived && (cue.running || !cue.keepBadgeWhileQueued)
+  const hidden = held ? [] : all.filter((cue) => MOMENTS[cue.moment].home !== null
+    && cue.phase !== "glow" && cue.phase !== "flip" && !cue.arrived && (cue.running || !cue.keepBadgeWhileQueued)
     && !cues.some((running) => running.arrived && running.slot === cue.slot && running.moment === cue.moment));
   const hasLayer = hidden.length + travelling.length + glowing.length > 0;
   return (
@@ -38,7 +39,11 @@ export function MomentCueLayer() {
       {cues.map((cue) => <SeatMomentLabel key={cue.id} cue={cue} />)}
       {hasLayer && createPortal(
         <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.handDrag}`}>
-          {hidden.map((cue) => <style key={cue.id}>{`[data-player-hud="${cue.slot}"] [data-designation="${cue.moment}"]{opacity:0}`}</style>)}
+          {hidden.map((cue) => {
+            const home = MOMENTS[cue.moment].home!;
+            const scope = cue.slot === "table" ? "" : `[data-player-hud="${cue.slot}"] `;
+            return <style key={cue.id}>{`${scope}[data-designation="${home.designation}"]{opacity:0}`}</style>;
+          })}
           {travelling.map((cue) => <CueFlight key={cue.id} cue={cue} />)}
           {glowing.map((cue) => <CueGlow key={cue.id} cue={cue} />)}
         </div>,

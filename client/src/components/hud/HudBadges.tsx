@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { HordeRulesPopover } from "./HordeRulesPopover.tsx";
 import { DungeonMapPopover } from "./DungeonMapPopover.tsx";
 import { RingBenefitsPopover } from "./RingBenefitsPopover.tsx";
-import { MomentCueLabel } from "./MomentCueLabel.tsx";
 import { ManaFontIcon } from "../icons/ManaFontIcon.tsx";
 import { CUE_PHASE_MS, useMomentCue } from "../../animation/momentCues.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
@@ -212,7 +211,7 @@ export function DayNightBadge() {
   const flip = cue?.phase === "flip" ? cue : null;
   return (
     <BadgeTip text={isDay ? t("badges.dayTooltip") : t("badges.nightTooltip")} touch="toggle">
-      <span role="img" aria-label={isDay ? t("badges.day") : t("badges.night")} className="relative inline-flex shrink-0">
+      <span role="img" data-designation="dayNight" aria-label={isDay ? t("badges.day") : t("badges.night")} className="relative inline-flex shrink-0">
         <DayNightFace isDay={flip ? flip.moment === "day" : isDay} turn={flip ? "in" : undefined} />
         {flip?.turnsOver && (
           <span key={flip.id} className="absolute inset-0">
@@ -220,7 +219,6 @@ export function DayNightBadge() {
           </span>
         )}
       </span>
-      <MomentCueLabel />
     </BadgeTip>
   );
 }
@@ -272,6 +270,7 @@ export function EnduringStoryBadge({ touch }: BadgeTouchProps) {
     <BadgeTip text={t("badges.enduringStoryTooltip")} touch={touch}>
       <span
         role="img"
+        data-designation="enduringStory"
         aria-label={t("badges.enduringStory")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-indigo-500 ring-indigo-200/80 shadow-[0_0_14px_rgba(99,102,241,0.55)]"
       >
@@ -553,6 +552,7 @@ export function CounterBadge({ kind, value, ringBearerName, touch }: CounterBadg
     <BadgeTip text={t("badges.speedTooltip", { value })} touch={touch}>
       <span
         role="img"
+        data-designation="speed"
         aria-label={t("badges.speedAriaLabel", { value })}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px] px-1 text-[11px] font-black leading-none tabular-nums text-white ring-1 ring-slate-100/60 shadow-[0_0_10px_rgba(226,232,240,0.22)]"
       >
@@ -839,6 +839,7 @@ function RingChip({
     <span
       ref={chipRef}
       role="img"
+      data-designation="ring"
       aria-label={ariaLabel}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

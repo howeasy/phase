@@ -7,21 +7,21 @@ import { useAnimationStore } from "../stores/animationStore.ts";
 import { type GameStore, useGameStore } from "../stores/gameStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 import { skipsDrawMotion, subscribeDrawMotion } from "./cardFlightTiming.ts";
+import {
+  MOMENT_KINDS, MOMENTS, type CueSlot, type Moment, type MomentRead, type MomentView,
+} from "./momentTable.ts";
+
+export type { CueSlot, Moment, SeatMoment } from "./momentTable.ts";
 
 /**
- * The one owner of the short cues for monarch, initiative, city's blessing and
- * day/night. The badges and the night background are drawn from the game state;
- * a cue only plays when the change happens live, and losing one does no harm.
- * Nothing in the game waits for a cue.
+ * The one owner of the short cues for every moment in `MOMENTS`. The badges and
+ * the night background are drawn from the game state; a cue only plays when the
+ * change happens live, and losing one does no harm. Nothing in the game waits
+ * for a cue.
  *
  * Seat cues play strictly one after another across every plate (including the
  * glide and tail). Day and night belong to the table and have a slot of their own.
  */
-
-/** Designations a player has. Their names are also their badges' art and locale keys. */
-export type SeatMoment = "monarch" | "initiative" | "cityBlessing";
-export type Moment = SeatMoment | "day" | "night";
-export type CueSlot = PlayerId | "table";
 
 /** `travel`: the art flies to its new holder. `flip`: the day/night badge turns.
  *  `glow`: the badge lights up, no label. `label`: the label shows. `fold`: it closes into the badge. */
@@ -51,6 +51,8 @@ export interface MomentCue {
   reducedFold?: boolean;
   /** A previous cue already revealed this badge while this cue was waiting. */
   keepBadgeWhileQueued?: boolean;
+  /** The Ring's level, read from the committed state. */
+  level?: number;
 }
 
 /** Phase lengths at speed 1, from the approved mock-up. Day/night keeps its label and fold. */
@@ -317,7 +319,7 @@ function startWaiting(): void {
   if (table) startClock(NIGHT_FADE_ID, ms);
 }
 
-type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from" | "turnsOver" | "previous">;
+type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from" | "turnsOver" | "previous" | "level">;
 
 function queueCues(added: NewCue[]): void {
   if (added.length === 0) return;
@@ -349,17 +351,21 @@ export function cancelMomentCues(): void {
 }
 
 function mergedCue(first: MomentCue, last: MomentCue, state: GameState): MomentCue | null {
+  const spec = MOMENTS[last.moment];
+  if (!spec.holds(state, last.slot, last.moment)) return null;
+  const level = last.slot === "table" ? undefined : spec.level?.(state, last.slot);
+  const kept = level === undefined ? last : { ...last, level };
+  if (spec.group === "seat") return kept;
   if (last.slot === "table") {
     const current = state.day_night ?? null;
-    if (last.moment !== (current === "Day" ? "day" : current === "Night" ? "night" : null)) return null;
     const before = first.previous ?? null;
-    return before === current ? null : { ...last, previous: before, turnsOver: before !== null };
+    if (before === current) return null;
+    return { ...kept, previous: before, turnsOver: before !== null };
   }
-  if (last.moment === "cityBlessing") return (state.city_blessing ?? []).includes(last.slot as PlayerId) ? last : null;
-  const holder = last.moment === "monarch" ? state.monarch ?? null : state.initiative ?? null;
+  const holder = spec.holder?.(state) ?? null;
   const before = first.from?.seat ?? (first.phase === "glow" ? first.slot as PlayerId : null);
   if (holder !== last.slot || before === holder) return null;
-  return { ...last, phase: before === null ? "label" : "travel", from: before === null ? undefined : { seat: before, spot: null } };
+  return { ...kept, phase: before === null ? "label" : "travel", from: before === null ? undefined : { seat: before, spot: null } };
 }
 
 function releaseHeldCues(): void {
@@ -370,7 +376,8 @@ function releaseHeldCues(): void {
   const { cues } = useMomentCues.getState();
   const groups = new Map<string, { first: MomentCue; last: MomentCue }>();
   for (const cue of cues) if (!cue.running) {
-    const key = cue.slot === "table" ? "table" : cue.moment === "cityBlessing" ? `${cue.moment}:${cue.slot}` : cue.moment;
+    const key = cue.slot === "table" ? "table"
+      : MOMENTS[cue.moment].group === "seat" ? `${cue.moment}:${cue.slot}` : cue.moment;
     const group = groups.get(key);
     if (group) group.last = cue;
     else groups.set(key, { first: cue, last: cue });
@@ -439,6 +446,10 @@ export interface MomentMove {
   again: boolean;
   /** What day/night was before. */
   previous: DayNight | null;
+  /** The first phase when the move is not a travel. */
+  start?: "glow" | "flip";
+  /** The Ring's level, read from the committed state. */
+  level?: number;
 }
 
 /**
@@ -452,32 +463,27 @@ export function readMoments(
   events: readonly GameEvent[],
   after: GameState,
 ): { moves: MomentMove[]; follows: boolean } {
-  const holder = { monarch: before.monarch ?? null, initiative: before.initiative ?? null };
-  const blessed = new Set(before.city_blessing);
-  let dayNight = before.day_night ?? null;
+  const view: MomentView = {
+    monarch: before.monarch ?? null,
+    initiative: before.initiative ?? null,
+    blessed: new Set(before.city_blessing),
+    dayNight: before.day_night ?? null,
+  };
   const moves: MomentMove[] = [];
   for (const event of events) {
-    if (event.type === "MonarchChanged" || event.type === "InitiativeTaken") {
-      const moment = event.type === "MonarchChanged" ? "monarch" : "initiative";
-      const slot = event.data.player_id;
-      const again = holder[moment] === slot;
-      moves.push({ event, slot, moment, from: again ? null : holder[moment], again, previous: null });
-      holder[moment] = slot;
-    } else if (event.type === "CityBlessingGained") {
-      const slot = event.data.player_id;
-      if (!blessed.has(slot)) moves.push({ event, slot, moment: "cityBlessing", from: null, again: false, previous: null });
-      blessed.add(slot);
-    } else if (event.type === "DayNightChanged" && (event.data.new_state === "Day" || event.data.new_state === "Night")) {
-      const now = event.data.new_state;
-      if (now !== dayNight) moves.push({ event, slot: "table", moment: now === "Day" ? "day" : "night", from: null, again: false, previous: dayNight });
-      dayNight = now;
+    for (const moment of MOMENT_KINDS) {
+      const spec = MOMENTS[moment];
+      if (spec.event !== event.type) continue;
+      const found = (spec.read as unknown as (event: GameEvent, view: MomentView, after: GameState) => MomentRead | null)(event, view, after);
+      if (found) moves.push({ event, moment, ...found });
+      (spec.advance as unknown as ((view: MomentView, event: GameEvent) => void) | undefined)?.(view, event);
     }
   }
   const blessedAfter = after.city_blessing ?? [];
-  const follows = holder.monarch === (after.monarch ?? null)
-    && holder.initiative === (after.initiative ?? null)
-    && dayNight === (after.day_night ?? null)
-    && blessed.size === blessedAfter.length && blessedAfter.every((seat) => blessed.has(seat))
+  const follows = view.monarch === (after.monarch ?? null)
+    && view.initiative === (after.initiative ?? null)
+    && view.dayNight === (after.day_night ?? null)
+    && view.blessed.size === blessedAfter.length && blessedAfter.every((seat) => view.blessed.has(seat))
     // Both only ever grow while a game is played on.
     && !(after.next_timestamp < before.next_timestamp) && !(after.turn_number < before.turn_number);
   return { moves, follows };
@@ -514,18 +520,19 @@ function handleCommit(next: GameStore, previous: GameStore): void {
     : [];
   // A move to a player who goes out in the same update is not shown: the next one starts where the last shown holder was.
   const passedOver = new Map<Moment, PlayerId | null>();
-  queueCues(live.flatMap(({ slot, moment, from, again, previous: was }): NewCue[] => {
+  queueCues(live.flatMap(({ slot, moment, from, again, previous: was, start, level }): NewCue[] => {
     const source = passedOver.has(moment) ? passedOver.get(moment)! : from;
     if (slot !== "table" && closing.has(slot)) {
       passedOver.set(moment, again && !passedOver.has(moment) ? slot : source);
       return [];
     }
     passedOver.delete(moment);
-    if (slot === "table") return [{ slot, moment, phase: "flip", turnsOver: was !== null, previous: was }];
-    if (again || source === slot) return [{ slot, moment, phase: "glow" }];
-    if (source === null) return [{ slot, moment, phase: "label" }];
+    const base = { slot, moment, level };
+    if (start === "flip") return [{ ...base, phase: "flip", turnsOver: was !== null, previous: was }];
+    if (start === "glow" || again || source === slot) return [{ ...base, phase: "glow" }];
+    if (source === null) return [{ ...base, phase: "label" }];
     // React has not drawn the new board yet, so a plate that closes with it can still be measured.
-    return [{ slot, moment, phase: "travel", from: { seat: source, spot: momentSpot(source, moment) } }];
+    return [{ ...base, phase: "travel", from: { seat: source, spot: momentSpot(source, moment) } }];
   }));
 }
 
