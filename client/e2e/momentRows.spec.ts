@@ -1,0 +1,265 @@
+/// <reference lib="dom" />
+// One test per row of client/src/animation/momentTable.ts, on a desktop and a phone: the row's real card is cast,
+// resolved or activated through the UI in the real engine; the big emblem opens with the row's picture and English
+// word; then it lands in its home badge (a row with no badge fades in place; the plain speed step only glows the
+// existing badge); and afterwards the home badge is drawn exactly once. A row added to the table with no scene fails.
+import { expect, test, type Page } from "@playwright/test";
+
+import { prepareScene, resolveUntilCue } from "./bigMomentActions";
+import { bigMomentCards } from "./bigMomentsState";
+import { drawnBadges, startRecording, stopRecording, type Box, type EmblemSample, type FrameSample } from "./momentRecorder";
+import {
+  expectationOf, MOMENT_ART, MOMENT_ART_URLS, MOMENT_SCENES, readMomentTable,
+  type MomentExpectation, type MomentScene, type TableRow,
+} from "./momentScenes";
+import { openSave } from "./phoneLayoutState";
+
+// The slowest pace the app offers: the label, fold and glow last twice as long, so frames land on every part.
+const ANIMATION_SPEED = 2;
+const ROWS = readMomentTable();
+const CUE = "[data-moment-cue], [data-moment-glow], [data-moment-flight]";
+
+const LAYOUTS = [
+  { name: "desktop", viewport: { width: 1280, height: 720 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
+  { name: "phone", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
+] as const;
+
+interface Point { x: number; y: number }
+
+function centerOf(box: Box): Point {
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+}
+
+function distance(a: Point, b: Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+async function loadScene(page: Page, scene: MomentScene): Promise<void> {
+  // The designation pictures preload as the board opens: wait for both sidecars and for the bytes themselves.
+  const sidecars = Promise.all([
+    page.waitForResponse((response) => response.url().endsWith("/scryfall-data.json"), { timeout: 60_000 }),
+    page.waitForResponse((response) => response.url().endsWith("/scryfall-token-images.json"), { timeout: 60_000 }),
+  ]);
+  await openSave(page, JSON.stringify(scene.state), "auto",
+    { animationSpeedMultiplier: ANIMATION_SPEED, spellPaymentMode: "auto" }, bigMomentCards, MOMENT_ART);
+  await sidecars;
+  await expect.poll(() => page.evaluate(async (urls) => {
+    const loaded = await Promise.all(urls.map((url) => {
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const image = new Image();
+      image.onload = () => resolve(image.naturalWidth > 0);
+      image.onerror = () => resolve(false);
+      image.src = url;
+      return promise;
+    }));
+    return loaded.every(Boolean);
+  }, Object.values(MOMENT_ART_URLS)), { timeout: 15_000 }).toBe(true);
+  await expect(page.locator(CUE)).toHaveCount(0);
+}
+
+function expectPicture(expected: MomentExpectation["picture"], actual: EmblemSample["picture"]): void {
+  if (expected.kind === "image") {
+    expect(actual.kind, "the emblem opens on the row's token picture").toBe("image");
+    if (actual.kind !== "image") return;
+    expect(actual.src).toBe(expected.src);
+    expect(actual.complete, "the token picture is decoded").toBe(true);
+    expect(actual.naturalWidth).toBeGreaterThan(0);
+  } else {
+    expect(actual, "the emblem opens on the row's glyph").toEqual({ kind: "glyph", glyph: expected.glyph });
+  }
+}
+
+/** The frame that holds the grown-in label: big emblem and translated word both visible on screen together. */
+function labelledFrame(frames: FrameSample[], expected: MomentExpectation): FrameSample {
+  const label = frames.find((frame) => frame.cue
+    && frame.emblem !== null && frame.emblem.onScreen && frame.emblem.opacity >= 0.9
+    && frame.word !== null && frame.word.onScreen && frame.word.opacity >= 0.9);
+  expect(label, "the big emblem and its word are visible on screen together").toBeDefined();
+  if (!label) throw new Error("no label frame");
+  expect(label.word!.text, "the row's translated word").toBe(expected.word);
+  expectPicture(expected.picture, label.emblem!.picture);
+  return label;
+}
+
+function firstSteady(frames: FrameSample[], label: FrameSample): number {
+  const labelIndex = frames.indexOf(label);
+  const steady = frames.findIndex((frame, index) => index >= labelIndex
+    && frame.cue && frame.emblem !== null && frame.emblem.opacity >= 0.99 && frame.word !== null && frame.word.opacity >= 0.9);
+  return steady < 0 ? labelIndex : steady;
+}
+
+function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
+  const label = labelledFrame(frames, expected);
+  const restIndex = firstSteady(frames, label);
+  const rest = frames[restIndex]!;
+  const restCenter = centerOf(rest.emblem!.box);
+
+  // The emblem's distance to the badge it lands in, frame by frame (the badge may still settle during the hold).
+  const glide = frames.slice(restIndex)
+    .filter((frame) => frame.cue && frame.emblem !== null && frame.emblem.opacity > 0.5)
+    .map((frame) => {
+      const center = centerOf(frame.emblem!.box);
+      const badge = frame.badge;
+      return { frame, center, badge, gap: badge ? distance(center, centerOf(badge.box)) : Number.POSITIVE_INFINITY };
+    });
+  const arrivedAt = glide.findIndex((item) => item.badge !== null && item.gap <= 3);
+  expect(arrivedAt, "the emblem reaches the badge").toBeGreaterThanOrEqual(0);
+  if (arrivedAt < 0) return;
+  const arrival = glide[arrivedAt]!;
+  const arrivalBadge = arrival.badge!;
+  const target = centerOf(arrivalBadge.box);
+  const badgeSize = Math.max(arrivalBadge.box.height, 20);
+  const restBadge = rest.badge;
+  expect(restBadge, "the home badge is laid out while the emblem rests").not.toBeNull();
+  if (!restBadge) return;
+  const restDistance = distance(restCenter, target);
+  expect(rest.emblem!.box.width, "the resting emblem is the big one").toBeGreaterThan(badgeSize * 1.5);
+  expect(restDistance, "the emblem rests off the badge").toBeGreaterThan(5);
+  if (expected.badgeNew) expect(restBadge.opacity, "a new badge waits hidden while the emblem rests").toBeLessThanOrEqual(0.1);
+  else expect(restBadge.opacity, "a badge the seat already had stays while the emblem rests").toBeGreaterThan(0.9);
+  expect(distance(arrival.center, target), "the emblem lands on the badge's centre").toBeLessThanOrEqual(3);
+  expect(Math.abs(arrival.frame.emblem!.box.height - badgeSize), "the emblem lands at the badge's height").toBeLessThanOrEqual(3.5);
+
+  // One straight line to the badge, only toward it, opaque the whole way, crossing the space between.
+  const dx = target.x - restCenter.x;
+  const dy = target.y - restCenter.y;
+  let previous = distance(glide[0]!.center, target);
+  for (const item of glide.slice(0, arrivedAt + 1)) {
+    const gap = distance(item.center, target);
+    const perpendicular = Math.abs((item.center.x - restCenter.x) * dy - (item.center.y - restCenter.y) * dx) / restDistance;
+    expect(perpendicular, `glide stays on the line at ${item.frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(2.5);
+    expect(gap, `glide only moves toward the badge at ${item.frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(previous + 2);
+    expect(item.frame.emblem!.opacity, `glide stays opaque at ${item.frame.time.toFixed(0)}ms`).toBeGreaterThanOrEqual(0.9);
+    previous = gap;
+  }
+  expect(glide.slice(0, arrivedAt).filter((item) => {
+    const gap = distance(item.center, target);
+    return gap > 3 && gap < restDistance - 3;
+  }).length, "the emblem glides through the space between its rest spot and the badge").toBeGreaterThan(0);
+
+  // A new badge is only revealed under the landed emblem, never apart from it.
+  if (expected.badgeNew) {
+    for (const frame of frames.slice(restIndex)) {
+      if (!frame.cue || !frame.emblem || !frame.badge) continue;
+      if (frame.emblem.opacity <= 0.5 || frame.badge.opacity <= 0.5) continue;
+      expect(distance(centerOf(frame.emblem.box), centerOf(frame.badge.box)), `one symbol at ${frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(3);
+    }
+  }
+  const last = frames.at(-1)!;
+  expect(last.badge, "the badge stays after the cue").not.toBeNull();
+  expect(distance(centerOf(last.badge!.box), target), "the badge does not move").toBeLessThanOrEqual(2);
+}
+
+/** A row with no home badge: the emblem fades out where it stands and no designation appears. */
+function expectFade(frames: FrameSample[], expected: MomentExpectation): void {
+  const label = labelledFrame(frames, expected);
+  const from = firstSteady(frames, label);
+  const restCenter = centerOf(frames[from]!.emblem!.box);
+  const fading = frames.slice(from).filter((frame) => frame.cue && frame.emblem !== null);
+  for (const frame of fading) {
+    expect(distance(centerOf(frame.emblem!.box), restCenter), `fades in place at ${frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(1.5);
+  }
+  expect(Math.min(...fading.map((frame) => frame.emblem!.opacity)), "the emblem fades out").toBeLessThanOrEqual(0.1);
+  const words = frames.slice(from).filter((frame) => frame.cue).map((frame) => frame.word?.opacity ?? 0);
+  expect(Math.min(...words), "the word fades out").toBeLessThanOrEqual(0.1);
+  expect(frames.every((frame) => frame.designations === 0), "a row with no home badge shows no designation badge").toBe(true);
+}
+
+/** The plain speed step: no big emblem or word, only a ring of light on the badge the seat already has. */
+function expectGlow(frames: FrameSample[], expected: MomentExpectation): void {
+  expect(expected.landing, "the plain speed step is the glow row").toBe("glow");
+  expect(frames.every((frame) => !frame.cue), "the plain speed step shows no big emblem").toBe(true);
+  expect(frames.every((frame) => frame.emblem === null && frame.word === null), "the plain speed step shows no emblem or word").toBe(true);
+  const last = frames.at(-1)!;
+  const badge = last.badge;
+  expect(badge, "the speed badge is laid out").not.toBeNull();
+  if (!badge) return;
+  const target = centerOf(badge.box);
+  const glowing = frames.filter((frame) => frame.glow !== null && frame.glow.opacity > 0.2);
+  expect(glowing.length, "the badge glows").toBeGreaterThan(0);
+  for (const frame of glowing) {
+    expect(distance(centerOf(frame.glow!.box), target), `the glow sits on the badge at ${frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(3);
+    expect(frame.badges, `the badge stays visible while it glows at ${frame.time.toFixed(0)}ms`).toBe(1);
+  }
+  expect(Math.max(...glowing.map((frame) => frame.glow!.opacity)), "the glow lights up").toBeGreaterThan(0.5);
+}
+
+/** Afterwards: no cue is left, and the row's home badge is drawn exactly once with the right accessible name. */
+async function expectAfterwards(page: Page, frames: FrameSample[], scene: MomentScene, expected: MomentExpectation): Promise<void> {
+  await expect(page.locator(CUE)).toHaveCount(0);
+  const last = frames.at(-1)!;
+  expect(last.cue, "the cue ended").toBe(false);
+  expect(last.emblem, "no emblem is left").toBeNull();
+  expect(last.word, "no word is left").toBeNull();
+  expect(last.glow, "no glow is left").toBeNull();
+  const designation = expected.designation;
+  const ariaLabel = expected.badgeAriaLabel;
+  if (designation === null || ariaLabel === null) {
+    expect(last.designations, "a row with no home badge leaves none").toBe(0);
+    expect(await drawnBadges(page, "[data-designation]"), "no designation badge is drawn").toEqual([]);
+    return;
+  }
+  expect(last.badges, `the home badge is drawn once in ${scene.slot}'s HUD`).toBe(1);
+  expect(last.designations, "the home badge is the only designation badge drawn").toBe(1);
+  const scope = scene.slot === "table"
+    ? `[data-designation="${designation}"]`
+    : `[data-player-hud="${scene.slot}"] [data-designation="${designation}"]`;
+  const scoped = await drawnBadges(page, scope);
+  expect(scoped, `${scene.slot}'s home badge after the cue`).toHaveLength(1);
+  expect(scoped[0]!.ariaLabel, "the badge's accessible name").toBe(ariaLabel);
+  const everywhere = await drawnBadges(page, `[data-designation="${designation}"]`);
+  expect(everywhere, "the badge is visible exactly once afterwards").toHaveLength(1);
+  expect(everywhere[0]!.ariaLabel, "the one visible badge's accessible name").toBe(ariaLabel);
+}
+
+async function runRow(page: Page, row: TableRow, touch: boolean): Promise<void> {
+  const scene: MomentScene | undefined = MOMENT_SCENES[row.kind];
+  expect(scene, `a scene that reaches ${row.kind}`).toBeDefined();
+  if (!scene) return;
+  const expected = expectationOf(scene, row);
+  await loadScene(page, scene);
+  await prepareScene(page, scene.board, touch);
+  await startRecording(page, { moment: row.kind, slot: scene.slot, designation: expected.designation });
+  await resolveUntilCue(page, row.kind);
+  await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
+  await page.waitForTimeout(150);
+  const frames = await stopRecording(page);
+  expect(frames.length, "frames were recorded").toBeGreaterThan(0);
+  if (expected.landing === "glow") expectGlow(frames, expected);
+  else if (expected.landing === "fade") expectFade(frames, expected);
+  else expectGlide(frames, expected);
+  await expectAfterwards(page, frames, scene, expected);
+}
+
+for (const layout of LAYOUTS) {
+  test.describe(`the big moments on a ${layout.name}`, () => {
+    test.use({
+      actionTimeout: 15_000, viewport: layout.viewport, hasTouch: layout.hasTouch, isMobile: layout.isMobile,
+      deviceScaleFactor: layout.deviceScaleFactor,
+    });
+    for (const row of ROWS) {
+      test(`${row.kind}: big emblem, landing, one badge`, async ({ page }) => {
+        await runRow(page, row, layout.hasTouch);
+      });
+    }
+  });
+}
+
+test("every row of the moment table has a scene", () => {
+  expect(ROWS.length, "the moment table has rows").toBeGreaterThan(0);
+  const scenes: Partial<Record<string, MomentScene>> = MOMENT_SCENES;
+  expect(ROWS.filter((row) => scenes[row.kind] === undefined).map((row) => row.kind), "rows with no scene").toEqual([]);
+  expect(Object.keys(MOMENT_SCENES).filter((kind) => !ROWS.some((row) => row.kind === kind)), "scenes with no table row").toEqual([]);
+  for (const row of ROWS) {
+    const scene = scenes[row.kind];
+    if (!scene) continue;
+    expect(scene.kind, `${row.kind}'s scene reaches its own row`).toBe(row.kind);
+    if (row.token) expect(typeof MOMENT_ART_URLS[row.token], `token art mock for ${row.kind}`).toBe("string");
+    if (row.kind === "ringTemptsYou") expect(scene.level, "the Ring's level").toBeGreaterThan(0);
+    if (row.designation === "speed") expect(scene.badgeValue, "the speed the badge shows").toBeGreaterThan(0);
+    expect(expectationOf(scene, row).word.length, `${row.kind}'s word and picture resolve`).toBeGreaterThan(0);
+    // Day and night belong to the table; every other row's cue is a seat's.
+    expect(scene.slot === "table", `${row.kind} lands on ${row.designation === "dayNight" ? "the table" : "a seat"}`)
+      .toBe(row.designation === "dayNight");
+  }
+});

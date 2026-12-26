@@ -243,6 +243,12 @@ export function courtState(seats: number): Record<string, unknown> {
 
 type Preferences = { animationSpeedMultiplier?: number; [key: string]: unknown };
 
+/** Token art sidecars a spec can serve with the board: the designation token lookups, and one blank bitmap for every CDN URL. */
+export interface SaveArt {
+  scryfallData: Record<string, unknown>;
+  tokenImages?: Record<string, unknown>;
+}
+
 /** Load a scene through the shipped Load Game State UI and wait for the board. */
 export async function openScene(page: Page, scene: PhoneScene, seats: number, layout: "auto" | "split" = "auto", preferences: Preferences = {}): Promise<void> {
   await openSave(page, JSON.stringify(sceneState(scene, seats)), layout, preferences);
@@ -251,12 +257,19 @@ export async function openScene(page: Page, scene: PhoneScene, seats: number, la
 /** Load a saved game through the same UI. Nothing moves, unless `preferences` sets an animation speed. */
 export async function openSave(
   page: Page, save: string, layout: "auto" | "split" = "auto", preferences: Preferences = {}, cardData: Record<string, unknown> = database,
+  art?: SaveArt,
 ): Promise<void> {
   await page.emulateMedia({ reducedMotion: (preferences.animationSpeedMultiplier ?? 0) > 0 ? "no-preference" : "reduce" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: cardData }));
-  await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
+  await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: art?.scryfallData ?? {} }));
+  await page.route("**/scryfall-token-images.json", (route) => route.fulfill({ json: art?.tokenImages ?? {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   await page.route("https://api.scryfall.com/**", (route) => route.fulfill({ json: { object: "list", total_cards: 0, has_more: false, data: [] } }));
+  if (art) {
+    // Every designation picture is the same tiny bitmap: the client needs it decoded, not its art.
+    const bitmap = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.route("https://cards.scryfall.io/**", (route) => route.fulfill({ contentType: "image/png", body: bitmap }));
+  }
   await page.addInitScript(([multiplayerBoardLayout, preferences]) => {
     localStorage.setItem("phase-preferences", JSON.stringify({
       version: 42,
