@@ -159,7 +159,7 @@ async function tapThroughCityBlessing(page: Page): Promise<void> {
     const label = document.querySelector('[data-moment-cue="cityBlessing"][data-moment-phase="label"]');
     if (!label || Number(getComputedStyle(label).opacity) < 0.9) return null;
     const trigger = button.getBoundingClientRect();
-    for (const ink of label.querySelectorAll("[data-moment-emblem], [data-moment-word]")) {
+    for (const ink of Array.from(label.querySelectorAll("[data-moment-emblem], [data-moment-word]"))) {
       const bounds = ink.getBoundingClientRect();
       const left = Math.max(trigger.left, bounds.left);
       const right = Math.min(trigger.right, bounds.right);
