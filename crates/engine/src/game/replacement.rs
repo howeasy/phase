@@ -1521,6 +1521,11 @@ pub(crate) fn abandon_departed_substitute_continuation(
 /// The substitute is found by a surviving player's draw still in flight beneath it, or,
 /// once that draw has finished, by the leaver's own replacement continuation.
 ///
+/// A token copy's as-enters choice (CR 614.12a) is no such substitute, though its
+/// continuation is the token controller's: Saw in Half asks the creature's controller
+/// inside its caster's resolution. That token and its copy batch go as a whole
+/// (`stack::abandon_active_resolution_carrier`).
+///
 /// Read it before the departure takes the leavers' objects off the stack: an ability a
 /// leaver controls ceases to exist, with everything it still owed. A staged payment
 /// re-materializes its own draws (`payment_transaction::settle_after_outside_action`).
@@ -1546,7 +1551,11 @@ pub(crate) fn departed_choice_sits_in_surviving_work(
         {
             false
         }
-        Some(_) => surviving_draw || state.active_replacement_tail_belongs_to(leaving),
+        Some(_) => {
+            surviving_draw
+                || (state.active_replacement_tail_belongs_to(leaving)
+                    && !state.active_replacement_tail_is_a_copy_token_entry())
+        }
         None => surviving_draw,
     }
 }
@@ -4075,6 +4084,7 @@ fn prevention_shield_route(
 
 /// CR 614.5 + CR 614.9: split an exact, validated share after marking the
 /// replacement. Both portions inherit the entire history of this occurrence.
+/// The child retains the parent's source incarnation and its recorded name for loss attribution.
 fn split_redirect(
     event: &mut ProposedEvent,
     destination: TargetRef,
@@ -7054,6 +7064,7 @@ fn lose_life_applier(
             amount,
             applied,
             damage_source,
+            dealer,
         } = event
         else {
             return ApplyResult::Modified(event);
@@ -7073,6 +7084,7 @@ fn lose_life_applier(
             amount: new_amount,
             applied,
             damage_source,
+            dealer,
         });
     }
 
@@ -7086,6 +7098,7 @@ fn lose_life_applier(
                 amount,
                 applied,
                 damage_source,
+                dealer,
             },
             Effect::LoseLife {
                 amount: replacement_amount,
@@ -7099,6 +7112,7 @@ fn lose_life_applier(
                     amount: new_amount,
                     applied: applied.clone(),
                     damage_source: *damage_source,
+                    dealer: *dealer,
                 });
             }
         }
@@ -17482,6 +17496,23 @@ pub(super) fn current_self_enter_replacement_choice(
         })
         .find(|ability| matches!(&*ability.effect, Effect::Choose { persist: true, .. }))
         .cloned()
+}
+
+/// CR 614.12a + CR 707.6: [`current_self_enter_replacement_choice`], only when it
+/// is "as this enters, choose a color".
+pub(super) fn current_self_enter_color_choice(
+    state: &GameState,
+    source_id: ObjectId,
+) -> Option<AbilityDefinition> {
+    current_self_enter_replacement_choice(state, source_id).filter(|choice| {
+        matches!(
+            &*choice.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::Color { .. },
+                ..
+            }
+        )
+    })
 }
 
 /// CR 614.1c + CR 607.2d: the linked-path choice, without the counter tail the
@@ -28798,6 +28829,7 @@ mod tests {
                     amount: 1,
                     applied: HashSet::new(),
                     damage_source: Default::default(),
+                    dealer: Default::default(),
                 },
                 vec![
                     ReplacementEvent::LoseLife,
@@ -30878,6 +30910,7 @@ mod tests {
             amount,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            dealer: Default::default(),
         }
     }
 
@@ -42059,6 +42092,7 @@ mod tests {
             amount: 3,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            dealer: Default::default(),
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);
@@ -42127,6 +42161,7 @@ mod tests {
                         amount: 3,
                         applied: HashSet::new(),
                         damage_source: Default::default(),
+                        dealer: Default::default(),
                     },
                     &mut events,
                 );
@@ -42163,6 +42198,7 @@ mod tests {
                 amount: 3,
                 applied: HashSet::new(),
                 damage_source: Default::default(),
+                dealer: Default::default(),
             },
             &mut events,
         );
@@ -42194,6 +42230,7 @@ mod tests {
                 amount: 3,
                 applied: HashSet::new(),
                 damage_source: Default::default(),
+                dealer: Default::default(),
             },
             &mut events,
         );
@@ -42238,6 +42275,7 @@ mod tests {
             amount: 3,
             applied: HashSet::new(),
             damage_source: Default::default(),
+            dealer: Default::default(),
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);

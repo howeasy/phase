@@ -12,7 +12,9 @@ use crate::types::ability::{ControllerRef, FilterProp, TargetFilter, TypedFilter
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::CounterType;
 use crate::types::events::{GameEvent, LossReason};
-use crate::types::game_state::{GameState, WaitingFor, ZoneChangeAnnouncement};
+use crate::types::game_state::{
+    CommanderDamageEntry, GameState, WaitingFor, ZoneChangeAnnouncement,
+};
 use crate::types::identifiers::ObjectId;
 use crate::types::match_config::MatchPhase;
 use crate::types::player::PlayerId;
@@ -81,7 +83,7 @@ fn has_siege_type(obj: &crate::game::game_object::GameObject) -> bool {
 /// of them, a behavior change with nothing to do with an in-flight ENTRY. It
 /// also cannot express the other half of this gate: `pending_replacement`, which
 /// is a parked event rather than a `WaitingFor` variant at all.
-fn mid_resolution_entry_pauses_sba(state: &GameState) -> bool {
+pub(super) fn mid_resolution_entry_pauses_sba(state: &GameState) -> bool {
     // CR 704.4: a resolution carrier that is paused on a player prompt (an
     // "each opponent may sacrifice" fan-out waiting on the next opponent, for
     // instance) is reached only by the player-loss safety net in
@@ -383,6 +385,9 @@ fn run_state_based_action_iterations(
         if mid_resolution_entry_pauses_sba(state) {
             return (DepartureResume::Settled, performed || any_performed);
         }
+
+        // Not before the guard above: a resolution paused there is one event still under way.
+        super::game_record::forget_loss_notes(state);
 
         // CR 903.9a: A commander in graveyard or exile (since last SBA check) may
         // be put into the command zone by its owner. This pauses the SBA loop to
@@ -1023,19 +1028,26 @@ fn check_commander_zone_return(state: &mut GameState) {
     }
 }
 
-/// CR 704.6c: A player dealt 21+ combat damage by the same commander loses.
-/// Pure collector (see `collect_life_losers`).
-fn collect_commander_damage_losers(state: &GameState) -> Vec<PlayerId> {
-    let threshold = match state.format_config.commander_damage_threshold {
-        Some(t) => t as u32,
-        None => return Vec::new(), // Not a Commander format
-    };
-
-    // CR 104.3b: Skip players protected by CantLoseTheGame.
+/// CR 704.6c + CR 903.10a: every commander that has dealt a player enough combat
+/// damage to lose to it. None in a format without that loss condition.
+pub(super) fn commander_damage_at_limit(
+    state: &GameState,
+) -> impl Iterator<Item = &CommanderDamageEntry> {
+    let limit = state
+        .format_config
+        .commander_damage_threshold
+        .map(u32::from);
     state
         .commander_damage
         .iter()
-        .filter(|entry| entry.damage >= threshold)
+        .filter(move |entry| limit.is_some_and(|limit| entry.damage >= limit))
+}
+
+/// CR 704.6c: A player dealt 21+ combat damage by the same commander loses.
+/// Pure collector (see `collect_life_losers`).
+fn collect_commander_damage_losers(state: &GameState) -> Vec<PlayerId> {
+    // CR 104.3b: Skip players protected by CantLoseTheGame.
+    commander_damage_at_limit(state)
         .map(|entry| entry.player)
         .filter(|pid| !state.eliminated_players.contains(pid))
         .filter(|pid| !player_has_cant_lose(state, *pid))
