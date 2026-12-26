@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectReach44 } from "./hitTargetReach";
-import { BOLT_SAVE, courtState, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges } from "./phoneLayoutState";
+import { BOLT_SAVE, courtState, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges, withCopyEnchantmentChoice, withCurseOn, withLifeTotal, withPlatinumAngel, withPlayableBolt } from "./phoneLayoutState";
 
 // Phone layout at the four phone gate sizes, touch, real WASM engine and real layout. Two things are checked:
 // - what a phone player must reach is on screen and is at least 44x44 to a finger (a control's hit area may reach past
@@ -190,7 +190,9 @@ async function seatBadges(page: Page, seat: number, withLife = true) {
         if (getComputedStyle(node).overflowX !== "visible" && !within(box, node.getBoundingClientRect())) wrong.push(`${name} is cut`);
       }
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-      if (!hit || !element.contains(hit)) wrong.push(`${name} is covered`);
+      // An inert "+N" lets a tap through to the tab or seat under it, so the point lands on one of its own parents.
+      const through = getComputedStyle(element).pointerEvents === "none" && !!hit && hud.contains(hit) && hit.contains(element);
+      if (!hit || (!element.contains(hit) && !through)) wrong.push(`${name} is covered`);
       return box;
     };
     const label = (element: Element) => (element.getAttribute("aria-label") ?? "").split(/[,.]/)[0];
@@ -208,6 +210,44 @@ async function seatBadges(page: Page, seat: number, withLife = true) {
     }
     return { wrong: [...new Set(wrong)], badges: drawn.map(label), height: hud.getBoundingClientRect().height };
   }, withLife);
+}
+
+/** The badges of an opponent tab that lie over its portrait tile. */
+async function badgesOverTile(page: Page, seat: number) {
+  const tab = page.locator(`[data-player-hud="${seat}"]`).filter({ has: page.locator("[data-opponent-tab-tile]") });
+  await expect(tab).toBeVisible();
+  await expect(tab.getByRole("img", { name: /^3 poison counters/ })).toBeVisible();
+  return tab.evaluate((tab) => {
+    const tile = tab.querySelector("[data-opponent-tab-tile]")!.getBoundingClientRect();
+    return Array.from(tab.querySelectorAll('[role="img"], [role="button"][aria-label^="More badges"]')).filter((badge) => {
+      const box = badge.getBoundingClientRect();
+      return box.width > 0 && box.left < tile.right - 0.5 && box.right > tile.left + 0.5 && box.top < tile.bottom - 0.5 && box.bottom > tile.top + 0.5;
+    }).map((badge) => badge.getAttribute("aria-label"));
+  });
+}
+
+/** How far a split header's badges reach below it, where the seat's hand is drawn over them. */
+function badgesBelowHeader(page: Page, seat: number) {
+  return page.getByTestId(`opponent-seat-header-${seat}`).evaluate((header) => {
+    const bottom = header.getBoundingClientRect().bottom;
+    const boxes = Array.from(header.querySelectorAll('[role="img"], [role="button"][aria-label^="More badges"]'), (badge) => badge.getBoundingClientRect());
+    return Math.max(0, ...boxes.filter((box) => box.width > 0).map((box) => box.bottom - bottom));
+  });
+}
+
+/** Whether the "Next up" pill lies over a split header's name. */
+async function nameUnderNextUp(page: Page, seat: number) {
+  const header = page.getByTestId(`opponent-seat-header-${seat}`);
+  await expect(header.locator("[data-next-up]")).toBeVisible();
+  return header.evaluate((header) => {
+    const pill = header.querySelector("[data-next-up]")!.getBoundingClientRect();
+    const name = header.querySelector("[data-seat-name]")!;
+    const box = name.getBoundingClientRect();
+    if (box.top >= name.parentElement!.getBoundingClientRect().bottom - 1) return false;
+    // The capitals fill the middle of the line box; the rest is leading.
+    const top = box.top + box.height * 0.2;
+    return pill.left < box.right - 0.5 && pill.right > box.left + 0.5 && pill.bottom > top + 0.5;
+  });
 }
 
 /** The settled roll with commander names: how the long names end, whether every part is on screen, and its rows. */
@@ -378,6 +418,13 @@ for (const { width, height } of PHONES) {
             });
             expect(sliver, `seat ${seat}'s name`).toBe(false);
           }
+          if (layout === "split") {
+            if (seat === 1) expect(await nameUnderNextUp(page, seat), `seat ${seat}'s name`).toBe(false);
+            expect(await badgesBelowHeader(page, seat), `seat ${seat}'s badges`).toBeLessThanOrEqual(0.5);
+          }
+          if (place === "the opponent tabs" && load === "many") {
+            expect(await badgesOverTile(page, seat), `seat ${seat}'s portrait`).toEqual([]);
+          }
           if (load === "one") {
             expect(badges).toEqual(["Monarch"]);
             continue;
@@ -394,6 +441,52 @@ for (const { width, height } of PHONES) {
       });
     }
 
+    test("a cursed opponent's tab keeps its badges off the portrait, and an out player's tab draws none", async ({ page }) => {
+      const state = withCurseOn(withBadges(sceneState("board", 8), [1, 2, 3], "many"), 2);
+      const out = (state.players as Array<{ id: number; is_eliminated?: boolean }>).find((player) => player.id === 3)!;
+      out.is_eliminated = true;
+      // A player who has left the game takes their permanents with them.
+      const objects = state.objects as Record<string, { owner: number }>;
+      const battlefield = (state.battlefield as number[]).filter((id) => objects[id].owner !== 3);
+      const remaining = Object.fromEntries(Object.entries(objects).filter(([, object]) => object.owner !== 3));
+      await openSave(page, JSON.stringify({ ...state, objects: remaining, battlefield, eliminated_players: [3] }), "auto");
+      await settled(page);
+      await expect(page.getByTestId("opponent-aura-badge-2")).toBeVisible();
+      for (const seat of [1, 2]) expect(await badgesOverTile(page, seat), `seat ${seat}'s portrait`).toEqual([]);
+      const outTab = page.locator('button[data-player-hud="3"]').filter({ has: page.locator("[data-opponent-tab-tile]") });
+      await expect(outTab).toBeVisible();
+      await expect(outTab).toBeDisabled();
+      await expect(outTab.getByRole("img", { name: /^3 poison counters/ })).toHaveCount(0);
+    });
+
+    if (width === 375) for (const { seats, count } of [{ seats: 4, count: 2 }, { seats: 8, count: 1 }]) test(`${seats}-player tabs leave room for ${count} Aura and two-digit poison`, async ({ page }) => {
+      const badged = withBadges(withBadges(sceneState("board", seats), [1], "many"), [2], "many", 10);
+      const state = withPlatinumAngel(withCurseOn(withCurseOn(badged, 1, count), 2, count), 2);
+      await openSave(page, JSON.stringify(state));
+      await settled(page);
+      const tabs = page.locator("[data-opponent-strip] > button[data-player-hud]");
+      await expect(tabs).toHaveCount(seats - 1);
+      if (seats === 4) {
+        for (const opponent of await tabs.all()) await expectOnScreen(page, opponent, "opponent tab");
+        await expectOnScreen(page, page.locator("[data-opponent-strip] > button").last(), "last strip control");
+      }
+      const tab = page.locator('[data-player-hud="2"]').filter({ has: page.getByTestId("opponent-aura-badge-2") });
+      const aura = tab.getByTestId("opponent-aura-badge-2");
+      await expect(aura).toBeVisible();
+      await expect(aura).toHaveAccessibleName(`${count} enchantment${count === 1 ? "" : "s"} on this player`);
+      await expect(tab.getByRole("img", { name: /^10 poison counters/ })).toBeVisible();
+      await expect(tab.locator("[data-hud-more] [role='button']")).toBeVisible();
+      expect(await aura.evaluate((control) => {
+        const face = control.getBoundingClientRect();
+        return Array.from(control.closest("[data-player-hud]")!.querySelectorAll('[data-hud-badges] [role="img"], [data-hud-more] [role="button"]'))
+          .filter((badge) => {
+            const box = badge.getBoundingClientRect();
+            return box.width > 0 && box.height > 0 && box.left < face.right && box.right > face.left
+              && box.top < face.bottom && box.bottom > face.top;
+          }).map((badge) => badge.getAttribute("aria-label"));
+      })).toEqual([]);
+    });
+
     test("+N on a split header opens the badges behind it, each with its explanation", async ({ page }) => {
       await openSave(page, JSON.stringify(withBadges(sceneState("board", 8), [2], "many")), "split");
       const header = page.getByTestId("opponent-seat-header-2");
@@ -406,14 +499,29 @@ for (const { width, height } of PHONES) {
       await expect(page.getByRole("tooltip").filter({ visible: true })).toHaveCount(1);
     });
 
-    test("a tap on +N picks the seat while the seat is a target", async ({ page }) => {
-      await openSave(page, JSON.stringify(withBadges(sceneState("target", 8), [2], "many")), "split");
-      const more = page.getByTestId("opponent-seat-header-2").locator("[aria-label^='More badges']");
+    // At 568x320 the prompt can cover this header. Exercise the header hit at the other gate sizes.
+    if (height > 320) test("a tap on +N picks the seat while the seat is a target", async ({ page }) => {
+      await openSave(page, JSON.stringify(withPlayableBolt(withBadges(sceneState("target", 8), [2], "many"))), "split");
+      await settled(page);
+      const header = page.getByTestId("opponent-seat-header-2");
+      const more = header.locator("[aria-label^='More badges']");
       await expect(more).toBeVisible();
-      expect(await more.evaluate((chip) => {
-        const box = chip.getBoundingClientRect();
-        return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.hasAttribute("data-hud-target");
-      })).toBe(true);
+      const { x, y, landsOnSeat } = await more.evaluate((chip) => {
+        const { left, top, width, height } = chip.getBoundingClientRect();
+        const x = left + width / 2, y = top + height / 2;
+        const hit = document.elementFromPoint(x, y)?.closest("button");
+        return {
+          x, y,
+          landsOnSeat: !!hit && hit === chip.closest("[data-player-hud]")?.querySelector("[data-hud-target]"),
+        };
+      });
+      expect(landsOnSeat).toBe(true);
+      await page.touchscreen.tap(x, y);
+      // Lightning Bolt leaves the target prompt and goes on the stack naming this seat.
+      await expect(header.locator("button[data-hud-target]")).toHaveCount(0);
+      await expect.poll(async () => (await savedGame(page)).stack.map((entry) =>
+        entry.kind.type === "Spell" ? entry.kind.data.ability?.targets : undefined))
+        .toEqual([[{ Player: 2 }]]);
     });
 
     test("a revealed library is 44px to a finger, and a tap beside its face opens the viewer", async ({ page }) => {
@@ -917,6 +1025,319 @@ test.describe("phone 320x568", () => {
   });
 });
 
+async function readOpponentHud(hud: Locator) {
+  return hud.evaluate((hud) => {
+    const box = hud.getBoundingClientRect();
+    const tab = hud.matches("button[data-player-hud]");
+    const controls = {
+      portrait: "[data-opponent-tab-tile], [data-hud-name-row] > [aria-hidden]",
+      name: "[data-opponent-tab-name], [data-hud-name-row] > [title]",
+      heart: "[data-life-total] > svg",
+      life: "[data-life-total] > span",
+      kick: '[title="Kick player (forfeit)"]',
+      connection: '[title="Connected"], [title="Disconnected"]',
+    };
+    const painted = (node: Element) => {
+      const face = node.getBoundingClientRect();
+      const ring = node.matches("[data-hud-corner-aura]") ? 2 : 1;
+      return new DOMRect(face.x - ring, face.y - ring, face.width + 2 * ring, face.height + 2 * ring);
+    };
+    const overlaps = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const problems: string[] = [];
+    const badgeSelector = '[data-hud-corner-aura], [data-hud-badge] [role="img"], [data-hud-badge] button, [data-hud-more] [role="button"]';
+    const visible = (el: Element) => {
+      const face = el.getBoundingClientRect();
+      return face.width > 0 && face.height > 0;
+    };
+    const badges = Array.from(hud.querySelectorAll(badgeSelector)).filter(visible);
+    const controlNames: string[] = [];
+    let readableName = false;
+    for (const [name, selector] of Object.entries(controls)) {
+      const el = hud.querySelector(selector);
+      if (!el || !visible(el)) continue;
+      controlNames.push(name);
+      const face = el.getBoundingClientRect();
+      if (name === "name" && el instanceof HTMLElement) {
+        // A short name can fit in full. A longer one needs room for letters and an ellipsis.
+        const style = getComputedStyle(el);
+        readableName = style.visibility === "visible"
+          && el.clientWidth >= Math.min(el.scrollWidth, Math.ceil(2 * parseFloat(style.fontSize)));
+      }
+      if (tab && (face.left < box.left || face.right > box.right || face.top < box.top || face.bottom > box.bottom)) {
+        problems.push(name + " is outside the tab");
+      }
+      if (tab && Math.abs((face.top + face.bottom - box.top - box.bottom) / 2) > 2) {
+        problems.push(name + " is on a separate line");
+      }
+      for (const badge of badges) {
+        if (overlaps(face, painted(badge))) problems.push(badge.getAttribute("aria-label") + " overlaps " + name);
+      }
+    }
+    if (tab) {
+      const neighbours = Array.from(hud.parentElement!.querySelectorAll("button[data-player-hud]"))
+        .filter((other) => other !== hud)
+        .flatMap((other) => Array.from(other.querySelectorAll(badgeSelector)).filter(visible).map(painted));
+      for (const badge of badges) {
+        const face = painted(badge);
+        if (face.left <= 0 || face.right >= innerWidth) problems.push("badge touches the screen edge");
+        if (face.bottom - box.bottom > 17) problems.push("badge hangs more than 17px");
+        if (neighbours.some((other) => overlaps(face, other)
+          || (face.top < other.bottom && face.bottom > other.top && (face.left === other.right || face.right === other.left)))) {
+          problems.push("badge touches a neighbouring row");
+        }
+      }
+    }
+    return { height: box.height, controls: controlNames, problems, readableName };
+  });
+}
+
+const phoneTabs = (page: Page) => page.locator("[data-opponent-strip] > button[data-player-hud]");
+const seatTab = (page: Page, seat: number) =>
+  page.locator(`[data-opponent-strip] > button[data-player-hud="${seat}"]`);
+const TAB_PHONES = [{ width: 320, height: 568 }, { width: 360, height: 800 }, { width: 390, height: 844 }];
+
+for (const { width, height } of TAB_PHONES) {
+  test.describe(`phone ${width}x${height} opponent tabs`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+
+    for (const seats of [2, 4]) test(`${seats} players keep HUD height and opponent card sizes with 0, 1, 2 and 9 Auras`, async ({ page }) => {
+      const players = seats === 4 ? [1, 2, 3] : [1];
+      const state = players.reduce((state, seat) => withLifeTotal(state, seat, 104), sceneState("board", seats));
+      const base = {
+        ...state, monarch: 1, initiative: 1,
+        players: (state.players as Array<{ id: number }>).map((player) =>
+          players.includes(player.id) ? { ...player, poison_counters: 3 } : player),
+      };
+      const snapshots = [];
+      for (const count of [0, 1, 2, 9]) {
+        // The first opponent carries crown, shield, poison and Aura. Other tabs still draw badges,
+        // so testing for neighbouring row contact cannot pass with an empty neighbouring rail.
+        const save = players.reduce((state, seat) => withCurseOn(state, seat, count), base as Record<string, unknown>);
+        await openSave(page, JSON.stringify(save), "auto", { multiplayerBoardLayout: "focused" });
+        const huds = seats === 4 ? phoneTabs(page) : page.locator('[data-player-hud="1"] [data-hud-plate]');
+        await expect(huds).toHaveCount(seats - 1);
+        const auraName = `${count} enchantment${count === 1 ? "" : "s"} on this player`;
+        for (const hud of await huds.all()) {
+          await expect(hud.locator("[data-life-total] > span")).toHaveText("104");
+          const aura = hud.getByRole("button", { name: /enchantments? on this player/ });
+          await expect(aura).toHaveCount(count ? 1 : 0);
+          if (count) {
+            await expect(aura).toBeVisible();
+            await expect(aura).toHaveAccessibleName(auraName);
+          }
+        }
+        await settled(page);
+        if (seats === 4) {
+          for (const seat of players) {
+            const row = seatTab(page, seat).locator("[data-hud-badges]");
+            await expect(row.getByRole("img", { name: /^3 poison counters/ })).toBeVisible();
+            if (count) {
+              await expect(row).toHaveClass(/hud-tab-badges-hanging/);
+              await expect(row.locator(":scope > :last-child").getByTestId(`opponent-aura-badge-${seat}`)).toBeVisible();
+            }
+          }
+          // At the minimum width, the reference load fits all four chips without using +N.
+          if (width === 320 && count === 2) {
+            await expect(seatTab(page, 1).getByRole("img", { name: "Monarch" })).toBeVisible();
+            await expect(seatTab(page, 1).getByRole("img", { name: "Initiative" })).toBeVisible();
+            await expect(seatTab(page, 1).locator("[data-hud-more]")).toHaveCount(0);
+          }
+        }
+        const readings = await Promise.all((await huds.all()).map(readOpponentHud));
+        for (const reading of readings) {
+          expect(reading.problems, `with ${count} Auras`).toEqual([]);
+          if (width === 390 && (seats === 2 || count > 0)) {
+            expect(reading.readableName, `390px opponent name with ${count} Auras`).toBe(true);
+          }
+          if (seats === 4) {
+            expect(reading.height).toBe(30);
+            expect(reading.controls).toEqual(expect.arrayContaining(["portrait", "heart", "life"]));
+          }
+        }
+        const cards = await page.locator('[data-play-surface="1"] [data-object-id]').evaluateAll((elements) =>
+          elements.flatMap((el) => {
+            const { width, height } = el.getBoundingClientRect();
+            return width && height ? [[el.getAttribute("data-object-id"), width, height]] : [];
+          }),
+        );
+        expect(cards.length, "the measured opponent has laid-out cards").toBeGreaterThan(0);
+        snapshots.push({ heights: readings.map(({ height }) => height), cards });
+        if (seats === 2 && count === 2) {
+          await huds.getByRole("button", { name: auraName }).tap();
+          const dialog = page.getByRole("dialog").filter({ has: page.getByRole("img", { name: "Curse of Bloodletting", exact: true }) });
+          await expect(dialog.getByRole("img", { name: "Curse of Bloodletting", exact: true })).toHaveCount(2);
+        }
+      }
+      for (const snapshot of snapshots.slice(1)) expect(snapshot).toEqual(snapshots[0]);
+    });
+
+    if (width === 390) test("all three opponent names are readable on the four-player board", async ({ page }) => {
+      await openScene(page, "board", 4, "auto", { multiplayerBoardLayout: "focused" });
+      await expect(phoneTabs(page)).toHaveCount(3);
+      await settled(page);
+      for (const tab of await phoneTabs(page).all()) {
+        const geometry = await readOpponentHud(tab);
+        expect(geometry.readableName).toBe(true);
+        expect(geometry.problems).toEqual([]);
+      }
+    });
+
+    if (width === 320) test("a hanging monarch has its inline hit area in clear space", async ({ page }) => {
+      const state = sceneState("board", 4);
+      // An empty focused battlefield provides clear space for the full target extension.
+      const objects = state.objects as Record<number, { controller: number }>;
+      const original = state.battlefield as number[];
+      const removed = new Set(original.filter((id) => objects[id].controller === 1));
+      const battlefield = original.filter((id) => !removed.has(id));
+      const remaining = Object.fromEntries(Object.entries(objects).filter(([id]) => !removed.has(Number(id))));
+      const save = withCurseOn({ ...state, objects: remaining, battlefield, initiative: 1 }, 1, 2);
+      await openSave(page, JSON.stringify(save), "auto", { multiplayerBoardLayout: "focused", followActiveOpponent: false });
+      const row = seatTab(page, 1).locator(".hud-tab-badges-hanging");
+      const crown = row.getByRole("img", { name: "Monarch", exact: true });
+      await expect(crown).toBeVisible();
+      await settled(page);
+      const hit = await crown.evaluate((chip) => {
+        const target = chip.closest("[data-owns-tap]")!;
+        const box = chip.getBoundingClientRect();
+        let area = 0;
+        let stolen = 0;
+        for (let x = box.left + 0.125; x < box.right; x += 0.25) {
+          for (let y = box.top + 0.25; y < box.top + 48; y += 0.5) {
+            const [first, ...behind] = document.elementsFromPoint(x, y);
+            if (!first || !target.contains(first)) continue;
+            area += 0.125;
+            if (behind.some((el) => el.closest("[data-object-id]"))) stolen++;
+          }
+        }
+        return { area, stolen, x: box.left + box.width / 2, y: box.bottom + 1, faceHeight: box.height };
+      });
+      expect(hit.faceHeight).toBeLessThan(17);
+      // Sampling can lose an edge cell. The main inline target is 24 × 24 CSS pixels.
+      expect(hit.area, "reachable square pixels").toBeGreaterThanOrEqual(572);
+      expect(hit.stolen).toBe(0);
+      await page.touchscreen.tap(hit.x, hit.y);
+      await expect(page.getByRole("tooltip").filter({ hasText: /monarch/i })).toBeVisible();
+    });
+
+    test("an Aura-only row and the portrait each own their tap", async ({ page }) => {
+      await openSave(page, JSON.stringify(withCurseOn(sceneState("board", 4), 2, 2)), "auto", {
+        multiplayerBoardLayout: "focused", followActiveOpponent: false,
+      });
+      const tab = seatTab(page, 2);
+      const row = tab.locator("[data-hud-badges]");
+      const aura = row.getByTestId("opponent-aura-badge-2");
+      const focused = page.locator("[data-focused-opponent] [data-play-surface]");
+      await expect(focused).toHaveAttribute("data-play-surface", "1");
+      await expect(aura).toBeVisible();
+      await expect(row).toHaveClass(/hud-tab-badges-hanging/);
+      await expect(row.locator(":scope > *")).toHaveCount(1);
+      await settled(page);
+      await tab.locator("[data-opponent-tab-tile]").tap();
+      await expect(focused).toHaveAttribute("data-play-surface", "2");
+      await aura.tap();
+      const cards = page.getByRole("img", { name: "Curse of Bloodletting", exact: true });
+      const dialog = page.getByRole("dialog").filter({ has: cards });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("img", { name: "Curse of Bloodletting", exact: true })).toHaveCount(2);
+    });
+  });
+}
+
+test.describe("320px P2P host opponent tabs", () => {
+  test.use({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+
+  test("a narrow host tab keeps its online controls clear of life and two Auras", async ({ page }) => {
+    const seat = 2;
+    const state = withLifeTotal(withCurseOn(sceneState("board", 4), seat, 2), seat, 104);
+    await openSave(page, JSON.stringify(state), "auto", { multiplayerBoardLayout: "focused" });
+    // Resume the real P2P host tab from the imported save. Only signaling is stubbed.
+    await page.routeWebSocket(/peerjs/, (socket) => {
+      socket.send(JSON.stringify({ type: "OPEN" }));
+      socket.onMessage(() => {});
+    });
+    const gameId = await page.evaluate(async () => {
+      const { id } = JSON.parse(localStorage.getItem("phase-active-game")!) as { id: string };
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      const request = indexedDB.open("phase-game-state", 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const transaction = db.transaction("phase-game-state", "readwrite");
+        transaction.objectStore("phase-game-state").put({
+          gameId: id, roomCode: "AURAS", sessionKey: "phone-host-fixture",
+          useBroker: false, playerTokens: { 0: "phone-host" }, guestDecks: {},
+          kickedTokens: [], eliminatedSeats: [], playerCount: 4,
+          hostDeckData: { main_deck: Array(60).fill("Forest"), sideboard: [], commander: [] },
+          gameStarted: true,
+        }, `phase-p2p-host:${id}`);
+        transaction.oncomplete = () => { db.close(); resolve(); };
+        transaction.onabort = () => { db.close(); reject(transaction.error); };
+      };
+      await promise;
+      localStorage.setItem("phase-active-game", JSON.stringify({ id, mode: "p2p-host", difficulty: "" }));
+      return id;
+    });
+    await page.goto(`/game/${gameId}?mode=p2p-host&players=4`);
+    const tab = page.locator(`[data-opponent-strip] > button[data-player-hud="${seat}"]`);
+    const kick = tab.getByRole("button", { name: `Kick player ${seat + 1}`, exact: true });
+    await expect(kick).toBeVisible();
+    await expect(tab.getByTestId(`opponent-aura-badge-${seat}`)).toHaveAccessibleName("2 enchantments on this player");
+    await expect(tab.locator("[data-life-total]")).toHaveText("104");
+    await settled(page);
+    await expect(tab.getByTitle(/^(Connected|Disconnected)$/)).toHaveCount(0);
+    await expect(tab.locator("[data-life-total] svg")).toBeVisible();
+    await expect(tab.locator("[data-hud-badges]")).toContainText("×2");
+    const geometry = await readOpponentHud(tab);
+    expect(geometry.height).toBe(30);
+    expect(geometry.controls).toEqual(expect.arrayContaining(["portrait", "heart", "life", "kick"]));
+    expect(geometry.problems).toEqual([]);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settled(page);
+    const name = tab.locator("[data-opponent-tab-name]");
+    const label = (await name.textContent())?.trim();
+    expect(label).toBeTruthy();
+    const status = tab.locator("[data-opponent-tab-status]");
+    const statusBox = await status.boundingBox();
+    // Leave a positive sliver of name space even if the fixture's natural room varies.
+    await name.evaluate((element) => { element.style.maxInlineSize = "4px"; });
+    expect(await name.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(0);
+    await expect(name).toHaveCSS("visibility", "hidden");
+    await expect(tab).toHaveAccessibleName(`View ${label}'s board`);
+    expect(await status.boundingBox()).toEqual(statusBox);
+    const squeezed = await readOpponentHud(tab);
+    expect(squeezed.height).toBe(30);
+    expect(squeezed.controls).toEqual(expect.arrayContaining(["portrait", "heart", "life", "kick"]));
+    expect(squeezed.problems).toEqual([]);
+
+    await name.evaluate((element) => { element.style.removeProperty("max-inline-size"); });
+    await page.setViewportSize({ width: 460, height: 844 });
+    await expect(name).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await settled(page);
+    await kick.tap();
+    await expect(page.getByRole("alertdialog", { name: /Kick/i })).toBeVisible();
+  });
+});
+
+test.describe("812x375 opponent tabs", () => {
+  test.use({ viewport: { width: 812, height: 375 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+
+  test("keeps a crown inline and moves a corner Aura that would cover life", async ({ page }) => {
+    const state = withCurseOn(withLifeTotal(sceneState("board", 4), 2, 104), 2, 2);
+    await openSave(page, JSON.stringify({ ...state, monarch: 1 }), "auto", { multiplayerBoardLayout: "focused" });
+    const crownTab = seatTab(page, 1);
+    const cursedTab = seatTab(page, 2);
+    await expect(crownTab.getByRole("img", { name: "Monarch" })).toBeVisible();
+    await expect(cursedTab.getByTestId("opponent-aura-badge-2")).toBeVisible();
+    await settled(page);
+    await expect(crownTab.locator(".hud-tab-badges-hanging")).toHaveCount(0);
+    await expect(cursedTab.locator(".hud-tab-badges-hanging").getByTestId("opponent-aura-badge-2")).toBeVisible();
+    expect((await readOpponentHud(cursedTab)).problems).toEqual([]);
+  });
+});
+
 // The player can drag the action rail anywhere and scale it, and the block prompt is placed from where the rail is drawn.
 const RAIL_SPOTS = { top: { dx: 0, dy: -2000 }, bottom: { dx: 0, dy: 2000 }, left: { dx: -2000, dy: 0 }, right: { dx: 2000, dy: 0 } };
 for (const { width, height } of [{ width: 320, height: 700 }, { width: 375, height: 812 }]) {
@@ -952,3 +1373,280 @@ for (const { width, height } of [{ width: 320, height: 700 }, { width: 375, heig
     }
   });
 }
+
+for (const { width, height, touch } of [{ width: 1024, height: 768, touch: true }, { width: 1920, height: 1080, touch: false }]) {
+  test.describe(`${width}x${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+    test("badged tabs keep the original inline badges and minimum widths", async ({ page }) => {
+      const state = withCurseOn(withBadges(sceneState("board", 4), [1], "many"), 1, 2);
+      await openSave(page, JSON.stringify(state), "auto", { multiplayerBoardLayout: "focused", opponentHudDensity: "compact" });
+      const tab = page.locator('[data-opponent-strip] > button[data-player-hud="1"]');
+      await expect(tab).toBeVisible();
+      await expect(tab.getByTestId("opponent-aura-badge-1")).toBeVisible();
+      await expect(tab.getByRole("img", { name: /^3 poison counters/ })).toHaveCount(1);
+      await expect(tab).toHaveClass(/min-w-\[5\.5rem\]/);
+      await expect(tab.locator("[data-hud-badges]")).toHaveCount(0);
+    });
+
+    test("badged split headers keep the original name and inline badge row", async ({ page }) => {
+      await openSave(page, JSON.stringify(withBadges(sceneState("board", 4), [1, 2], "many")), "split");
+      const header = page.getByTestId("opponent-seat-header-1");
+      await expect(header.locator("[data-next-up]")).toBeVisible();
+      await expect(header.locator("span.truncate[title]")).toBeVisible();
+      await expect(header.locator("[data-seat-name]"), "the phone name box is not drawn here").toHaveCount(0);
+      await expect(header.getByRole("img", { name: /^3 poison counters/ })).toHaveCount(1);
+      await expect(header.locator("[data-hud-badges]")).toHaveCount(0);
+    });
+  });
+}
+
+test.describe("375x812 split header names", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+  test("the name elides before the life total and hides when too little of it fits", async ({ page }) => {
+    await openSave(page, JSON.stringify(withBadges(sceneState("board", 4), [1], "many")), "split");
+    const header = page.getByTestId("opponent-seat-header-1");
+    const name = header.locator("[data-seat-name]");
+    await expect(name).toBeVisible();
+    await expect(header.locator("[data-next-up]")).toBeVisible();
+    // Exercise both sides of the name's minimum at the same viewport and zoom.
+    const fitName = (width: string) => name.evaluate((element, width) => {
+      element.textContent = "Alexandria the Great";
+      const slot = element.parentElement!;
+      slot.style.width = width;
+      slot.style.flexShrink = "0";
+      return {
+        elided: element.scrollWidth > element.clientWidth && getComputedStyle(element).textOverflow === "ellipsis",
+        clipped: element.getBoundingClientRect().top >= slot.getBoundingClientRect().bottom - 0.5,
+      };
+    }, width);
+    expect(await fitName("4em")).toEqual({ elided: true, clipped: false });
+    expect(await nameUnderNextUp(page, 1)).toBe(false);
+    expect(await fitName("1.5em")).toEqual({ elided: true, clipped: true });
+    await expect(header.locator("[data-life-total]")).toBeVisible();
+  });
+});
+
+// The one condition the badge layout was approved on: no badge lies over a tile.
+type BadgeCase = {
+  label: string;
+  width: number;
+  height: number;
+  seats: number;
+  layout: "auto" | "split";
+  largeText?: boolean;
+};
+
+const CASES: BadgeCase[] = [
+  { label: "320x700-2p-focused", width: 320, height: 700, seats: 2, layout: "auto" },
+  { label: "320x700-4p-split", width: 320, height: 700, seats: 4, layout: "split" },
+  { label: "390x844-2p-focused", width: 390, height: 844, seats: 2, layout: "auto" },
+  { label: "390x844-3p-split", width: 390, height: 844, seats: 3, layout: "split" },
+  { label: "390x844-4p-focused", width: 390, height: 844, seats: 4, layout: "auto" },
+  { label: "390x844-6p-split", width: 390, height: 844, seats: 6, layout: "split" },
+  { label: "390x844-8p-focused", width: 390, height: 844, seats: 8, layout: "auto" },
+  { label: "430x932-3p-focused", width: 430, height: 932, seats: 3, layout: "auto" },
+  { label: "430x932-8p-split", width: 430, height: 932, seats: 8, layout: "split" },
+  { label: "844x390-2p-focused", width: 844, height: 390, seats: 2, layout: "auto" },
+  { label: "844x390-4p-split", width: 844, height: 390, seats: 4, layout: "split" },
+  { label: "844x390-6p-focused", width: 844, height: 390, seats: 6, layout: "auto" },
+  { label: "667x375-4p-focused", width: 667, height: 375, seats: 4, layout: "auto" },
+  { label: "667x375-6p-split", width: 667, height: 375, seats: 6, layout: "split" },
+  { label: "390x844-4p-focused-large", width: 390, height: 844, seats: 4, layout: "auto", largeText: true },
+  { label: "390x844-8p-split-large", width: 390, height: 844, seats: 8, layout: "split", largeText: true },
+];
+
+/** Every drawn badge and "+N" chip against every portrait and letter tile on the board. */
+async function measureBadges(page: Page, label: string, seats: number) {
+  return page.evaluate(({ label, seats }) => {
+    type Box = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+    type BadgeRecord = { seat: number; kind: "badge" | "more"; name: string; rect: DOMRect; box: Box };
+    type TileRecord = { seat: number; kind: string; name: string; rect: DOMRect; box: Box };
+
+    const round = (value: number) => Math.round(value * 10) / 10;
+    const boxOf = (rect: DOMRect): Box => ({
+      left: round(rect.left), top: round(rect.top), right: round(rect.right), bottom: round(rect.bottom),
+      width: round(rect.width), height: round(rect.height),
+    });
+    const isDrawn = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== "hidden";
+    };
+    const nameOf = (element: Element) =>
+      (element.getAttribute("aria-label") ?? element.getAttribute("title") ?? element.textContent ?? "")
+        .trim().replace(/\s+/g, " ").slice(0, 80);
+
+    const badges: Record<string, number> = {};
+    const more: Record<string, string[]> = {};
+    for (let seat = 0; seat < seats; seat += 1) {
+      badges[String(seat)] = 0;
+      more[String(seat)] = [];
+    }
+
+    const roots = Array.from(document.querySelectorAll<HTMLElement>("[data-player-hud]")).filter(isDrawn);
+    const recordedBadges: BadgeRecord[] = [];
+    const recordedTiles: TileRecord[] = [];
+    const seenTiles = new Set<Element>();
+    const addTile = (seat: number, kind: string, element: Element | null | undefined) => {
+      if (!element || seenTiles.has(element) || !isDrawn(element)) return;
+      seenTiles.add(element);
+      const rect = element.getBoundingClientRect();
+      recordedTiles.push({ seat, kind, name: nameOf(element), rect, box: boxOf(rect) });
+    };
+
+    for (const root of roots) {
+      const seat = Number(root.getAttribute("data-player-hud"));
+      if (!Number.isFinite(seat)) continue;
+      const key = String(seat);
+      badges[key] ??= 0;
+      more[key] ??= [];
+
+      const seenBadges = new Set<Element>();
+      for (const element of Array.from(root.querySelectorAll('[data-hud-badges] [role="img"], [data-plate-badges] [role="img"]'))) {
+        if (seenBadges.has(element) || !isDrawn(element)) continue;
+        seenBadges.add(element);
+        badges[key] += 1;
+        const rect = element.getBoundingClientRect();
+        recordedBadges.push({ seat, kind: "badge", name: nameOf(element), rect, box: boxOf(rect) });
+      }
+
+      const seenMore = new Set<Element>();
+      for (const element of Array.from(root.querySelectorAll(
+        '[data-hud-more] [role="button"], [role="button"][aria-label^="More badges"], [data-testid="bar-more-badges"]',
+      ))) {
+        if (seenMore.has(element) || !isDrawn(element)) continue;
+        seenMore.add(element);
+        const text = (element.textContent ?? "").trim();
+        if (text) more[key].push(text);
+        const rect = element.getBoundingClientRect();
+        recordedBadges.push({ seat, kind: "more", name: nameOf(element), rect, box: boxOf(rect) });
+      }
+
+      // Opponent tabs mark their portrait/letter tile directly.
+      for (const element of Array.from(root.querySelectorAll("[data-opponent-tab-tile]"))) {
+        addTile(seat, "opponent-tab", element);
+      }
+
+      // Split headers mark the identity block only; the tile is its first child beside the name.
+      const headers = root.matches('[data-testid^="opponent-seat-header-"]')
+        ? [root]
+        : Array.from(root.querySelectorAll('[data-testid^="opponent-seat-header-"]'));
+      for (const header of headers) {
+        const name = header.querySelector("[data-seat-name]");
+        if (!name) continue;
+        let block: Element = name;
+        while (block.parentElement && block.parentElement !== header) block = block.parentElement;
+        addTile(seat, "split-header", block.firstElementChild);
+      }
+
+      // HUD plates carry the avatar/letter tile as the direct `overflow-hidden` child (PlayerBar uses `.two-mains-avatar`).
+      const plates = root.matches("[data-hud-plate]") ? [root] : Array.from(root.querySelectorAll("[data-hud-plate]"));
+      for (const plate of plates) {
+        const barAvatar = plate.querySelector(".two-mains-avatar");
+        if (barAvatar) {
+          addTile(seat, "hud-plate", barAvatar);
+          continue;
+        }
+        const avatar = Array.from(plate.children).find((child) => child.classList.contains("overflow-hidden"));
+        addTile(seat, "hud-plate", avatar ?? null);
+      }
+    }
+
+    const tileOverlaps: Array<{
+      badgeSeat: number; badge: string; badgeKind: "badge" | "more"; badgeBox: Box;
+      tileSeat: number; tileKind: string; tile: string; tileBox: Box;
+    }> = [];
+    for (const badge of recordedBadges) {
+      for (const tile of recordedTiles) {
+        if (!(badge.rect.left < tile.rect.right - 0.5 && badge.rect.right > tile.rect.left + 0.5
+          && badge.rect.top < tile.rect.bottom - 0.5 && badge.rect.bottom > tile.rect.top + 0.5)) continue;
+        tileOverlaps.push({
+          badgeSeat: badge.seat, badge: badge.name, badgeKind: badge.kind, badgeBox: badge.box,
+          tileSeat: tile.seat, tileKind: tile.kind, tile: tile.name, tileBox: tile.box,
+        });
+      }
+    }
+    return { label, badges, more, tiledSeats: new Set(recordedTiles.map((tile) => tile.seat)).size, tileOverlaps };
+  }, { label, seats });
+}
+
+for (const item of CASES) {
+  test.describe(`badges ${item.label}`, () => {
+    test.use({ viewport: { width: item.width, height: item.height }, hasTouch: true, isMobile: true });
+    test("no badge lies over a portrait or letter tile", async ({ page }) => {
+      const seats = Array.from({ length: item.seats }, (_, seat) => seat);
+      await openSave(page, JSON.stringify(withBadges(sceneState("board", item.seats), seats, "many")), item.layout);
+      await settled(page);
+      if (item.largeText) {
+        await page.addStyleTag({ content: "html { font-size: 24px; }" });
+        await settled(page);
+      }
+      // Every seat draws badges and has its tile found, or the overlap list would be empty for nothing.
+      const drawn = await measureBadges(page, item.label, item.seats);
+      expect({
+        bare: seats.filter((seat) => drawn.badges[seat] + drawn.more[seat].length === 0),
+        tiledSeats: drawn.tiledSeats,
+        over: drawn.tileOverlaps.map((over) => `${over.badgeSeat} ${over.badge} on ${over.tileSeat} ${over.tileKind}`),
+      }).toEqual({ bare: [], tiledSeats: item.seats, over: [] });
+    });
+  });
+}
+
+/** The Aura badge in the row must advertise the engine's legal copy choice, stay clear of "+N", and
+ *  open the player's Enchantments dialog on a real touchscreen tap at its centre. */
+async function expectAuraBadgeTaps(page: Page, row: Locator, more: Locator, where: string): Promise<void> {
+  const aura = row.getByRole("button", { name: "2 enchantments on this player", exact: true });
+  await expect(aura, `${where}: the Aura badge is in the row`).toBeVisible();
+  await expect(aura, `${where}: the Aura badge is actionable`).toHaveAttribute("data-actionable", "true");
+  await expect(more, `${where}: the +N chip is shown`).toBeVisible();
+  const [auraBox, moreBox] = await Promise.all([aura.boundingBox(), more.boundingBox()]);
+  expect(auraBox, `${where}: the Aura badge has a box`).not.toBeNull();
+  expect(moreBox, `${where}: the +N chip has a box`).not.toBeNull();
+  const overlaps = auraBox!.x < moreBox!.x + moreBox!.width - 0.5
+    && auraBox!.x + auraBox!.width > moreBox!.x + 0.5
+    && auraBox!.y < moreBox!.y + moreBox!.height - 0.5
+    && auraBox!.y + auraBox!.height > moreBox!.y + 0.5;
+  expect(overlaps, `${where}: the Aura badge box does not overlap the +N chip`).toBe(false);
+  const centre = { x: auraBox!.x + auraBox!.width / 2, y: auraBox!.y + auraBox!.height / 2 };
+  const hitsAura = await aura.evaluate((badge, { x, y }) => badge.contains(document.elementFromPoint(x, y)), centre);
+  expect(hitsAura, `${where}: the Aura badge's centre hits the Aura badge`).toBe(true);
+  await page.touchscreen.tap(centre.x, centre.y);
+  const cards = page.getByRole("img", { name: "Curse of Bloodletting", exact: true });
+  const dialog = page.getByRole("dialog").filter({ has: cards });
+  await expect(dialog, `${where}: the Aura dialog opens`).toBeVisible();
+  await expect(dialog.getByRole("img", { name: "Curse of Bloodletting", exact: true })).toHaveCount(2);
+}
+
+// CR 707.5: Copy Enchantment chooses what to copy as it enters (a CopyTargetChoice). The Aura badge
+// is their only battlefield entry point, so it must stay in the row with "+N" up and open the dialog on a tap.
+test.describe("an actionable player Aura stays in the row", () => {
+  async function openCopyChoice(page: Page): Promise<void> {
+    const state = withCopyEnchantmentChoice(withBadges(sceneState("board", 2), [0], "many"), 0, 2);
+    await openSave(page, JSON.stringify(state), "auto");
+    await settled(page);
+  }
+
+  test.describe("phone plate", () => {
+    // 390x844 is a phone, so PlayerHud renders the compact HudPlate with its HudBadgeRow.
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    test("keeps the Aura badge in the phone plate and opens the Aura dialog on a touchscreen tap", async ({ page }) => {
+      await openCopyChoice(page);
+      const hud = page.locator('[data-player-hud="0"]').filter({ visible: true }).first();
+      await expect(hud.locator("[data-hud-plate]"), "the own bar is the phone plate").toBeVisible();
+      await expect(page.locator("[data-player-bar-layout]")).toHaveCount(0);
+      await expectAuraBadgeTaps(page, hud.locator("[data-hud-badges]"), hud.locator('[data-hud-more] [role="button"]'), "phone plate");
+    });
+  });
+
+  test.describe("phone opponents", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    for (const layout of ["auto", "split"] as const) test(`keeps a choosable Aura reachable for an opponent in ${layout} layout`, async ({ page }) => {
+      const state = withCopyEnchantmentChoice(withBadges(sceneState("board", 4), [2], "many"), 2);
+      await openSave(page, JSON.stringify(state), layout);
+      await settled(page);
+      const opponent = layout === "split"
+        ? page.getByTestId("opponent-seat-header-2")
+        : page.locator('[data-opponent-strip] > button[data-player-hud="2"]');
+      await expectAuraBadgeTaps(page, opponent.locator("[data-hud-badges]"), opponent.locator('[data-hud-more] [role="button"]'), layout);
+    });
+  });
+});

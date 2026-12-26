@@ -705,6 +705,24 @@ describe("big emblem placement", () => {
       .toMatchObject({ left: 274, top: 156, size: 72, originX: 58, originY: 36 });
   });
 
+  it("rests below the owner's hanging badge row even when the stack blocks that spot", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el(`<div data-opponent-strip>
+      <button data-player-hud="1" data-box="0 104 90 40">Left</button>
+      <button data-player-hud="2" data-box="300 104 90 40">
+        <div class="hud-tab-badges-hanging" data-box="310 145 70 24"></div>
+      </button>
+    </div>`);
+    const place = () => placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent", 2);
+    expect(place()).toMatchObject({ left: 274, top: 181 });
+
+    el(`<div data-testid="stack-panel" data-box="190 175 200 125">
+      <button data-box="320 185 40 30">Collapse</button>
+    </div>`);
+    expect(place()).toMatchObject({ left: 274, top: 301 });
+  });
+
   it("allows the fixed opponent spot over stack title, count and cards", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);

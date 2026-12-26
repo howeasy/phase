@@ -1095,6 +1095,56 @@ select.select-dark option {
   zoom: var(--screen-scale);
 }
 
+.hud-tab-badges-hanging > [data-hud-tab-aura] {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  min-width: var(--tab-aura-width, 0px);
+}
+
+.hud-tab-badges-hanging [data-hud-corner-aura] {
+  position: relative;
+  inset: auto;
+  height: calc(var(--spacing) * 6);
+  min-width: calc(var(--spacing) * 6);
+  font-size: 13px;
+  line-height: 1;
+  zoom: var(--tab-badge-scale, 1);
+}
+
+/* The old corner button was 20px high. Keep its full width and height
+   available to a finger by extending below the painted chip. */
+.hud-tab-badges-hanging [data-hud-corner-aura]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: max(100%, calc(var(--tab-aura-width) / var(--tab-badge-scale)));
+  height: min(calc(var(--tab-badge-hit-depth) / var(--tab-badge-scale)),
+    calc(var(--spacing) * 5 / var(--tab-badge-scale)));
+  transform: translateX(-50%);
+}
+
+/* Keep the inline badge's area at the new width, using only clear space
+   below the row. Each target is confined to its chip's column. */
+.hud-tab-badges-hanging > [data-hud-badge] > [data-owns-tap] {
+  isolation: isolate;
+}
+
+.hud-tab-badges-hanging > [data-hud-badge] > [data-owns-tap]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: min(calc(var(--tab-badge-hit-depth) / var(--tab-badge-scale)),
+    calc(var(--spacing) * 6 / var(--tab-badge-scale) / var(--tab-badge-scale)));
+}
+
+.hud-tab-badges-hanging [data-hud-more] .phone-hit::before {
+  height: min(calc(var(--tab-badge-hit-depth) / var(--tab-badge-scale)),
+    calc(24.75px / var(--tab-badge-scale) / var(--tab-badge-scale)));
+}
+
 /* Decorations that protrude past a permanent's face (attachment and keyword
    badges, peeks, exile ghosts). A fitted opponent row sets --deco-scale so they
    grow with the screen only into room the row has to spare; the faces keep the
@@ -3213,6 +3263,13 @@ button.permanent-count-badge:hover {
 html:root:has(.two-mains-modes [data-testid="priority-mode-chips"]) [role="menu"][aria-label="Priority control"] [role="menuitemradio"] svg { scale: 1.2; }
 /* A hair of room after the last chip, so its 44px target is never flush with the row's clip. */
 .two-mains-modes { margin-right: 2px; }
+[data-more-badges="0"] > :nth-child(-n + 0),
+[data-more-badges="1"] > :nth-child(-n + 1), [data-more-badges="2"] > :nth-child(-n + 2),
+[data-more-badges="3"] > :nth-child(-n + 3) { display: none; }
+[data-plate-badges][data-badge-cap="0"] > * { display: none; }
+[data-plate-badges][data-badge-cap="1"] > :nth-child(n + 2),
+[data-plate-badges][data-badge-cap="2"] > :nth-child(n + 3),
+[data-plate-badges][data-badge-cap="3"] > :nth-child(n + 4) { display: none; }
 
 /* ===== The docked bar, a strip along the table edge. The bar never overlays the hand: the hand
    band is clipped at a fixed line, and every resting card ends there. ===== */

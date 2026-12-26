@@ -257,10 +257,16 @@ export function placePhoneSeatMoment(
 ): BigPlacement | null {
   const place = aboveAnchor(plate, name, PHONE_SEAT_SIZE_PX, BIG_CLEAR_PX, true);
   if (side === "opponent") {
-    place.top = plate.bottom + BIG_CLEAR_PX;
+    // The fitted row hangs outside the tab button's box, but remains part of its chrome.
+    const [badges] = seat === undefined ? [] : drawnBoxes(
+      `${OPPONENT_TABS}[data-player-hud="${seat}"] .hud-tab-badges-hanging`,
+    );
+    const minTop = badges ? Math.max(plate.bottom, badges.bottom) + BIG_CLEAR_PX : 0;
+    if (minTop + place.height > window.innerHeight) return null;
+    place.top = Math.max(plate.bottom + BIG_CLEAR_PX, minTop);
     // A tab can be narrower than the word. Shift only the overflow at the window edge.
     place.left = Math.max(0, Math.min(place.left, window.innerWidth - place.width));
-    return placePhoneOpponentMoment(place, seat);
+    return placePhoneOpponentMoment(place, seat, minTop);
   }
   const { left, top, width, height } = place;
   if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
@@ -305,7 +311,7 @@ function pocketBelongsToOwner({ left, top }: PocketPoint, edges: readonly Pocket
   return edges.every(({ x, y, limit }) => x * left + y * top <= limit + 1e-7);
 }
 
-function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefined): BigPlacement {
+function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefined, minTop: number): BigPlacement {
   const controls = drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect);
   const stack = drawnBoxes(STACK_CONTROLS, clippedSurfaceRect);
   const stackBlocked = phoneBlockOverlaps(fixed, stack);
@@ -315,7 +321,7 @@ function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefine
   const withinOwnerReach = (place: BigPlacement) => ownerEdges.length === 0
     || phoneShiftSquared(fixed, place) <= (2 * fixed.size) ** 2;
   const fits = ({ left, top, width, height }: BigPlacement) =>
-    left >= 0 && top >= 0 && left + width <= window.innerWidth && top + height <= window.innerHeight;
+    left >= 0 && top >= minTop && left + width <= window.innerWidth && top + height <= window.innerHeight;
   const clear = (place: BigPlacement) => fits(place) && pocketBelongsToOwner(place, ownerEdges)
     && withinOwnerReach(place) && !phoneBlockOverlaps(place, keeps);
   if (clear(fixed)) return fixed;
@@ -340,10 +346,10 @@ function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefine
   const onLine = candidates.sort((a, b) => a.shift - b.shift).find(({ place }) => clear(place));
   if (onLine) return onLine.place;
 
-  const viewport = { left: 0, top: 0, right: window.innerWidth - fixed.width, bottom: window.innerHeight - fixed.height };
+  const viewport = { left: 0, top: minTop, right: window.innerWidth - fixed.width, bottom: window.innerHeight - fixed.height };
   if (panel) {
     // A control can close the straight line while leaving room further along the same side of the panel.
-    const belowPanel = { ...viewport, top: panel.bottom };
+    const belowPanel = { ...viewport, top: Math.max(viewport.top, panel.bottom) };
     const besidePanel = inward < 0
       ? { ...viewport, right: Math.min(viewport.right, panel.left - fixed.width) }
       : { ...viewport, left: Math.max(0, panel.right) };
@@ -361,7 +367,7 @@ function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefine
   const normal = {
     ...fixed,
     left: Math.max(0, Math.min(fixed.left, viewport.right)),
-    top: Math.max(0, Math.min(fixed.top, viewport.bottom)),
+    top: Math.max(viewport.top, Math.min(fixed.top, viewport.bottom)),
   };
   // The cue portal sits over the stack and takes no pointer events.
   if (ownerEdges.length > 0) {
