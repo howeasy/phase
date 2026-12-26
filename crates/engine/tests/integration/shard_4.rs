@@ -8,6 +8,10 @@
 // The auto-trait (`Send`) proof for the im-backed `GameState` exceeds the default
 // recursion limit of 128 (a future-incompatibility error on newer toolchains).
 #![recursion_limit = "512"]
+// Debug builds of these tests allocate stack frames above clippy's 512 KB
+// `large_unopt_stack_frames` default. Test threads run with RUST_MIN_STACK = 16 MiB
+// (.cargo/config.toml).
+#![allow(clippy::large_unopt_stack_frames)]
 
 pub mod support;
 
@@ -100,6 +104,7 @@ mod issue_6677_wakandan_royal_guard;
 mod issue_6691_enters_under_their_control;
 mod issue_6732_offer_turn_face_up;
 mod issue_6769_serras_emissary_reanimation;
+mod issue_6770_manabond_lands_from_revealed_hand;
 mod issue_680_shalai_and_hallar_forgotten_ancient;
 mod issue_680_shalai_upkeep_move;
 mod issue_688_mind_into_matter;
@@ -642,6 +647,7 @@ mod perpetual_trigger_subject_binding;
 mod peter_parker_modal_back_face_cast;
 mod phantom_general_token_anthem;
 mod phase_out_declined_targets;
+mod phased_out_activated_abilities;
 mod phased_out_attachment_predicates;
 mod phased_out_permanent_gains_no_control;
 mod phyrexian_fleshgorger_ward;
