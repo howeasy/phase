@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import type { TooltipTouch } from "../../ui/GameplayTooltip.tsx";
-import { chooseBadges } from "../badgeFit.ts";
+import { badgeOrder, chooseBadges, pinnedBadge } from "../badgeFit.ts";
+import { EnchantmentsBadge } from "../EnchantmentsBadge.tsx";
 import { HudBadgeRow } from "../HudBadgeRow.tsx";
 import {
   CityBlessingBadge,
@@ -111,6 +112,17 @@ describe("chooseBadges", () => {
     for (const places of [3, 2, 1, 0]) expect(chooseBadges([1, 1, 1, 1, 1], order, 4, places, 0, 0)).toContain(4);
   });
 
+  it("keeps the Aura badge beside poison when only two badges fit with +N", () => {
+    const badges = [
+      <EnchantmentsBadge playerId={1} />,
+      <MonarchBadge />,
+      <InitiativeBadge />,
+      <CityBlessingBadge />,
+      <PoisonCounterBadge playerId={1} value={4} />,
+    ];
+    expect(chooseBadges([24, 24, 24, 24, 24], badgeOrder(badges), pinnedBadge(badges), 76, 2, 1)).toEqual([0, 4]);
+  });
+
   it("passes over a badge too wide to be whole and shows the next one", () => {
     expect(chooseBadges([24, 150, 24], [1, 0, 2], -1, 80, 2, 1)).toEqual([0, 2]);
   });
@@ -147,7 +159,7 @@ describe("HudBadgeRow", () => {
     expect(visibleTooltips()).toHaveLength(1);
   });
 
-  it("leaves a tap on +N to a host whose own tap acts", () => {
+  it("disables pointer events and closes the list when badge touch is ignored", () => {
     room = 130;
     const onHostClick = vi.fn();
     const { rerender } = render(<Row touch="ignore" onHostClick={onHostClick} />);

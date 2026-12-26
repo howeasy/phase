@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectReach44 } from "./hitTargetReach";
-import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges, withCurseOn } from "./phoneLayoutState";
+import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges, withCurseOn, withPlayableBolt } from "./phoneLayoutState";
 
 // Phone layout at the four phone gate sizes, touch, real WASM engine and real layout. Two things are checked:
 // - what a phone player must reach is on screen and is at least 44x44 to a finger (a control's hit area may reach past
@@ -393,6 +393,29 @@ for (const { width, height } of PHONES) {
       await expect(page.locator('[data-player-hud="3"]').filter({ visible: true }).first().locator("[data-hud-badges]")).toHaveCount(0);
     });
 
+    if (width === 375) test("two Auras leave room for +N and the badges on an eight-seat tab", async ({ page }) => {
+      const state = withCurseOn(withBadges(sceneState("board", 8), [2], "many", 10), 2, 2);
+      // Keep the seat in play with a two-digit poison count.
+      const format_config = { ...(state.format_config as object), poison_counter_threshold: 15 };
+      await openSave(page, JSON.stringify({ ...state, format_config }));
+      await settled(page);
+      const tab = page.locator('[data-player-hud="2"]').filter({ has: page.getByTestId("opponent-aura-badge-2") });
+      const aura = tab.getByTestId("opponent-aura-badge-2");
+      await expect(aura).toBeVisible();
+      await expect(aura).toHaveText(/×2/);
+      await expect(tab.getByRole("img", { name: /^10 poison counters/ })).toBeVisible();
+      await expect(tab.locator("[data-hud-more] [role='button']")).toBeVisible();
+      expect(await aura.evaluate((control) => {
+        const face = control.getBoundingClientRect();
+        return Array.from(control.closest("[data-player-hud]")!.querySelectorAll('[data-hud-badges] [role="img"], [data-hud-more] [role="button"]'))
+          .filter((badge) => {
+            const box = badge.getBoundingClientRect();
+            return box.width > 0 && box.height > 0 && box.left < face.right && box.right > face.left
+              && box.top < face.bottom && box.bottom > face.top;
+          }).map((badge) => badge.getAttribute("aria-label"));
+      })).toEqual([]);
+    });
+
     test("+N on a split header opens the badges behind it, each with its explanation", async ({ page }) => {
       await openSave(page, JSON.stringify(withBadges(sceneState("board", 8), [2], "many")), "split");
       const header = page.getByTestId("opponent-seat-header-2");
@@ -406,16 +429,29 @@ for (const { width, height } of PHONES) {
     });
 
     test("a tap on +N picks the seat while the seat is a target", async ({ page }) => {
-      await openSave(page, JSON.stringify(withBadges(sceneState("target", 8), [2], "many")), "split");
-      const more = page.getByTestId("opponent-seat-header-2").locator("[aria-label^='More badges']");
+      await openSave(page, JSON.stringify(withPlayableBolt(withBadges(sceneState("target", 8), [2], "many"))), "split");
+      await settled(page);
+      const header = page.getByTestId("opponent-seat-header-2");
+      const more = header.locator("[aria-label^='More badges']");
       await expect(more).toBeVisible();
-      expect(await more.evaluate((chip) => {
-        const box = chip.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-        // On the shortest screen a "Choose: …" button lies over this header, on main too.
-        return !!hit && (hit.hasAttribute("data-hud-target")
-          || (window.innerHeight <= 320 && !!hit.closest("button")?.textContent?.startsWith("Choose: ")));
-      })).toBe(true);
+      const { x, y, covered, landsOnSeat } = await more.evaluate((chip) => {
+        const { left, top, width, height } = chip.getBoundingClientRect();
+        const x = left + width / 2, y = top + height / 2;
+        const hit = document.elementFromPoint(x, y)?.closest("button");
+        return {
+          x, y,
+          covered: !!hit?.matches("[data-board-choice-actions] > button") && !!hit.textContent?.startsWith("Choose: "),
+          landsOnSeat: !!hit && hit === chip.closest("[data-player-hud]")?.querySelector("[data-hud-target]"),
+        };
+      });
+      test.skip(height <= 320 && covered, "A target prompt button covers this header on the shortest screen");
+      expect(landsOnSeat).toBe(true);
+      await page.touchscreen.tap(x, y);
+      // Lightning Bolt leaves the target prompt and goes on the stack naming this seat.
+      await expect(header.locator("button[data-hud-target]")).toHaveCount(0);
+      await expect.poll(async () => (await savedGame(page)).stack.map((entry) =>
+        entry.kind.type === "Spell" ? entry.kind.data.ability?.targets : undefined))
+        .toEqual([[{ Player: 2 }]]);
     });
 
     test("a revealed library is 44px to a finger, and a tap beside its face opens the viewer", async ({ page }) => {

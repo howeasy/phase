@@ -17,7 +17,12 @@ const envelope = readJson("../../fixtures/adapter-contract/state_update.json");
 const nativeDefaults = Object.fromEntries(Object.entries((envelope.data as { state: object }).state));
 const nativeObjectDefaults = readJson("../../fixtures/adapter-contract/game_object.json");
 const nativePlayerDefaults = Object.fromEntries(Object.entries((nativeDefaults.players as object[])[0]));
-const targetSave = readJson("./fixtures/gameChromeTargetSave.json") as { state: { waiting_for: { data: { pending_cast: object } } } };
+const targetSave = readJson("./fixtures/gameChromeTargetSave.json") as {
+  state: {
+    objects: Record<number, object>; stack: object[];
+    waiting_for: { data: { pending_cast: { object_id: number } } };
+  };
+};
 // Two saves the engine wrote (see each .provenance), loaded as they are where a case checks what the engine does with
 // a tap: a four-seat Free-for-All choosing Lightning Bolt's target, and a Planechase game paused on Susan Foreman's
 // planar-deck choice.
@@ -73,6 +78,7 @@ type Key = keyof typeof database;
 const BOARD_CREATURES: Key[] = ["serra angel", "grizzly bears", "llanowar elves", "savannah lions", "mother of runes", "birds of paradise"];
 const BOARD_LANDS: Key[] = ["island", "forest", "mountain"];
 const HAND: Key[] = ["lightning bolt", "giant growth", "counterspell", "cryptic command", "island", "forest", "serra angel"];
+const FIRST_HAND_ID = 900;
 const LIBRARY: Key[] = ["forest", "island", "mountain"];
 
 function objectFor(key: Key, id: number, owner: number, zone: string, overrides: Record<string, unknown> = {}) {
@@ -98,7 +104,11 @@ function buildState(seats: number) {
     objects.push(objectFor("sol ring", nextId++, seat, "Battlefield"));
     BOARD_CREATURES.forEach((key, index) => objects.push(objectFor(key, nextId++, seat, "Battlefield", { tapped: index === 3 })));
   }
-  const handIds = HAND.map((key, index) => { objects.push(objectFor(key, 900 + index, 0, "Hand")); return 900 + index; });
+  const handIds = HAND.map((key, index) => {
+    const id = FIRST_HAND_ID + index;
+    objects.push(objectFor(key, id, 0, "Hand"));
+    return id;
+  });
   const libraryIds = LIBRARY.map((key, index) => { objects.push(objectFor(key, 950 + index, 0, "Library")); return 950 + index; });
   return {
     handIds, libraryIds,
@@ -211,20 +221,34 @@ export function sceneState(scene: PhoneScene, seats: number): Record<string, unk
   }
 }
 
-/** Seat 0's Curse of Bloodletting on `player`: the engine lists a player's Auras from what is attached to them. */
-export function withCurseOn(state: Record<string, unknown>, player: number): Record<string, unknown> {
-  const enchantment = objectFor("curse of bloodletting", 946, 0, "Battlefield", {
+/** Seat 0's copies of Curse of Bloodletting on `player`: the engine lists a player's Auras from their attachments. */
+export function withCurseOn(state: Record<string, unknown>, player: number, count = 1): Record<string, unknown> {
+  const auras = Array.from({ length: count }, (_, index) => objectFor("curse of bloodletting", 946 + index, 0, "Battlefield", {
     attached_to: { type: "Player", data: player }, keywords: curse.keywords, base_keywords: curse.keywords,
     replacement_definitions: curse.replacements, base_replacement_definitions: curse.replacements,
-  });
-  return { ...state, objects: { ...(state.objects as object), 946: enchantment }, battlefield: [...(state.battlefield as number[]), 946] };
+  }));
+  return {
+    ...state, objects: { ...(state.objects as object), ...Object.fromEntries(auras.map((aura) => [aura.id, aura])) },
+    battlefield: [...(state.battlefield as number[]), ...auras.map((aura) => aura.id)],
+  };
+}
+
+/** Give the target scene the Bolt and provisional stack entry its pending cast refers to. */
+export function withPlayableBolt(state: Record<string, unknown>): Record<string, unknown> {
+  const bolt = pendingCast.object_id;
+  const { [FIRST_HAND_ID]: _bolt, ...objects } = state.objects as Record<number, object>;
+  return {
+    ...state, objects: { ...objects, [bolt]: targetSave.state.objects[bolt] }, stack: targetSave.state.stack,
+    players: (state.players as Array<{ id: number; hand: number[] }>).map((player) =>
+      player.id === 0 ? { ...player, hand: player.hand.map((id) => id === FIRST_HAND_ID ? bolt : id) } : player),
+  };
 }
 
 /** Seat badges for `seats`. The first of them is the monarch, and with `many` also has the initiative: a game has one
  *  holder of each. `many` gives every seat the City's Blessing, a Ring level and five kinds of counter. */
-export function withBadges(state: Record<string, unknown>, seats: number[], load: "one" | "many"): Record<string, unknown> {
+export function withBadges(state: Record<string, unknown>, seats: number[], load: "one" | "many", poison = 3): Record<string, unknown> {
   if (load === "one") return { ...state, monarch: seats[0] };
-  const counters = { poison_counters: 3, energy: 4, speed: 2, player_counters: { Rad: 2, Experience: 3 } };
+  const counters = { poison_counters: poison, energy: 4, speed: 2, player_counters: { Rad: 2, Experience: 3 } };
   return {
     ...state, monarch: seats[0], initiative: seats[0], city_blessing: seats, ring_level: Object.fromEntries(seats.map((seat) => [seat, 2])),
     players: (state.players as Array<{ id: number }>).map((player) => (seats.includes(player.id) ? { ...player, ...counters } : player)),

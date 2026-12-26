@@ -1,5 +1,6 @@
 import { Children, Fragment, isValidElement, type ReactElement, type ReactNode } from "react";
 
+import { EnchantmentsBadge } from "./EnchantmentsBadge.tsx";
 import { CityBlessingBadge, InitiativeBadge, MonarchBadge, PoisonCounterBadge } from "./HudBadges.tsx";
 
 /** The badges of a host's fragment, without its empty places. */
@@ -12,7 +13,8 @@ export function badgeList(badges: ReactNode): ReactElement[] {
 
 /** Which badges show first when not all of them fit: indices into `list`. The rest keep the host's order. */
 export function badgeOrder(list: ReactElement[]): number[] {
-  const first: unknown[] = [MonarchBadge, InitiativeBadge, CityBlessingBadge];
+  // The enchantments badge is the way to reach player-attached Auras, including legal choices.
+  const first: unknown[] = [EnchantmentsBadge, MonarchBadge, InitiativeBadge, CityBlessingBadge];
   const rank = (index: number) => {
     const at = first.indexOf(list[index].type);
     return at === -1 ? first.length : at;
