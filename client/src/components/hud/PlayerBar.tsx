@@ -1,4 +1,5 @@
 import { BAR_REFIT_EVENT } from "./barRefit";
+import { badgeList, badgeOrder, chooseBadges, pinnedBadge } from "./badgeFit.ts";
 import {
   useCallback,
   useEffect,
@@ -12,6 +13,7 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { ManaUnit, Phase, PlayerId } from "../../adapter/types.ts";
+import { useHasActionableAura } from "../../hooks/useHasActionableAura.ts";
 import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
@@ -32,6 +34,7 @@ import { useRowGlide } from "./useRowGlide.ts";
 
 /** Badges shown in the row before the rest moves behind "+N", widest first. */
 const BADGE_CAPS = [Infinity, 3, 2, 1, 0] as const;
+const NO_AURAS: number[] = [];
 
 /** Scratch strip mock-ups: the densest step of the fit ladder (five step groups). */
 const STRIP_MAX_DENSITY = 5;
@@ -202,13 +205,21 @@ export function PlayerBar({
   const frameRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const trailingRef = useRef<HTMLDivElement>(null);
-  const badgesRef = useRef<HTMLDivElement>(null);
   const tilesRef = useRef<HTMLDivElement>(null);
-  // Which of BADGE_CAPS the row uses, and how many badges there are.
+  // Which of BADGE_CAPS the row uses.
   const [capStep, setCapStep] = useState(0);
-  const [badgeCount, setBadgeCount] = useState(0);
   const badgeCap = BADGE_CAPS[capStep];
-  const hiddenBadges = Math.max(0, badgeCount - badgeCap);
+  // Which badges stay in the row is the phone plates' rule too: the first ones, and poison always.
+  const badges = badgeList(trailing);
+  const badgeCount = badges.length;
+  const order = badgeOrder(badges);
+  // An Aura the engine offers as a choice has no other entry point: it keeps its place beside poison on the tightest rungs.
+  const auraIds = useGameStore((s) => s.gameState?.derived?.auras_attached_to_player?.[String(playerId)] ?? NO_AURAS);
+  const pinned = pinnedBadge(badges);
+  const places = useHasActionableAura(auraIds) ? Math.max(badgeCap, pinned >= 0 ? 2 : 1) : badgeCap;
+  const shown = badgeCount <= places ? order : chooseBadges(badges.map(() => 1), order, pinned, places, 0, 0);
+  const behindMore = order.filter((index) => !shown.includes(index));
+  const hiddenBadges = behindMore.length;
   // Past the tightest density rung, the mana pips fold behind one count chip (1).
   const [fold, setFold] = useState(0);
   // Scratch strip mock-ups: the bar never folds into a popover. Overflow steps density 0..4
@@ -317,14 +328,12 @@ export function PlayerBar({
       return;
     }
     const overflowing = rowOverflows(content);
-    const count = badgesRef.current?.children.length ?? badgeCount;
-    if (count !== badgeCount) setBadgeCount(count);
     if (overflowing && density < STRIP_MAX_DENSITY) {
       setDensity(density + 1);
       return;
     }
     // Badges give up room (behind "+N") before the phase names do.
-    if (overflowing && capStep < BADGE_CAPS.length - 1 && count > BADGE_CAPS[capStep + 1]) {
+    if (overflowing && capStep < BADGE_CAPS.length - 1 && badgeCount > BADGE_CAPS[capStep + 1]) {
       setCapStep(capStep + 1);
       return;
     }
@@ -558,12 +567,14 @@ export function PlayerBar({
           )}
           <span aria-hidden className="two-mains-div" />
           <div
-            ref={badgesRef}
             data-plate-badges=""
-            data-badge-cap={Number.isFinite(badgeCap) ? badgeCap : undefined}
             className="flex items-center gap-1 empty:hidden"
           >
-            {trailing}
+            {(hiddenBadges > 0 ? order : badges.map((_, index) => index)).map((index) => (
+              <span key={badges[index].key} className="flex shrink-0" style={shown.includes(index) ? undefined : { display: "none" }}>
+                {badges[index]}
+              </span>
+            ))}
           </div>
           {hiddenBadges > 0 && (
             <PopoverMenu
@@ -588,7 +599,7 @@ export function PlayerBar({
                 </button>
               )}
             >
-              {() => <div data-more-badges={badgeCap} className="flex flex-wrap items-center gap-2 p-3">{trailing}</div>}
+              {() => <div className="flex flex-wrap items-center gap-2 p-3">{behindMore.map((index) => badges[index])}</div>}
             </PopoverMenu>
           )}
         </div>

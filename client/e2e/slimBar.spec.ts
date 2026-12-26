@@ -55,7 +55,7 @@ function stateWithHand(cards: number, seats = 2, libraryCards = 0, seat0: Record
 }
 
 
-async function load(page: Page, width: number, height: number, log: "open" | "closed", cards = 7, seats = 2, motion: "reduce" | "no-preference" = "reduce", libraryCards = 0, previewDelayMs = 0, prefs: Record<string, unknown> = {}, seat0: Record<string, unknown> = {}) {
+async function load(page: Page, width: number, height: number, log: "open" | "closed", cards = 7, seats = 2, motion: "reduce" | "no-preference" = "reduce", libraryCards = 0, previewDelayMs = 0, prefs: Record<string, unknown> = {}, seat0: Record<string, unknown> = {}, stateOverrides: Record<string, unknown> = {}) {
   await page.setViewportSize({ width, height });
   await page.emulateMedia({ reducedMotion: motion });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: { forest, island } }));
@@ -81,7 +81,7 @@ async function load(page: Page, width: number, height: number, log: "open" | "cl
     loadState: { load: string };
   };
   await page.getByRole("button", { name: menu.home.load.title, exact: true }).click();
-  await page.getByRole("textbox").fill(JSON.stringify(stateWithHand(cards, seats, libraryCards, seat0)));
+  await page.getByRole("textbox").fill(JSON.stringify({ ...stateWithHand(cards, seats, libraryCards, seat0), ...stateOverrides }));
   await page.getByRole("button", { name: menu.loadState.load, exact: true }).click();
   await expect(page.locator("[data-hand-card]")).toHaveCount(cards);
 }
@@ -1650,6 +1650,35 @@ test.describe("the +N badges tile is a finger's target", () => {
     const more = page.getByTestId("bar-more-badges").filter({ visible: true });
     await expect(more).toHaveCount(1);
     await expectReach44(more);
+  });
+});
+
+test.describe("poison stays in front of the +N badge chip", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test("it is visible in the row and absent from the popover while earlier badges go behind +N", async ({ page }) => {
+    await load(
+      page, 1024, 768, "open", 7, 2, "reduce", 0, 0, {},
+      { poison_counters: 3, energy: 4, speed: 2, player_counters: { Rad: 2, Experience: 3 } },
+      { monarch: 0, initiative: 0, city_blessing: [0] },
+    );
+    const bar = page.locator("[data-player-bar-layout]");
+    const plate = bar.locator("[data-plate-badges]");
+    const more = bar.getByTestId("bar-more-badges").filter({ visible: true });
+    await expect(more).toHaveCount(1);
+    const hidden = Number.parseInt((await more.textContent())!.replace(/\D/g, ""), 10);
+    expect(hidden, "the loaded badges do not all fit in the row").toBeGreaterThan(0);
+    // Monarch, Initiative and City's Blessing sort before poison, and the row shows at most
+    // three badges once +N is up. Without the pin poison would be behind +N, not in the row.
+    const poison = plate.getByRole("img", { name: /^3 poison counters/ });
+    await expect(poison).toBeVisible();
+    await more.click();
+    const popover = page.getByRole("dialog", { name: "Bar details" });
+    await expect(popover).toBeVisible();
+    await expect(popover.getByRole("img", { name: /^3 poison counters/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(popover).toHaveCount(0);
+    const visible = await plate.locator('[role="img"]').filter({ visible: true }).count();
+    expect(visible + hidden, "row badges plus +N cover all eight badges this state produces").toBe(8);
   });
 });
 

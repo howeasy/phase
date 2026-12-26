@@ -46,6 +46,8 @@ import { AurasHoverPreview } from "./AurasHoverPreview.tsx";
 import { AvatarHoverPreview } from "./AvatarHoverPreview.tsx";
 import { BattlefieldPeekPopover } from "./BattlefieldPeekPopover.tsx";
 import { EnchantmentsBadge } from "./EnchantmentsBadge.tsx";
+import { badgeList } from "./badgeFit.ts";
+import { HudBadgeRow } from "./HudBadgeRow.tsx";
 import { HudPlate } from "./HudPlate.tsx";
 import { IncomingAttackersPopover } from "./IncomingAttackersPopover.tsx";
 import { KickConfirmDialog } from "./KickConfirmDialog.tsx";
@@ -398,6 +400,10 @@ export function OpponentHud({
                 <UnboundedBadge key={u.family} family={u.family} published touch={badgeTouch} />
               ))}
               {opponentCompanion ? <StatusBadge label={t("badges.companion")} /> : null}
+            </>
+          }
+          trailingStatus={
+            <>
               {isOnline ? <ConnectionDotInline disconnected={isDisconnected} /> : null}
               <PlayerLatency playerId={opponentId} />
             </>
@@ -836,9 +842,7 @@ function OpponentTab({
   // and not a target (the no-op above), so only then does a tap on a badge
   // show its explanation.
   const badgeTouch = isFocused && !isValidTarget ? "toggle" : "ignore";
-  const liveSizeClass = splitOverview
-    ? "max-w-[12rem] min-w-[4.75rem] flex-1"
-    : "max-w-[16rem] min-w-[5.5rem] flex-1";
+  const countedAura = auraIds.length > 1;
 
   // A legal-target tab keeps its dashed lime affordance even on the active
   // turn; the seat fill is a turn mark, not a target mark.
@@ -857,6 +861,53 @@ function OpponentTab({
     </span>
   );
 
+  const badges = (
+    <>
+      {player.has_no_life_total && hordeMeta ? (
+        <HordeRulesBadge deckLabel={hordeMeta.label} rules={hordeMeta.rules} />
+      ) : null}
+      {designations.isMonarch ? <MonarchBadge touch={badgeTouch} /> : null}
+      {designations.hasInitiative ? <InitiativeBadge touch={badgeTouch} /> : null}
+      {designations.hasCityBlessing ? <CityBlessingBadge touch={badgeTouch} /> : null}
+      {designations.hasEnduringStory ? <EnduringStoryBadge touch={badgeTouch} /> : null}
+      {designations.dungeonRoom ? (
+        <DungeonBadge room={designations.dungeonRoom} />
+      ) : null}
+      {designations.ringLevel > 0 ? (
+        <CounterBadge
+          kind="ring"
+          value={designations.ringLevel}
+          ringBearerName={designations.ringBearerName}
+          touch={badgeTouch}
+        />
+      ) : null}
+      {designations.energy > 0 ? (
+        <CounterBadge kind="energy" value={designations.energy} touch={badgeTouch} />
+      ) : null}
+      {poisonCounters > 0 ? (
+        <PoisonCounterBadge playerId={playerId} value={poisonCounters} touch={badgeTouch} />
+      ) : null}
+      {radCounters > 0 ? <CounterBadge kind="rad" value={radCounters} touch={badgeTouch} /> : null}
+      {experienceCounters > 0 ? (
+        <CounterBadge kind="experience" value={experienceCounters} touch={badgeTouch} />
+      ) : null}
+      {speed > 0 ? <CounterBadge kind="speed" value={speed} touch={badgeTouch} /> : null}
+      {designations.unboundedFamilies.map((u) => (
+        <UnboundedBadge key={u.family} family={u.family} published touch={badgeTouch} />
+      ))}
+    </>
+  );
+
+  const hasBadges = !isEliminated && badgeList(badges).length > 0;
+  // Keep room for the portrait, poison and "+N" before the counted Aura's inset. Compact tabs only: a full-size
+  // tab keeps its width.
+  const minWidthClass = compact && countedAura && hasBadges
+    ? "min-w-[7rem]"
+    : splitOverview ? "min-w-[4.75rem]" : "min-w-[5.5rem]";
+  const liveSizeClass = `${splitOverview ? "max-w-[12rem]" : "max-w-[16rem]"} ${minWidthClass} flex-1`;
+  // Allow 32px inside the tab for the glyph, count, gap and padding beyond the 6px overhang.
+  const badgeInset = countedAura ? "right-8" : auraIds.length > 0 ? "right-4" : "right-1";
+
   const statusCluster = (
     <div className="flex shrink-0 items-center gap-1">
       {/* Tabbed layout: the active player's tab names the step. A narrow tab
@@ -866,6 +917,7 @@ function OpponentTab({
       {isTheirTurn && phase ? (
         <span
           ref={yieldStepChipToName}
+          data-yields-to-name=""
           data-testid={`opponent-tab-step-${playerId}`}
           className="hidden shrink-0 whitespace-nowrap rounded-sm border border-rose-300/40 bg-slate-950/80 px-1 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-rose-100 @min-[10rem]:inline-flex"
         >
@@ -899,38 +951,23 @@ function OpponentTab({
           </span>
         </span>
       )}
-      {player.has_no_life_total && hordeMeta ? (
-        <HordeRulesBadge deckLabel={hordeMeta.label} rules={hordeMeta.rules} />
-      ) : null}
-      {designations.isMonarch ? <MonarchBadge touch={badgeTouch} /> : null}
-      {designations.hasInitiative ? <InitiativeBadge touch={badgeTouch} /> : null}
-      {designations.hasCityBlessing ? <CityBlessingBadge touch={badgeTouch} /> : null}
-      {designations.hasEnduringStory ? <EnduringStoryBadge touch={badgeTouch} /> : null}
-      {designations.dungeonRoom ? (
-        <DungeonBadge room={designations.dungeonRoom} />
-      ) : null}
-      {designations.ringLevel > 0 ? (
-        <CounterBadge
-          kind="ring"
-          value={designations.ringLevel}
-          ringBearerName={designations.ringBearerName}
+      {/* An out player's tab is too narrow for any badge to stay off the portrait, and nothing on it matters. */}
+      {hasBadges ? (
+        <HudBadgeRow
+          badges={badges}
+          className="flex shrink-0 items-center gap-1"
+          // A tab has no room beside its life total for a badge and "+N", and no height for a second row. The
+          // badges then sit on the tab's lower edge, as its Aura badge does, so the tab keeps its height. They
+          // start right of the portrait tile (its padding plus its width), never over it: a row too wide for its
+          // room spills to the right only.
+          refitClassName={`absolute ${compact ? "left-8" : "left-[2.375rem] @min-[11rem]:left-[2.875rem]"} z-10 flex items-center [justify-content:safe_center] gap-0.5 ${badgeInset} ${compact ? "-bottom-2" : "-bottom-3"}`}
+          scale={0.75}
+          ownRow
           touch={badgeTouch}
+          // Downward only: the life total is just above the chip and the next tab a few px to the side.
+          moreClassName="phone-hit touch-phone:before:!inset-x-0 touch-phone:before:!top-0 touch-phone:before:!bottom-[min(0px,calc(100%_-_44px))]"
         />
       ) : null}
-      {designations.energy > 0 ? (
-        <CounterBadge kind="energy" value={designations.energy} touch={badgeTouch} />
-      ) : null}
-      {poisonCounters > 0 ? (
-        <PoisonCounterBadge playerId={playerId} value={poisonCounters} touch={badgeTouch} />
-      ) : null}
-      {radCounters > 0 ? <CounterBadge kind="rad" value={radCounters} touch={badgeTouch} /> : null}
-      {experienceCounters > 0 ? (
-        <CounterBadge kind="experience" value={experienceCounters} touch={badgeTouch} />
-      ) : null}
-      {speed > 0 ? <CounterBadge kind="speed" value={speed} touch={badgeTouch} /> : null}
-      {designations.unboundedFamilies.map((u) => (
-        <UnboundedBadge key={u.family} family={u.family} published touch={badgeTouch} />
-      ))}
       {isOnline && <ConnectionDotInline disconnected={isDisconnected} />}
       <PlayerLatency playerId={playerId} />
       {onKick && !isEliminated && (
@@ -970,6 +1007,7 @@ function OpponentTab({
       title={titleTooltip}
       data-player-hud={String(playerId)}
       data-phased-out={isPhasedOut ? "true" : undefined}
+      data-badge-slot={compact ? "" : undefined}
       data-turn-active={turnActive ? "true" : undefined}
       style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
       onMouseEnter={hoverEnabled ? openPopover : undefined}
@@ -1024,7 +1062,7 @@ function OpponentTab({
         // truncate; `overflow-hidden` is a structural guard against spill.
         // With a bar, the column reaches into the tab's own padding by the bar
         // plus its gap, so the tab keeps the height it has without one.
-        <div className={`flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden leading-none ${tabBarShown ? "-my-[calc(2.5px+0.0625rem)]" : ""}`}>
+        <div data-badge-slot="" className={`flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden leading-none ${tabBarShown ? "-my-[calc(2.5px+0.0625rem)]" : ""}`}>
           <div className="flex w-full items-center justify-center gap-1">
             {nameSpan}
             {statusCluster}
@@ -1183,7 +1221,7 @@ function OpponentAvatar({
   };
 
   if (!activeSrc) {
-    return <div className={tileClassName} style={tileStyle} title={label}>{inner}</div>;
+    return <div data-opponent-tab-tile="" className={tileClassName} style={tileStyle} title={label}>{inner}</div>;
   }
 
   return (
@@ -1192,6 +1230,7 @@ function OpponentAvatar({
       label={label}
       seatColor={seatColor}
       title={label}
+      data-opponent-tab-tile=""
       className={tileClassName}
       style={tileStyle}
       onAvatarError={avatar.advanceFailedSource}
