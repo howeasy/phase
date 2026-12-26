@@ -32,6 +32,8 @@ export interface FrameSample {
   time: number;
   cue: boolean;
   phase: string | null;
+  /** The label's entrance animations have finished. */
+  settled: boolean;
   /** A matching cue can mount for placement and never get far enough to draw. */
   placementPhase: string | null;
   emblem: EmblemSample | null;
@@ -228,7 +230,10 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
             + "[data-hand-chip], [data-hand-organizer], [data-hand-raise-target], [data-life-total], [data-testid^='horde-clock-']"
           : "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-command-card], [data-zone-fan-card], [data-held-hand-card], [data-stack-entry], button, [data-testid='stack-panel']";
         if (spec.phone) {
-          selector += ", [data-testid='stack-panel'] :is(button, [role='button'], [data-stack-count], [data-stack-pile-scroller], [data-testid='stack-next-badge'])";
+          selector += ", [data-testid='stack-panel'] :is(button, [role='button'], [data-testid='stack-next-badge'])";
+          if (spec.slot === 0 || spec.slot === "table") {
+            selector += ", [data-testid='stack-panel'] :is([data-stack-count], [data-stack-pile-scroller])";
+          }
         }
         pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap((node) => {
           if (!laidOut(node) || opacityOf(node) === 0) return [];
@@ -247,6 +252,8 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         time: performance.now(),
         cue: cue !== null,
         phase,
+        settled: phase === "label" && [cue, wordNode].every((node) =>
+          node?.getAnimations().every(({ playState }) => playState === "finished")),
         placementPhase,
         emblem,
         word,

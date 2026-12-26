@@ -3,7 +3,6 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import { BOARD_STACK_SLIDE_MS, clearStackSlideWait, recordStackSlideWait, stackSlideCue } from "../../animation/boardMotion.ts";
-import { useMomentCues } from "../../animation/momentCues.ts";
 import { getTargetsIllegalCuesSnapshot, subscribeTargetsIllegalCues } from "../../animation/targetsIllegalCues.ts";
 import { onScreen } from "../animation/cardVfx/cardAnchors.ts";
 import { usePresentationPace } from "../../hooks/usePresentationPace.ts";
@@ -23,7 +22,6 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import type { MultiplayerBoardLayout } from "../../stores/preferencesStore.ts";
 import { useTargetingPromptStore } from "../../stores/targetingPromptStore.ts";
-import { useUiStore } from "../../stores/uiStore.ts";
 import {
   getSeatCount,
   getWaitingForObjectChoiceIds,
@@ -299,9 +297,6 @@ export function StackDisplay({
   const activeStep = useAnimationStore((s) => s.activeStep);
   const cancellation = useAnimationStore((s) => s.presentationCancellationGeneration);
   const abandonedSeq = useAnimationStore((s) => s.abandonedSnapshotSeq);
-  const momentStackTop = useMomentCues(({ cues, stackClearance }) =>
-    stackClearance && cues.some((cue) => cue.running && cue.id === stackClearance.id) ? stackClearance.top : null);
-  const flexEditing = useUiStore((state) => state.flexEditMode);
   const instant = usePreferencesStore((s) => s.animationSpeedMultiplier <= 0);
   const pace = usePresentationPace();
   const rewindCount = useGameStore((s) => s.rewindCount);
@@ -848,16 +843,9 @@ export function StackDisplay({
   const promptBottom = targetingPromptBottomPx - (boardBounds?.originTop ?? 0);
   const headerClearsPrompt =
     viewportTopPx + PANEL_HEADER_HEIGHT + TARGETING_PROMPT_GAP <= promptTop;
-  const promptFloor = headerClearsPrompt
+  const headerFloor = headerClearsPrompt
     ? boardTopInset
     : Math.max(boardTopInset, promptBottom + TARGETING_PROMPT_GAP);
-  // A phone opponent cue has a fixed rest point. Only move the panel on a
-  // clearance request that leaves its header inside the usual board bounds.
-  const momentFloor = (momentStackTop ?? 0) - (boardBounds?.originTop ?? 0);
-  const headerLimit = Math.min(panelBottomLimitPx - MIN_PANEL_HEIGHT,
-    headerClearsPrompt ? promptTop - TARGETING_PROMPT_GAP - PANEL_HEADER_HEIGHT : Infinity);
-  const headerFloor = hasLiveStack && !flexEditing && momentStackTop !== null && momentFloor <= headerLimit
-    ? Math.max(promptFloor, momentFloor) : promptFloor;
   // If the prompt leaves no room at all, keeping the header inside the board
   // takes precedence; the pile still scrolls in whatever space remains.
   const panelTopPx = Math.min(

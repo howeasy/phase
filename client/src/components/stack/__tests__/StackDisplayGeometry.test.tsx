@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
 
 import { StackDisplay } from "../StackDisplay.tsx";
-import { setMomentStackClearance, useMomentCues } from "../../../animation/momentCues.ts";
 import { getStackCardSize } from "../../board/boardSizing.ts";
 import { useDraggableWidget, type DraggableTarget, type DraggableWidgetProps, type PanInfo, type WidgetOffsetBounds } from "../../../hooks/useDraggableWidget.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -116,7 +115,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  useMomentCues.setState(useMomentCues.getInitialState());
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useGameStore.getState().reset();
@@ -124,37 +122,6 @@ afterEach(() => {
   useTargetingPromptStore.setState(useTargetingPromptStore.getInitialState());
   useUiStore.setState(useUiStore.getInitialState());
   viewport(originalViewport.width, originalViewport.height);
-});
-
-it("clears a running phone cue with a temporary stack floor inside the board", () => {
-  safe = 16;
-  prompt = false;
-  resize(390, 844, false);
-  setGameStoreForTest({ gameState: gameStateFactory.withPlayers(0, 1).withStack(buildStackEntry({
-    id: 100, source_id: 0, controller: 1,
-    kind: { type: "TriggeredAbility", data: { source_id: 0, source_name: "Secret Entrance", ability: { targets: [] } } },
-  })).build() });
-  render(<div className="contain-paint" data-testid="geometry-board">
-    <StackDisplay effectiveMultiplayerBoardLayout="focused" />
-    <div data-flex-zone="actionRail" />
-  </div>);
-  const home = measurePanel();
-  const top = boardRect.top + home.top + 50;
-  act(() => {
-    useMomentCues.setState({
-      cues: [{ id: 1, slot: 1, moment: "initiative", phase: "travel", running: true, queuedAt: 0 }],
-    });
-    setMomentStackClearance(1, top);
-  });
-  expect(boardRect.top + measurePanel().top).toBeCloseTo(top);
-  expect(measurePanel().top + measurePanel().height).toBeLessThanOrEqual(boardRect.height - safe);
-  act(() => setMomentStackClearance(1, boardRect.bottom));
-  expect(measurePanel()).toEqual(home);
-  act(() => {
-    setMomentStackClearance(1, top);
-    useMomentCues.setState({ cues: [] });
-  });
-  expect(measurePanel()).toEqual(home);
 });
 
 const cases = (["left", "right"] as const).flatMap((dock) =>

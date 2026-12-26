@@ -3,7 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_EMBLEM_MS, REDUCED_FADE_MS, cuePhaseLeftMs, pauseCueLabel, placeCueLabel, setMomentStackClearance, useMomentCues,
+  BIG_EMBLEM_MS, REDUCED_FADE_MS, cuePhaseLeftMs, pauseCueLabel, placeCueLabel,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
@@ -17,7 +17,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentPocketOverlaps, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  phoneStackMomentBlocked, placeBigMoment, placeClearBigMoment, placePhoneSeatMoment, placeTableMoment, placeTableMomentAtPlate,
+  phoneTableMomentBlocked, placeBigMoment, placeClearBigMoment, placePhoneSeatMoment, placeTableMoment, placeTableMomentAtPlate,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -85,6 +85,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const [place, setPlace] = useState<BigPlacement | null>(null);
   const [blocked, setBlocked] = useState(false);
   const nameSize = useRef<{ width: number; height: number } | null>(null);
+  const fixedOpponentRest = useRef(false);
   const followsPlate = useRef(false);
   const stable = useRef<{ anchor: HTMLElement; rect: DOMRect; count: number } | null>(null);
   const blockedRingGeometry = useRef<string | null>(null);
@@ -97,14 +98,11 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const [fadeMs, setFadeMs] = useState<number | null>(null);
   const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
 
-  useLayoutEffect(() => () => {
-    restTargets.delete(id);
-    setMomentStackClearance(id, null);
-  }, [id]);
+  useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
   useLayoutEffect(() => { stable.current = null; }, [phase]);
 
   useEachFrame(() => {
-    if (folding) return;
+    if (folding || fixedOpponentRest.current) return;
     const clearRing = !phone && moment === "ringTemptsYou";
     if (place && !blocked && !phone && !followsPlate.current && !clearRing) {
       // Keep the desktop flight and its handoff on one endpoint.
@@ -113,7 +111,6 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const blockPocket = () => {
       stable.current = null;
       restTargets.delete(id);
-      setMomentStackClearance(id, null);
       if (place && !blocked) flushSync(() => setBlocked(true));
     };
     const host = momentRestAnchor(slot, phone);
@@ -144,19 +141,14 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const ringGeometry = ring && JSON.stringify([window.innerWidth, window.innerHeight, spot, name,
       ...[anchor, ...ring.keeps, ...ring.table].map(({ left, top, width, height }) => [left, top, width, height])]);
     if (ringGeometry && ringGeometry === blockedRingGeometry.current) return;
+    const phoneOpponent = phone && host.side === "opponent";
     const candidate = host.side === "hand"
       ? (place && !followsPlate.current ? place : placeTableMoment(spot, anchor, name, phone))
       : slot === "table" ? placeTableMomentAtPlate(spot, anchor, name, phone)
       : phone ? placePhoneSeatMoment(anchor, name, host.side)
       : ring ? placeClearBigMoment(spot, anchor, name, ring.keeps, ring.table)
       : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut());
-    const stackBlocked = phone && candidate !== null && phoneStackMomentBlocked(candidate, name);
-    // Hold the request once the stack moves, so it cannot jump back into the
-    // pocket on the next frame. Keep waiting until the drawn controls clear it.
-    const reserved = useMomentCues.getState().stackClearance?.id === id;
-    const stackTop = phone && host.side === "opponent" && candidate && (stackBlocked || reserved)
-      ? Math.ceil(candidate.top + candidate.height) + 1 : null;
-    setMomentStackClearance(id, stackTop);
+    const stackBlocked = phone && host.side === "hand" && candidate !== null && phoneTableMomentBlocked(candidate, name);
     const next = stackBlocked ? null : candidate;
     blockedRingGeometry.current = next ? null : ringGeometry;
     if (!next) {
@@ -165,6 +157,8 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       return;
     }
     nameSize.current = name;
+    // This also fixes the incoming flight's endpoint before it launches.
+    fixedOpponentRest.current = phoneOpponent;
     followsPlate.current = host.side !== "hand" && (phone || slot === "table");
     const settled = place && samePlace(place, next) ? place : next;
     restTargets.set(id, { x: settled.left + settled.originX, y: settled.top + settled.originY, size: settled.size });

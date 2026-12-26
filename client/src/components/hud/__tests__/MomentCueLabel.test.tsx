@@ -19,7 +19,7 @@ import { OpponentHud } from "../OpponentHud.tsx";
 import { BIG_STABLE_FRAMES } from "../MomentCueLabel.tsx";
 import {
   HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut,
-  momentRestTarget, momentSpot, phoneStackMomentBlocked, placeBigMoment, placePhoneSeatMoment,
+  momentRestTarget, momentSpot, placeBigMoment, placePhoneSeatMoment,
 } from "../momentPlacement.ts";
 
 vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({
@@ -500,10 +500,11 @@ describe("the badge handoff", () => {
 });
 
 describe("a travelling cue", () => {
-  it("hides a phone transfer when its destination becomes blocked and hands off once it clears", () => {
+  it("hides an own-plate phone transfer when its destination becomes blocked and hands off once it clears", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
-    render(<><Plate /><MomentCueLayer /></>);
+    el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 220 40"></div>');
+    render(<MomentCueLayer />);
     show({ phase: "travel", from: { seat: 0, spot: { x: 50, y: 400, size: 24 } }, queuedAt: performance.now() });
     drawFrame();
     const target = momentRestTarget(1)!;
@@ -704,76 +705,84 @@ describe("big emblem placement", () => {
       .toMatchObject({ left: 274, top: 156, size: 72, originX: 58, originY: 36 });
   });
 
-  it("leaves the action panel in the fixed opponent spot uncovered", () => {
+  it("allows the fixed opponent spot over stack title, count and cards", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
-    el('<div data-action-button-panel data-box="300 160 90 30"></div>');
-    expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent")).toBeNull();
+    el(`<div data-testid="stack-panel" data-box="190 150 200 250">
+      <span data-box="300 160 50 20">Stack</span>
+      <span data-stack-count data-box="300 161 30 20">2</span>
+      <div data-stack-pile-scroller data-box="300 190 90 200"></div>
+    </div>`);
+    expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent"))
+      .toMatchObject({ left: 274, top: 156, size: 72 });
   });
 
   it.each([
-    '<button data-box="280 242 40 30">Collapse</button>',
-    '<span data-stack-count data-box="280 242 40 20">2</span>',
-    '<div data-stack-pile-scroller data-box="280 242 40 20"></div>',
-    '<span data-testid="stack-next-badge" data-box="280 242 40 20">Next</span>',
-  ])("allows the phone monarch over the stack title and keeps its controls clear (%s)", (control) => {
+    { panel: "190 150 200 150", blocker: '<button data-box="320 160 40 30">Collapse</button>', left: 274, top: 301 },
+    { panel: "326 150 64 450", blocker: '<span data-testid="stack-next-badge" data-box="326 242 40 20">Next</span>', left: 209, top: 156 },
+    { panel: "0 150 390 650", blocker: '<button data-box="320 160 40 30">Collapse</button>', left: 274, top: 156 },
+  ])("chooses the nearest clear line or keeps the fixed spot ($panel)", ({ panel, blocker, left, top }) => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
-    const plate = new DOMRect(300, 104, 90, 40);
-    const name = { width: 116, height: 28 };
-    const panel = el('<div data-testid="stack-panel"><span data-box="277 238 50 20">Stack</span></div>');
-    const place = placePhoneSeatMoment(plate, name, "opponent")!;
-    expect(phoneStackMomentBlocked(place, name)).toBe(false);
-    const surface = el(control);
-    panel.append(surface);
-    expect(phoneStackMomentBlocked(place, name)).toBe(true);
+    el(`<div data-testid="stack-panel" data-box="${panel}">${blocker}</div>`);
+    el('<div data-permanent-card data-box="0 150 390 500"></div>');
+    expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent"))
+      .toMatchObject({ left, top, size: 72, width: 116, height: 108, originX: 58, originY: 36 });
   });
 
   it.each([
-    { clears: true, reducedMotion: false },
-    { clears: true, reducedMotion: true },
-    { clears: false, reducedMotion: false },
-  ])("waits for the stack to clear opponent initiative (clears=$clears, reduced motion=$reducedMotion)", ({ clears, reducedMotion }) => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    '<div data-action-button-panel data-box="0 300 390 50"></div>',
+    '<div data-testid="turn-status-line" data-box="0 300 390 50"></div>',
+    '<button data-hand-chip data-box="0 300 390 50">View full hand</button>',
+    '<span data-life-total data-box="0 300 390 50">20</span>',
+  ])("takes the next spot below a control beyond the stack (%s)", (control) => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
-    reduced = reducedMotion;
-    const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1], initiative: 0 });
-    commit(before, 1);
-    el('<div data-bottom-player-hud data-player-hud="0" data-box="65 754 220 40"></div>');
-    el('<div data-player-hud="1" data-box="300 104 90 40"></div>');
-    el('<div data-testid="stack-panel"><div data-stack-pile-scroller data-box="190 235 190 154"></div></div>');
+    el('<div data-testid="stack-panel" data-box="130 150 260 150"><button data-box="320 160 40 30">Collapse</button></div>');
+    el(control);
+    expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent"))
+      .toMatchObject({ left: 274, top: 351 });
+  });
+
+  it.each([true, false])("locks the opponent's flight and hold when the panel changes (initially blocked=%s)", (initiallyBlocked) => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el('<div data-player-hud="1" data-box="300 104 90 40"><span data-designation="monarch" data-box="333 110 24 24"></span></div>');
+    const addPanel = () => el('<div data-testid="stack-panel" data-box="190 150 200 150"><button data-box="320 160 40 30">Collapse</button></div>');
+    const panel = initiallyBlocked ? addPanel() : null;
     render(<MomentCueLayer />);
-    commit({ ...before, initiative: 1 }, 2, [{ type: "InitiativeTaken", data: { player_id: 1 } }]);
-    settle();
-    const cue = useMomentCues.getState().cues[0]!;
-    const flight = document.querySelector("[data-moment-flight='initiative']");
-    expect(cue.phase).toBe(reducedMotion ? "label" : "travel");
-    expect(useMomentCues.getState().stackClearance).toEqual({ id: cue.id, top: 265 });
-    expect(label()).toBeNull();
-    if (flight) expect(flight).not.toBeVisible();
-    expect(momentRestTarget(cue.id)).toBeNull();
-    act(() => vi.advanceTimersByTime(1_999));
-    expect(useMomentCues.getState().cues).toHaveLength(1);
+    const from = { seat: 0, spot: { x: 50, y: 600, size: 24 } };
+    show({ phase: "travel", from, queuedAt: performance.now() });
+    drawFrame();
+    const top = initiallyBlocked ? 301 : 156;
+    expect(momentRestTarget(1)).toEqual({ x: 345, y: top + 36, size: 72 });
+    if (panel) panel.remove();
+    else addPanel();
+    drawFrame();
+    expect(momentRestTarget(1)).toEqual({ x: 345, y: top + 36, size: 72 });
 
-    if (clears) {
-      move("[data-stack-pile-scroller]", "190 265 190 154");
-      drawFrame();
-      drawFrame();
-      expect(reducedMotion ? label() : flight).toBeVisible();
-      expect(momentRestTarget(cue.id)).toEqual({ x: 345, y: 192, size: 72 });
-      act(() => vi.advanceTimersByTime(1));
-      expect(useMomentCues.getState().stackClearance).toEqual({ id: cue.id, top: 265 });
-      act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 0 }));
-    } else {
-      act(() => vi.advanceTimersByTime(1));
-      move("[data-stack-pile-scroller]", "190 265 190 154");
-      drawFrame();
-      expect(flight).not.toBeInTheDocument();
-    }
-    expect(useMomentCues.getState().cues).toHaveLength(0);
-    expect(useMomentCues.getState().stackClearance).toBeNull();
+    mount({ phase: "label", from });
+    drawFrame();
+    expect(label()).toBeVisible();
+    expect(label()).toHaveStyle({ top: `${top}px` });
+    mount({ phase: "fold", from });
+    expect(animationOn(emblem())?.frames.at(-1)?.transform).toBe(`translate(0px, ${122 - top - 36}px) scale(${24 / 72})`);
   });
+
+  it("shows the normal opponent cue with pointer events disabled when neither line is free", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el('<div data-player-hud="1" data-box="300 104 90 40"></div>');
+    el('<div data-testid="stack-panel" data-box="0 150 390 650"><button data-box="320 160 40 30">Collapse</button></div>');
+    render(<MomentCueLayer />);
+    show({});
+    expect(label()).toBeVisible();
+    expect(label()).toHaveStyle({ top: "156px" });
+    expect(label()).toHaveClass("pointer-events-none");
+    expect(animationOn(label())?.duration).toBe(BIG_EMBLEM_MS.appear);
+    expect(momentRestTarget(1)).toEqual({ x: 345, y: 192, size: 72 });
+  });
+
 
   it("keeps the centered spot when a card's keyword button sits beneath the phone emblem", () => {
     vi.stubGlobal("innerWidth", 390);

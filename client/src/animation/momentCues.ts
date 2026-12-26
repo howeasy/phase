@@ -80,20 +80,9 @@ interface MomentCueState {
   cues: readonly MomentCue[];
   /** The live nightfall or daybreak that is fading, a new object each time. Null: the night background is simply there or gone. */
   nightFade: { ms: number } | null;
-  /** A running phone opponent cue may ask the stack to clear its fixed rest spot. */
-  stackClearance: { id: number; top: number } | null;
 }
 
-export const useMomentCues = create<MomentCueState>(() => ({ cues: [], nightFade: null, stackClearance: null }));
-
-export function setMomentStackClearance(id: number, top: number | null): void {
-  const { stackClearance } = useMomentCues.getState();
-  if (top === null) {
-    if (stackClearance?.id === id) useMomentCues.setState({ stackClearance: null });
-  } else if (stackClearance?.id !== id || stackClearance.top !== top) {
-    useMomentCues.setState({ stackClearance: { id, top } });
-  }
-}
+export const useMomentCues = create<MomentCueState>(() => ({ cues: [], nightFade: null }));
 
 export function useTableMomentCue(): MomentCue | undefined {
   return useMomentCues((state) => state.cues.find((cue) => cue.slot === "table"));
@@ -432,9 +421,9 @@ export function cancelMomentCues(): void {
   for (const id of [...clocks.keys()]) stopClock(id);
   if (pocketWait) stopClock(pocketWait.id);
   for (const id of badgeTimers.keys()) stopBadgeTimer(id);
-  const { cues, nightFade, stackClearance } = useMomentCues.getState();
-  if (cues.length > 0 || nightFade || stackClearance) {
-    useMomentCues.setState({ cues: [], nightFade: null, stackClearance: null });
+  const { cues, nightFade } = useMomentCues.getState();
+  if (cues.length > 0 || nightFade) {
+    useMomentCues.setState({ cues: [], nightFade: null });
   }
   syncHeld();
 }
