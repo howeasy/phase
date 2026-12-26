@@ -201,7 +201,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         ? { node: cue, boxes: [emblem.box, word.box] } : null;
       const transferInk = flightNode && flight?.onScreen && flight.opacity > 0 ? { node: flightNode, box: flight.box } : null;
       if (labelInk || transferInk) {
-        for (const card of document.querySelectorAll("[data-board-card-flight='resolve-permanent']:not([data-board-card-still])")) {
+        for (const card of Array.from(document.querySelectorAll("[data-board-card-flight='resolve-permanent']:not([data-board-card-still])"))) {
           if (!laidOut(card) || opacityOf(card) <= 0) continue;
           const box = clippedBoxOf(card);
           if (!intersectsViewport(box)) continue;
