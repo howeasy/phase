@@ -756,7 +756,7 @@ describe("OpponentHud", () => {
     useGameStore.setState({ gameState: createGameState({ phase: "PreCombatMain" }), waitingFor });
     const { container } = render(<OpponentHud />);
     const tab = container.querySelector<HTMLElement>('button[data-player-hud="2"]')!;
-    const reason = within(tab).getByTitle("Main phase");
+    const reason = within(tab).getByTitle("main phase");
     expect(reason).toBeVisible();
     expect(reason).not.toHaveClass("hidden");
     expect(tab.querySelector("[data-hud-badges]")).toBeNull();

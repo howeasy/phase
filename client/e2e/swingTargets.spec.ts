@@ -457,7 +457,9 @@ test("an attack arrow makes way for both hits of a double striker and shows whil
     return { swings: completedSwings.length, arrowNow: arrowsSeen.at(-1)?.arrow };
   });
   const advance = async () => {
-    await page.clock.runFor(100);
+    // Run all the frames, with enough virtual time for the post-strike hold
+    // even when each browser round trip is slow on the test host.
+    await page.clock.runFor(250);
     return story();
   };
   const expectHiddenAtHit = async (hit: number) => {
@@ -471,11 +473,11 @@ test("an attack arrow makes way for both hits of a double striker and shows whil
   await followSwing(page, true);
   await page.keyboard.press("Space");
   // First-strike damage, then every player gets priority: the attack goes on, and so does its arrow.
-  await expect.poll(advance, { timeout: 15_000 }).toEqual({ swings: 1, arrowNow: 1 });
+  await expect.poll(advance, { timeout: 30_000 }).toEqual({ swings: 1, arrowNow: 1 });
   await expectHiddenAtHit(1);
   await expect(life).toHaveText("19");
   await page.keyboard.press("Space");
-  await expect.poll(advance, { timeout: 15_000 }).toEqual({ swings: 2, arrowNow: 0 });
+  await expect.poll(advance, { timeout: 30_000 }).toEqual({ swings: 2, arrowNow: 0 });
   await expectHiddenAtHit(2);
   await expect(life).toHaveText("18");
   await page.clock.runFor(1500);

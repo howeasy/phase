@@ -169,7 +169,7 @@ function measureFit(
   const more = items.find((item) => item.dataset.hudMore !== undefined);
   const host = row.closest<HTMLElement>("[data-player-hud]");
   const corner = row.querySelector<HTMLElement>("[data-hud-corner-aura]");
-  // The opponent tab's step chip gives way to the name, and a badge is only cut once the name has no width left.
+  // The opponent tab's step chip gives way to the name before we check badge fit.
   const step = host?.querySelector<HTMLElement>("[data-yields-to-name]");
   const touched = [row, ...items, ...(step ? [step] : [])];
   const saved = touched.map((node) => node.style.cssText);
@@ -203,6 +203,12 @@ function measureFit(
       return box.width > 0 && (box.left < edge.left - 0.5 || box.right > edge.right + 0.5);
     });
     if (opponentTab && host) {
+      const name = host.querySelector("[data-opponent-tab-name]");
+      const prefix = name?.querySelector("[data-opponent-tab-name-prefix]");
+      // The tab hides its name below this width. Give the badges their own row
+      // if keeping them inline would use the last readable part of the name.
+      const nameCrowded = name && prefix
+        && name.getBoundingClientRect().width < prefix.getBoundingClientRect().width;
       const overlap = corner?.getBoundingClientRect();
       const cornerCollision = overlap && (overlap.left < 2 || overlap.right > window.innerWidth - 2 || Array.from(host.querySelectorAll(
         "[data-opponent-tab-tile], [data-opponent-tab-name], [data-opponent-tab-status] > :not([data-hud-badges]), [data-hud-badge]",
@@ -212,7 +218,7 @@ function measureFit(
           && box.top < overlap.bottom + 3 && box.bottom > overlap.top - 3;
       }));
       const narrow = parseFloat(getComputedStyle(host).width) < 160;
-      if (!cut && (!corner || (!narrow && !cornerCollision))) return null;
+      if (!cut && !nameCrowded && (!corner || (!narrow && !cornerCollision))) return null;
       return measureTabRow(row, host, badges, corner, refitClassName, order, pinned);
     }
     if (!cut) return null;
