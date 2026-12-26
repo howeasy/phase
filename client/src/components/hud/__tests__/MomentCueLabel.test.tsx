@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameState } from "../../../adapter/types.ts";
 import {
-  BIG_EMBLEM_MS, REDUCED_FADE_MS, SEAT_PLACE_LIMIT_MS, cancelMomentCues, holdMomentCues, placeCueLabel, useMomentCues,
+  BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, REDUCED_FADE_MS, cancelMomentCues, holdMomentCues, placeCueLabel, useMomentCues,
   type CueSlot, type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
+import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -16,7 +17,7 @@ import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
 import { DayNightBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import { BIG_STABLE_FRAMES } from "../MomentCueLabel.tsx";
-import { momentRestTarget } from "../momentPlacement.ts";
+import { momentPlate, momentRestTarget, momentSpot } from "../momentPlacement.ts";
 import {
   HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut,
   placeBigMoment,
@@ -183,13 +184,13 @@ describe("the big emblem", () => {
     const now = vi.spyOn(performance, "now");
     render(<><Plate /><MomentCueLayer /></>);
     mount({ phase: "label" });
-    for (let frame = 0; frame < SEAT_PLACE_LIMIT_MS * hz / 1000; frame += 1) {
+    for (let frame = 0; frame < BIG_PLACE_LIMIT_MS * hz / 1000; frame += 1) {
       now.mockReturnValue(frame * 1000 / hz);
       move("[data-player-hud='1']", `100 ${frame} 300 40`);
       drawFrame();
     }
     expect(useMomentCues.getState().cues).toHaveLength(1);
-    now.mockReturnValue(SEAT_PLACE_LIMIT_MS);
+    now.mockReturnValue(BIG_PLACE_LIMIT_MS);
     drawFrame();
     expect(useMomentCues.getState().cues).toEqual([]);
   });
@@ -220,6 +221,13 @@ describe("the big emblem", () => {
     settle();
     expect(label()).toBe(big);
     expect(animations).toHaveLength(1);
+  });
+
+  it.each(["monarch", "initiative", "cityBlessing"] as const)("keeps the approved seat colour on the %s word border", (moment) => {
+    render(<><Plate /><MomentCueLayer /></>);
+    show({ moment, phase: "label" });
+    // seat 1 in the fixture's [0, 1] seat order
+    expect(word()!.style.borderColor).toBe(SEAT_COLORS[1]);
   });
 
   it("fades out in place when the moment has no home badge", () => {
@@ -330,6 +338,38 @@ describe("the badge handoff", () => {
       .toBe('[data-player-hud="2"] [data-designation="monarch"]{opacity:0}');
   });
 
+  it("hides only a badge that is new, never one the player already had", () => {
+    render(<>
+      <div data-player-hud="1">
+        <span data-designation="ring" />
+        <span data-designation="speed" />
+      </div>
+      <MomentCueLayer />
+    </>);
+    mount({ slot: 1, moment: "ringTemptsYou", level: 2, phase: "label", badgeNew: false, running: false });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    mount({ slot: 1, moment: "ringTemptsYou", level: 3, phase: "label", badgeNew: false, running: true });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    mount({ slot: 1, moment: "speed", phase: "label", badgeNew: false, running: true });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    mount({ slot: 1, moment: "speedMax", phase: "label", badgeNew: false, running: false });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    // A new badge is still hidden while its cue waits or plays.
+    mount({ slot: 1, moment: "ringTemptsYou", level: 1, phase: "label", badgeNew: true, running: false });
+    expect(screen.getByTestId("moment-cue-layer").querySelector("style")?.textContent)
+      .toBe('[data-player-hud="1"] [data-designation="ring"]{opacity:0}');
+  });
+
+  it("keeps a shared speed badge revealed for the cue behind a landed emblem", () => {
+    render(<><div data-player-hud="1"><span data-designation="speed" /></div><MomentCueLayer /></>);
+    // The landed speedStart emblem matches the waiting speedMax cue by home badge, not by moment kind.
+    mount(
+      { slot: 1, moment: "speedStarted", phase: "fold", arrived: true, badgeNew: true },
+      { slot: 1, moment: "speedMax", phase: "label", badgeNew: true, running: false },
+    );
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+  });
+
   it("shows the badge while a dialog holds the cues, and leaves a glow's badge visible", () => {
     render(<><Plate /><MomentCueLayer /></>);
     mount({ running: false, phase: "label" });
@@ -348,6 +388,18 @@ describe("the badge handoff", () => {
   it("does not hide the badge for a day/night cue", () => {
     render(<MomentCueLayer />);
     mount({ slot: "table", moment: "night", running: false, phase: "flip" });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+  });
+
+  it("hands the day/night badge over when its emblem lands, hiding only a newly shown one", () => {
+    useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
+    render(<><DayNightBadge /><MomentCueLayer /></>);
+    mount({ slot: "table", moment: "night", phase: "label", badgeNew: true });
+    expect(screen.getByTestId("moment-cue-layer").querySelector("style")?.textContent)
+      .toBe('[data-designation="dayNight"]{opacity:0}');
+    mount({ slot: "table", moment: "night", phase: "label", badgeNew: false });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    mount({ slot: "table", moment: "night", phase: "fold", arrived: true, badgeNew: true });
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
   });
 });
@@ -481,6 +533,19 @@ describe("big emblem placement", () => {
 });
 
 describe("the day/night big emblem", () => {
+  it("takes the rendered badge when a hidden copy mounts first", () => {
+    useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
+    render(<>
+      <div className="hidden"><DayNightBadge /></div>
+      <DayNightBadge />
+    </>);
+    const badges = screen.getAllByRole("img", { name: "Night" });
+    expect(badges).toHaveLength(2);
+    badges[1].setAttribute("data-box", "800 100 24 24");
+    expect(momentPlate("table", "night")).toBe(badges[1]);
+    expect(momentSpot("table", "night")).toMatchObject({ x: 812, y: 112, size: 24 });
+  });
+
   it("turns the badge's face while it flips, then shows the emblem at its badge", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
     render(<><DayNightBadge /><MomentCueLayer /></>);

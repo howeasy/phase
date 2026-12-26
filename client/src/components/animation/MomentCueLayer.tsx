@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, cuePhaseLeftMs, skipCueTravel, startMomentCues, travelStart, useMomentCueHeld, useMomentCues,
+  CUE_PHASE_MS, cuePhaseLeftMs, hidesNewBadge, skipCueTravel, startMomentCues, travelStart, useMomentCueHeld, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
-import { MOMENTS } from "../../animation/momentTable.ts";
+import { MOMENTS, sameHomeBadge } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
@@ -29,10 +29,10 @@ export function MomentCueLayer() {
   const cues = all.filter((cue) => cue.running);
   const travelling = cues.filter((cue) => cue.phase === "travel");
   const glowing = cues.filter((cue) => cue.phase === "glow");
-  // A dialog hold shows every badge. A waiting cue also leaves a badge alone if a previous cue has revealed it.
-  const hidden = held ? [] : all.filter((cue) => MOMENTS[cue.moment].home !== null
-    && cue.phase !== "glow" && cue.phase !== "flip" && !cue.arrived && (cue.running || !cue.keepBadgeWhileQueued)
-    && !cues.some((running) => running.arrived && running.slot === cue.slot && running.moment === cue.moment));
+  // A dialog hold shows every badge. Only a newly gained badge is hidden, and a cue queued behind
+  // another cue for the same home badge leaves it revealed once that one has landed.
+  const hidden = held ? [] : all.filter((cue) => hidesNewBadge(cue) && !cue.arrived && !cue.keepBadgeWhileQueued
+    && !cues.some((running) => running.arrived && sameHomeBadge(running, cue)));
   const hasLayer = hidden.length + travelling.length + glowing.length > 0;
   return (
     <>

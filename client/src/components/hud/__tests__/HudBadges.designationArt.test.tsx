@@ -10,6 +10,7 @@ import {
   CounterBadge,
   DayNightBadge,
   DungeonBadge,
+  EnduringStoryBadge,
   InitiativeBadge,
   MonarchBadge,
   RingBenefitsBadge,
@@ -92,6 +93,21 @@ describe("HudBadges designation art", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it("marks the ring, speed, enduring story and day/night badges for the cue layer", () => {
+    act(() => {
+      useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
+    });
+    render(<>
+      <RingBenefitsBadge level={2} ringBearerName="Frodo" />
+      <CounterBadge kind="speed" value={3} />
+      <EnduringStoryBadge />
+      <DayNightBadge />
+    </>);
+    for (const designation of ["ring", "speed", "enduringStory", "dayNight"]) {
+      expect(document.querySelector(`[data-designation="${designation}"]`), designation).not.toBeNull();
+    }
   });
 
   it("shows the Monarch glyph first, then the token art", async () => {

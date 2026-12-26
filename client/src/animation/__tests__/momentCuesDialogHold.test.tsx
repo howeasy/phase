@@ -16,7 +16,7 @@ import {
   buildGameState, buildLegalActionsResult, buildPlayer, waitingForFactory,
 } from "../../test/factories/gameStateFactory.ts";
 import {
-  CUE_PHASE_MS, DIALOG_SETTLE_MS, LATE_CUE_MS, SEAT_CUE_MS, placeCueLabel, startMomentCues, useMomentCueHeld, useMomentCues,
+  BIG_CUE_MS, BIG_PLACE_LIMIT_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, LATE_CUE_MS, placeCueLabel, startMomentCues, useMomentCueHeld, useMomentCues,
 } from "../momentCues.ts";
 import { ModalPanelShell } from "../../components/ui/ModalPanelShell.tsx";
 
@@ -33,8 +33,8 @@ const board = (overrides: Partial<GameState> = {}) => buildGameState({
   ...overrides,
 });
 const DISCARD = waitingForFactory.discardChoice().build();
-const TABLE_LABEL_AND_FOLD = CUE_PHASE_MS.label + CUE_PHASE_MS.fold;
-const TABLE_CUE = CUE_PHASE_MS.flip + TABLE_LABEL_AND_FOLD;
+/** The table's flip, then an unplaced label's placement window, which drops the cue. */
+const TABLE_CUE = CUE_PHASE_MS.flip + BIG_PLACE_LIMIT_MS;
 const seatLabel = () => {
   for (const cue of useMomentCues.getState().cues) {
     if (cue.running && cue.slot !== "table" && cue.phase === "label" && !cue.armed) placeCueLabel(cue.id);
@@ -223,9 +223,9 @@ describe("only what still holds after the wait", () => {
   it("plays the final designation once and keeps one slot in order without overlap", () => {
     commit(board({ monarch: 0, initiative: 0 }), [monarch(0), initiative(0)]);
     seatLabel();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label + SEAT_CUE_MS.fold);
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
     seatLabel();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label + SEAT_CUE_MS.fold);
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
     expect(cues()).toEqual([]);
 
     render(<PromptHarness />);
@@ -242,24 +242,24 @@ describe("only what still holds after the wait", () => {
     vi.advanceTimersByTime(CUE_PHASE_MS.travel);
     expect(shown()).toEqual([[2, "monarch", "label"]]);
     seatLabel();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label);
+    vi.advanceTimersByTime(BIG_CUE_MS.label);
     expect(shown()).toEqual([[2, "monarch", "fold"]]);
-    vi.advanceTimersByTime(SEAT_CUE_MS.fold);
+    vi.advanceTimersByTime(BIG_CUE_MS.fold);
     expect(shown()).toEqual([[2, "cityBlessing", "label"]]);
     seatLabel();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label + SEAT_CUE_MS.fold);
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
     expect(shown()).toEqual([[2, "initiative", "travel"]]);
     vi.advanceTimersByTime(CUE_PHASE_MS.travel);
     expect(shown()).toEqual([[2, "initiative", "label"]]);
     seatLabel();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label + SEAT_CUE_MS.fold);
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
     expect(cues()).toEqual([]);
   });
 
   it("plays nothing when day returns or the table ends as it was before", () => {
     commit(board({ monarch: 0 }), [monarch(0)]);
     seatLabel();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label + SEAT_CUE_MS.fold);
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
 
     render(<PromptHarness />);
     setPrompt(true);

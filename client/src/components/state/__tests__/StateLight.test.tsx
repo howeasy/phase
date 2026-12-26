@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../../adapter/types.ts";
 import {
-  CUE_PHASE_MS, SEAT_CUE_MS, cancelMomentCues, placeCueLabel, skipCueLabel, startMomentCues, useMomentCues,
+  BIG_CUE_MS, CUE_PHASE_MS, cancelMomentCues, placeCueLabel, skipCueLabel, startMomentCues, useMomentCues,
   type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -188,7 +188,7 @@ describe("the wash during live cues", () => {
     expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
     expect(lit(view.container)).toHaveAttribute("data-state-side", "bottom");
 
-    step(SEAT_CUE_MS.label + SEAT_CUE_MS.fold - 1);
+    step(BIG_CUE_MS.label + BIG_CUE_MS.fold - 1);
     expect(running()).toMatchObject({ slot: 1, moment: "monarch", phase: "fold" });
     expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
 
@@ -199,7 +199,7 @@ describe("the wash during live cues", () => {
     expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
     expect(lit(view.container)).toHaveAttribute("data-state-side", "bottom");
 
-    step(SEAT_CUE_MS.label + SEAT_CUE_MS.fold - 1);
+    step(BIG_CUE_MS.label + BIG_CUE_MS.fold - 1);
     expect(running()).toMatchObject({ slot: 1, moment: "initiative", phase: "fold" });
     expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
 

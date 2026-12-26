@@ -125,11 +125,14 @@ export function seatPlate(seat: PlayerId): HTMLElement | null {
   return null;
 }
 
-/** The element a cue rests beside: a seat's plate, or the table's own badge. */
+/** The table's badge when its host draws it twice: GamePage mounts a hidden copy on the phone's left dock. */
+const tableBadge = (designation: string): HTMLElement | null => firstRendered(`[data-designation="${designation}"]`);
+
+/** The element a cue rests beside: a seat's plate, or the table's own rendered badge. */
 export function momentPlate(slot: CueSlot, moment: Moment): HTMLElement | null {
   if (slot !== "table") return seatPlate(slot);
   const home = MOMENTS[moment].home;
-  return home ? document.querySelector<HTMLElement>(`[data-designation="${home.designation}"]`) : null;
+  return home ? tableBadge(home.designation) : null;
 }
 
 /** Where `slot`'s badge for `moment` is: its home badge, the "+N" it is behind, or the place beside the life total it would take. */
@@ -137,7 +140,7 @@ export function momentSpot(slot: CueSlot, moment: Moment): MomentSpot | null {
   const home = MOMENTS[moment].home;
   if (slot === "table") {
     if (!home) return null;
-    const badge = document.querySelector(`[data-designation="${home.designation}"]`);
+    const badge = tableBadge(home.designation);
     if (!isShown(badge)) return null;
     const box = badge.getBoundingClientRect();
     return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };

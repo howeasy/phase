@@ -3,7 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_EMBLEM_MS, REDUCED_FADE_MS, SEAT_PLACE_LIMIT_MS, cuePhaseLeftMs, placeCueLabel, skipCueLabel,
+  BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, REDUCED_FADE_MS, cuePhaseLeftMs, placeCueLabel, skipCueLabel,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
@@ -12,6 +12,7 @@ import { isArtLoaded, useDesignationTokenArt } from "../../hooks/useDesignationT
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
+import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, momentKeepsOut, momentPlate, momentSpot, momentTableKeepsOut,
@@ -35,6 +36,8 @@ export function SeatMomentLabel({ cue }: { cue: MomentCue }) {
   return <BigMoment key={cue.id} cue={cue} />;
 }
 
+/** Day and night belong to no seat, so their word has the night badge's colour. */
+const TABLE_COLOR = "#94a3b8";
 const EASE_SOFT = "cubic-bezier(.22,1,.36,1)";
 const EASE_APPEAR = "cubic-bezier(.42,0,.58,1)";
 const EASE_GLIDE = "cubic-bezier(.4,0,.2,1)";
@@ -70,6 +73,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const { id, slot, moment, phase } = cue;
   const phone = useIsPhoneScreen();
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const seatColor = useSeatColor(slot === "table" ? null : slot);
   const holds = useGameStore((state) => {
     const game = state.gameState;
     return game ? spec.holds(game, slot, moment) : false;
@@ -95,7 +99,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     if (place || failed.current) return;
     const now = performance.now();
     placementStarted.current ??= now;
-    if (now - placementStarted.current >= SEAT_PLACE_LIMIT_MS) {
+    if (now - placementStarted.current >= BIG_PLACE_LIMIT_MS) {
       failed.current = true;
       skipCueLabel(id);
       return;
@@ -208,7 +212,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
             ref={wordRef}
             data-moment-word=""
             className="rounded-[10px] border bg-[#0b1120] px-2.5 py-1.5 text-[14px] font-bold leading-none whitespace-nowrap text-slate-50"
-            style={{ borderColor: spec.color, display: place && !place.showName ? "none" : undefined }}
+            style={{ borderColor: slot === "table" ? TABLE_COLOR : seatColor, display: place && !place.showName ? "none" : undefined }}
           >
             {t(spec.word, { level: cue.level })}
           </span>

@@ -47,6 +47,8 @@ export interface MomentRead {
   start?: "glow" | "flip";
   /** A value the emblem shows with its word (the Ring's level). */
   level?: number;
+  /** The moment's home badge is new to its seat, so the cue hides it until the emblem lands. */
+  badgeNew?: boolean;
 }
 
 /** The part of the board `read` advances through a batch, before the final state. */
@@ -55,6 +57,8 @@ export interface MomentView {
   initiative: PlayerId | null;
   blessed: Set<PlayerId>;
   dayNight: DayNight | null;
+  /** The Ring's level as the batch's events reach it, seat by seat. */
+  ringLevel: Map<PlayerId, number>;
 }
 
 type EventType = GameEvent["type"];
@@ -108,7 +112,8 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     holds: (state, slot) => seatHolds(state, slot, (seat) => state.monarch === seat),
     read: (event, view) => {
       const slot = event.data.player_id;
-      return { slot, from: view.monarch === slot ? null : view.monarch, again: view.monarch === slot, previous: null };
+      const again = view.monarch === slot;
+      return { slot, from: again ? null : view.monarch, again, previous: null, badgeNew: !again };
     },
     advance: (view, event) => { view.monarch = event.data.player_id; },
   }),
@@ -123,7 +128,8 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     holds: (state, slot) => seatHolds(state, slot, (seat) => state.initiative === seat),
     read: (event, view) => {
       const slot = event.data.player_id;
-      return { slot, from: view.initiative === slot ? null : view.initiative, again: view.initiative === slot, previous: null };
+      const again = view.initiative === slot;
+      return { slot, from: again ? null : view.initiative, again, previous: null, badgeNew: !again };
     },
     advance: (view, event) => { view.initiative = event.data.player_id; },
   }),
@@ -138,7 +144,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     read: (event, view) => {
       const slot = event.data.player_id;
       if (view.blessed.has(slot)) return null;
-      return { slot, from: null, again: false, previous: null };
+      return { slot, from: null, again: false, previous: null, badgeNew: true };
     },
     advance: (view, event) => { view.blessed.add(event.data.player_id); },
   }),
@@ -152,7 +158,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     holds: (state, _slot, moment) => moment === "day" && state.day_night === "Day",
     read: (event, view) => {
       if (event.data.new_state !== "Day" || view.dayNight === "Day") return null;
-      return { slot: "table", from: null, again: false, previous: view.dayNight, start: "flip" };
+      return { slot: "table", from: null, again: false, previous: view.dayNight, start: "flip", badgeNew: view.dayNight === null };
     },
     advance: (view, event) => {
       if (event.data.new_state === "Day" || event.data.new_state === "Night") view.dayNight = event.data.new_state;
@@ -168,7 +174,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     holds: (state, _slot, moment) => moment === "night" && state.day_night === "Night",
     read: (event, view) => {
       if (event.data.new_state !== "Night" || view.dayNight === "Night") return null;
-      return { slot: "table", from: null, again: false, previous: view.dayNight, start: "flip" };
+      return { slot: "table", from: null, again: false, previous: view.dayNight, start: "flip", badgeNew: view.dayNight === null };
     },
     advance: (view, event) => {
       if (event.data.new_state === "Day" || event.data.new_state === "Night") view.dayNight = event.data.new_state;
@@ -183,9 +189,17 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     group: "seat",
     holds: (state, slot) => seatHolds(state, slot, (seat) => (state.ring_level?.[String(seat)] ?? 0) > 0),
     level: (state, slot) => state.ring_level?.[String(slot)],
-    read: (event, _view, after) => {
+    // Each temptation raises the level by one, so a batch of them shows the levels in order.
+    read: (event, view, after) => {
       const slot = event.data.player_id;
-      return { slot, from: null, again: false, previous: null, level: after.ring_level?.[String(slot)] ?? 0 };
+      const reached = (view.ringLevel.get(slot) ?? 0) + 1;
+      // The committed state caps a level the Ring keeps at 4 or a batch whose events are partial.
+      const level = Math.min(reached, after.ring_level?.[String(slot)] ?? reached);
+      return { slot, from: null, again: false, previous: null, level, badgeNew: level === 1 };
+    },
+    advance: (view, event) => {
+      const slot = event.data.player_id;
+      view.ringLevel.set(slot, (view.ringLevel.get(slot) ?? 0) + 1);
     },
   }),
   speed: defineMoment<"SpeedChanged">({
@@ -201,7 +215,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
       const started = old <= 0 && next > 0;
       const max = next >= MAX_SPEED && old < MAX_SPEED;
       if (next <= 0 || started || max) return null;
-      return { slot: event.data.player, from: null, again: false, previous: null, start: "glow" };
+      return { slot: event.data.player, from: null, again: false, previous: null, start: "glow", badgeNew: false };
     },
   }),
   speedStarted: defineMoment<"SpeedChanged">({
@@ -215,7 +229,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     read: (event) => {
       const { old, next } = speedFrom(event);
       if (!(old <= 0 && next > 0)) return null;
-      return { slot: event.data.player, from: null, again: false, previous: null };
+      return { slot: event.data.player, from: null, again: false, previous: null, badgeNew: true };
     },
   }),
   speedMax: defineMoment<"SpeedChanged">({
@@ -229,7 +243,8 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     read: (event) => {
       const { old, next } = speedFrom(event);
       if (!(next >= MAX_SPEED && old < MAX_SPEED)) return null;
-      return { slot: event.data.player, from: null, again: false, previous: null };
+      // A jump straight to max also starts the speed, and that cue introduces the shared badge.
+      return { slot: event.data.player, from: null, again: false, previous: null, badgeNew: false };
     },
   }),
   enduringStory: defineMoment<"EnduringStoryGained">({
@@ -240,7 +255,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     home: { designation: "enduringStory" },
     group: "seat",
     holds: (state, slot) => seatHolds(state, slot, (seat) => (state.enduring_story ?? []).includes(seat)),
-    read: (event) => ({ slot: event.data.player_id, from: null, again: false, previous: null }),
+    read: (event) => ({ slot: event.data.player_id, from: null, again: false, previous: null, badgeNew: true }),
   }),
   dungeonCompleted: defineMoment<"DungeonCompleted">({
     event: "DungeonCompleted",
@@ -250,6 +265,12 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     home: null,
     group: "seat",
     holds: () => true,
-    read: (event) => ({ slot: event.data.player_id, from: null, again: false, previous: null }),
+    read: (event) => ({ slot: event.data.player_id, from: null, again: false, previous: null, badgeNew: false }),
   }),
 };
+
+/** Whether two cues land in the same home badge of the same slot, whatever their moment kinds. */
+export function sameHomeBadge(a: { slot: CueSlot; moment: Moment }, b: { slot: CueSlot; moment: Moment }): boolean {
+  const designation = MOMENTS[a.moment].home?.designation ?? null;
+  return designation !== null && a.slot === b.slot && designation === MOMENTS[b.moment].home?.designation;
+}

@@ -6,7 +6,7 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
 import {
-  BIG_EMBLEM_MS, CUE_PHASE_MS, LATE_CUE_MS, MAX_WAITING_CUES, NIGHT_FADE_MS, REDUCED_FADE_MS, SEAT_CUE_MS, SEAT_PLACE_LIMIT_MS, momentUpdateStarts, placeCueLabel,
+  BIG_CUE_MS, BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, CUE_PHASE_MS, LATE_CUE_MS, MAX_WAITING_CUES, NIGHT_FADE_MS, REDUCED_FADE_MS, momentUpdateStarts, placeCueLabel,
   readMoments, skipCueLabel, skipCueTravel, startMomentCues, travelStart, useMomentCues,
 } from "../momentCues.ts";
 
@@ -44,11 +44,10 @@ function play(events: GameEvent[], overrides: Partial<GameState> = {}, options =
 
 const cues = () => useMomentCues.getState().cues;
 const shown = () => cues().filter((cue) => cue.running).map((cue) => [cue.slot, cue.moment, cue.phase]);
-const SEAT_LABEL_AND_FOLD = SEAT_CUE_MS.label + SEAT_CUE_MS.fold;
-const TABLE_LABEL_AND_FOLD = CUE_PHASE_MS.label + CUE_PHASE_MS.fold;
-/** Placement happens in the plate's label; the unit state has no plates, so place every running seat label now. */
-const placeSeatLabels = () => {
-  for (const cue of cues()) if (cue.running && cue.slot !== "table" && cue.phase === "label" && !cue.armed) placeCueLabel(cue.id);
+const BIG_LABEL_AND_FOLD = BIG_CUE_MS.label + BIG_CUE_MS.fold;
+/** Placement happens in the label; the unit state has no plates, so place every running label now. */
+const placeLabels = () => {
+  for (const cue of cues()) if (cue.running && cue.phase === "label" && !cue.armed) placeCueLabel(cue.id);
 };
 
 /** A plate for each of `seats`, 100px apart, that the browser lays out. */
@@ -113,21 +112,21 @@ describe("one cue", () => {
     play([monarch(1)], { monarch: 1 });
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     // The label clock starts only once the emblem is placed.
-    vi.advanceTimersByTime(SEAT_PLACE_LIMIT_MS - 1);
+    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS - 1);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label - 1);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label - 1);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     vi.advanceTimersByTime(1);
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
-    vi.advanceTimersByTime(SEAT_CUE_MS.fold);
+    vi.advanceTimersByTime(BIG_CUE_MS.fold);
     expect(cues()).toEqual([]);
   });
 
   it("skips the cue and shows the badge when no emblem can be placed", () => {
     play([monarch(1)], { monarch: 1 });
     expect(shown()).toEqual([[1, "monarch", "label"]]);
-    vi.advanceTimersByTime(SEAT_PLACE_LIMIT_MS);
+    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS);
     expect(cues()).toEqual([]);
   });
 
@@ -136,7 +135,7 @@ describe("one cue", () => {
     play([monarch(1)], { monarch: 1 });
     vi.advanceTimersByTime(50);
     usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
-    vi.advanceTimersByTime(SEAT_PLACE_LIMIT_MS - 51);
+    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS - 51);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     vi.advanceTimersByTime(1);
     expect(cues()).toEqual([]);
@@ -144,10 +143,10 @@ describe("one cue", () => {
 
   it("marks arrival at the end of the glide, before the fold's tail ends", () => {
     play([monarch(1)], { monarch: 1 });
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label);
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
-    vi.advanceTimersByTime(SEAT_CUE_MS.fold - 50 - 1);
+    vi.advanceTimersByTime(BIG_CUE_MS.fold - 50 - 1);
     expect(cues()[0].arrived).toBeFalsy();
     vi.advanceTimersByTime(1);
     expect(cues()[0].arrived).toBe(true);
@@ -157,8 +156,8 @@ describe("one cue", () => {
 
   it("keeps a landed badge revealed while a later cue for the same badge is queued", () => {
     play([monarch(1), monarch(0), monarch(1)], { monarch: 1 });
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label + BIG_EMBLEM_MS.glide);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_EMBLEM_MS.glide);
     expect(cues()[0]).toMatchObject({ arrived: true, slot: 1 });
     expect(cues()[2]).toMatchObject({ keepBadgeWhileQueued: true, running: false, slot: 1 });
     vi.advanceTimersByTime(BIG_EMBLEM_MS.tail);
@@ -167,8 +166,8 @@ describe("one cue", () => {
 
   it.each([["monarch", monarch], ["initiative", initiative]] as const)("the %s travels from its old holder first", (moment, event) => {
     commit(board({ [moment]: 0 }), [event(0)]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([event(2)], { [moment]: 2 });
     expect(shown()).toEqual([[2, moment, "travel"]]);
     expect(cues()[0].from?.seat).toBe(0);
@@ -178,8 +177,8 @@ describe("one cue", () => {
 
   it("only glows when the same player gets it again", () => {
     commit(board({ monarch: 1 }), [monarch(1)]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([monarch(1)]);
     expect(shown()).toEqual([[1, "monarch", "glow"]]);
     vi.advanceTimersByTime(CUE_PHASE_MS.glow);
@@ -189,15 +188,54 @@ describe("one cue", () => {
   it("day and night flip the table's badge, then name it", () => {
     play([dayNight("Day")], { day_night: "Day" });
     expect(cues()[0]).toMatchObject({ slot: "table", moment: "day", phase: "flip", turnsOver: false });
-    vi.advanceTimersByTime(CUE_PHASE_MS.flip + TABLE_LABEL_AND_FOLD);
+    vi.advanceTimersByTime(CUE_PHASE_MS.flip);
+    expect(shown()).toEqual([["table", "day", "label"]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    expect(cues()).toEqual([]);
     play([dayNight("Night")], { day_night: "Night" });
     expect(cues()[0]).toMatchObject({ slot: "table", moment: "night", phase: "flip", turnsOver: true });
   });
 
+  it("gives day and night the same big-emblem placement, label, arrival and fold timing as a seat", () => {
+    play([dayNight("Night")], { day_night: "Night" });
+    expect(shown()).toEqual([["table", "night", "flip"]]);
+    vi.advanceTimersByTime(CUE_PHASE_MS.flip);
+    expect(shown()).toEqual([["table", "night", "label"]]);
+    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS - 1);
+    expect(shown()).toEqual([["table", "night", "label"]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label - 1);
+    expect(shown()).toEqual([["table", "night", "label"]]);
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([["table", "night", "fold"]]);
+    vi.advanceTimersByTime(BIG_EMBLEM_MS.glide - 1);
+    expect(cues()[0].arrived).toBeFalsy();
+    vi.advanceTimersByTime(1);
+    expect(cues()[0].arrived).toBe(true);
+    vi.advanceTimersByTime(BIG_EMBLEM_MS.tail);
+    expect(cues()).toEqual([]);
+  });
+
+  it("fades day and night out in place under reduced motion and hands off at the fade end", () => {
+    reduced = true;
+    play([dayNight("Night")], { day_night: "Night" });
+    expect(shown()).toEqual([["table", "night", "label"]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label);
+    expect(cues()[0]).toMatchObject({ phase: "fold", reducedFold: true, arrived: false });
+    vi.advanceTimersByTime(REDUCED_FADE_MS - 1);
+    expect(cues()[0].arrived).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(cues()[0].arrived).toBe(true);
+    vi.advanceTimersByTime(BIG_EMBLEM_MS.tail);
+    expect(cues()).toEqual([]);
+  });
+
   it("goes on in place when the art cannot fly or no emblem can be placed", () => {
     commit(board({ monarch: 0 }), [monarch(0)]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([monarch(1)], { monarch: 1 });
     const { id } = cues()[0];
     skipCueTravel(id);
@@ -212,16 +250,69 @@ describe("one cue", () => {
 
 describe("the new moments", () => {
   it("reads the Ring's level from the committed state", () => {
+    commit(board({ ring_level: { "1": 1 } }), []);
     play([ringTempts(1)], { ring_level: { "1": 2 } });
     expect(shown()).toEqual([[1, "ringTemptsYou", "label"]]);
-    expect(cues()[0].level).toBe(2);
+    expect(cues()[0]).toMatchObject({ level: 2, badgeNew: false });
+  });
+
+  it("shows two Ring temptations of one player at the two levels they reached, in order", () => {
+    play([ringTempts(1), ringTempts(1)], { ring_level: { "1": 2 } });
+    expect(shown()).toEqual([[1, "ringTemptsYou", "label"]]);
+    expect(cues().map((cue) => cue.level)).toEqual([1, 2]);
+    expect(cues().map((cue) => cue.badgeNew)).toEqual([true, false]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    expect(shown()).toEqual([[1, "ringTemptsYou", "label"]]);
+    expect(cues()[0]).toMatchObject({ level: 2, badgeNew: false });
+  });
+
+  it("marks only a newly gained badge for hiding, never a badge the player already had", () => {
+    const seats = (speedBySeat: Partial<Record<PlayerId, number>>) => ({
+      players: SEATS.map((id) => buildPlayer({ id, speed: speedBySeat[id] })),
+    });
+    play([ringTempts(1)], { ring_level: { "1": 1 } });
+    expect(cues()[0]).toMatchObject({ moment: "ringTemptsYou", level: 1, badgeNew: true });
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    play([ringTempts(1)], { ring_level: { "1": 2 } });
+    expect(cues()[0]).toMatchObject({ moment: "ringTemptsYou", level: 2, badgeNew: false });
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+
+    play([speed(1, null, 1)], seats({ 1: 1 }));
+    expect(cues()[0]).toMatchObject({ moment: "speedStarted", badgeNew: true });
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    play([speed(1, 1, 2)], seats({ 1: 2 }));
+    expect(cues()[0]).toMatchObject({ moment: "speed", phase: "glow", badgeNew: false });
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    play([speed(1, 2, 3)], seats({ 1: 3 }));
+    expect(cues()[0]).toMatchObject({ moment: "speed", phase: "glow", badgeNew: false });
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    play([speed(1, 3, 4)], seats({ 1: 4 }));
+    expect(cues()[0]).toMatchObject({ moment: "speedMax", badgeNew: false });
+  });
+
+  it("keeps a shared speed badge revealed for the cue behind a landed emblem", () => {
+    play([speed(1, null, 4)], {
+      players: SEATS.map((id) => buildPlayer({ id, speed: id === 1 ? 4 : undefined })),
+    });
+    expect(cues().map((cue) => [cue.moment, cue.badgeNew])).toEqual([["speedStarted", true], ["speedMax", false]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_EMBLEM_MS.glide);
+    expect(cues()[0]).toMatchObject({ moment: "speedStarted", arrived: true });
+    expect(cues()[1]).toMatchObject({ moment: "speedMax", keepBadgeWhileQueued: true });
+    vi.advanceTimersByTime(BIG_EMBLEM_MS.tail);
+    expect(shown()).toEqual([[1, "speedMax", "label"]]);
+    expect(cues()[0]).toMatchObject({ moment: "speedMax", keepBadgeWhileQueued: true, badgeNew: false });
   });
 
   it("announces a new enduring story and a completed dungeon", () => {
     play([enduring(2)], { enduring_story: [2] });
     expect(shown()).toEqual([[2, "enduringStory", "label"]]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([dungeonDone(1)], { dungeon_progress: { "1": { current_dungeon: null, current_room: 0, completed: ["LostMineOfPhandelver"] } } });
     expect(shown()).toEqual([[1, "dungeonCompleted", "label"]]);
   });
@@ -232,8 +323,8 @@ describe("the new moments", () => {
     });
     play([speed(1, null, 1)], seats({ 1: 1 }));
     expect(shown()).toEqual([[1, "speedStarted", "label"]]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
 
     play([speed(1, 1, 2)], seats({ 1: 2 }));
     expect(shown()).toEqual([[1, "speed", "glow"]]);
@@ -254,8 +345,8 @@ describe("the new moments", () => {
     });
     expect(shown()).toEqual([[1, "enduringStory", "label"]]);
     expect(cues().find((cue) => cue.slot === 2)?.running).toBe(false);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD - 1);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD - 1);
     expect(shown()).toEqual([[1, "enduringStory", "fold"]]);
     vi.advanceTimersByTime(1);
     expect(shown()).toEqual([[2, "dungeonCompleted", "label"]]);
@@ -265,16 +356,16 @@ describe("the new moments", () => {
 describe("several cues", () => {
   it("plays A to B to A as two moves, one after the other, never sharing the glide", () => {
     commit(board({ monarch: 0 }), [monarch(0)]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([monarch(1), monarch(0)]);
     expect(shown()).toEqual([[1, "monarch", "travel"]]);
     vi.advanceTimersByTime(CUE_PHASE_MS.travel);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label);
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
-    vi.advanceTimersByTime(SEAT_CUE_MS.fold - 1);
+    vi.advanceTimersByTime(BIG_CUE_MS.fold - 1);
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
     vi.advanceTimersByTime(1);
     expect(shown()).toEqual([[0, "monarch", "travel"]]);
@@ -282,29 +373,50 @@ describe("several cues", () => {
     expect(shown()).toEqual([[0, "monarch", "label"]]);
   });
 
-  it("plays seat cues one after another across plates while day/night runs on its own", () => {
+  it("plays every cue, the table's included, one after another through one queue", () => {
     play([monarch(1), initiative(1), blessing(1), blessing(2), dayNight("Night")],
       { monarch: 1, initiative: 1, city_blessing: [1, 2], day_night: "Night" });
-    expect(shown()).toEqual([[1, "monarch", "label"], ["table", "night", "flip"]]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label);
-    expect(shown()).toEqual([[1, "monarch", "fold"], ["table", "night", "label"]]);
-    vi.advanceTimersByTime(SEAT_CUE_MS.fold);
-    expect(shown()).toEqual([[1, "initiative", "label"], ["table", "night", "label"]]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label + SEAT_CUE_MS.fold);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    expect(useMomentCues.getState().nightFade, "the night fade waits for its cue").toBeNull();
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    expect(shown()).toEqual([[1, "initiative", "label"]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     expect(shown()).toEqual([[1, "cityBlessing", "label"]]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label + SEAT_CUE_MS.fold);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     expect(shown()).toEqual([[2, "cityBlessing", "label"]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    expect(shown()).toEqual([["table", "night", "flip"]]);
+    expect(useMomentCues.getState().nightFade).not.toBeNull();
+    vi.advanceTimersByTime(CUE_PHASE_MS.flip);
+    expect(shown()).toEqual([["table", "night", "label"]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    expect(cues()).toEqual([]);
+  });
+
+  it("holds the table cue and the night fade behind a seat cue until its turn", () => {
+    play([monarch(1), dayNight("Night")], { monarch: 1, day_night: "Night" });
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    expect(useMomentCues.getState().nightFade).toBeNull();
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD - 1);
+    expect(shown()).toEqual([[1, "monarch", "fold"]]);
+    expect(useMomentCues.getState().nightFade).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([["table", "night", "flip"]]);
+    expect(useMomentCues.getState().nightFade).not.toBeNull();
   });
 
   it("two seat cues arriving together never run at once", () => {
     play([monarch(1), initiative(2)], { monarch: 1, initiative: 2 });
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     expect(cues().find((cue) => cue.slot === 2)?.running).toBe(false);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label + SEAT_CUE_MS.fold - 1);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold - 1);
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
     vi.advanceTimersByTime(1);
     expect(shown()).toEqual([[2, "initiative", "label"]]);
@@ -321,8 +433,8 @@ describe("several cues", () => {
     play([monarch(1), initiative(1)], { monarch: 1, initiative: 1 });
     const [first, second] = cues();
     useMomentCues.setState({ cues: [first, { ...second, queuedAt: second.queuedAt - LATE_CUE_MS }] });
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     expect(cues()).toEqual([]);
   });
 });
@@ -331,8 +443,8 @@ describe("no cue", () => {
   it("never plays the same event twice", () => {
     const event = monarch(1);
     play([event], { monarch: 1 });
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([event]);
     expect(cues()).toEqual([]);
   });
@@ -377,7 +489,7 @@ describe("no cue", () => {
 
 describe("stopping", () => {
   const begin = () => {
-    play([monarch(1), initiative(1), dayNight("Night")], { monarch: 1, initiative: 1, day_night: "Night" });
+    play([dayNight("Night"), monarch(1), initiative(1)], { monarch: 1, initiative: 1, day_night: "Night" });
     expect(cues()).toHaveLength(3);
     expect(useMomentCues.getState().nightFade).not.toBeNull();
   };
@@ -430,8 +542,8 @@ describe("speed and reduced motion", () => {
     reduced = true;
     usePreferencesStore.setState({ animationSpeedMultiplier: pace });
     play([monarch(1)], { monarch: 1 });
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label * pace);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label * pace);
     expect(cues()[0]).toMatchObject({ phase: "fold", reducedFold: true, arrived: false });
     vi.advanceTimersByTime(REDUCED_FADE_MS * pace - 1);
     expect(cues()[0].arrived).toBe(false);
@@ -453,8 +565,8 @@ describe("speed and reduced motion", () => {
   it.each([0.5, 1, 2])("follows speed %s", (pace) => {
     usePreferencesStore.setState({ animationSpeedMultiplier: pace });
     play([monarch(1)], { monarch: 1 });
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label * pace - 1);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label * pace - 1);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     vi.advanceTimersByTime(1);
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
@@ -462,10 +574,10 @@ describe("speed and reduced motion", () => {
 
   it("a speed changed midway applies to what is left", () => {
     play([monarch(1)], { monarch: 1 });
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_CUE_MS.label / 2);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label / 2);
     usePreferencesStore.setState({ animationSpeedMultiplier: 2 });
-    vi.advanceTimersByTime(SEAT_CUE_MS.label - 1);
+    vi.advanceTimersByTime(BIG_CUE_MS.label - 1);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     vi.advanceTimersByTime(1);
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
@@ -473,22 +585,28 @@ describe("speed and reduced motion", () => {
 
   it("nothing travels or flips under reduced motion", () => {
     commit(board({ monarch: 0 }), [monarch(0)]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     reduced = true;
     play([monarch(1), dayNight("Night")], { monarch: 1, day_night: "Night" });
-    expect(shown()).toEqual([[1, "monarch", "label"], ["table", "night", "label"]]);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    expect(shown()).toEqual([["table", "night", "label"]]);
   });
 
   it("reduced motion switched on midway ends the flight and the flip", () => {
     commit(board({ monarch: 0 }), [monarch(0)]);
-    placeSeatLabels();
-    vi.advanceTimersByTime(SEAT_LABEL_AND_FOLD);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([monarch(1), dayNight("Night")], { monarch: 1, day_night: "Night" });
-    expect(shown()).toEqual([[1, "monarch", "travel"], ["table", "night", "flip"]]);
+    expect(shown()).toEqual([[1, "monarch", "travel"]]);
     reduced = true;
     motionListeners.forEach((listener) => listener());
-    expect(shown()).toEqual([[1, "monarch", "label"], ["table", "night", "label"]]);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    expect(shown()).toEqual([["table", "night", "label"]]);
   });
 });
 
