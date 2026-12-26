@@ -118,7 +118,7 @@ async function load(page: Page, layout: "focused" | "split", log: "open" | "clos
 }
 
 interface Box { left: number; top: number; right: number; bottom: number }
-interface Frame extends Box { t: number; x: number; y: number; out: number }
+interface Frame extends Box { t: number; x: number; y: number; out: number; arrow: number }
 /** One frame: whether a card swings in it, and how strong the strongest attack arrow is. */
 interface ArrowFrame { swings: boolean; arrow: number }
 
@@ -127,20 +127,22 @@ async function followSwing(page: Page, manualClock = false) {
   await page.evaluate(() => {
     const path: Frame[] = [];
     const arrows: ArrowFrame[] = [];
-    const hiddenDuringSwing: boolean[] = [];
-    Object.assign(window, { swing: path, arrowsSeen: arrows, swingStarted: 0, hiddenDuringSwing });
+    const completedSwings: Frame[][] = [];
+    Object.assign(window, { swing: path, arrowsSeen: arrows, swingStarted: 0, completedSwings });
     const strongest = () => Math.max(0, ...Array.from(document.querySelectorAll("[data-arrow-key*='->']"), (arrow) => {
       const { opacity, visibility } = getComputedStyle(arrow);
       return visibility === "visible" ? Number(opacity) : 0;
     }));
     // When a swing begins and ends, told by the mark it puts on the card and takes off again: no frame has to run for it.
     let swinging = false;
-    let hidden = false;
+    let swingStart = 0;
     new MutationObserver(() => {
       const now = Boolean(document.querySelector("[data-slamming]"));
       if (now && !swinging) (window as unknown as { swingStarted: number }).swingStarted ||= performance.now();
-      if (now && !swinging) hidden = false;
-      if (swinging && !now) hiddenDuringSwing.push(hidden);
+      if (swinging && !now) {
+        completedSwings.push(path.slice(swingStart));
+        swingStart = path.length;
+      }
       swinging = now;
     }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-slamming"] });
     const started = performance.now();
@@ -152,10 +154,9 @@ async function followSwing(page: Page, manualClock = false) {
       const arrow = strongest();
       arrows.push({ swings: Boolean(box?.width), arrow });
       if (box?.width) {
-        if (arrow < 0.01) hidden = true;
         const parts = [box, ...Array.from(moving!.querySelectorAll("svg"), (part) => part.getBoundingClientRect()).filter((part) => part.width > 0)];
         path.push({
-          t: performance.now(),
+          t: performance.now(), arrow,
           x: box.x + box.width / 2, y: box.y + box.height / 2,
           // With the arrow on its leading edge.
           left: Math.min(...parts.map((part) => part.left)), top: Math.min(...parts.map((part) => part.top)),
@@ -451,23 +452,32 @@ test("an attack arrow makes way for both hits of a double striker and shows whil
   await expect(arrow).toHaveCSS("opacity", "1");
   // Advance through each animation frame even when the test host is busy.
   await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 2500);
-  const story = async () => {
-    const seen = await arrowsSeen(page);
-    const hidden = await page.evaluate(() => (window as unknown as { hiddenDuringSwing: boolean[] }).hiddenDuringSwing);
-    return { hidden, arrowNow: seen[seen.length - 1]?.arrow };
-  };
+  const story = () => page.evaluate(() => {
+    const { arrowsSeen, completedSwings } = window as unknown as { arrowsSeen: ArrowFrame[]; completedSwings: Frame[][] };
+    return { swings: completedSwings.length, arrowNow: arrowsSeen.at(-1)?.arrow };
+  });
   const advance = async () => {
     await page.clock.runFor(100);
     return story();
   };
+  const expectHiddenAtHit = async (hit: number) => {
+    const path = await page.evaluate((index) => (window as unknown as { completedSwings: Frame[][] }).completedSwings[index], hit - 1);
+    expect(path.length, `hit ${hit} has sampled swing frames`).toBeGreaterThan(1);
+    const { home, contact } = readSwing(path);
+    expect(Math.hypot(contact.x - home.x, contact.y - home.y), `hit ${hit} travels from home`).toBeGreaterThan(MOVED_PX);
+    expect(contact.arrow, `strongest attack arrow at hit ${hit} contact`).toBe(0);
+    expect(path.at(-1)?.arrow, `strongest attack arrow on the last frame of hit ${hit}`).toBe(0);
+  };
   await followSwing(page, true);
   await page.keyboard.press("Space");
   // First-strike damage, then every player gets priority: the attack goes on, and so does its arrow.
-  await expect.poll(advance, { timeout: 15_000 }).toEqual({ hidden: [true], arrowNow: 1 });
+  await expect.poll(advance, { timeout: 15_000 }).toEqual({ swings: 1, arrowNow: 1 });
+  await expectHiddenAtHit(1);
   await expect(life).toHaveText("19");
   await page.keyboard.press("Space");
-  await expect.poll(advance, { timeout: 15_000 }).toEqual({ hidden: [true, true], arrowNow: 0 });
+  await expect.poll(advance, { timeout: 15_000 }).toEqual({ swings: 2, arrowNow: 0 });
+  await expectHiddenAtHit(2);
   await expect(life).toHaveText("18");
   await page.clock.runFor(1500);
-  expect(await story(), "it stays away once all damage is dealt").toEqual({ hidden: [true, true], arrowNow: 0 });
+  expect(await story(), "it stays away once all damage is dealt").toEqual({ swings: 2, arrowNow: 0 });
 });
