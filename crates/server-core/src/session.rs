@@ -6474,10 +6474,10 @@ mod tests {
             game_started: true,
             start_when_full: true,
             ranked: false,
+            password_protected: false,
             booster_pack_pool: None,
             lobby_meta: None,
             deck_pools: Vec::new(),
-            password_protected: false,
         };
         let db = Arc::new(
             CardDatabase::from_mtgjson(
