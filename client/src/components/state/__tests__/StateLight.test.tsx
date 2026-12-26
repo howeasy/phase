@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../../adapter/types.ts";
 import {
-  BIG_CUE_MS, CUE_PHASE_MS, cancelMomentCues, placeCueLabel, startMomentCues, useMomentCues,
+  BIG_CUE_MS, CUE_PHASE_MS, cancelMomentCues, finishCueTravel, placeCueLabel, startMomentCues, useMomentCues,
   type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -217,6 +217,9 @@ describe("the wash during live cues", () => {
     expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
 
     step(CUE_PHASE_MS.travel);
+    const flight = running();
+    expect(flight).toMatchObject({ phase: "travel" });
+    act(() => { finishCueTravel(flight!.id); });
     expect(running()).toMatchObject({ slot: 1, moment: "monarch", phase: "label" });
     placeRunningLabel();
     step(TABLE_WASH_HOLD_MS - CUE_PHASE_MS.travel - 1);

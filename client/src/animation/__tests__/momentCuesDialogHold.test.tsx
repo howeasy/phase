@@ -148,7 +148,7 @@ describe("waiting for dialogs", () => {
     expect(shown()).toEqual([]);
     expect(screen.queryByTestId("night-tint")).toBeNull();
 
-    vi.advanceTimersByTime(1);
+    act(() => { vi.advanceTimersByTime(1); });
     expect(shown()).toEqual([["table", "night", "flip"]]);
     expect(useMomentCues.getState().nightFade).not.toBeNull();
     expect(screen.queryByTestId("night-tint")).not.toBeNull();
@@ -166,7 +166,7 @@ describe("waiting for dialogs", () => {
     expect(screen.queryByTestId("night-tint")).toBeNull();
 
     setPrompt(false);
-    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
+    act(() => { vi.advanceTimersByTime(DIALOG_SETTLE_MS); });
     expect(shown()).toEqual([["table", "night", "flip"]]);
     expect(screen.queryByTestId("night-tint")).not.toBeNull();
   });
@@ -184,7 +184,7 @@ describe("waiting for dialogs", () => {
     expect(screen.queryByTestId("night-tint")).toBeNull();
 
     setPrompt(false);
-    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
+    act(() => { vi.advanceTimersByTime(DIALOG_SETTLE_MS); });
     expect(shown()).toEqual([["table", "night", "flip"]]);
     expect(screen.queryByTestId("night-tint")).not.toBeNull();
   });

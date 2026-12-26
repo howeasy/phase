@@ -754,7 +754,8 @@ describe("big emblem placement", () => {
   });
 
   it.each([
-    { panelHeight: 150, top: 301 },
+    { panelHeight: 149, top: 300 },
+    { panelHeight: 151, top: 156 },
     { panelHeight: 650, top: 156 },
   ])("keeps a four-seat cue in its owner's region with a $panelHeight px stack", ({ panelHeight, top }) => {
     vi.stubGlobal("innerWidth", 390);
@@ -883,7 +884,7 @@ describe("big emblem placement", () => {
     expect(hand).toHaveLength(7);
     expect(Math.min(...hand.map((box) => box.top))).toBe(600 - HAND_GAP_PX - HAND_HOVER_ALLOWANCE_PX);
     const place = placeBigMoment(
-      { x: 350, y: 720, size: 24 }, new DOMRect(200, 700, 300, 40), { width: 80, height: 28 }, keeps, table,
+      { x: 350, y: 720, size: 24 }, new DOMRect(200, 700, 300, 40), { width: 80, height: 28 }, keeps, table, "bottom",
     );
     expect(place).not.toBeNull();
     expect(place!.top + place!.height).toBeLessThanOrEqual(600 - HAND_GAP_PX - HAND_HOVER_ALLOWANCE_PX);

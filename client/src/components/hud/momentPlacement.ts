@@ -83,7 +83,7 @@ export const HAND_HOVER_ALLOWANCE_PX = 50;
 const HAND_LIFT_PX = HAND_GAP_PX + HAND_HOVER_ALLOWANCE_PX;
 
 const isShown = (node: Element | null | undefined): node is Element => !!node && node.getBoundingClientRect().width > 0;
-const shownIn = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].filter(isShown);
+const shownIn = (root: ParentNode, selector: string) => Array.from(root.querySelectorAll(selector)).filter(isShown);
 
 function drawnBoxes(
   selector: string,
@@ -311,10 +311,13 @@ function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefine
   const stackBlocked = phoneBlockOverlaps(fixed, stack);
   const keeps = [...controls, ...stack];
   const ownerEdges = opponentPocketEdges(fixed, seat);
+  // The whole block translates without changing size, so its centre moves by the same amount as its top-left.
+  const withinOwnerReach = (place: BigPlacement) => ownerEdges.length === 0
+    || phoneShiftSquared(fixed, place) <= (2 * fixed.size) ** 2;
   const fits = ({ left, top, width, height }: BigPlacement) =>
     left >= 0 && top >= 0 && left + width <= window.innerWidth && top + height <= window.innerHeight;
   const clear = (place: BigPlacement) => fits(place) && pocketBelongsToOwner(place, ownerEdges)
-    && !phoneBlockOverlaps(place, keeps);
+    && withinOwnerReach(place) && !phoneBlockOverlaps(place, keeps);
   if (clear(fixed)) return fixed;
 
   const [panel] = stackBlocked ? drawnBoxes(STACK_PANEL, clippedSurfaceRect) : [];
@@ -349,10 +352,10 @@ function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefine
       return place ? [place] : [];
     });
     clearPockets.sort((a, b) => phoneShiftSquared(fixed, a) - phoneShiftSquared(fixed, b));
-    if (clearPockets[0]) return clearPockets[0];
+    if (clearPockets[0] && withinOwnerReach(clearPockets[0])) return clearPockets[0];
   } else {
     const clearPocket = nearestPhonePocket(fixed, viewport, keeps, ownerEdges);
-    if (clearPocket) return clearPocket;
+    if (clearPocket && withinOwnerReach(clearPocket)) return clearPocket;
   }
 
   const normal = {
@@ -444,8 +447,14 @@ export function placeTableMoment(spot: MomentSpot, hand: DOMRect, name: BigSize,
 /** Search for a clear label and glide for a desktop seat cue. */
 export function placeBigMoment(
   spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], table: readonly DOMRect[],
+  side: "bottom" | "opponent" = "opponent",
 ): BigPlacement | null {
-  return findBigMoment(spot, plate, name, keeps, table, "named")
+  // If the raised hand extends above the bottom plate, prefer a full label above the hand fan.
+  const handTop = side === "bottom" ? handKeepBoxes().reduce((top, keep) =>
+    keep.right > plate.left && keep.left < plate.right && keep.top < plate.top ? Math.min(top, keep.top) : top,
+  Infinity) : Infinity;
+  return (handTop < Infinity ? findBigMoment(spot, plate, name, keeps, table, "named", handTop) : null)
+    ?? findBigMoment(spot, plate, name, keeps, table, "named")
     ?? findBigMoment(spot, plate, name, keeps, table, "clear-emblem")
     ?? findBigMoment(spot, plate, name, keeps, table, "fallback");
 }
@@ -460,10 +469,11 @@ export function placeClearBigMoment(
 
 function findBigMoment(
   spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], table: readonly DOMRect[],
-  form: "named" | "clear-label" | "clear-emblem" | "fallback",
+  form: "named" | "clear-label" | "clear-emblem" | "fallback", bottomLimit = Infinity,
 ): BigPlacement | null {
   const viewW = window.innerWidth;
   const viewH = window.innerHeight;
+  const viewBottom = Math.min(viewH - BIG_EDGE_PX, bottomLimit);
   const size = spot.size * BIG_SCALE;
   const endHalf = spot.size / 2;
   const finalBadge: BigBox = { left: spot.x - endHalf, top: spot.y - endHalf, right: spot.x + endHalf, bottom: spot.y + endHalf };
@@ -489,7 +499,7 @@ function findBigMoment(
     const fit = (left: number, top: number): boolean => {
       const right = left + width;
       const bottom = top + height;
-      if (left < BIG_EDGE_PX || top < BIG_EDGE_PX || right > viewW - BIG_EDGE_PX || bottom > viewH - BIG_EDGE_PX) return false;
+      if (left < BIG_EDGE_PX || top < BIG_EDGE_PX || right > viewW - BIG_EDGE_PX || bottom > viewBottom) return false;
       const box = { left, top, right, bottom };
       if (overPlate(box) || touched(box, obstacles)) return false;
       const dx = spot.x - (left + originX);

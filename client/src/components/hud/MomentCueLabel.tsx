@@ -148,7 +148,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       : slot === "table" ? placeTableMomentAtPlate(spot, anchor, name, phone)
       : phone ? placePhoneSeatMoment(anchor, name, host.side, slot)
       : ring ? placeClearBigMoment(spot, anchor, name, ring.keeps, ring.table)
-      : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut());
+      : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut(), host.side);
     const stackBlocked = phone && host.side === "hand" && candidate !== null && phoneTableMomentBlocked(candidate, name);
     const next = stackBlocked ? null : candidate;
     blockedRingGeometry.current = next ? null : ringGeometry;

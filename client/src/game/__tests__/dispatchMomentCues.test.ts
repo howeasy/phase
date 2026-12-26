@@ -69,13 +69,13 @@ function recordStarts(): Set<string> {
   return started;
 }
 
-const TAKES_INITIATIVE: GameEvent = { type: "InitiativeTaken", data: { player_id: 2 } };
+const takesInitiative = (): GameEvent => ({ type: "InitiativeTaken", data: { player_id: 2 } });
 
 describe("a live change", () => {
   it.each(ROUTES)("starts its cue when %s has played", async (_name, start) => {
     const started = recordStarts();
     const after = { ...board(1), initiative: 2 };
-    const run = start(after, [TAKES_INITIATIVE]);
+    const run = start(after, [takesInitiative()]);
     await vi.advanceTimersByTimeAsync(5_000);
     await run;
     expect(useGameStore.getState().gameState).toBe(after);
@@ -88,11 +88,12 @@ describe("a live change", () => {
     // One update plays and four wait, so the next one joins the last of them.
     const runs = Array.from({ length: 5 }, () => remote(board(1), life()));
     const after = { ...board(1), initiative: 2 };
-    runs.push(remote(after, [TAKES_INITIATIVE]));
+    const event = takesInitiative();
+    runs.push(remote(after, [event]));
     await vi.advanceTimersByTimeAsync(30_000);
     await Promise.all(runs);
     expect(useGameStore.getState().gameState).toBe(after);
-    expect(useGameStore.getState().events).toContainEqual(TAKES_INITIATIVE);
+    expect(useGameStore.getState().events).toContainEqual(event);
     expect(started).not.toContain("2 initiative");
   });
 });

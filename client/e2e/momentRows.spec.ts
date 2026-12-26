@@ -186,7 +186,13 @@ function nearestOpponentTab(frame: FrameSample, block: Box): number | undefined 
   )?.seat;
 }
 
-/** A stack overlap is legal only when both regions lack a full-block pocket for this seat at placement. */
+function normalOpponentPocket(frame: FrameSample, block: Box, width: number): Box {
+  const plate = frame.plate!;
+  return { ...block, left: Math.max(0, Math.min(centerOf(plate).x - block.width / 2, width - block.width)),
+    top: plate.top + plate.height + 12 };
+}
+
+/** A stack overlap is legal when no clear pocket is near enough to the normal spot. */
 function expectOpponentStackPocket(frames: FrameSample[], rest: FrameSample, width: number, height: number, seat: number | "table"): void {
   const block = cueBlock(rest);
   expect(block.top).toBeGreaterThanOrEqual(-0.5);
@@ -198,19 +204,24 @@ function expectOpponentStackPocket(frames: FrameSample[], rest: FrameSample, wid
   // The recorder can run on either side of the layout callback in the lock's animation frame.
   const placement = frames.slice(Math.max(0, lock - 1), lock + 1).filter(({ pocketSurfaces }) => pocketSurfaces);
   expect(placement, "painted obstacles were sampled around the lock").not.toHaveLength(0);
-  expect(placement.some((frame) => allowsOpponentStackPocket(frame, block, width, height, seat)),
-    "at placement the cue clears the stack, or no free spot below or beside it belongs to the cue's owner").toBe(true);
+  expect(placement.some((frame) => {
+    const overlapsControl = frame.pocketSurfaces!.some(({ box, stackControl }) => stackControl && overlapsBox(box, block));
+    if (!overlapsControl) return true;
+    if (!frame.stackPanel || !frame.plate) return false;
+    const reach = (frame.opponentTabs?.length ?? 0) > 1 ? 2 * rest.emblem!.box.height : Infinity;
+    return !hasOpponentStackPocket(frame, normalOpponentPocket(frame, block, width), width, height, seat, reach);
+  }), "at placement the cue clears the stack, or no free spot beside or below it is within reach of its owner").toBe(true);
 }
 
-function allowsOpponentStackPocket(frame: FrameSample, block: Box, width: number, height: number, seat: number | "table"): boolean {
+function hasOpponentStackPocket(
+  frame: FrameSample, block: Box, width: number, height: number, seat: number | "table", reach: number,
+): boolean {
   const surfaces = frame.pocketSurfaces!;
-  if (!surfaces.some(({ box, stackControl }) => stackControl && overlapsBox(box, block))) return true;
-  const panel = frame.stackPanel;
-  if (!panel) return false;
+  const panel = frame.stackPanel!;
   const panelOnRight = centerOf(panel).x >= width / 2;
-  const xs = [0, width - block.width, panelOnRight ? panel.left - block.width : panel.left + panel.width,
+  const xs = [block.left, 0, width - block.width, panelOnRight ? panel.left - block.width : panel.left + panel.width,
     ...surfaces.flatMap(({ box }) => [box.left - block.width, box.left + box.width])];
-  const ys = [0, height - block.height, panel.top + panel.height,
+  const ys = [block.top, 0, height - block.height, panel.top + panel.height,
     ...surfaces.flatMap(({ box }) => [box.top - block.height, box.top + box.height])];
   const owner = frame.opponentTabs?.find((tab) => tab.seat === seat);
   const candidates = ys.flatMap((top) => {
@@ -228,12 +239,13 @@ function allowsOpponentStackPocket(frame: FrameSample, block: Box, width: number
     });
     return [...xs, ...boundaries].map((left) => ({ left, top }));
   });
-  return !candidates.some(({ left, top }) => {
+  return candidates.some(({ left, top }) => {
     if (left < 0 || top < 0 || left + block.width > width || top + block.height > height) return false;
     const below = top >= panel.top + panel.height;
     const beside = panelOnRight ? left + block.width <= panel.left : left >= panel.left + panel.width;
     const pocket = { ...block, left, top };
     return (below || beside) && (!owner || nearestOpponentTab(frame, pocket) === seat)
+      && distance(centerOf(block), centerOf(pocket)) <= reach
       && !surfaces.some(({ box }) => overlapsBox(box, pocket));
   });
 }
@@ -663,12 +675,16 @@ function overlapsBox(a: Box, b: Box): boolean {
     && a.top < b.top + b.height && a.top + a.height > b.top;
 }
 
-async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "blocked" | "clear" | "closed" | "owner-rule"): Promise<void> {
+async function recordOpponentStackHold(
+  page: Page, scene: MomentScene, mode: "blocked" | "clear" | "closed" | "owner-rule" | "owner-range",
+): Promise<void> {
   const row = ROWS.find(({ kind }) => kind === scene.kind)!;
   const expected = expectationOf(scene, row);
   const { width, height } = page.viewportSize()!;
   const forceFallback = mode === "owner-rule" && scene.board.seats === 4
     && scene.slot === 3 && width === 390 && height === 844;
+  const beyondReach = mode === "owner-range";
+  const ownerRule = mode === "owner-rule" || beyondReach;
   await loadScene(page, scene);
   const tab = page.locator(`[data-opponent-strip] button[data-player-hud="${scene.slot}"]`);
   if (scene.board.seats === 4) {
@@ -699,7 +715,7 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
         previous = left;
       }
     });
-  } else if (mode === "owner-rule") {
+  } else if (ownerRule) {
     const dock = await tab.evaluate((owner, fillWidth) => {
       const tabs = Array.from(document.querySelectorAll("[data-opponent-strip] button[data-player-hud]"));
       const rightmost = owner === tabs.at(-1);
@@ -708,13 +724,13 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
       const width = fillWidth ? innerWidth : innerWidth * 0.61;
       const center = Math.max(36, Math.min(plate.left + plate.width / 2, innerWidth - 36));
       return { left, width, top: plate.bottom + 26, buttonLeft: center - left - 22 };
-    }, forceFallback);
+    }, forceFallback || beyondReach);
     // Keep a real collapse button under the normal emblem. In the right-tab
-    // phone still, fill the width and extend past the bottom to force fallback.
+    // still the panel fills the screen. The range row leaves room well below it.
     const openStack = '[data-flex-zone="stackPanel"]:has([aria-label="Collapse stack panel"])';
     await page.addStyleTag({ content: `
       ${openStack} { left: ${dock.left}px !important; right: auto !important; top: ${dock.top}px !important; }
-      ${openStack} [data-stack-panel] { width: ${dock.width}px !important; height: 100dvh !important; }
+      ${openStack} [data-stack-panel] { width: ${dock.width}px !important; height: ${beyondReach ? "180px" : "100dvh"} !important; }
       /* Widen the geometry without covering the action rail's Resolve button. */
       ${openStack} [data-stack-panel] * { pointer-events: none !important; }
       ${openStack} [aria-label="Collapse stack panel"] {
@@ -743,7 +759,7 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
   await startRecording(page, { moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: true });
   const takeStill = width === 390 && height === 844
     && (mode === "blocked" || mode === "clear" || forceFallback);
-  const tapCollapse = mode === "blocked" || mode === "owner-rule";
+  const tapCollapse = mode === "blocked" || ownerRule;
   const recordHold = async () => {
     await resolveMomentScene(page, mode === "closed" ? { ...scene, followUp: undefined } : scene);
     const settled = await page.waitForFunction(() => {
@@ -751,10 +767,10 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
       return frame?.settled && frame.emblem?.onScreen && frame.emblem.opacity >= 0.99
         && frame.word?.onScreen && frame.word.opacity >= 0.99 ? frame : null;
     });
-    const frame = mode === "owner-rule" ? await settled.jsonValue() : null;
+    const frame = ownerRule ? await settled.jsonValue() : null;
     await settled.dispose();
     let tapPoint: Point | undefined;
-    if (mode === "owner-rule") {
+    if (ownerRule) {
       if (!frame) throw new Error("The opponent cue did not settle");
       const block = cueBlock(frame);
       const openPanel = frame.stackPanel;
@@ -766,10 +782,18 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
       const ink = [frame.emblem!.box, frame.word!.box].find((box) => overlapsBox(box, button));
       const panelRight = openPanel.left + openPanel.width;
       const panelBottom = openPanel.top + openPanel.height;
-      if (forceFallback) {
+      if (forceFallback || beyondReach) {
         expect(Math.max(openPanel.left, width - panelRight), "there is no room beside the staged panel").toBeLessThan(block.width);
-        expect(height - panelBottom, "there is no room below the staged panel").toBeLessThan(block.height);
-        expect(ink, "the forced fallback covers the collapse button").toBeDefined();
+        if (beyondReach) {
+          const normal = normalOpponentPocket(frame, block, width);
+          expect(panelBottom - normal.top, "the panel ends more than two emblem heights from the normal spot")
+            .toBeGreaterThan(2 * frame.emblem!.box.height);
+          expect(hasOpponentStackPocket(frame, normal, width, height, scene.slot, Infinity),
+            "a free pocket below the panel still belongs to this opponent").toBe(true);
+        } else {
+          expect(height - panelBottom, "there is no room below the staged panel").toBeLessThan(block.height);
+        }
+        expect(ink, "the normal spot covers the collapse button").toBeDefined();
         expectPhoneRest(frame, true, width);
       }
       if (ink) {
@@ -828,7 +852,13 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
   const fixed = { ...block, left: fixedX - block.width / 2, top: fixedY };
   expect(openHold!.pocketSurfaces!.some(({ stackControl, box }) =>
     stackControl && overlapsBox(box, fixed)),
-  "a stack control intersects the fixed spot in the blocked scene").toBe(mode === "blocked" || mode === "owner-rule");
+  "a stack control intersects the fixed spot in the blocked scene").toBe(mode === "blocked" || ownerRule);
+}
+
+function fourSeatInitiativeAt(slot: number): MomentScene {
+  const source = PHONE_OPPONENT_SCENES.find(({ kind, board }) => kind === "initiative" && board.seats === 4)!;
+  const board = { ...source.board, stack: [slot, "seasoned dungeoneer"] } satisfies MomentScene["board"];
+  return withWaitingSpell({ ...source, slot, board, state: boardState(board) });
 }
 
 for (const viewport of [
@@ -848,11 +878,12 @@ for (const viewport of [
     }
     for (const [index, side] of ["left", "middle", "right"].entries()) {
       test(`the ${side} opponent owns the cue above the open stack`, async ({ page }) => {
-        const slot = index + 1;
-        const source = PHONE_OPPONENT_SCENES.find(({ kind, board }) => kind === "initiative" && board.seats === 4)!;
-        const board = { ...source.board, stack: [slot, "seasoned dungeoneer"] } satisfies MomentScene["board"];
-        const scene = { ...source, slot, board, state: boardState(board) };
-        await recordOpponentStackHold(page, withWaitingSpell(scene), "owner-rule");
+        await recordOpponentStackHold(page, fourSeatInitiativeAt(index + 1), "owner-rule");
+      });
+    }
+    if (viewport.width === 390) {
+      test("the middle opponent stays over the stack when its free spot is too far", async ({ page }) => {
+        await recordOpponentStackHold(page, fourSeatInitiativeAt(2), "owner-range");
       });
     }
   });
