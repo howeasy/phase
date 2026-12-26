@@ -223,7 +223,11 @@ function findBigMoment(
   const finalBadge: BigBox = { left: spot.x - endHalf, top: spot.y - endHalf, right: spot.x + endHalf, bottom: spot.y + endHalf };
   // A keep that the badge itself already sits on (the docked bar behind its badge, a name row
   // it nests in) cannot veto the glide onto that badge.
-  const pathKeeps = keeps.filter((keep) => !hitsKeep(finalBadge, keep));
+  const pathKeeps = keeps.filter((keep) => !hitsKeep(finalBadge, keep))
+    // The glide ends inside its own plate, so what that plate holds cannot veto it: only the rest spot keeps clear
+    // of it. Otherwise the emblem rests far below a top plate to be small by the time it crosses it.
+    .filter((keep) => !(keep.left >= plate.left - 1 && keep.right <= plate.right + 1
+      && keep.top >= plate.top - 1 && keep.bottom <= plate.bottom + 1));
   const inWindow = (box: BigBox) => box.left >= 0 && box.top >= 0 && box.right <= viewW && box.bottom <= viewH;
   const touched = (box: BigBox, list: readonly DOMRect[]) => list.some((keep) => hitsKeep(box, keep));
   const overPlate = (box: BigBox) => box.left < plate.right && box.right > plate.left && box.top < plate.bottom && box.bottom > plate.top;
