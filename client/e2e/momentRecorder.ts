@@ -36,6 +36,8 @@ export interface FrameSample {
   settled: boolean;
   /** A matching cue can mount for placement and never get far enough to draw. */
   placementPhase: string | null;
+  /** The phone opponent portal has a position, including while the incoming emblem is still in flight. */
+  opponentPlaced: boolean;
   emblem: EmblemSample | null;
   word: WordSample | null;
   glow: Drawn | null;
@@ -49,7 +51,7 @@ export interface FrameSample {
   handStrip: Box | null;
   /** The browser found a target underneath the emblem, outside the cue subtree. */
   hitsUnderEmblem: boolean;
-  /** Painted surfaces during a phone or desktop Ring hold, or at the first fully visible frame of other desktop rows. */
+  /** Painted surfaces around opponent placement, during a phone or desktop Ring hold, or at the first fully visible desktop frame. */
   pocketSurfaces?: { surface: string; box: Box; stackControl?: "button" | "next" | "collapsed" }[];
   /** The row's home badge, when one is laid out (even while the cue still hides it). */
   badge: Drawn | null;
@@ -88,6 +90,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
     const frames: FrameSample[] = [];
     let running = true;
     let sampledPocket = false;
+    let sampledOpponentPlacement = false;
     const boxOf = (node: Element): Box => {
       const box = node.getBoundingClientRect();
       return { left: box.left, top: box.top, width: box.width, height: box.height };
@@ -162,6 +165,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const measuringWord = cue ? null : Array.from(document.querySelectorAll("[data-moment-phase] > [data-moment-word]"))
         .find((node) => node.textContent?.trim() === spec.word);
       const placementPhase = measuringWord?.parentElement?.dataset.momentPhase ?? null;
+      const opponent = spec.phone && spec.slot !== 0 && spec.slot !== "table";
+      const label = cue ?? measuringWord?.parentElement;
+      const opponentPlaced = opponent && Number.parseFloat(label?.style.width ?? "0") > 0;
       const emblemNode = cue?.querySelector<HTMLElement>("[data-moment-emblem]") ?? null;
       const wordNode = cue?.querySelector<HTMLElement>("[data-moment-word]") ?? null;
       const glowNode = document.querySelector<HTMLElement>(`[data-moment-glow="${spec.moment}"]`);
@@ -223,8 +229,10 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       }
       const fullyDrawn = emblem?.onScreen && emblem.opacity >= 0.99 && word?.onScreen && word.opacity >= 0.9;
       const sampleHold = spec.phone || spec.moment === "ringTemptsYou";
-      if (plate && (sampleHold ? phase === "label" : !sampledPocket && fullyDrawn)) {
+      const samplingPlacement = opponent && label && !sampledOpponentPlacement;
+      if (plate && (samplingPlacement || (sampleHold ? phase === "label" : !sampledPocket && fullyDrawn))) {
         sampledPocket = true;
+        sampledOpponentPlacement ||= opponentPlaced;
         let selector = spec.phone
           ? "[data-action-button-panel], [data-mobile-action-right] :is(button, [role='button']), "
             + "[data-testid='turn-status-line'], [data-testid='priority-mode-chips'], "
@@ -259,6 +267,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         settled: phase === "label" && [cue, wordNode].every((node) =>
           node?.getAnimations().every(({ playState }) => playState === "finished")),
         placementPhase,
+        opponentPlaced,
         emblem,
         word,
         glow: glowNode ? sampleDrawn(glowNode) : null,

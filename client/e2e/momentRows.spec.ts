@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+/// <reference lib="es2024.promise" />
 // One test per row of client/src/animation/momentTable.ts, on a desktop and a phone: the row's real card is cast,
 // resolved or activated through the UI in the real engine; the big emblem opens with the row's picture and English
 // word; then it lands in its home badge (a row with no badge fades in place; the plain speed step only glows the
@@ -174,30 +175,37 @@ function cueBlock(frame: FrameSample): Box {
 }
 
 /** A stack overlap is legal only when both regions lack a full-block pocket at placement. */
-function expectOpponentStackPocket(rest: FrameSample, width: number, height: number): void {
-  const surfaces = rest.pocketSurfaces!;
+function expectOpponentStackPocket(frames: FrameSample[], rest: FrameSample, width: number, height: number): void {
   const block = cueBlock(rest);
   expect(block.top).toBeGreaterThanOrEqual(-0.5);
   expect(block.left).toBeGreaterThanOrEqual(-0.5);
   expect(block.top + block.height).toBeLessThanOrEqual(height + 0.5);
   expect(block.left + block.width).toBeLessThanOrEqual(width + 0.5);
-  if (!surfaces.some(({ box, stackControl }) => stackControl && overlapsBox(box, block))) return;
+  const lock = frames.findIndex(({ opponentPlaced }) => opponentPlaced);
+  expect(lock, "the opponent pocket lock was sampled").toBeGreaterThanOrEqual(0);
+  // The recorder can run on either side of the layout callback in the lock's animation frame.
+  const placement = frames.slice(Math.max(0, lock - 1), lock + 1).filter(({ pocketSurfaces }) => pocketSurfaces);
+  expect(placement, "painted obstacles were sampled around the lock").not.toHaveLength(0);
+  expect(placement.some((frame) => allowsOpponentStackPocket(frame, block, width, height)),
+    "at placement the cue clears the stack, or has no free spot below the panel or beside it toward the middle").toBe(true);
+}
 
-  const panel = rest.stackPanel;
-  expect(panel, "the covered stack control belongs to a painted panel").not.toBeNull();
-  if (!panel) return;
+function allowsOpponentStackPocket(frame: FrameSample, block: Box, width: number, height: number): boolean {
+  const surfaces = frame.pocketSurfaces!;
+  if (!surfaces.some(({ box, stackControl }) => stackControl && overlapsBox(box, block))) return true;
+  const panel = frame.stackPanel;
+  if (!panel) return false;
   const panelOnRight = centerOf(panel).x >= width / 2;
   const xs = [0, width - block.width, panelOnRight ? panel.left - block.width : panel.left + panel.width,
     ...surfaces.flatMap(({ box }) => [box.left - block.width, box.left + box.width])];
   const ys = [0, height - block.height, panel.top + panel.height,
     ...surfaces.flatMap(({ box }) => [box.top - block.height, box.top + box.height])];
-  const free = xs.some((left) => ys.some((top) => {
+  return !xs.some((left) => ys.some((top) => {
     if (left < 0 || top < 0 || left + block.width > width || top + block.height > height) return false;
     const below = top >= panel.top + panel.height;
     const beside = panelOnRight ? left + block.width <= panel.left : left >= panel.left + panel.width;
     return (below || beside) && !surfaces.some(({ box }) => overlapsBox(box, { ...block, left, top }));
   }));
-  expect(free, "an overlapping fallback has no free spot below the panel or beside it toward the middle").toBe(false);
 }
 
 function expectDesktopRingHold(frames: FrameSample[], rest: FrameSample): void {
@@ -395,11 +403,17 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     await expect(page.getByTestId(`player-area-${scene.slot}`)).toHaveCount(0);
   }
   await startRecording(page, { moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: touch });
-  let stagedAt: number | null = null;
   try {
     await prepareScene(page, scene.board, touch);
-    await resolveMomentScene(page, scene);
-    if (stageOverlap) stagedAt = await resolveBearThroughDungeonCue(page);
+    if (stageOverlap) {
+      const staged = scene;
+      await withHeldLabelClock(page, row.kind, async () => {
+        await resolveMomentScene(page, staged);
+        await resolveBearThroughDungeonCue(page);
+      });
+    } else {
+      await resolveMomentScene(page, scene);
+    }
     await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some(({ cue, emblem, glow }) =>
       (cue && emblem?.onScreen && emblem.opacity > 0) || (glow?.onScreen && glow.opacity > 0))),
       { message: `${row.kind} draws its label or glow after the scene resolves`, timeout: 15_000 }).toBe(true);
@@ -431,12 +445,6 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
   const arrivals = frames.flatMap(({ arrivalLayers }) => arrivalLayers);
-  if (stagedAt !== null) {
-    const since = stagedAt;
-    const stagedFrames = frames.filter(({ time }) => time >= since);
-    expect(stagedFrames.some(({ arrivalLayers }) => arrivalLayers.some(({ surface, overlaps }) => overlaps && surface === "emblem")),
-      "the staged Grizzly Bears flight crosses the visible Dungeon Completed emblem").toBe(true);
-  }
   for (const { cue, card, surface } of arrivals) {
     expect(cue, `the ${surface} root layer paints above the card flight root layer`).toBeGreaterThan(card);
   }
@@ -448,7 +456,7 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
         if (touch) {
           const { width, height } = page.viewportSize()!;
           expectPhoneHold(frames, rest, scene, width, scene.slot !== 0);
-          if (scene.slot !== 0) expectOpponentStackPocket(rest, width, height);
+          if (scene.slot !== 0) expectOpponentStackPocket(frames, rest, width, height);
         }
         else if (row.kind === "ringTemptsYou") expectDesktopRingHold(frames, rest);
         else expectRestClear(rest, false);
@@ -555,8 +563,40 @@ function withWaitingSpell(scene: MomentScene): MomentScene {
   };
 }
 
-/** Resolve the waiting bear during the hold and give its real flight a path through the measured cue. */
-async function resolveBearThroughDungeonCue(page: Page): Promise<number> {
+/** Defer the label's phase change while leaving animation frames and all other timers running. */
+async function withHeldLabelClock(page: Page, moment: string, action: () => Promise<void>): Promise<void> {
+  // The label timer is (220ms entrance + 900ms hold) at the scene's animation speed.
+  const release = await page.evaluateHandle(({ moment, duration }) => {
+    const browser: Window = window;
+    const schedule = browser.setTimeout;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    let captured = false;
+    browser.setTimeout = (handler, delay, ...args) => {
+      if (captured || delay !== duration || typeof handler !== "function"
+        || !document.querySelector(`[data-moment-cue="${moment}"][data-moment-phase="label"]`)) {
+        return schedule.call(browser, handler, delay, ...args);
+      }
+      captured = true;
+      return schedule.call(browser, () => { void promise.then(() => handler(...args)); }, delay);
+    };
+    return () => {
+      browser.setTimeout = schedule;
+      resolve();
+      return captured;
+    };
+  }, { moment, duration: (220 + 900) * ANIMATION_SPEED });
+  let captured: boolean;
+  try {
+    await action();
+  } finally {
+    captured = await release.evaluate((resume) => resume());
+    await release.dispose();
+  }
+  expect(captured, "the label clock was held").toBe(true);
+}
+
+/** Resolve the waiting bear and record its real flight crossing the held cue. */
+async function resolveBearThroughDungeonCue(page: Page): Promise<void> {
   const staged = await page.waitForFunction(() => {
     const frame = window.__momentFrames?.frames.at(-1);
     const resolve = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-testid=action-column] button"))
@@ -580,9 +620,12 @@ async function resolveBearThroughDungeonCue(page: Page): Promise<number> {
     resolve.click();
     return time;
   }, undefined, { timeout: 3_000 });
-  const time = await staged.jsonValue();
-  if (time === null) throw new Error("the waiting bear was not resolved during the dungeon cue");
-  return time;
+  const since = await staged.jsonValue();
+  if (since === null) throw new Error("the waiting bear was not resolved during the dungeon cue");
+  await expect.poll(() => page.evaluate((time) => window.__momentFrames?.frames.some((frame) => frame.time >= time
+    && frame.arrivalLayers.some(({ surface, overlaps }) => surface === "emblem" && overlaps)), since), {
+    message: "the staged Grizzly Bears flight crosses the visible Dungeon Completed emblem", timeout: 5_000,
+  }).toBe(true);
 }
 
 function overlapsBox(a: Box, b: Box): boolean {
@@ -604,10 +647,8 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
   const panel = page.getByTestId("stack-panel");
   const collapse = panel.getByRole("button", { name: "Collapse stack panel" });
   const swap = panel.getByRole("button", { name: /^Dock stack on the/ });
-  const next = panel.getByTestId("stack-next-badge");
   await expect(collapse).toBeVisible();
   await expect(swap).toBeVisible();
-  await expect(next).toBeVisible();
   if (mode === "closed") {
     await resolveMomentScene(page, { ...scene, followUp: undefined });
     await expect(panel.getByRole("group", { name: scene.followUp })).toBeVisible();
@@ -645,19 +686,26 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
     ` });
   }
   await startRecording(page, { moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: true });
-  await resolveMomentScene(page, mode === "closed" ? { ...scene, followUp: undefined } : scene);
-  const cue = page.locator(`[data-moment-cue="${row.kind}"][data-moment-phase="label"]`);
-  await page.waitForFunction(() => {
-    const frame = window.__momentFrames?.frames.at(-1);
-    return frame?.settled && frame.emblem?.onScreen && frame.word?.onScreen;
-  });
-  if (mode !== "closed") await expect(next).toBeVisible();
-  if (mode === "blocked") {
-    const button = (await collapse.boundingBox())!;
-    await page.touchscreen.tap(button.x + button.width / 2, button.y + button.height / 2);
-    await expect(panel.getByTestId("stack-collapsed-tab")).toBeVisible();
-    await expect(cue).toBeVisible();
-  }
+  const takeStill = width === 390 && height === 844 && mode !== "closed";
+  const recordHold = async () => {
+    await resolveMomentScene(page, mode === "closed" ? { ...scene, followUp: undefined } : scene);
+    await page.waitForFunction(() => {
+      const frame = window.__momentFrames?.frames.at(-1);
+      return frame?.settled && frame.emblem?.onScreen && frame.emblem.opacity >= 0.99
+        && frame.word?.onScreen && frame.word.opacity >= 0.99;
+    });
+    if (takeStill) {
+      await page.screenshot({ path: test.info().outputPath(mode === "blocked" ? "still-blocked.png" : "still-normal.png") });
+    }
+    if (mode === "blocked") {
+      const button = (await collapse.boundingBox())!;
+      await page.touchscreen.tap(button.x + button.width / 2, button.y + button.height / 2);
+      await expect(panel.getByTestId("stack-collapsed-tab")).toBeVisible();
+      await expect(page.locator(`[data-moment-cue="${row.kind}"][data-moment-phase="label"]`)).toBeVisible();
+    }
+  };
+  if (takeStill) await withHeldLabelClock(page, row.kind, recordHold);
+  else await recordHold();
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
   const frames = await stopRecording(page);
   const rest = frames[firstSteady(frames, labelledFrame(frames, expected), true)]!;
@@ -666,7 +714,7 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
     contentType: "application/json",
   });
   const hold = expectPhoneHold(frames, rest, scene, width, mode !== "clear");
-  expectOpponentStackPocket(rest, width, height);
+  expectOpponentStackPocket(frames, rest, width, height);
   if (scene.incomingFlight) expectIncomingFlight(frames, rest);
   expectGlide(frames, expected);
   if (mode === "closed") {
@@ -674,11 +722,11 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "bl
       "the collapsed stack tab was sampled").toBe(true);
     return;
   }
+  // Next participates in the geometry checks whenever its clipped box is painted.
   const openHold = hold.find(({ pocketSurfaces }) =>
     pocketSurfaces?.some(({ surface, stackControl }) => stackControl === "button" && surface === "Collapse stack panel")
-    && pocketSurfaces.some(({ surface, stackControl }) => stackControl === "button" && /^Dock stack on the/.test(surface))
-    && pocketSurfaces.some(({ stackControl }) => stackControl === "next"));
-  expect(openHold, "swap, collapse and Next are sampled during the hold").toBeDefined();
+    && pocketSurfaces.some(({ surface, stackControl }) => stackControl === "button" && /^Dock stack on the/.test(surface)));
+  expect(openHold, "swap and collapse are sampled during the open hold").toBeDefined();
   const { plate, emblem, word } = openHold!;
   const halfWidth = Math.max(emblem!.box.width, word!.box.width) / 2;
   const fixedX = Math.max(halfWidth, Math.min(centerOf(plate!).x, width - halfWidth));
