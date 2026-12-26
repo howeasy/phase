@@ -46,7 +46,7 @@ use crate::game::game_object::{
 use crate::game::players::{poison_loss_measure, PoisonLossScope};
 use crate::game::printed_cards::effective_case_state;
 use crate::game::stack::{
-    effective_stack_ability, stack_display_controller, stack_display_groups,
+    effective_stack_ability, is_spell_copy, stack_display_controller, stack_display_groups,
     stack_display_groups_revealing, stack_revealed_card_names, StackDisplayGroup,
 };
 use crate::game::token_presets::known_token_preset_by_id;
@@ -162,6 +162,10 @@ pub struct StackEntryDisplay {
     pub selected_mode_labels: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_pending: bool,
+    /// CR 707.10 + CR 707.12: whether this row is a spell no card represents
+    /// (a copied spell, or a cast copy of a card).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_copy: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<StackTargetDisplay>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2430,6 +2434,18 @@ pub struct DerivedViews {
     /// draw, and between games of a match. Viewer-independent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub game_winners: Vec<PlayerId>,
+
+    /// CR 104.1 + CR 104.3: who has left the game on the board, and the result of every
+    /// finished game of the match. Absent until a player has left or a game has ended.
+    /// Unlike `game_winners` it stays available between games. Viewer-independent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_record: Option<std::sync::Arc<crate::types::game_record::GameRecord>>,
+
+    /// The index in `game_record.finished` of the result to show for the game on the board.
+    /// Absent during a game, and when a match forfeit or settlement decided the match. A
+    /// settlement that agrees with a match its games already completed leaves it in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown_result: Option<usize>,
 }
 
 /// CR 701.20a + CR 701.20e: The face assignment and unindexed display of the chooser's piles.
@@ -4053,6 +4069,8 @@ fn derive_views_with_authority(
         },
         teammates: teammate_seats(state),
         game_winners: crate::game::elimination::game_winners(authority),
+        game_record: authority.game_record.get().clone(),
+        shown_result: crate::game::game_record::result_on_board(authority),
         ..DerivedViews::default()
     };
 
@@ -5612,6 +5630,8 @@ fn stack_entry_detail(state: &GameState, entry: &StackEntry) -> StackEntryDispla
             .map(|ability| ability.selected_mode_labels.clone())
             .unwrap_or_default(),
         is_pending: effective_ability.is_pending,
+        // CR 707.10 + CR 707.12: the same identity the display group key reads.
+        is_copy: is_spell_copy(state, entry),
         targets: stack_entry_targets(state, entry),
         paid: stack_paid_facts(state.stack_paid_facts.get(&entry.id)),
         trigger_context: stack_trigger_context(state, entry),
@@ -5654,7 +5674,7 @@ struct StackRowSource {
 /// Mirrors image identity precedence without looking up the creator. Emblems without their
 /// own printed identity use captured provenance, including authoritative absence. Ordinary
 /// nameless sources (face-down objects and uncast Rooms) disclose no printing.
-fn live_source_printing(object: &GameObject) -> DisplayOnly<Option<SharedPrinting>> {
+pub(super) fn live_source_printing(object: &GameObject) -> DisplayOnly<Option<SharedPrinting>> {
     if object.name.is_empty() {
         DisplayOnly::default()
     } else if object.printed_ref.is_none() && object.is_emblem {
@@ -5669,7 +5689,7 @@ fn live_source_printing(object: &GameObject) -> DisplayOnly<Option<SharedPrintin
 }
 
 /// Uses the same own-card / captured-emblem authority as `live_source_printing`.
-fn live_source_printed_ref(object: &GameObject) -> Option<&PrintedCardRef> {
+pub(super) fn live_source_printed_ref(object: &GameObject) -> Option<&PrintedCardRef> {
     if object.printed_ref.is_none() && object.is_emblem {
         object.emblem_source.as_ref()?.printed_ref.as_ref()
     } else {
@@ -9523,6 +9543,7 @@ mod tests {
             ability_description: None,
             selected_mode_labels: Vec::new(),
             is_pending: false,
+            is_copy: false,
             targets: Vec::new(),
             paid: Vec::new(),
             trigger_context: Vec::new(),
@@ -9531,7 +9552,9 @@ mod tests {
         };
         let empty_json = serde_json::to_string(&empty).expect("serialize empty display");
         assert!(
-            !empty_json.contains("selected_mode_labels") && !empty_json.contains("is_pending"),
+            !empty_json.contains("selected_mode_labels")
+                && !empty_json.contains("is_pending")
+                && !empty_json.contains("is_copy"),
             "empty additions must preserve the legacy wire shape",
         );
         assert!(
@@ -9543,14 +9566,17 @@ mod tests {
                 .expect("legacy display payload deserializes");
         assert!(legacy.selected_mode_labels.is_empty());
         assert!(!legacy.is_pending);
+        assert!(!legacy.is_copy);
         assert!(legacy.ability_kind.is_none());
 
         let mut selected = empty;
         selected.selected_mode_labels = vec!["Choose this mode.".to_string()];
         selected.is_pending = true;
+        selected.is_copy = true;
         let copied = selected.clone();
         let selected_json = serde_json::to_string(&selected).expect("serialize selected modes");
         assert!(selected_json.contains("selected_mode_labels"));
+        assert!(selected_json.contains("\"is_copy\":true"));
         assert_eq!(
             copied, selected,
             "derived display copies retain selected modes"
