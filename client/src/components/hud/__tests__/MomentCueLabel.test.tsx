@@ -537,16 +537,25 @@ describe("a label in every host that draws a seat or the table", () => {
     useGameStore.setState({ gameMode: null, waitingFor: null });
   });
 
-  it.each(hosts)("$name carries a label for its slot", ({ slot, moment, mount: renderHost }) => {
+  it.each(hosts)("$name places a visible label for its slot", ({ slot, moment, mount: renderHost }) => {
     act(() => useMomentCues.setState({
-      cues: [{ id: 1, slot, moment, phase: slot === "table" ? "label" : "travel", running: true, queuedAt: 0 }],
+      cues: [{ id: 1, slot, moment, phase: "label", running: true, queuedAt: 0 }],
     }));
     renderHost();
-    if (slot === "table") expect(document.querySelector(`[data-moment-cue="${moment}"]`)).not.toBeNull();
-    else {
-      expect(document.querySelector(`[data-player-hud="${slot}"]`)).not.toBeNull();
+    if (slot === "table") {
+      const badge = document.querySelector('[role="img"]');
+      expect(badge?.parentElement, "day/night badge host").not.toBeNull();
+      badge!.parentElement!.setAttribute("data-box", "800 100 24 24");
+    } else {
+      const plate = document.querySelector(`[data-player-hud="${slot}"]`);
+      expect(plate, "seat plate").not.toBeNull();
+      plate!.setAttribute("data-box", "100 20 300 40");
       render(<MomentCueLayer />);
-      expect(document.querySelector("[data-moment-word]")).not.toBeNull();
     }
+    settle();
+    const placed = document.querySelector<HTMLElement>(`[data-moment-cue="${moment}"]`);
+    expect(placed, `${slot} placed its label`).not.toBeNull();
+    expect(placed).toHaveAttribute("data-form", slot === "table" ? "pill" : "big");
+    expect(placed!.style.visibility, "visible once placed").not.toBe("hidden");
   });
 });

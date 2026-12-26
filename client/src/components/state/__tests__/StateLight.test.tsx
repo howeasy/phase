@@ -5,8 +5,14 @@ import { fileURLToPath } from "node:url";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cancelMomentCues, skipCueLabel, useMomentCues, type MomentCue } from "../../../animation/momentCues.ts";
+import type { GameEvent, GameState, PlayerId } from "../../../adapter/types.ts";
+import {
+  CUE_PHASE_MS, SEAT_CUE_MS, cancelMomentCues, placeCueLabel, skipCueLabel, startMomentCues, useMomentCues,
+  type MomentCue,
+} from "../../../animation/momentCues.ts";
+import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
+import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../../test/factories/gameStateFactory.ts";
 import { StateLight, TableStateLight, TABLE_WASH_HOLD_MS } from "../StateLight.tsx";
 
 // Resolved from this file's path: Vite rewrites `new URL("<relative>", import.meta.url)`
@@ -121,6 +127,107 @@ describe("the wash during seat moment cues", () => {
     setCue(cue);
     view.rerender(<TableStateLight tone="amber" />);
     expect(lit(view.container)).toHaveAttribute("data-state-tone", "amber");
+  });
+});
+
+describe("the wash during live cues", () => {
+  const SEATS: readonly PlayerId[] = [0, 1];
+  const board = (overrides: Partial<GameState> = {}) => buildGameState({
+    players: SEATS.map((id) => buildPlayer({ id })), seat_order: [...SEATS], ...overrides,
+  });
+  const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
+  const initiative = (player_id: PlayerId): GameEvent => ({ type: "InitiativeTaken", data: { player_id } });
+  let seq = 0;
+  let stop = () => {};
+
+  const commit = (after: GameState, events: GameEvent[]) => {
+    act(() => {
+      useGameStore.getState().commitEngineSnapshot(
+        { state: after, seq: ++seq, legalResult: buildLegalActionsResult() },
+        { events },
+      );
+    });
+  };
+  /** Commit the starting board, then read updates live the way the game does. */
+  const live = (initial: GameState) => {
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    seq = 0;
+    commit(initial, []);
+    stop = startMomentCues();
+  };
+  const running = () => useMomentCues.getState().cues.find((cue) => cue.running);
+  const placeRunningLabel = () => act(() => {
+    const cue = running();
+    if (cue) placeCueLabel(cue.id);
+  });
+  const lit = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-state-lit="true"]');
+  const step = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+  });
+  afterEach(() => {
+    cleanup();
+    stop();
+    stop = () => {};
+    useGameStore.setState(useGameStore.getInitialState(), true);
+    cancelMomentCues();
+    usePreferencesStore.setState(usePreferencesStore.getInitialState(), true);
+    vi.useRealTimers();
+  });
+
+  it("holds the wash from a live monarch change through the next queued cue, then releases it", () => {
+    live(board());
+    const view = render(<TableStateLight tone="emerald" side="bottom" act="me" />);
+    commit(board({ monarch: 1, initiative: 1 }), [monarch(1), initiative(1)]);
+    expect(useMomentCues.getState().cues, "one running and one queued").toHaveLength(2);
+    expect(running()).toMatchObject({ slot: 1, moment: "monarch", phase: "label" });
+    placeRunningLabel();
+    view.rerender(<TableStateLight tone="rose" side="top" act="them" />);
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
+    expect(lit(view.container)).toHaveAttribute("data-state-side", "bottom");
+
+    step(SEAT_CUE_MS.label + SEAT_CUE_MS.fold - 1);
+    expect(running()).toMatchObject({ slot: 1, moment: "monarch", phase: "fold" });
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
+
+    step(1);
+    expect(running()).toMatchObject({ slot: 1, moment: "initiative", phase: "label" });
+    placeRunningLabel();
+    view.rerender(<TableStateLight tone="amber" side="top" act="them" />);
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
+    expect(lit(view.container)).toHaveAttribute("data-state-side", "bottom");
+
+    step(SEAT_CUE_MS.label + SEAT_CUE_MS.fold - 1);
+    expect(running()).toMatchObject({ slot: 1, moment: "initiative", phase: "fold" });
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
+
+    step(1);
+    expect(useMomentCues.getState().cues).toEqual([]);
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "amber");
+    expect(lit(view.container)).toHaveAttribute("data-state-side", "top");
+  });
+
+  it("releases the wash at the 1.6 s cap while a live monarch cue is still running", () => {
+    live(board({ monarch: 0 }));
+    const view = render(<TableStateLight tone="emerald" side="bottom" act="me" />);
+    commit(board({ monarch: 1 }), [monarch(1)]);
+    expect(running()).toMatchObject({ slot: 1, moment: "monarch", phase: "travel" });
+    view.rerender(<TableStateLight tone="rose" side="top" act="them" />);
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
+
+    step(CUE_PHASE_MS.travel);
+    expect(running()).toMatchObject({ slot: 1, moment: "monarch", phase: "label" });
+    placeRunningLabel();
+    step(TABLE_WASH_HOLD_MS - CUE_PHASE_MS.travel - 1);
+    expect(running(), "the cue outlasts the wash cap").toMatchObject({ slot: 1, moment: "monarch", phase: "label" });
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "emerald");
+
+    step(1);
+    expect(running()).toMatchObject({ slot: 1, moment: "monarch", phase: "label" });
+    expect(lit(view.container)).toHaveAttribute("data-state-tone", "rose");
+    expect(lit(view.container)).toHaveAttribute("data-state-side", "top");
   });
 });
 
