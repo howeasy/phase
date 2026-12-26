@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectReach44 } from "./hitTargetReach";
-import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges, withCopyEnchantmentChoice, withCurseOn, withPlatinumAngel, withPlayableBolt } from "./phoneLayoutState";
+import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withBadges, withCopyEnchantmentChoice, withCurseOn, withLifeTotal, withPlatinumAngel, withPlayableBolt } from "./phoneLayoutState";
 
 // Phone layout at the four phone gate sizes, touch, real WASM engine and real layout. Two things are checked:
 // - what a phone player must reach is on screen and is at least 44x44 to a finger (a control's hit area may reach past
@@ -968,6 +968,45 @@ test.describe("phone 320x568", () => {
     expect(snapshot.rows).toBeLessThanOrEqual(2);
   });
 });
+
+for (const { width, height } of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
+  test.describe(`phone ${width}x${height} opponent tabs`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+
+    for (const life of [40, 100]) {
+      test(`the corner Aura stays clear of the life number ${life}`, async ({ page }) => {
+        const seat = 2;
+        const state = withCurseOn(withLifeTotal(sceneState("board", 4), seat, life), seat);
+        await openSave(page, JSON.stringify({ ...state, monarch: seat, initiative: seat }), "auto", {
+          multiplayerBoardLayout: "focused",
+        });
+        const tab = page.locator(`[data-opponent-strip] > button[data-player-hud="${seat}"]`);
+        const aura = tab.locator("[data-hud-corner-aura]");
+        const number = tab.locator("[data-life-total] > span");
+        await expect(aura).toBeVisible();
+        await expect(number).toBeVisible();
+        await expect(number).toHaveText(String(life));
+        await settled(page);
+
+        const { clearance, insideTab } = await number.evaluate((element) => {
+          const tab = element.closest("button")!;
+          const tabBox = tab.getBoundingClientRect();
+          const auraBox = tab.querySelector("[data-hud-corner-aura]")!.getBoundingClientRect();
+          const numberBox = element.getBoundingClientRect();
+          return {
+            clearance: Math.max(
+              auraBox.left - numberBox.right, numberBox.left - auraBox.right,
+              auraBox.top - numberBox.bottom, numberBox.top - auraBox.bottom,
+            ),
+            insideTab: numberBox.left >= tabBox.left && numberBox.right <= tabBox.right,
+          };
+        });
+        expect(clearance, "the corner Aura and the life number have a positive gap").toBeGreaterThan(0);
+        expect(insideTab, "the whole life number stays within the tab").toBe(true);
+      });
+    }
+  });
+}
 
 // The player can drag the action rail anywhere and scale it, and the block prompt is placed from where the rail is drawn.
 const RAIL_SPOTS = { top: { dx: 0, dy: -2000 }, bottom: { dx: 0, dy: 2000 }, left: { dx: -2000, dy: 0 }, right: { dx: 2000, dy: 0 } };

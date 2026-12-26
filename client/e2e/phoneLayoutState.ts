@@ -248,6 +248,14 @@ export function withCurseOn(state: Record<string, unknown>, player: number, coun
   };
 }
 
+export function withLifeTotal(state: Record<string, unknown>, playerId: number, life: number): Record<string, unknown> {
+  return {
+    ...state,
+    players: (state.players as Array<{ id: number }>).map((player) =>
+      player.id === playerId ? { ...player, life } : player),
+  };
+}
+
 /** CR 101.2 and 704.5c: Platinum Angel keeps its controller in play even at ten poison. */
 export function withPlatinumAngel(state: Record<string, unknown>, player: number): Record<string, unknown> {
   const angel = objectFor("platinum angel", 944, player, "Battlefield", {

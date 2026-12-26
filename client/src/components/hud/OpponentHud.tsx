@@ -908,8 +908,17 @@ function OpponentTab({
     ? "left-0 top-full justify-end"
     : `${compact ? "left-8 -bottom-2" : "left-[2.375rem] @min-[11rem]:left-[2.875rem] -bottom-3"} right-1 [justify-content:safe_center]`;
 
+  // The corner overlaps the tab by 0.875rem before the ring and any Aura count.
+  // Give it that room from the name and gaps, leaving the life readout at full size.
+  const hasPhoneCornerAura = isPhone && auraIds.length > 0;
+  const tabGap = hasPhoneCornerAura ? "gap-0" : splitOverview ? "gap-1" : "gap-1.5";
+  // Allow 7px at the default root size for each character of the 10px ×count label.
+  const auraCountWidth = auraIds.length > 1 ? (String(auraIds.length).length + 1) * 0.4375 : 0;
   const statusCluster = (
-    <div className="flex shrink-0 items-center gap-1">
+    <div
+      className="flex shrink-0 items-center gap-1"
+      style={hasPhoneCornerAura ? { paddingRight: `${(splitOverview ? 0.8125 : 0.6875) + auraCountWidth}rem` } : undefined}
+    >
       {/* Tabbed layout: the active player's tab names the step. A narrow tab
           drops it (the mock-up hides the chip on narrow panes too), as does one
           where it would shorten the name; the strip on the shown board still
@@ -1024,7 +1033,7 @@ function OpponentTab({
       // ~14rem (~227px at the default 16px root, verified in-browser). Cap at
       // 16rem gives headroom; the reveal is gated at 15rem so a tab too narrow
       // to fit the breakdown collapses to the HAND-only tier (tap to focus).
-      className={`phone-hit touch-phone:z-[1] @container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${splitOverview ? "gap-1 px-1 py-0" : "gap-1.5 px-1.5"} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
+      className={`phone-hit touch-phone:z-[1] @container relative flex min-w-0 items-center rounded-[8px] border transition-[border-color,background-color,box-shadow] duration-150 ${tabGap} ${splitOverview ? "px-1 py-0" : "px-1.5"} ${compact && !splitOverview ? "py-0.5" : !splitOverview ? "py-1" : ""} ${isEliminated ? "max-w-[3.25rem] flex-none shrink-0" : liveSizeClass} ${borderClass} ${isEliminated || isPhasedOut ? "opacity-40 grayscale" : ""}`}
     >
       {isUnderAttack && (
         <>
