@@ -56,6 +56,7 @@ import {
   type SetupConfirmationOutcome,
   type SetupFrameMessage,
 } from "../services/setupConfirmation";
+import { retrySpectatorHandshake } from "../services/spectatorHandshake";
 import i18n from "i18next";
 import { isValidWebSocketUrl, mixedContentBlockReason } from "../services/serverDetection";
 import type { FullSessionKey, WsSessionData } from "../services/multiplayerSession";
@@ -2295,7 +2296,7 @@ export class WebSocketAdapter implements EngineAdapter {
   }
 
   async initialize(): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
+    const initialization = new Promise<void>((resolve, reject) => {
       this.initResolve = resolve;
       this.initReject = reject;
 
@@ -2359,6 +2360,12 @@ export class WebSocketAdapter implements EngineAdapter {
       };
       void initializeConnection().catch((error: Error) => this.rejectInitialization(error));
     });
+    if (this.mode !== "spectate") return initialization;
+
+    const deadline = setTimeout(() => {
+      this.rejectInitialization(new AdapterError("WS_ERROR", "Timed out waiting for the watched game", true));
+    }, SETUP_CONFIRMATION_TIMEOUT_MS);
+    return initialization.finally(() => clearTimeout(deadline));
   }
 
   /**
@@ -2519,7 +2526,7 @@ export class WebSocketAdapter implements EngineAdapter {
     // then the previous socket (if still current) keeps its own binding, and
     // this attachment's supersession is tracked by `preparation` alone.
     const bootstrap = this.stateCodec.begin();
-    try {
+    const open = async () => {
       // Only explicit providers prepare before dialing. The shared default
       // races capability discovery without delaying socket creation.
       const provider = this.stateCodec.selectProvider(this.stateCodecProvider);
@@ -2529,9 +2536,9 @@ export class WebSocketAdapter implements EngineAdapter {
       if (this.disposed || this.stateCodecPreparation !== preparation || prepared.kind === "aborted") {
         if (prepared.kind === "session") prepared.session?.close();
         if (this.stateCodecPreparation === preparation) this.socketOpening = false;
-        return;
+        return null;
       }
-      socket = await openPhaseSocket(this.serverUrl, {
+      return openPhaseSocket(this.serverUrl, {
         requireFull: true,
         socketFactory: this.nativeSocketOptions()?.socketFactory,
         signal: this.disposeAbort.signal,
@@ -2562,6 +2569,13 @@ export class WebSocketAdapter implements EngineAdapter {
         },
         onFrameSent: () => diagnostics?.didSend(),
       });
+    };
+    try {
+      const opened = this.mode === "spectate" && !this.reconnectInFlight
+        ? await retrySpectatorHandshake(open, preparation.signal)
+        : await open();
+      if (!opened) return;
+      socket = opened;
     } catch (err) {
       // A newer attachment owns the opening latch, the pending initialization
       // and the reconnect episode: this older handshake's failure is not theirs.

@@ -637,7 +637,12 @@ interface SourceChannel {
    * reconnect use fresh controllers.
    */
   pendingRpcAborts: Set<AbortController>;
-  sharedLookups: Map<string, ReturnType<typeof lookupJoinTargetOver>>;
+  sharedLookup: {
+    socket: PhaseSocket;
+    code: string;
+    password: string | undefined;
+    result: ReturnType<typeof lookupJoinTargetOver>;
+  } | null;
   /** Per-socket detach returned by `subscribeLobbyOver`. Re-bound on
    * reconnect; `null` when no listener is attached. */
   attachDetach: (() => void) | null;
@@ -717,7 +722,7 @@ function channelFor(url: string): SourceChannel {
     reconnect: null,
     firstOpen: null,
     pendingRpcAborts: new Set(),
-    sharedLookups: new Map(),
+    sharedLookup: null,
     attachDetach: null,
     ambientDetach: null,
     snapshot: null,
@@ -976,11 +981,11 @@ function attachAmbientListener(
     }
     const frame = parseAmbientFrame(msg);
     if (!frame) return;
-    if (frame.kind === "passwordRequired") {
-      for (const key of channel.sharedLookups.keys()) {
-        if (key.startsWith(`${frame.gameCode}\n`)) return;
-      }
-    }
+    if (
+      frame.kind === "passwordRequired"
+      && channel.sharedLookup?.socket === socket
+      && channel.sharedLookup.code === frame.gameCode
+    ) return;
     if (frame.kind === "playerCount") {
       const status = get().sourceStatus.get(url);
       // No status row means this channel is not tracked (closed, or never
@@ -4315,19 +4320,35 @@ export const useMultiplayerStore = create<MultiplayerState & MultiplayerActions>
           const channel = subscriptionChannels.get(origin.url);
           const shared = channel?.reconnect?.current();
           if (channel && shared?.ws.readyState === WebSocket.OPEN) {
-            // The lookup handles its own password response, so the ambient
-            // dialog stays shut. No signal here: the reply still arrives after
-            // the caller has moved on (the caller ignores it), and it must
-            // stay owned. A repeat of the same request waits for that reply.
-            const key = `${code}\n${password ?? ""}`;
-            let pending = channel.sharedLookups.get(key);
-            if (!pending) {
-              pending = lookupJoinTargetOver(shared, code, password)
-                .catch(() => unavailable)
-                .finally(() => channel.sharedLookups.delete(key));
-              channel.sharedLookups.set(key, pending);
+            // Errors have no game code. Drain the previous reply even when
+            // its caller has moved on, and share exact duplicate requests.
+            while (
+              !signal?.aborted
+              && channel.reconnect?.current() === shared
+              && shared.ws.readyState === WebSocket.OPEN
+            ) {
+              const active = channel.sharedLookup;
+              if (active?.socket === shared) {
+                if (active.code === code && active.password === password) return active.result;
+                const previous = await active.result;
+                if (!previous.ok && previous.reason === "connection_lost") return unavailable;
+                continue;
+              }
+              const result = lookupJoinTargetOver(shared, code, password).catch(() => unavailable);
+              const lookup = { socket: shared, code, password, result };
+              channel.sharedLookup = lookup;
+              const outcome = await result;
+              if (channel.sharedLookup === lookup) {
+                // A timeout leaves a possible late Error on this socket.
+                // Retire the stream so the lobby can reconnect with no old reply.
+                if (!outcome.ok && outcome.reason === "connection_lost" && shared.ws.readyState === WebSocket.OPEN) {
+                  shared.close();
+                }
+                channel.sharedLookup = null;
+              }
+              return outcome;
             }
-            return pending;
+            return unavailable;
           }
           if (err instanceof HandshakeError && err.kind === "protocol_mismatch") {
             get().showToast(err.message);

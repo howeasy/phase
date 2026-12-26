@@ -2,6 +2,7 @@ import type { SpectatorDraftView } from "../adapter/draft-adapter";
 import { openPhaseSocket } from "./openPhaseSocket";
 import { isValidWebSocketUrl } from "./serverDetection";
 import { startSocketKeepalive } from "./socketKeepalive";
+import { retrySpectatorHandshake } from "./spectatorHandshake";
 
 export type DraftSpectatorEvent =
   | { type: "connected" }
@@ -23,8 +24,10 @@ export async function connectDraftSpectator(
     throw new Error("Invalid WebSocket URL");
   }
 
-  const socket = await openPhaseSocket(serverUrl, { signal });
+  const socket = await retrySpectatorHandshake(() => openPhaseSocket(serverUrl, { signal }), signal);
   const listeners: Array<(event: DraftSpectatorEvent) => void> = [];
+  let bootstrapTimer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
 
   const emit = (event: DraftSpectatorEvent) => {
     for (const listener of listeners) {
@@ -42,6 +45,7 @@ export async function connectDraftSpectator(
     }
     switch (msg.type) {
       case "DraftSpectatorView":
+        clearTimeout(bootstrapTimer);
         emit({
           type: "view",
           view: (msg.data as { view: SpectatorDraftView }).view,
@@ -49,6 +53,7 @@ export async function connectDraftSpectator(
         emit({ type: "connected" });
         break;
       case "Error":
+        clearTimeout(bootstrapTimer);
         emit({ type: "error", message: (msg.data as { message?: string })?.message ?? "Unknown error" });
         break;
       default:
@@ -63,10 +68,16 @@ export async function connectDraftSpectator(
 
   socket.ws.addEventListener("message", onMessage);
   socket.ws.addEventListener("close", stopKeepalive, { once: true });
-  const onClose = () => emit({ type: "disconnected" });
+  const onClose = () => {
+    clearTimeout(bootstrapTimer);
+    emit({ type: "disconnected" });
+  };
   socket.ws.addEventListener("close", onClose);
   const session: DraftSpectatorSession = {
     close: () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(bootstrapTimer);
       stopKeepalive();
       socket.ws.removeEventListener("close", onClose);
       socket.ws.removeEventListener("message", onMessage);
@@ -88,6 +99,10 @@ export async function connectDraftSpectator(
   });
   try {
     if (signal?.aborted) throw signal.reason;
+    bootstrapTimer = setTimeout(() => {
+      session.close();
+      emit({ type: "disconnected" });
+    }, 5_000);
     socket.ws.send(JSON.stringify({ type: "SpectateDraft", data: { draft_code: draftCode } }));
   } catch (error) {
     session.close();
@@ -123,13 +138,11 @@ export async function probeDraftSpectator(
   try {
     const reply = await new Promise<DraftSpectatorEvent>((resolve) => {
       const onAbort = () => resolve({ type: "disconnected" });
-      const timeout = setTimeout(onAbort, 5_000);
       signal.addEventListener("abort", onAbort, { once: true });
       const detach = session.onEvent((event) => {
         if (event.type !== "connected") resolve(event);
       });
       unsubscribe = () => {
-        clearTimeout(timeout);
         signal.removeEventListener("abort", onAbort);
         detach();
       };

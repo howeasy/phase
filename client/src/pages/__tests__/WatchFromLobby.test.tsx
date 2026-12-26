@@ -7,16 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SeatPublicView, SpectatorDraftView } from "../../adapter/draft-adapter";
 import { LOBBY_PROTOCOL_VERSION, PROTOCOL_VERSION } from "../../adapter/ws-adapter";
-import type { GameState, JoinTargetInfo, PersistedGameState } from "../../adapter/types";
+import type { GameState, JoinTargetInfo, LobbyGame, PersistedGameState } from "../../adapter/types";
 import ownGameState from "../../../e2e/ponderKeepOrder.state.json";
 import { clearGame, loadActiveGame, loadGameStrict, saveActiveGame, saveResumableGameStrict } from "../../services/gamePersistence";
 import { useGameSleeveImage } from "../../services/gameSleeves";
 import { projectDirectoryRow, type DirectoryRow } from "../../services/serverDirectory";
 import { __resetServerMetricsForTests } from "../../services/serverMetrics";
+import { SETUP_CONFIRMATION_TIMEOUT_MS } from "../../services/setupConfirmation";
 import { useCardDataStore } from "../../stores/cardDataStore";
 import { useDraftSpectatorStore } from "../../stores/draftSpectatorStore";
 import { useGameStore } from "../../stores/gameStore";
-import { useMultiplayerStore, userLobbySource } from "../../stores/multiplayerStore";
+import { findLobbyGameByCode, useMultiplayerStore, userLobbySource } from "../../stores/multiplayerStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUiStore } from "../../stores/uiStore";
 import { gameObjectFactory } from "../../test/factories/gameObjectFactory";
@@ -65,7 +66,7 @@ const NO_LISTING = {
   data: { code: "game_not_found", message: `Game not found in lobby: ${CODE}` },
 };
 
-function waitingGame(hasPassword = false) {
+function waitingGame(hasPassword = false): LobbyGame {
   return {
     game_code: CODE,
     host_name: "Ada",
@@ -77,7 +78,6 @@ function waitingGame(hasPassword = false) {
     max_players: 2,
     is_p2p: false,
     is_sandbox: false,
-    is_ranked: false,
     host_version: "0.0.0-test",
     host_build_commit: "testhash",
   };
@@ -236,7 +236,7 @@ async function reply(socket: FakeSocket, frame: unknown) {
   await act(async () => { socket.receive(frame); });
 }
 
-function joinTargetInfo() {
+function joinTargetInfo(overrides: Partial<JoinTargetInfo> = {}) {
   return {
     type: "JoinTargetInfo",
     data: {
@@ -246,6 +246,7 @@ function joinTargetInfo() {
       match_config: { match_type: "Bo1" },
       player_count: 2,
       filled_seats: 1,
+      ...overrides,
     } satisfies JoinTargetInfo,
   };
 }
@@ -707,6 +708,55 @@ describe("Watching a game from the lobby", () => {
     expect(screen.queryByRole("heading", { name: "Choose a deck." })).toBeInTheDocument();
   });
 
+  it.each(["password", "game", "draft"])("ignores a late %s Join reply after disabling its source", async (kind) => {
+    const user = userEvent.setup();
+    const prompt = vi.fn(() => "secret");
+    vi.stubGlobal("prompt", prompt);
+    renderLobby();
+    await addDirectoryServer();
+    const field = screen.getByRole("textbox");
+    await user.type(field, `${CODE}@directory.example`);
+    await user.click(within(field.parentElement!).getByRole("button", { name: "Join" }));
+    const lookup = await lookupSocket(DIRECTORY_URL);
+
+    act(() => useMultiplayerStore.getState().setDirectorySourceEnabled(DIRECTORY_URL, false));
+    const frame = kind === "password"
+      ? { type: "PasswordRequired", data: { game_code: CODE } }
+      : joinTargetInfo(kind === "draft" ? { draft_metadata: { setCode: "MKM", draftKind: "Premier" } } : {});
+    await reply(lookup, frame);
+
+    expect(lookup.close).toHaveBeenCalledOnce();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Watch" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Choose a deck." })).not.toBeInTheDocument();
+    expect(FakeSocket.instances.some((socket) => socket !== lookup && socket.url === DIRECTORY_URL
+      && socket.readyState === FakeSocket.OPEN)).toBe(false);
+  });
+
+  it("drains a superseded shared lookup before asking about a different game", async () => {
+    const user = userEvent.setup();
+    renderLobby();
+    const lobby = await publishWaitingRoom();
+    FakeSocket.refuseNextDialTo = LISTING_URL;
+    await watchByCode(user, CODE);
+    expect(await lookupSocket(LISTING_URL)).toBe(lobby);
+
+    const secondCode = "NEXT01";
+    const dialCount = FakeSocket.instances.length;
+    FakeSocket.refuseNextDialTo = LISTING_URL;
+    await watchByCode(user, `${secondCode}@listed.example`);
+    await socketWhere((socket) => socket.url === LISTING_URL
+      && socket.readyState === FakeSocket.CLOSED && FakeSocket.instances.indexOf(socket) >= dialCount);
+    expect(lobby.sentFrames().filter((frame) => frame.type === "LookupJoinTarget")).toHaveLength(1);
+
+    await reply(lobby, NO_LISTING);
+    expect(await lookupSocket(LISTING_URL, secondCode)).toBe(lobby);
+    expect(FakeSocket.instances.some((socket) => socket.sentTypes().includes("SpectateDraft"))).toBe(false);
+    await reply(lobby, joinTargetInfo({ game_code: secondCode }));
+    const game = await socketWhere((socket) => socket.sentTypes().includes("SpectatorJoin"));
+    expect(game.sentFrames()).toContainEqual({ type: "SpectatorJoin", data: { game_code: secondCode } });
+  });
+
   it("opens the watched game after an unrelated server joins the directory during lookup", async () => {
     const user = userEvent.setup();
     renderLobby();
@@ -866,6 +916,31 @@ describe("Watching a game from the lobby", () => {
     expect(screen.queryByText("Waiting for game...")).not.toBeInTheDocument();
   });
 
+  it("closes an unanswered SpectatorJoin and returns to the lobby once", async () => {
+    const showToast = vi.fn(useMultiplayerStore.getState().showToast);
+    useMultiplayerStore.setState({ showToast });
+    const user = userEvent.setup();
+    renderLobby();
+    await publishWaitingRoom();
+    await watchByCode(user, CODE);
+    const lookup = await lookupSocket(LISTING_URL);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await reply(lookup, joinTargetInfo());
+      const game = FakeSocket.instances.find((socket) => socket.sentTypes().includes("SpectatorJoin"));
+      expect(game?.url).toBe(LISTING_URL);
+      expect(screen.getByText("Waiting for game...")).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(SETUP_CONFIRMATION_TIMEOUT_MS); });
+
+      expect(screen.getByRole("button", { name: "Watch" })).toBeInTheDocument();
+      if (game) await reply(game, { type: "Error", data: { message: "Late refusal" } });
+      expect(showToast).toHaveBeenCalledExactlyOnceWith("Connection failed. Retry or change server in Settings.");
+      expect(game?.close).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("returns to the lobby with one message when the game socket drops before its first snapshot", async () => {
     const showToast = vi.fn(useMultiplayerStore.getState().showToast);
     useMultiplayerStore.setState({ showToast });
@@ -916,6 +991,115 @@ describe("Watching a game from the lobby", () => {
     await watchByCode(user, CODE);
     await requestDraftLookup(LISTING_URL);
     expect(hosting.sentTypes()).not.toContain("LookupJoinTarget");
+  });
+
+  it("watches a room that starts during an unrelated lobby source refresh by bare code", async () => {
+    const user = userEvent.setup();
+    renderLobby();
+    const lobby = await publishWaitingRoom();
+    await addDirectoryServer();
+    expect(lobby.sentTypes().filter((type) => type === "SubscribeLobby")).toHaveLength(2);
+    expect(findLobbyGameByCode(CODE, LISTING_URL)).toBeUndefined();
+    await reply(lobby, { type: "LobbyUpdate", data: { games: [] } });
+    expect(screen.queryByText(CODE)).not.toBeInTheDocument();
+
+    await watchByCode(user, CODE);
+    const probe = await requestDraftLookup(LISTING_URL);
+    await reply(probe, NO_DRAFT);
+    const game = await socketWhere((socket) => socket.sentTypes().includes("SpectatorJoin"));
+    expect(game.url).toBe(LISTING_URL);
+    await startSpectatorGame(game, gameStateFactory.build({ format_config: FREEFORM }));
+    expect(await screen.findByTestId("player-area-0")).toBeVisible();
+  });
+
+  it("joins a still-visible waiting room before its replacement snapshot arrives", async () => {
+    const user = userEvent.setup();
+    renderLobby();
+    await publishWaitingRoom();
+    await addDirectoryServer();
+    expect(screen.getByText(CODE)).toBeInTheDocument();
+    expect(findLobbyGameByCode(CODE, LISTING_URL)).toBeUndefined();
+
+    const field = screen.getByRole("textbox");
+    await user.type(field, CODE);
+    await user.click(within(field.parentElement!).getByRole("button", { name: "Join" }));
+    const lookup = await lookupSocket(LISTING_URL);
+    await reply(lookup, joinTargetInfo());
+    expect(screen.getByRole("heading", { name: "Choose a deck." })).toBeInTheDocument();
+  });
+
+  it("uses a still-visible draft row before its replacement snapshot arrives", async () => {
+    const user = userEvent.setup();
+    renderLobby();
+    const lobby = await publishWaitingRoom();
+    const draft: LobbyGame = {
+      ...waitingGame(),
+      draft_metadata: { setCode: "MKM", draftKind: "Premier" },
+    };
+    await reply(lobby, { type: "LobbyUpdate", data: { games: [draft] } });
+    await addDirectoryServer();
+    expect(screen.getByText(CODE)).toBeInTheDocument();
+    expect(findLobbyGameByCode(CODE, LISTING_URL)).toBeUndefined();
+
+    await watchByCode(user, CODE);
+    const draftSocket = await socketWhere((socket) => socket.sentTypes().includes("SpectateDraft"));
+    expect(draftSocket.url).toBe(LISTING_URL);
+    expect(FakeSocket.instances.some((socket) => socket.sentTypes().includes("LookupJoinTarget"))).toBe(false);
+    await reply(draftSocket, DRAFT_VIEW);
+    expect(await screen.findByRole("heading", { name: `Watching draft ${CODE}` })).toBeInTheDocument();
+  });
+
+  it("forgets a removed source's Watch codes when the source is added back", async () => {
+    const user = userEvent.setup();
+    renderLobby();
+    const lobby = await publishWaitingRoom();
+    await reply(lobby, { type: "LobbyGameRemoved", data: { game_code: CODE } });
+    expect(screen.queryByText(CODE)).not.toBeInTheDocument();
+
+    act(() => useMultiplayerStore.getState().removeUserLobbySource(LISTING_URL));
+    act(() => { useMultiplayerStore.getState().addUserLobbySource(LISTING_URL); });
+    await socketWhere((socket) => socket !== lobby && socket.url === LISTING_URL
+      && socket.sentTypes().includes("SubscribeLobby"));
+    await watchByCode(user, CODE);
+    expect((await lookupSocket(HOSTING_URL)).url).toBe(HOSTING_URL);
+  });
+
+  it("opens an unlisted live game when the draft probe still holds the last slot", async () => {
+    const user = userEvent.setup();
+    renderLobby();
+    await watchByCode(user, CODE);
+    const probe = await requestDraftLookup(HOSTING_URL);
+    probe.close.mockImplementationOnce(() => {
+      FakeSocket.refuseNextDialTo = HOSTING_URL;
+      probe.disconnect();
+    });
+    await reply(probe, NO_DRAFT);
+
+    const game = await socketWhere((socket) => socket.sentTypes().includes("SpectatorJoin"));
+    const refused = FakeSocket.instances[FakeSocket.instances.indexOf(game) - 1];
+    expect(refused).toMatchObject({ url: HOSTING_URL, readyState: FakeSocket.CLOSED });
+    expect(refused.sentFrames()).toEqual([]);
+    expect(probe.close).toHaveBeenCalledOnce();
+    await startSpectatorGame(game, gameStateFactory.build({ format_config: FREEFORM }));
+    expect(await screen.findByTestId("player-area-0")).toBeVisible();
+  });
+
+  it("opens an unlisted draft when the game lookup still holds the last slot", async () => {
+    const user = userEvent.setup();
+    renderLobby();
+    await watchByCode(user, CODE);
+    const lookup = await lookupSocket(HOSTING_URL);
+    lookup.close.mockImplementationOnce(() => {
+      FakeSocket.refuseNextDialTo = HOSTING_URL;
+      lookup.disconnect();
+    });
+
+    const probe = await resolveDraftLookup(lookup, HOSTING_URL);
+    const refused = FakeSocket.instances[FakeSocket.instances.indexOf(probe) - 1];
+    expect(refused).toMatchObject({ url: HOSTING_URL, readyState: FakeSocket.CLOSED });
+    expect(refused.sentFrames()).toEqual([]);
+    await reply(probe, DRAFT_VIEW);
+    expect(await screen.findByRole("heading", { name: `Watching draft ${CODE}` })).toBeInTheDocument();
   });
 
   it("uses the same WebSocket override for the draft probe and game watch", async () => {
