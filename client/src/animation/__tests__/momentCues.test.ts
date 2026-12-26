@@ -7,7 +7,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
 import {
   BIG_CUE_MS, BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, CUE_PHASE_MS, LATE_CUE_MS, MAX_WAITING_CUES, NIGHT_FADE_MS, REDUCED_FADE_MS, momentUpdateStarts, placeCueLabel,
-  readMoments, skipCueLabel, skipCueTravel, startMomentCues, travelStart, useMomentCues,
+  readMoments, skipCueLabel, skipCueTravel, startMomentCues, tableMomentFace, travelStart, useMomentCues,
 } from "../momentCues.ts";
 
 const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
@@ -436,6 +436,29 @@ describe("several cues", () => {
     const waiting = cues().filter((cue) => !cue.running);
     expect(waiting).toHaveLength(MAX_WAITING_CUES);
     expect(waiting.map((cue) => [cue.moment, cue.phase])).toEqual([["monarch", "glow"], ["cityBlessing", "label"], ["initiative", "glow"]]);
+  });
+
+  it("keeps the table face continuous when more than three flips wait behind a seat cue", () => {
+    commit(board({ day_night: "Day" }), []);
+    play([monarch(1)], { monarch: 1 });
+    const flips = ["Night", "Day", "Night", "Day"] as const;
+    for (const face of flips) play([dayNight(face)], { day_night: face });
+
+    expect(tableMomentFace(cues().find((cue) => cue.slot === "table"), "Day")).toBe("Day");
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+
+    let previous: GameState["day_night"] = "Day";
+    for (const face of flips) {
+      expect(shown()).toEqual([["table", face === "Day" ? "day" : "night", "flip"]]);
+      expect(cues()[0].previous).toBe(previous);
+      previous = tableMomentFace(cues()[0], "Day");
+      expect(previous).toBe(face);
+      vi.advanceTimersByTime(CUE_PHASE_MS.flip);
+      placeLabels();
+      vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    }
+    expect(cues()).toEqual([]);
   });
 
   it("drops a cue that waited too long", () => {

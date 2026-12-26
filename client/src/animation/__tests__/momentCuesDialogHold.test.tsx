@@ -276,6 +276,19 @@ describe("only what still holds after the wait", () => {
     expect(cues()).toEqual([]);
   });
 
+  it.each([["monarch", monarch], ["initiative", initiative]] as const)("drops a same-holder %s repeat before playing the next cue", (moment, event) => {
+    commit(board({ [moment]: 1 }));
+    render(<PromptHarness />);
+    setPrompt(true);
+    play([event(1), dayNight("Night")], { day_night: "Night" });
+    expect(shown()).toEqual([]);
+
+    setPrompt(false);
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
+    expect(shown()).toEqual([["table", "night", "flip"]]);
+    expect(cues().map((cue) => cue.moment)).toEqual(["night"]);
+  });
+
   it("plays each Ring, dungeon and speed event in order after a dialog", () => {
     commit(board({ players: SEATS.map((id) => buildPlayer({ id, speed: id === 1 ? 1 : undefined })) }));
     render(<PromptHarness />);

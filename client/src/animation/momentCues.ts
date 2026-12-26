@@ -354,7 +354,9 @@ function queueCues(added: NewCue[]): void {
   startWaiting();
   const { cues } = useMomentCues.getState();
   const held = useCueHold.getState().held;
-  const capped = cues.filter((cue) => !cue.running && !cue.playAfterHold && !(held && !MOMENTS[cue.moment].holder));
+  // Each table flip starts from the face revealed by the preceding transition.
+  const capped = cues.filter((cue) => cue.slot !== "table" && !cue.running && !cue.playAfterHold
+    && !(held && !MOMENTS[cue.moment].holder));
   const over = capped.filter((cue) => capped.filter((other) => other.slot === cue.slot && other.id > cue.id).length >= MAX_WAITING_CUES);
   if (over.length > 0) dropCues((cue) => over.includes(cue));
 }
@@ -394,7 +396,6 @@ function releaseHeldCues(): void {
   }
   const coalesced = new Map<number, MomentCue | null>();
   for (const group of groups.values()) {
-    if (group.every((cue) => cue.phase === "glow")) continue;
     for (const cue of group) coalesced.set(cue.id, null);
     const [first] = group;
     coalesced.set(first.id, mergeHolderCues(first, group[group.length - 1], state));
