@@ -52,7 +52,6 @@ import {
   resolveGuestOver,
   subscribeLobbyOver,
   type BrokerClient,
-  type LookupJoinTargetOptions,
   type LookupJoinTargetResult,
   type RegisterHostRequest,
   type ResolveResult,
@@ -617,7 +616,7 @@ export function compareLobbyGameEntries(a: LobbyGameEntry, b: LobbyGameEntry): n
  * on first multiplayer-home entry via `ensureSubscriptionSocket`, not at app
  * boot: users who never touch multiplayer don't pay for a WS. Shared between
  * the lobby subscribe path (SubscribeLobby / LobbyUpdate traffic) and the
- * join-adjacent RPCs aimed at that same authority. The `withReconnect`
+ * P2P guest resolution and tournament RPCs aimed at that authority. The `withReconnect`
  * wrapper re-handshakes on unexpected drops; `onStateChange` drives
  * pending-RPC rejection, per-source status and re-subscribe.
  */
@@ -627,8 +626,8 @@ interface SourceChannel {
    * `null` if the factory exhausts all retries without ever connecting. */
   firstOpen: Promise<PhaseSocket | null> | null;
   /**
-   * AbortControllers for in-flight join-adjacent RPCs (`resolveGuest`,
-   * `lookupJoinTarget`) on this channel, and for every tournament RPC issued
+   * AbortControllers for in-flight `resolveGuest` calls on this channel,
+   * and for every tournament RPC issued
    * through {@link runTournamentRpc} against this authority
    * (`createTournament`, `joinTournament`, `getTournament`,
    * `startTournamentRound`, `reportMatchResult`, `dropFromTournament`,
@@ -1144,8 +1143,7 @@ export type GatedTournamentRpcResult<T> =
  * Single authority for giving a tournament RPC its socket and its abort
  * registration.
  *
- * Delegates to {@link withOriginSocket}, the same funnel the join-adjacent
- * RPCs use, rather than keeping a parallel one: acquiring the channel,
+ * Delegates to {@link withOriginSocket}, which P2P guest resolution also uses: acquiring the channel,
  * registering an `AbortController` so a `reconnecting` transition or a
  * teardown cuts the wait short, and removing it in `finally` are exactly that
  * function's job, and a second copy is one edit away from disagreeing with it
@@ -1923,10 +1921,7 @@ interface MultiplayerActions {
     code: string,
     origin: LobbySource,
     password?: string,
-    opts?: Pick<
-      LookupJoinTargetOptions,
-      "reserve" | "displayName" | "releaseReservationToken"
-    >,
+    opts?: { signal?: AbortSignal },
   ) => Promise<LookupJoinTargetResult>;
   /**
    * Subscribe to lobby-list updates across every enabled source. `onUpdate`
@@ -3310,8 +3305,14 @@ type ConnectionLostResult = {
   message: string;
 };
 
+function canOpenLobbySocket(state: MultiplayerState, url: string): boolean {
+  if (!isValidWebSocketUrl(url)) return false;
+  const listed = unshadowedDirectorySources(state).find((entry) => entry.source.url === url);
+  return !listed || listed.rejection === null;
+}
+
 /**
- * Run one join-adjacent RPC against a specific lobby authority.
+ * Run an RPC on a specific authority's shared lobby channel.
  *
  * Opens (or reuses) that source's channel, registers an abort controller on
  * it so a mid-RPC `reconnecting` transition cuts the wait short, and — when
@@ -3552,12 +3553,14 @@ export const useMultiplayerStore = create<MultiplayerState & MultiplayerActions>
       setIsSpectator: (value) => set({ isSpectator: value }),
       setPlayerDisconnected: (pid) =>
         set((state) => {
+          if (state.disconnectedPlayers.has(pid)) return {};
           const next = new Set(state.disconnectedPlayers);
           next.add(pid);
           return { disconnectedPlayers: next };
         }),
       setPlayerReconnected: (pid) =>
         set((state) => {
+          if (!state.disconnectedPlayers.has(pid)) return {};
           const next = new Set(state.disconnectedPlayers);
           next.delete(pid);
           return { disconnectedPlayers: next };
@@ -4053,7 +4056,6 @@ export const useMultiplayerStore = create<MultiplayerState & MultiplayerActions>
       },
 
       ensureSubscriptionSocket: async (url) => {
-        if (!isValidWebSocketUrl(url)) return null;
         // The protocol window, decided before the socket. A directory-listed
         // authority arrives with its versions already confirmed against that
         // server's own `/info` at announce time, so a verdict exists before any
@@ -4082,8 +4084,7 @@ export const useMultiplayerStore = create<MultiplayerState & MultiplayerActions>
         // Placed BEFORE `channelFor`: no channel is created and no
         // `sourceStatus` row is written, so a gated server does not read as
         // "offline" and does not light the degraded-sources chip.
-        const listed = unshadowedDirectorySources(get()).find((d) => d.source.url === url);
-        if (listed && listed.rejection !== null) return null;
+        if (!canOpenLobbySocket(get(), url)) return null;
         const channel = channelFor(url);
         // Fast path: handle is live and currently has a connected socket.
         const existing = channel.reconnect?.current();
@@ -4116,7 +4117,7 @@ export const useMultiplayerStore = create<MultiplayerState & MultiplayerActions>
               // quantity the directory's histogram edges are scaled for.
               const startedAt = Date.now();
               // The shared subscription socket carries lobby frames only —
-              // `SubscribeLobby`, the join-target RPCs, `PlayerCount`. Declaring
+              // `SubscribeLobby`, P2P guest resolution and tournament RPCs. Declaring
               // the surface keeps it usable against a server whose full-game
               // protocol has drifted from this build's, which is the whole point
               // of versioning the lobby separately. Server-run hosting and
@@ -4288,15 +4289,28 @@ export const useMultiplayerStore = create<MultiplayerState & MultiplayerActions>
           }),
         ),
 
-      lookupJoinTarget: async (code, origin, password, opts) =>
-        withOriginSocket(set, get, origin.url, (socket, signal) =>
-          lookupJoinTargetOver(socket, code, password, {
-            signal,
-            reserve: opts?.reserve,
-            displayName: opts?.displayName,
-            releaseReservationToken: opts?.releaseReservationToken,
-          }),
-        ),
+      lookupJoinTarget: async (code, origin, password, { signal } = {}) => {
+        const unavailable: ConnectionLostResult = {
+          ok: false,
+          reason: "connection_lost",
+          message: "Lobby connection unavailable. Check your server address.",
+        };
+        if (signal?.aborted || !canOpenLobbySocket(get(), origin.url)) return unavailable;
+        // Bare Error replies carry no game code. Each read-only lookup owns
+        // its socket so it can settle or be canceled independently.
+        let socket: PhaseSocket | undefined;
+        try {
+          socket = await openPhaseSocket(origin.url, { surface: "lobby", signal });
+          return await lookupJoinTargetOver(socket, code, password, { signal });
+        } catch (err) {
+          if (!signal?.aborted && err instanceof HandshakeError && err.kind === "protocol_mismatch") {
+            get().showToast(err.message);
+          }
+          return unavailable;
+        } finally {
+          socket?.close();
+        }
+      },
 
       subscribeAmbientLobby: (onFrame) => {
         ambientSubscribers.add(onFrame);
