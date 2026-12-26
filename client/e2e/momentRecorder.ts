@@ -32,6 +32,8 @@ export interface FrameSample {
   time: number;
   cue: boolean;
   phase: string | null;
+  /** A matching cue can mount for placement and never get far enough to draw. */
+  placementPhase: string | null;
   emblem: EmblemSample | null;
   word: WordSample | null;
   glow: Drawn | null;
@@ -56,6 +58,7 @@ export interface FrameSample {
 export interface RecordSpec {
   /** The data-moment-cue / data-moment-glow value. */
   moment: string;
+  word: string;
   /** The slot whose home badge is followed; "table" watches the whole page. */
   slot: number | "table";
   /** The home badge's data-designation, or null when the row has no badge. */
@@ -124,6 +127,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
     };
     const sample = (): FrameSample => {
       const cue = document.querySelector<HTMLElement>(`[data-moment-cue="${spec.moment}"]`);
+      const measuringWord = cue ? null : Array.from(document.querySelectorAll("[data-moment-phase] > [data-moment-word]"))
+        .find((node) => node.textContent?.trim() === spec.word);
+      const placementPhase = measuringWord?.parentElement?.dataset.momentPhase ?? null;
       const emblemNode = cue?.querySelector<HTMLElement>("[data-moment-emblem]") ?? null;
       const wordNode = cue?.querySelector<HTMLElement>("[data-moment-word]") ?? null;
       const glowNode = document.querySelector<HTMLElement>(`[data-moment-glow="${spec.moment}"]`);
@@ -164,7 +170,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       if (plate && (spec.phone ? phase === "label" : !sampledPocket && fullyDrawn)) {
         sampledPocket = true;
         const selector = spec.phone
-          ? "button, [role='button'], [data-action-button-panel], [data-testid='turn-status-line'], [data-life-total], [data-testid^='horde-clock-']"
+          ? "[data-action-button-panel], [data-mobile-action-right] :is(button, [role='button']), "
+            + "[data-testid='turn-status-line'], [data-testid='priority-mode-chips'], "
+            + "[data-hand-chip], [data-hand-organizer], [data-hand-raise-target], [data-life-total], [data-testid^='horde-clock-']"
           : "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-command-card], [data-zone-fan-card], [data-held-hand-card], [data-stack-entry], button, [data-testid='stack-panel']";
         pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap((node) => {
           if (!laidOut(node) || opacityOf(node) === 0) return [];
@@ -173,9 +181,19 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
           for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
             const style = getComputedStyle(parent);
             if (style.display === "contents" || (style.overflowX === "visible" && style.overflowY === "visible")) continue;
-            const clip = parent.getBoundingClientRect();
-            if (style.overflowX !== "visible") { left = Math.max(left, clip.left); right = Math.min(right, clip.right); }
-            if (style.overflowY !== "visible") { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom); }
+            const frame = parent.getBoundingClientRect();
+            const sx = parent.offsetWidth ? frame.width / parent.offsetWidth : 1;
+            const sy = parent.offsetHeight ? frame.height / parent.offsetHeight : 1;
+            const clipLeft = frame.left + parent.clientLeft * sx;
+            const clipTop = frame.top + parent.clientTop * sy;
+            if (style.overflowX !== "visible") {
+              left = Math.max(left, clipLeft);
+              right = Math.min(right, clipLeft + parent.clientWidth * sx);
+            }
+            if (style.overflowY !== "visible") {
+              top = Math.max(top, clipTop);
+              bottom = Math.min(bottom, clipTop + parent.clientHeight * sy);
+            }
           }
           const box = { left, top, width: right - left, height: bottom - top };
           if (!intersectsViewport(box)) return [];
@@ -190,6 +208,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         time: performance.now(),
         cue: cue !== null,
         phase,
+        placementPhase,
         emblem,
         word,
         glow: glowNode ? sampleDrawn(glowNode) : null,

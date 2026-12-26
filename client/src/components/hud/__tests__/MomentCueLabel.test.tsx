@@ -457,6 +457,28 @@ describe("a travelling cue", () => {
     expect(fadeIn.frames).toEqual([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "scale(1)" }]);
   });
 
+  it("keeps the desktop initiative flight and label at the original rest spot when the plate moves", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    const from = { seat: 0, spot: { x: 50, y: 20, size: 24 } };
+    const queuedAt = performance.now();
+    show({ phase: "travel", moment: "initiative", from, queuedAt });
+    drawFrame();
+    const target = momentRestTarget(1)!;
+    const flight = document.querySelector("[data-moment-flight='initiative']");
+    const animation = animationOn(flight)!;
+    const endpoint = `translate(${target.x - target.size / 2}px, ${target.y - target.size / 2}px) scale(1)`;
+    expect(animation.frames.at(-1)?.transform).toBe(endpoint);
+
+    move("[data-player-hud='1']", "400 0 300 40");
+    drawFrame();
+    expect(momentRestTarget(1)).toEqual(target);
+    expect(animationOn(flight)).toBe(animation);
+    expect(animation.frames.at(-1)?.transform).toBe(endpoint);
+    mount({ phase: "label", moment: "initiative", from, queuedAt });
+    expect(momentRestTarget(1)).toEqual(target);
+    expect(label()).toHaveAttribute("data-moment-cue", "initiative");
+  });
+
   it("clears a paused flight's rest target before the cue can replay", () => {
     render(<><Plate /><MomentCueLayer /></>);
     const cue = { phase: "travel", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() } as const;
@@ -551,11 +573,30 @@ describe("big emblem placement", () => {
       .toMatchObject({ left: 274, top: 156, size: 72, originX: 58, originY: 36 });
   });
 
-  it("leaves a priority panel in the fixed opponent spot uncovered", () => {
+  it("leaves the action panel in the fixed opponent spot uncovered", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     el('<div data-action-button-panel data-box="300 160 90 30"></div>');
     expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent")).toBeNull();
+  });
+
+  it("keeps the centered spot when a card's keyword button sits beneath the phone emblem", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el('<button data-keyword-badge data-box="195.7 519.265625 22 46" aria-label="Keywords of Twilight Prophet"></button>');
+    const plate = new DOMRect(75, 625, 240, 40);
+    const place = placePhoneSeatMoment(plate, { width: 116, height: 28 }, "bottom");
+    expect(place).toMatchObject({ left: 137, top: 505, size: 72, height: 108 });
+  });
+
+  it.each([
+    '<button data-hand-chip data-box="130 680 100 30">View full hand</button>',
+    '<span data-life-total="0" data-box="130 680 100 30">20</span>',
+  ])("keeps hand and life controls clear in the fixed phone spot (%s)", (control) => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el(control);
+    expect(placePhoneSeatMoment(new DOMRect(65, 754, 240, 40), { width: 116, height: 28 }, "bottom")).toBeNull();
   });
 
   it("rests just below a top plate when the intervening controls are invisible", () => {

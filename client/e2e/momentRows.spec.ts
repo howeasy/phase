@@ -150,6 +150,36 @@ function expectRestClear(rest: FrameSample, phone: boolean): void {
   expect(covered, phone ? "the emblem and word clear buttons, priority and life" : "the resting emblem and word clear cards and controls").toEqual([]);
 }
 
+async function tapThroughCityBlessing(page: Page): Promise<void> {
+  const name = "Keywords of Twilight Prophet";
+  const marker = page.getByRole("button", { name, exact: true });
+  const cue = page.locator('[data-moment-cue="cityBlessing"][data-moment-phase="label"]');
+  await expect(cue).toBeVisible();
+  const overlap = () => marker.evaluate((button) => {
+    const label = document.querySelector('[data-moment-cue="cityBlessing"][data-moment-phase="label"]');
+    if (!label || Number(getComputedStyle(label).opacity) < 0.9) return null;
+    const trigger = button.getBoundingClientRect();
+    for (const ink of label.querySelectorAll("[data-moment-emblem], [data-moment-word]")) {
+      const bounds = ink.getBoundingClientRect();
+      const left = Math.max(trigger.left, bounds.left);
+      const right = Math.min(trigger.right, bounds.right);
+      const top = Math.max(trigger.top, bounds.top);
+      const bottom = Math.min(trigger.bottom, bounds.bottom);
+      if (left < right && top < bottom) return { x: (left + right) / 2, y: (top + bottom) / 2 };
+    }
+    return null;
+  });
+  const tap: { point: Point | null } = { point: null };
+  await expect.poll(async () => {
+    tap.point = await overlap();
+    return tap.point;
+  }, { message: "the visible cue lies over the keyword button at the tap point", timeout: 1_500 }).not.toBeNull();
+  if (tap.point === null) throw new Error("No tap point in the cue and keyword button overlap");
+  await page.touchscreen.tap(tap.point.x, tap.point.y);
+  await expect(page.getByRole("dialog", { name, exact: true })).toBeVisible();
+  await expect(cue, "the keyword details opened during the label hold").toBeVisible();
+}
+
 function expectIncomingFlight(frames: FrameSample[], rest: FrameSample): void {
   const flight = frames.slice(0, frames.indexOf(rest)).flatMap(({ flight }) =>
     flight?.onScreen && flight.opacity > 0.9 ? [centerOf(flight.box)] : []);
@@ -294,17 +324,20 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     await expect(page.getByTestId("player-area-1")).toBeVisible();
     await expect(page.getByTestId(`player-area-${scene.slot}`)).toHaveCount(0);
   }
-  await prepareScene(page, scene.board, touch);
-  await startRecording(page, { moment: row.kind, slot: scene.slot, designation: expected.designation, phone: touch });
+  await startRecording(page, { moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: touch });
   try {
+    await prepareScene(page, scene.board, touch);
     await resolveMomentScene(page, scene);
-    await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some((frame) => frame.cue || frame.glow !== null)),
+    await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some(({ cue, emblem, glow }) =>
+      (cue && emblem?.onScreen && emblem.opacity > 0) || (glow?.onScreen && glow.opacity > 0))),
       { message: `${row.kind} draws its label or glow after the scene resolves`, timeout: 15_000 }).toBe(true);
   } catch (error) {
     const frames = await stopRecording(page);
     await test.info().attach("rest anchor when cue did not open", {
       body: JSON.stringify({ board: scene.name, viewport: page.viewportSize(), plate: frames.at(-1)?.plate,
-        handStrip: frames.at(-1)?.handStrip }, null, 2),
+        handStrip: frames.at(-1)?.handStrip, frames: frames.length,
+        placement: frames.filter((frame) => frame.placementPhase !== null).map(({ time, placementPhase, plate }) => ({ time, placementPhase, plate })),
+      }, null, 2),
       contentType: "application/json",
     });
     const state = await savedGame(page).catch(() => undefined);
@@ -312,7 +345,7 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
       await test.info().attach("engine progress when cue did not open", {
         body: JSON.stringify({
           waitingFor: state.waiting_for.type, dayNight: state.day_night, enduringStory: state.enduring_story,
-          monarch: state.monarch, initiative: state.initiative,
+          monarch: state.monarch, initiative: state.initiative, ringLevels: state.ring_level,
           players: state.players.map(({ id, life, speed }) => ({ id, life, speed })),
         }, null, 2),
         contentType: "application/json",
@@ -320,6 +353,7 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     }
     throw error;
   }
+  if (touch && row.kind === "cityBlessing") await tapThroughCityBlessing(page);
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
@@ -335,6 +369,10 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
       if (scene.incomingFlight) expectIncomingFlight(frames, rest);
     } catch (error) {
       await test.info().attach("cue pocket at rest", { body: JSON.stringify(rest, null, 2), contentType: "application/json" });
+      if (scene.incomingFlight) {
+        const flight = frames.filter((frame) => frame.flight !== null).map(({ time, flight }) => ({ time, flight }));
+        await test.info().attach("incoming flight frames", { body: JSON.stringify(flight, null, 2), contentType: "application/json" });
+      }
       throw error;
     }
   }

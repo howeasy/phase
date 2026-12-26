@@ -1,7 +1,7 @@
 import type { PlayerId } from "../../adapter/types.ts";
 import { MOMENTS, type CueSlot, type Moment } from "../../animation/momentTable.ts";
 import { playerAnchorSelectors } from "../../utils/objectAnchorSelector.ts";
-import { visibleRect } from "../../utils/visibleRect.ts";
+import { scrollportRect } from "../../utils/visibleRect.ts";
 import { firstRendered } from "../animation/cardVfx/cardAnchors.ts";
 
 /** A badge's place on the screen: its centre and drawn height, in viewport px. */
@@ -49,7 +49,12 @@ const NAME = "[data-hud-name-row] > span[title], [data-seat-name], [data-opponen
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
 /** Cards and the stack panel: table space the big emblem must not rest over. */
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-testid='stack-panel'], [data-stack-entry]";
-const PHONE_CONTROLS = `button, [role='button'], [data-action-button-panel], [data-testid='turn-status-line'], ${LIFE}`;
+// Card markers belong to the card surface. The cue's portal takes no pointer input.
+const PHONE_CONTROLS = [
+  "[data-action-button-panel]", "[data-mobile-action-right] :is(button, [role='button'])",
+  "[data-testid='turn-status-line']", "[data-testid='priority-mode-chips']",
+  "[data-hand-chip]", "[data-hand-organizer]", "[data-hand-raise-target]", LIFE,
+].join(", ");
 
 export const BIG_SCALE = 2.5;
 const BIG_PHONE_SCALE = 3;
@@ -197,6 +202,26 @@ function aboveAnchor(
   };
 }
 
+/** Controls are clipped by their actual CSS scrollports, including those on cards. */
+function phoneControlRect(node: Element): DOMRect {
+  const rect = node.getBoundingClientRect();
+  let { left, right, top, bottom } = rect;
+  for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    const { display, overflowX, overflowY } = getComputedStyle(parent);
+    if (display === "contents" || (overflowX === "visible" && overflowY === "visible")) continue;
+    const clip = scrollportRect(parent);
+    if (overflowX && overflowX !== "visible") {
+      left = Math.max(left, clip.left);
+      right = Math.min(right, clip.right);
+    }
+    if (overflowY && overflowY !== "visible") {
+      top = Math.max(top, clip.top);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+  }
+  return new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+}
+
 /** A single full-size rest spot on the table side of the phone plate. */
 export function placePhoneSeatMoment(plate: DOMRect, name: BigSize, side: "bottom" | "opponent"): BigPlacement | null {
   const place = aboveAnchor(plate, name, PHONE_SEAT_SIZE_PX, BIG_CLEAR_PX, true);
@@ -211,7 +236,7 @@ export function placePhoneSeatMoment(plate: DOMRect, name: BigSize, side: "botto
   const emblem = { left: center - size / 2, right: center + size / 2, top, bottom: top + size };
   const word = { left: center - name.width / 2, right: center + name.width / 2,
     top: top + size + BIG_GAP_PX, bottom: top + height };
-  const blocked = drawnBoxes(PHONE_CONTROLS, (node) => visibleRect(node)).some((control) =>
+  const blocked = drawnBoxes(PHONE_CONTROLS, phoneControlRect).some((control) =>
     [emblem, word].some((box) => box.left < control.right && box.right > control.left
       && box.top < control.bottom && box.bottom > control.top));
   return blocked ? null : place;

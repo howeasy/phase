@@ -316,9 +316,9 @@ export function skipCueTravel(id: number): void {
   setPhase(id, "label");
 }
 
-/** A phone flight waits for the destination pocket before its travel clock starts. */
+/** The flight gets its full travel time from the commit that draws its path. */
 export function placeCueTravel(id: number): void {
-  if (clocks.get(id)?.unpaced && useMomentCues.getState().cues.some((cue) => cue.id === id && cue.phase === "travel")) {
+  if (clocks.has(id) && useMomentCues.getState().cues.some((cue) => cue.id === id && cue.phase === "travel")) {
     startClock(id, CUE_PHASE_MS.travel);
   }
 }

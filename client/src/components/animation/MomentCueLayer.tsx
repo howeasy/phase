@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, cuePhaseLeftMs, hidesNewBadge, placeCueTravel, skipCueTravel, startMomentCues, travelStart, useMomentCueHeld, useMomentCues,
+  CUE_PHASE_MS, hidesNewBadge, placeCueTravel, skipCueTravel, startMomentCues, travelStart, useMomentCueHeld, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, sameHomeBadge } from "../../animation/momentTable.ts";
@@ -66,10 +66,13 @@ export function MomentCueLayer() {
 function CueFlight({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
   const phone = useIsPhoneScreen();
-  const [path, setPath] = useState<{ size: number; frames: Keyframe[]; duration: number } | null>(null);
+  const [path, setPath] = useState<{ size: number; frames: Keyframe[] } | null>(null);
   const origin = useRef<MomentSpot | null>(null);
   const destination = useRef<MomentSpot | null>(null);
-  const animation = useCueAnimation(ref, path?.frames ?? null, { duration: path?.duration ?? CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)" });
+  const animation = useCueAnimation(ref, path?.frames ?? null, { duration: CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)" });
+  useLayoutEffect(() => {
+    if (path) placeCueTravel(cue.id);
+  }, [path, cue.id]);
   useEachFrame(() => {
     if (path) {
       if (!phone || !origin.current) return;
@@ -89,12 +92,10 @@ function CueFlight({ cue }: { cue: MomentCue }) {
     if (phone) origin.current = from;
     const to = momentRestTarget(cue.id);
     if (!to) return;
-    placeCueTravel(cue.id);
     destination.current = to;
     flushSync(() => setPath({
       size: to.size,
       frames: flightFrames(from, to, to.size),
-      duration: Math.max(1, cuePhaseLeftMs(cue.id) ?? CUE_PHASE_MS.travel),
     }));
   });
   return (

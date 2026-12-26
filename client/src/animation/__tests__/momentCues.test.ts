@@ -363,6 +363,19 @@ describe("the new moments", () => {
 });
 
 describe("several cues", () => {
+  it("gives a desktop transfer its full flight time after measuring the frozen rest spot", () => {
+    vi.stubGlobal("innerWidth", 1280);
+    vi.stubGlobal("innerHeight", 720);
+    commit(board({ initiative: 3 }), []);
+    play([initiative(0)], { initiative: 0 });
+    vi.advanceTimersByTime(CUE_PHASE_MS.travel - 100);
+    placeCueTravel(cues()[0].id);
+    vi.advanceTimersByTime(CUE_PHASE_MS.travel - 1);
+    expect(shown()).toEqual([[0, "initiative", "travel"]]);
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([[0, "initiative", "label"]]);
+  });
+
   it("starts the full phone transfer clock when the destination is ready", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);

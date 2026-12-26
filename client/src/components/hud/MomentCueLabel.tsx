@@ -215,7 +215,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
           ref={outerRef}
           aria-hidden
           data-moment-cue={visible ? moment : undefined}
-          data-moment-phase={visible ? phase : undefined}
+          data-moment-phase={phase}
           data-form={visible ? "big" : undefined}
           className="pointer-events-none fixed z-[45] flex items-center text-left normal-case tracking-normal select-none"
           style={{
