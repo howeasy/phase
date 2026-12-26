@@ -131,7 +131,7 @@ function measureTabRow(
   const hitLimit = tab.bottom + Math.max(tallest, 24.75) * zoom / scale;
   const nearby: DOMRect[] = [];
   const battlefield = host.closest("[data-focused-opponent]");
-  for (const card of battlefield?.querySelectorAll("[data-object-id]") ?? []) {
+  for (const card of battlefield?.querySelectorAll("[data-object-id], [data-zone-summary]") ?? []) {
     const box = card.getBoundingClientRect();
     if (box.bottom <= tab.bottom || box.top >= hitLimit || box.right <= placedLeft || box.left >= rowRight) continue;
     const visible = visibleRect(card, box);

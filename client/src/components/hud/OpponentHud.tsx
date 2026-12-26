@@ -99,6 +99,29 @@ function yieldStepChipToName(chip: HTMLSpanElement | null) {
   };
 }
 
+const NameSegmenter = (Intl as {
+  Segmenter?: new () => { segment(text: string): Iterable<{ segment: string }, undefined> };
+}).Segmenter;
+const nameSegmenter = NameSegmenter ? new NameSegmenter() : null;
+
+function hideUnfittableTabName(name: HTMLSpanElement | null) {
+  const prefix = name?.querySelector("[data-opponent-tab-name-prefix]");
+  if (!name || !prefix) return;
+  // Keep the flex slot while its text is hidden so the other controls stay put.
+  const fit = () => {
+    name.style.visibility = name.getBoundingClientRect().width < prefix.getBoundingClientRect().width
+      ? "hidden" : "";
+  };
+  fit();
+  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+  observer?.observe(name);
+  observer?.observe(prefix);
+  return () => {
+    observer?.disconnect();
+    name.style.removeProperty("visibility");
+  };
+}
+
 interface OpponentHudProps {
   opponentName?: string | null;
   splitOverview?: boolean;
@@ -842,14 +865,28 @@ function OpponentTab({
   const showTurnFill = turnActive && !isValidTarget;
   // Shared pieces so the comfortable (two-row) and compact (single-row) layouts
   // render identical content without duplication — only their arrangement differs.
+  const guardName = isPhone && compact;
+  const firstCharacter = guardName
+    ? (nameSegmenter?.segment(label)[Symbol.iterator]().next().value?.segment ?? [...label][0] ?? "")
+    : "";
   const nameSpan = (
     <span className="flex min-w-0 flex-1 items-center justify-center gap-1">
       <span
+        ref={guardName ? hideUnfittableTabName : undefined}
         data-opponent-tab-name=""
-        className={`min-w-0 truncate text-center text-[9px] font-semibold uppercase tracking-[0.1em] @min-[11rem]:text-[10px] @min-[11rem]:tracking-[0.18em] ${showTurnFill ? "font-bold @min-[11rem]:text-[11px]" : ""}`}
+        className={`min-w-0 truncate text-center text-[9px] font-semibold uppercase tracking-[0.1em] @min-[11rem]:text-[10px] @min-[11rem]:tracking-[0.18em] ${showTurnFill ? "font-bold @min-[11rem]:text-[11px]" : ""} ${guardName ? "relative" : ""}`}
         style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
       >
         {label}
+        {guardName && (
+          // Measure in the same font without adding width to the name's flex slot.
+          <span aria-hidden className="invisible absolute inset-0 overflow-hidden">
+            <span
+              data-opponent-tab-name-prefix={firstCharacter === label ? label : `${firstCharacter}…`}
+              className="block w-max before:content-[attr(data-opponent-tab-name-prefix)]"
+            />
+          </span>
+        )}
       </span>
     </span>
   );

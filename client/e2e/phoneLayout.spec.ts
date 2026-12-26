@@ -1236,6 +1236,30 @@ test.describe("320px P2P host opponent tabs", () => {
     expect(geometry.height).toBe(30);
     expect(geometry.controls).toEqual(expect.arrayContaining(["portrait", "heart", "life", "kick"]));
     expect(geometry.problems).toEqual([]);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settled(page);
+    const name = tab.locator("[data-opponent-tab-name]");
+    const label = (await name.textContent())?.trim();
+    expect(label).toBeTruthy();
+    const status = tab.locator("[data-opponent-tab-status]");
+    const statusBox = await status.boundingBox();
+    // Leave a positive sliver of name space even if the fixture's natural room varies.
+    await name.evaluate((element) => { element.style.maxInlineSize = "4px"; });
+    expect(await name.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(0);
+    await expect(name).toHaveCSS("visibility", "hidden");
+    await expect(tab).toHaveAccessibleName(`View ${label}'s board`);
+    expect(await status.boundingBox()).toEqual(statusBox);
+    const squeezed = await readOpponentHud(tab);
+    expect(squeezed.height).toBe(30);
+    expect(squeezed.controls).toEqual(expect.arrayContaining(["portrait", "heart", "life", "kick"]));
+    expect(squeezed.problems).toEqual([]);
+
+    await name.evaluate((element) => { element.style.removeProperty("max-inline-size"); });
+    await page.setViewportSize({ width: 460, height: 844 });
+    await expect(name).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await settled(page);
     await kick.tap();
     await expect(page.getByRole("alertdialog", { name: /Kick/i })).toBeVisible();
   });
