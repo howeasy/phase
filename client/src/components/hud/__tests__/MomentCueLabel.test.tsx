@@ -753,6 +753,39 @@ describe("big emblem placement", () => {
       .toMatchObject({ left: 74, top: 190, width: 116, height: 108 });
   });
 
+  it.each([
+    { panelHeight: 150, top: 301 },
+    { panelHeight: 650, top: 156 },
+  ])("keeps a four-seat cue in its owner's region with a $panelHeight px stack", ({ panelHeight, top }) => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el(`<div data-opponent-strip>
+      <button data-player-hud="1" data-box="0 104 90 40">Left</button>
+      <button data-player-hud="2" data-box="150 104 90 40">Middle</button>
+      <button data-player-hud="3" data-box="300 104 90 40">Right</button>
+    </div>`);
+    el(`<div data-testid="stack-panel" data-box="190 150 200 ${panelHeight}">
+      <button data-box="320 165 40 30">Collapse</button>
+    </div>`);
+    expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent", 3))
+      .toMatchObject({ left: 274, top, size: 72, width: 116, height: 108 });
+  });
+
+  it("takes a free spot beside the panel within the owner's region", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 390);
+    el(`<div data-opponent-strip>
+      <button data-player-hud="1" data-box="46 104 90 40">Left</button>
+      <button data-player-hud="2" data-box="176 104 90 40">Right</button>
+    </div>`);
+    el(`<div data-testid="stack-panel" data-box="0 150 90 240">
+      <button data-box="55 165 34 30">Collapse</button>
+    </div>`);
+    el('<div data-action-button-panel data-box="208 150 182 110"></div>');
+    expect(placePhoneSeatMoment(new DOMRect(46, 104, 90, 40), { width: 116, height: 28 }, "opponent", 1))
+      .toMatchObject({ left: 91, top: 156 });
+  });
+
   it.each([true, false])("locks the opponent's flight and hold when the panel changes (initially blocked=%s)", (initiallyBlocked) => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);

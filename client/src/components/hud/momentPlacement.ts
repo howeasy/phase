@@ -28,6 +28,8 @@ export interface BigPlacement {
 
 interface BigBox { left: number; top: number; right: number; bottom: number }
 interface BigSize { width: number; height: number }
+interface PocketPoint { left: number; top: number }
+interface PocketEdge { x: number; y: number; limit: number }
 
 interface BigLayout {
   width: number;
@@ -59,6 +61,7 @@ const PHONE_CONTROLS = [
 const STACK_PANEL = "[data-testid='stack-panel']";
 const STACK_CONTROLS = `${STACK_PANEL} :is(button, [role='button'], [data-testid='stack-next-badge'])`;
 const PHONE_STACK_KEEPS = `${STACK_CONTROLS}, ${STACK_PANEL} :is([data-stack-count], [data-stack-pile-scroller])`;
+const OPPONENT_TABS = "[data-opponent-strip] button[data-player-hud]";
 
 export const BIG_SCALE = 2.5;
 const BIG_PHONE_SCALE = 3;
@@ -250,14 +253,14 @@ function clippedSurfaceRect(node: Element): DOMRect {
 
 /** The full-size rest spot on the table side of the phone plate. */
 export function placePhoneSeatMoment(
-  plate: DOMRect, name: BigSize, side: "bottom" | "opponent",
+  plate: DOMRect, name: BigSize, side: "bottom" | "opponent", seat?: PlayerId,
 ): BigPlacement | null {
   const place = aboveAnchor(plate, name, PHONE_SEAT_SIZE_PX, BIG_CLEAR_PX, true);
   if (side === "opponent") {
     place.top = plate.bottom + BIG_CLEAR_PX;
     // A tab can be narrower than the word. Shift only the overflow at the window edge.
     place.left = Math.max(0, Math.min(place.left, window.innerWidth - place.width));
-    return placePhoneOpponentMoment(place);
+    return placePhoneOpponentMoment(place, seat);
   }
   const { left, top, width, height } = place;
   if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
@@ -279,14 +282,39 @@ function phoneMomentOverlaps(place: BigPlacement, name: BigSize, keeps: readonly
     box.left < control.right && box.right > control.left && box.top < control.bottom && box.bottom > control.top));
 }
 
-function placePhoneOpponentMoment(fixed: BigPlacement): BigPlacement {
+/** Each perpendicular bisector bounds the top-left positions whose block centre is nearer its own tab. */
+function opponentPocketEdges(fixed: BigPlacement, seat: PlayerId | undefined): PocketEdge[] {
+  if (seat === undefined) return [];
+  const [owner] = drawnBoxes(`${OPPONENT_TABS}[data-player-hud="${seat}"]`);
+  if (!owner) return [];
+  return drawnBoxes(`${OPPONENT_TABS}:not([data-player-hud="${seat}"])`).flatMap((tab) => {
+    const dx = tab.x + tab.width / 2 - (owner.x + owner.width / 2);
+    const dy = tab.y + tab.height / 2 - (owner.y + owner.height / 2);
+    const distance = Math.hypot(dx, dy);
+    if (distance === 0) return [];
+    const x = dx / distance;
+    const y = dy / distance;
+    // Leave one layout unit inside the bisector so rounding the drawn box does not switch owners.
+    const limit = x * (owner.x + (owner.width + dx - fixed.width) / 2)
+      + y * (owner.y + (owner.height + dy - fixed.height) / 2) - 1 / 64;
+    return [{ x, y, limit }];
+  });
+}
+
+function pocketBelongsToOwner({ left, top }: PocketPoint, edges: readonly PocketEdge[]): boolean {
+  return edges.every(({ x, y, limit }) => x * left + y * top <= limit + 1e-7);
+}
+
+function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefined): BigPlacement {
   const controls = drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect);
   const stack = drawnBoxes(STACK_CONTROLS, clippedSurfaceRect);
   const stackBlocked = phoneBlockOverlaps(fixed, stack);
   const keeps = [...controls, ...stack];
+  const ownerEdges = opponentPocketEdges(fixed, seat);
   const fits = ({ left, top, width, height }: BigPlacement) =>
     left >= 0 && top >= 0 && left + width <= window.innerWidth && top + height <= window.innerHeight;
-  const clear = (place: BigPlacement) => fits(place) && !phoneBlockOverlaps(place, keeps);
+  const clear = (place: BigPlacement) => fits(place) && pocketBelongsToOwner(place, ownerEdges)
+    && !phoneBlockOverlaps(place, keeps);
   if (clear(fixed)) return fixed;
 
   const [panel] = stackBlocked ? drawnBoxes(STACK_PANEL, clippedSurfaceRect) : [];
@@ -317,22 +345,31 @@ function placePhoneOpponentMoment(fixed: BigPlacement): BigPlacement {
       ? { ...viewport, right: Math.min(viewport.right, panel.left - fixed.width) }
       : { ...viewport, left: Math.max(0, panel.right) };
     const clearPockets = [belowPanel, besidePanel].flatMap((bounds) => {
-      const place = nearestPhonePocket(fixed, bounds, keeps);
+      const place = nearestPhonePocket(fixed, bounds, keeps, ownerEdges);
       return place ? [place] : [];
     });
     clearPockets.sort((a, b) => phoneShiftSquared(fixed, a) - phoneShiftSquared(fixed, b));
     if (clearPockets[0]) return clearPockets[0];
   } else {
-    const clearPocket = nearestPhonePocket(fixed, viewport, keeps);
+    const clearPocket = nearestPhonePocket(fixed, viewport, keeps, ownerEdges);
     if (clearPocket) return clearPocket;
   }
 
-  // Keep the fixed spot if it fits and clears the HUD. Only the stack can yield here.
-  return nearestPhonePocket(fixed, viewport, controls) ?? {
+  const normal = {
     ...fixed,
     left: Math.max(0, Math.min(fixed.left, viewport.right)),
     top: Math.max(0, Math.min(fixed.top, viewport.bottom)),
   };
+  // The cue portal sits over the stack and takes no pointer events.
+  if (ownerEdges.length > 0) {
+    if (pocketBelongsToOwner(normal, ownerEdges)) return normal;
+    // A long translated word can make the owner's region too narrow for a
+    // whole block. Keep the centre under its tab even if the word clips the edge.
+    return nearestPhonePocket(normal, viewport, [], ownerEdges)
+      ?? nearestPhonePocket(normal, { ...viewport, left: -fixed.width / 2, right: window.innerWidth - fixed.width / 2 }, [], ownerEdges)
+      ?? normal;
+  }
+  return nearestPhonePocket(fixed, viewport, controls) ?? normal;
 }
 
 const phoneShiftSquared = (from: BigPlacement, to: BigPlacement) =>
@@ -342,8 +379,10 @@ function phoneBlockOverlaps({ left, top, width, height }: BigPlacement, keeps: r
   return keeps.some((keep) => left < keep.right && left + width > keep.left && top < keep.bottom && top + height > keep.top);
 }
 
-/** Bounds are for the block's top-left. A nearest free point lies at the fixed coordinate or on an obstacle or bounds edge. */
-function nearestPhonePocket(fixed: BigPlacement, bounds: BigBox, keeps: readonly DOMRect[]): BigPlacement | null {
+/** Bounds are for the block's top-left. Free pockets are bounded by obstacle edges, the viewport and tab bisectors. */
+function nearestPhonePocket(
+  fixed: BigPlacement, bounds: BigBox, keeps: readonly DOMRect[], ownerEdges: readonly PocketEdge[] = [],
+): BigPlacement | null {
   if (bounds.left > bounds.right || bounds.top > bounds.bottom) return null;
   const xs = new Set([Math.max(bounds.left, Math.min(fixed.left, bounds.right))]);
   const ys = new Set([Math.max(bounds.top, Math.min(fixed.top, bounds.bottom))]);
@@ -355,15 +394,31 @@ function nearestPhonePocket(fixed: BigPlacement, bounds: BigBox, keeps: readonly
     ys.add(Math.ceil(keep.bottom * 64) / 64);
   }
   let best: BigPlacement | null = null;
-  for (const left of xs) {
-    if (left < bounds.left || left > bounds.right) continue;
-    for (const top of ys) {
-      if (top < bounds.top || top > bounds.bottom) continue;
-      const place = { ...fixed, left, top };
-      if ((!best || phoneShiftSquared(fixed, place) < phoneShiftSquared(fixed, best))
-        && !phoneBlockOverlaps(place, keeps)) best = place;
+  const consider = (left: number, top: number) => {
+    if (left < bounds.left || left > bounds.right || top < bounds.top || top > bounds.bottom) return;
+    const place = { ...fixed, left, top };
+    if ((!best || phoneShiftSquared(fixed, place) < phoneShiftSquared(fixed, best))
+      && pocketBelongsToOwner(place, ownerEdges) && !phoneBlockOverlaps(place, keeps)) best = place;
+  };
+  for (const left of xs) for (const top of ys) consider(left, top);
+  if (ownerEdges.length === 0) return best;
+
+  // Clipping a free pocket to its owner's region can create new edges and vertices.
+  xs.add(bounds.left).add(bounds.right);
+  ys.add(bounds.top).add(bounds.bottom);
+  ownerEdges.forEach(({ x, y, limit }, index) => {
+    const shift = limit - x * fixed.left - y * fixed.top;
+    consider(fixed.left + x * shift, fixed.top + y * shift);
+    if (y !== 0) for (const left of xs) consider(left, (limit - x * left) / y);
+    if (x !== 0) for (const top of ys) consider((limit - y * top) / x, top);
+    for (const other of ownerEdges.slice(index + 1)) {
+      const determinant = x * other.y - y * other.x;
+      if (determinant !== 0) consider(
+        (limit * other.y - y * other.limit) / determinant,
+        (x * other.limit - limit * other.x) / determinant,
+      );
     }
-  }
+  });
   return best;
 }
 

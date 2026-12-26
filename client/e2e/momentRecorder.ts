@@ -47,6 +47,7 @@ export interface FrameSample {
   stackPanel: Box | null;
   /** The rendered seat plate on the other side of the cue's resting gap. */
   plate: Box | null;
+  opponentTabs?: { seat: number; box: Box }[];
   /** The hand strip the table cue stands above. */
   handStrip: Box | null;
   /** The browser found a target underneath the emblem, outside the cue subtree. */
@@ -259,6 +260,11 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       }
       const panel = pocketSurfaces && document.querySelector("[data-testid='stack-panel']");
       const stackPanel = panel && laidOut(panel) && opacityOf(panel) > 0 ? clippedBoxOf(panel) : null;
+      const opponentTabs = opponent && pocketSurfaces
+        ? Array.from(document.querySelectorAll<HTMLElement>("[data-opponent-strip] button[data-player-hud]"))
+          .filter((node) => laidOut(node) && opacityOf(node) > 0 && intersectsViewport(boxOf(node)))
+          .map((node) => ({ seat: Number(node.dataset.playerHud), box: boxOf(node) }))
+        : undefined;
       const designations = drawn(Array.from(document.querySelectorAll<HTMLElement>("[data-designation]")));
       return {
         time: performance.now(),
@@ -275,6 +281,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         arrivalLayers,
         stackPanel,
         plate: plate ? boxOf(plate) : null,
+        opponentTabs,
         handStrip: handStrip ? boxOf(handStrip) : null,
         hitsUnderEmblem: hit !== null && !cue?.contains(hit),
         pocketSurfaces,
