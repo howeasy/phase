@@ -4534,9 +4534,17 @@ fn mana_spent_metric(
         CastManaSpentMetric::DistinctColors => {
             usize_to_i32_saturating(spent_colors.distinct_colors())
         }
-        // CR 106.3 + CR 601.2h: how much mana of exactly this color paid the
-        // cost, read off the same per-color payment tally.
-        CastManaSpentMetric::OfColor { color } => u32_to_i32_saturating(spent_colors.get(*color)),
+        // CR 601.2h + CR 609.4b: count actual payment, not as-though types.
+        // CR 106.1a + CR 106.1b: the five colored tallies omit only colorless.
+        CastManaSpentMetric::OfColor { color } => {
+            let amount = match crate::game::mana_sources::mana_type_to_color(*color) {
+                Some(c) => spent_colors.get(c),
+                None => ManaColor::ALL.into_iter().fold(spent_amount, |left, c| {
+                    left.saturating_sub(spent_colors.get(c))
+                }),
+            };
+            u32_to_i32_saturating(amount)
+        }
         CastManaSpentMetric::FromSource { source_filter } => usize_to_i32_saturating(
             source_snapshots
                 .iter()
@@ -7966,8 +7974,10 @@ fn resolve_ref_exact(
             u32_to_i32_saturating(
                 state
                     .counter_added_this_turn
+                    .entries()
                     .iter()
-                    .filter(|record| {
+                    .filter(|entry| {
+                        let record = &entry.record;
                         let recipient = match self_identity {
                             Some((id, incarnation)) => {
                                 record.object_id == id
@@ -7992,7 +8002,9 @@ fn resolve_ref_exact(
                             )
                             && counters.matches(&record.counter_type)
                     })
-                    .fold(0, |total: u32, record| total.saturating_add(record.count)),
+                    .fold(0, |total: u32, entry| {
+                        total.saturating_add(entry.counters_placed())
+                    }),
             )
         }
         // CR 701.9 + CR 603.4: Cards discarded this turn, scoped via PlayerScope.
@@ -12123,7 +12135,7 @@ mod tests {
     };
     use crate::types::identifiers::{CardId, ObjectId, TrackedSetId};
     use crate::types::keywords::Keyword;
-    use crate::types::mana::{ManaColor, ManaCost, ManaCostShard};
+    use crate::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType};
     use crate::types::phase::Phase;
     use crate::types::zones::Zone;
     use crate::types::{LandPlayRecord, SpellCastRecord};
@@ -14968,7 +14980,7 @@ mod tests {
             QuantityRef::ManaSpentToCast {
                 scope: CastManaObjectScope::SelfObject,
                 metric: CastManaSpentMetric::OfColor {
-                    color: ManaColor::Green,
+                    color: ManaType::Green,
                 },
             },
             QuantityRef::TargetObjectManaValue {
@@ -16610,6 +16622,7 @@ mod tests {
         state.players[0].poison_counters = 1;
         state.players[1].poison_counters = 4;
         state.current_trigger_event = Some(GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: ObjectId(7),
             target: TargetRef::Player(PlayerId(1)),
             amount: 2,
@@ -27074,6 +27087,7 @@ mod tests {
     fn resolve_event_context_amount_from_damage() {
         let mut state = GameState::new_two_player(42);
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: ObjectId(1),
             target: TargetRef::Player(PlayerId(0)),
             amount: 5,
@@ -27157,6 +27171,7 @@ mod tests {
             PlayerId(0),
         );
         let damage_dealt = |amount: u32| crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: ObjectId(1),
             target: TargetRef::Player(PlayerId(1)),
             amount,
@@ -27269,6 +27284,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         state.current_trigger_match_count = None;
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: ObjectId(1),
             target: TargetRef::Player(PlayerId(0)),
             amount: 5,
@@ -27292,6 +27308,7 @@ mod tests {
         let scoped_player = PlayerId(1);
         state.last_effect_counts_by_player = HashMap::from([(scoped_player, 9)]);
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: ObjectId(1),
             target: TargetRef::Player(scoped_player),
             amount: 2,
@@ -27328,6 +27345,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         state.current_trigger_match_count = Some(7);
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: ObjectId(1),
             target: TargetRef::Player(PlayerId(0)),
             amount: 2,
@@ -27352,6 +27370,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         state.die_result_this_resolution = Some(17);
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: ObjectId(1),
             target: TargetRef::Player(PlayerId(0)),
             amount: 6,
@@ -27377,6 +27396,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         state.die_result_this_resolution = None;
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: ObjectId(1),
             target: TargetRef::Player(PlayerId(0)),
             amount: 6,
@@ -27510,6 +27530,7 @@ mod tests {
         state.die_result_this_resolution = Some(17);
         state.current_trigger_match_count = Some(3);
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: ObjectId(1),
             target: TargetRef::Player(PlayerId(0)),
             amount: 6,
@@ -27645,6 +27666,7 @@ mod tests {
             .unwrap()
             .set_toughness(Some(3));
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: source,
             target: TargetRef::Player(PlayerId(1)),
             amount: 4,
@@ -27886,6 +27908,7 @@ mod tests {
             .unwrap()
             .set_power(Some(3));
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: trigger_source,
             target: TargetRef::Player(PlayerId(1)),
             amount: 3,
@@ -27982,6 +28005,7 @@ mod tests {
             source.mana_cost = ManaCost::generic(8);
         }
         state.current_trigger_event = Some(crate::types::events::GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: trigger_source,
             target: TargetRef::Player(PlayerId(1)),
             amount: 2,
@@ -31648,6 +31672,7 @@ mod tests {
 
         state.push_vote_ballot(crate::types::game_state::PendingVoteBallotIteration {
             ability_template: Box::new(ballot_template),
+            current_voter: Some(root.controller),
             remaining_voters: vec![root.controller],
             source_id: spell,
             controller: root.controller,
@@ -31708,6 +31733,7 @@ mod tests {
         // CR 120.1: the dealer is the event's `source_id`, the recipient its
         // `target` — the whole point of the distinction under test.
         state.current_trigger_event = Some(GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: dealer,
             target: TargetRef::Object(recipient),
             amount: 3,

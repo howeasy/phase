@@ -543,6 +543,11 @@ pub(super) fn restore_sparse_cast_fields(
     // started long before the canceled cast.
     crate::game::effects::attach::migrate_legacy_protection_start_snapshots(&mut restored);
     restored.settle_marks_of_an_older_save();
+    // A cancelled cast can restore parked work. Keep the live allocator so
+    // already published damage reports cannot acquire a second meaning.
+    restored
+        .resolution_stack
+        .restore_last_damage_batch_id(state.resolution_stack.last_damage_batch_id());
     state.restore_cast_fields(restored, &changed);
     // Restored members are decoded content, whose first derivation records no settle point.
     state.layers_dirty.mark_restored();
@@ -1144,6 +1149,14 @@ fn storage_shared_members(before: &GameState, after: &GameState) -> BTreeSet<&'s
             before
                 .resolved_rules_journal
                 .shares_storage_with(&after.resolved_rules_journal),
+        ),
+        (
+            "damage_tally",
+            match (before.damage_tally.get(), after.damage_tally.get()) {
+                (Some(before), Some(after)) => std::sync::Arc::ptr_eq(before, after),
+                (None, None) => true,
+                (Some(_), None) | (None, Some(_)) => false,
+            },
         ),
     ])
     .filter_map(|(key, shared)| shared.then_some(key))

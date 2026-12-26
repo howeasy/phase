@@ -405,7 +405,8 @@ pub(crate) fn is_retained_linked_prepared_copy(state: &GameState, object: &GameO
         .is_some_and(is_prepared_permanent_in_play)
 }
 
-fn linked_prepared_copy_id(state: &GameState, source_id: ObjectId) -> Option<ObjectId> {
+/// CR 722.3c: The linked prepare-spell copy of `source_id`, waiting in exile.
+pub fn linked_prepared_copy_id(state: &GameState, source_id: ObjectId) -> Option<ObjectId> {
     state.objects.values().find_map(|object| {
         (linked_prepared_copy_source(object) == Some(source_id)).then_some(object.id)
     })
@@ -2798,6 +2799,7 @@ mod tests {
         let dealer = add_prepare_creature(&mut state, PlayerId(0), "Dealer", true);
         let ability = ResolvedAbility::new(event_referent_prepare(), vec![], source, PlayerId(0));
         let damage = |state: &GameState| GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: dealer,
             target: TargetRef::Player(PlayerId(1)),
             amount: 1,
@@ -2851,6 +2853,7 @@ mod tests {
                 ..Default::default()
             });
         let event = GameEvent::DamageDealt {
+            damage_batch_id: Default::default(),
             source_id: dealer,
             target: TargetRef::Object(recipient),
             amount: 2,
