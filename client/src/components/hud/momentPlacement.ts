@@ -49,18 +49,18 @@ const NAME = "[data-hud-name-row] > span[title], [data-seat-name], [data-opponen
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
 /** Cards and the stack panel: table space the big emblem must not rest over. */
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-testid='stack-panel'], [data-stack-entry]";
-const PHONE_CARD_OBSTACLES = "[data-command-card], [data-zone-fan-card], [data-held-hand-card]";
+const PHONE_CONTROLS = `button, [role='button'], [data-testid='turn-status-line'], ${LIFE}`;
 
-/** The big emblem's size against the badge it shrinks into. On a phone it is larger only when it still clears every name and life total. */
 export const BIG_SCALE = 2.5;
-export const BIG_PHONE_SCALE = 3;
+const BIG_PHONE_SCALE = 3;
+/** The full-size phone monarch is three times its 24px badge. */
+const PHONE_SEAT_SIZE_PX = 24 * BIG_PHONE_SCALE;
 const BIG_EDGE_PX = 8;
 export const BIG_GAP_PX = 8;
 /** Clearance from the plate and from a name or life total. */
 const BIG_CLEAR_PX = 12;
 const BIG_KEEP_PX = 1;
 const BIG_SEARCH_STEPS = 12;
-const PHONE_PLATE_GAP_PX = 2 * BIG_CLEAR_PX;
 
 /**
  * Hand cards get a visible gap above them. The desktop also reserves the 50px
@@ -72,13 +72,10 @@ const HAND_LIFT_PX = HAND_GAP_PX + HAND_HOVER_ALLOWANCE_PX;
 
 const isShown = (node: Element | null | undefined): node is Element => !!node && node.getBoundingClientRect().width > 0;
 const shownIn = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].filter(isShown);
-const phoneObstacleBox = (node: Element) => visibleRect(node, node.getBoundingClientRect(),
-  (inside, selector) => inside.closest(`${selector}, [data-battlefield-row][style*="overflow-y"]`));
 
 function drawnBoxes(
   selector: string,
   boxFor: (node: Element) => DOMRect = (node) => node.getBoundingClientRect(),
-  reserveLanding = false,
 ): DOMRect[] {
   const width = window.innerWidth;
   const height = window.innerHeight;
@@ -93,43 +90,33 @@ function drawnBoxes(
   return Array.from(document.querySelectorAll(selector)).flatMap((node) => {
     const box = boxFor(node);
     if (box.width <= 0 || box.height <= 0 || box.right <= 0 || box.left >= width || box.bottom <= 0 || box.top >= height) return [];
-    // The flight veils the destination tile until it lands, but the tile already occupies its board slot.
-    if (reserveLanding && node.matches("[data-permanent-card].invisible")
-      && node.parentElement && getComputedStyle(node.parentElement).visibility === "visible"
-      && !isTransparent(node.parentElement)) return [box];
     const { visibility } = getComputedStyle(node);
     return visibility === "hidden" || visibility === "collapse" || isTransparent(node) ? [] : [box];
   });
 }
 
 /** A hand card's keep box, lifted by the visible gap and the raise/hover height it can reach. */
-function liftedHandBox(box: DOMRect, phone: boolean): DOMRect {
-  const lift = phone ? HAND_GAP_PX : HAND_LIFT_PX;
-  return new DOMRect(box.x, box.y - lift, box.width, box.height + lift);
+function liftedHandBox(box: DOMRect): DOMRect {
+  return new DOMRect(box.x, box.y - HAND_LIFT_PX, box.width, box.height + HAND_LIFT_PX);
 }
 
 /**
  * The visible names, life totals, Horde clocks, buttons, docked bar and own
  * hand cards, in viewport px. The desktop hand also includes its hover allowance.
  */
-export function momentKeepsOut(phone = false): DOMRect[] {
+export function momentKeepsOut(): DOMRect[] {
   return [
-    ...drawnBoxes(`${NAME}, ${LIFE}, button, ${DOCKED_BAR}`, phone ? phoneObstacleBox : undefined),
-    ...drawnBoxes("[data-hand-card]").map((box) => liftedHandBox(box, phone)),
+    ...drawnBoxes(`${NAME}, ${LIFE}, button, ${DOCKED_BAR}`),
+    ...drawnBoxes("[data-hand-card]").map(liftedHandBox),
   ];
 }
 
 /** The table's occupied boxes: battlefield cards, hand cards and the stack panel. Hand cards carry their extra clearance. */
-export function momentTableKeepsOut(phone = false): DOMRect[] {
-  return drawnBoxes(phone ? `${TABLE_OBSTACLES}, ${PHONE_CARD_OBSTACLES}` : TABLE_OBSTACLES, (node) => {
-    const box = phone ? phoneObstacleBox(node) : node.getBoundingClientRect();
-    return box.height > 0 && node.matches("[data-hand-card]") ? liftedHandBox(box, phone) : box;
-  }, phone);
-}
-
-/** The stack's outer inert boundary remains mounted while the resolved panel exits. */
-export function momentStackIsLeaving(): boolean {
-  return drawnBoxes("[inert] [data-testid='stack-panel'], [data-stack-entry][data-stack-departing]").length > 0;
+export function momentTableKeepsOut(): DOMRect[] {
+  return drawnBoxes(TABLE_OBSTACLES, (node) => {
+    const box = node.getBoundingClientRect();
+    return box.height > 0 && node.matches("[data-hand-card]") ? liftedHandBox(box) : box;
+  });
 }
 
 /** The one plate that stands for a seat when it is drawn twice (a board header and a tab). */
@@ -144,11 +131,13 @@ export function seatPlate(seat: PlayerId): HTMLElement | null {
 /** The table's badge when its host draws it twice: GamePage mounts a hidden copy on the phone's left dock. */
 const tableBadge = (designation: string): HTMLElement | null => firstRendered(`[data-designation="${designation}"]`);
 
-/** The element a cue rests beside: a seat's plate, or the table's own rendered badge. */
-export function momentPlate(slot: CueSlot, moment: Moment): HTMLElement | null {
-  if (slot !== "table") return seatPlate(slot);
-  const home = MOMENTS[moment].home;
-  return home ? tableBadge(home.designation) : null;
+/** The seat's plate or the hand strip where a table cue stands before gliding to its badge. */
+export function momentRestAnchor(slot: CueSlot, phone: boolean): HTMLElement | null {
+  if (slot === "table") return firstRendered("[data-player-hand]");
+  const seat = seatPlate(slot);
+  if (!phone) return seat;
+  const plate = seat?.querySelector<HTMLElement>("[data-hud-plate]");
+  return isShown(plate) ? plate : seat;
 }
 
 /** Where `slot`'s badge for `moment` is: its home badge, the "+N" it is behind, or the place beside the life total it would take. */
@@ -180,52 +169,56 @@ const hitsKeep = (box: BigBox, keep: DOMRect) =>
   box.left < keep.right + BIG_KEEP_PX && box.right > keep.left - BIG_KEEP_PX
   && box.top < keep.bottom + BIG_KEEP_PX && box.bottom > keep.top - BIG_KEEP_PX;
 
-const overlapArea = (a: BigBox, b: BigBox) =>
-  Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
-  * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+function aboveAnchor(
+  anchor: DOMRect, name: BigSize, size: number, gap: number, stacked: boolean,
+): BigPlacement {
+  const width = stacked ? Math.max(size, name.width) : size + BIG_GAP_PX + name.width;
+  const height = stacked ? size + BIG_GAP_PX + name.height : Math.max(size, name.height);
+  return {
+    left: anchor.left + (anchor.width - width) / 2, top: anchor.top - gap - height,
+    size, width, height, originX: stacked ? width / 2 : size / 2, originY: stacked ? size / 2 : height / 2,
+    nameOnLeft: false, stacked, showName: true,
+  };
+}
 
-/**
- * Phone labels first try the pocket next to the plate, with the word underneath.
- * They may shrink or settle where a control only obstructs the glide. If every
- * nearby pocket is occupied, choose the one that covers the least surface.
- * Desktop labels require a clear glide and try the word beside the emblem first on wide screens.
- */
+/** A single full-size, centered rest spot directly above the phone plate. */
+export function placePhoneSeatMoment(plate: DOMRect, name: BigSize): BigPlacement | null {
+  const place = aboveAnchor(plate, name, PHONE_SEAT_SIZE_PX, BIG_CLEAR_PX, true);
+  const { left, top, width, height, size, originX } = place;
+  if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
+  const center = left + originX;
+  const emblem = { left: center - size / 2, right: center + size / 2, top, bottom: top + size };
+  const word = { left: center - name.width / 2, right: center + name.width / 2,
+    top: top + size + BIG_GAP_PX, bottom: top + height };
+  const blocked = drawnBoxes(PHONE_CONTROLS, (node) => visibleRect(node)).some((control) =>
+    [emblem, word].some((box) => box.left <= control.right && box.right >= control.left
+      && box.top <= control.bottom && box.bottom >= control.top));
+  return blocked ? null : place;
+}
+
+/** Day and night share the hand strip's spot; their badge only anchors the glide. */
+export function placeTableMoment(spot: MomentSpot, hand: DOMRect, name: BigSize, phone: boolean): BigPlacement {
+  const stacked = phone || (window.matchMedia?.("(max-width: 640px)")?.matches ?? false);
+  return aboveAnchor(hand, name, spot.size * (phone ? BIG_PHONE_SCALE : BIG_SCALE),
+    phone ? HAND_GAP_PX : HAND_LIFT_PX, stacked);
+}
+
+/** Search for a clear label and glide for a desktop seat cue. */
 export function placeBigMoment(
-  spot: MomentSpot, plate: DOMRect, name: BigSize,
-  keeps: readonly DOMRect[], table: readonly DOMRect[], phone = false,
-  adjacentOnly = false,
+  spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], table: readonly DOMRect[],
 ): BigPlacement | null {
-  const scales = phone ? [BIG_PHONE_SCALE, BIG_SCALE] : [BIG_SCALE];
-  const namedScales = phone ? [...scales, 2, 1.75, 1.625] : scales;
-  const ranges = phone ? ["adjacent", "adjacent-beside"] as const : [undefined];
-  for (const range of ranges) {
-    for (const scale of namedScales) {
-      const named = findBigMoment(spot, plate, name, keeps, table, scale, "named", range);
-      if (named) return named;
-    }
-  }
-  if (adjacentOnly) return null;
-  if (phone) {
-    const near = findBigMoment(spot, plate, name, keeps, table, namedScales.at(-1)!, "named", "least-covering");
-    if (near) return near;
-  }
-  const emblemScales = phone ? [...scales, 2, 1.5, 1] : scales;
-  for (const scale of emblemScales) {
-    const clear = findBigMoment(spot, plate, name, keeps, table, scale, "clear-emblem");
-    if (clear) return clear;
-  }
-  return findBigMoment(spot, plate, name, keeps, table, BIG_SCALE, "fallback");
+  return findBigMoment(spot, plate, name, keeps, table, "named")
+    ?? findBigMoment(spot, plate, name, keeps, table, "clear-emblem")
+    ?? findBigMoment(spot, plate, name, keeps, table, "fallback");
 }
 
 function findBigMoment(
-  spot: MomentSpot, plate: DOMRect, name: BigSize,
-  keeps: readonly DOMRect[], table: readonly DOMRect[], scale: number,
+  spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], table: readonly DOMRect[],
   form: "named" | "clear-emblem" | "fallback",
-  phoneRange?: "adjacent" | "adjacent-beside" | "least-covering",
 ): BigPlacement | null {
   const viewW = window.innerWidth;
   const viewH = window.innerHeight;
-  const size = spot.size * scale;
+  const size = spot.size * BIG_SCALE;
   const endHalf = spot.size / 2;
   const finalBadge: BigBox = { left: spot.x - endHalf, top: spot.y - endHalf, right: spot.x + endHalf, bottom: spot.y + endHalf };
   // A keep that the badge itself already sits on (the docked bar behind its badge, a name row
@@ -242,47 +235,17 @@ function findBigMoment(
   const centerY = plate.top + plate.height / 2;
   const fits = (layout: BigLayout) => layout.width <= viewW - 2 * BIG_EDGE_PX && layout.height <= viewH - 2 * BIG_EDGE_PX;
   const boxAt = (x: number, y: number, half: number): BigBox => ({ left: x - half, top: y - half, right: x + half, bottom: y + half });
-  const leastCovering = phoneRange === "least-covering";
 
-  const search = (layout: BigLayout, checkPath: boolean): { place: BigPlacement; covered: number; cost: number } | null => {
+  const search = (layout: BigLayout, checkPath: boolean): { place: BigPlacement; cost: number } | null => {
     if (!fits(layout)) return null;
     const { width, height, originX, originY } = layout;
-    // A stacked word can extend beside the emblem. That empty shoulder is
-    // available to cards and buttons, as is the gap between the two pieces.
-    const ink = phoneRange ? [
-      boxAt(originX, originY, size / 2),
-      {
-        left: layout.stacked ? (width - name.width) / 2 : layout.nameOnLeft ? 0 : size + BIG_GAP_PX,
-        right: layout.stacked ? (width + name.width) / 2 : layout.nameOnLeft ? name.width : width,
-        top: layout.stacked ? size + BIG_GAP_PX : (height - name.height) / 2,
-        bottom: layout.stacked ? height : (height + name.height) / 2,
-      },
-    ] : [{ left: 0, top: 0, right: width, bottom: height }];
     const obstacles = layout.freeTable ? [...keeps, ...table] : keeps;
-    // A nearby label cannot reach obstacles beyond its own dimensions plus the allowed gap.
-    const clearObstacles = !phoneRange ? obstacles : obstacles.filter((keep) =>
-      keep.right >= plate.left - width - PHONE_PLATE_GAP_PX - BIG_KEEP_PX
-      && keep.left <= plate.right + width + PHONE_PLATE_GAP_PX + BIG_KEEP_PX
-      && keep.bottom >= plate.top - height - PHONE_PLATE_GAP_PX - BIG_KEEP_PX
-      && keep.top <= plate.bottom + height + PHONE_PLATE_GAP_PX + BIG_KEEP_PX);
-    const fit = (left: number, top: number): number | null => {
+    const fit = (left: number, top: number): boolean => {
       const right = left + width;
       const bottom = top + height;
-      if (left < BIG_EDGE_PX || top < BIG_EDGE_PX || right > viewW - BIG_EDGE_PX || bottom > viewH - BIG_EDGE_PX) return null;
+      if (left < BIG_EDGE_PX || top < BIG_EDGE_PX || right > viewW - BIG_EDGE_PX || bottom > viewH - BIG_EDGE_PX) return false;
       const box = { left, top, right, bottom };
-      // Above or below the plate, never over it.
-      if (phoneRange ? hitsKeep(box, plate) : overPlate(box)) return null;
-      if (phoneRange && Math.hypot(
-        Math.max(0, plate.left - right, left - plate.right),
-        Math.max(0, plate.top - bottom, top - plate.bottom),
-      ) > PHONE_PLATE_GAP_PX) return null;
-      let covered = 0;
-      for (const part of ink) {
-        const at = { left: left + part.left, top: top + part.top, right: left + part.right, bottom: top + part.bottom };
-        if (leastCovering) {
-          for (const keep of clearObstacles) covered += overlapArea(at, keep);
-        } else if (touched(at, clearObstacles)) return null;
-      }
+      if (overPlate(box) || touched(box, obstacles)) return false;
       const dx = spot.x - (left + originX);
       const dy = spot.y - (top + originY);
       if (checkPath) {
@@ -291,10 +254,10 @@ function findBigMoment(
           const t = step / BIG_SEARCH_STEPS;
           const half = (size + (spot.size - size) * t) / 2;
           const along = boxAt(left + originX + dx * t, top + originY + dy * t, half);
-          if (touched(along, pathKeeps) || !inWindow(along)) return null;
+          if (touched(along, pathKeeps) || !inWindow(along)) return false;
         }
       }
-      return covered;
+      return true;
     };
     const xs = new Set<number>();
     const ys = new Set<number>();
@@ -307,25 +270,11 @@ function findBigMoment(
     addX(centerX - width / 2);
     addX(plate.right + BIG_CLEAR_PX);
     addX(plate.left - BIG_CLEAR_PX - width);
-    if (phoneRange) {
-      addX(Math.ceil(plate.right + BIG_KEEP_PX));
-      addX(Math.floor(plate.left - BIG_KEEP_PX - width));
-    }
     const obstacleGap = form === "clear-emblem" ? BIG_KEEP_PX + 1 : BIG_CLEAR_PX;
-    for (const keep of clearObstacles) {
+    for (const keep of obstacles) {
       addX(keep.left - obstacleGap - width);
       addX(keep.right + obstacleGap);
       addX((keep.left + keep.right) / 2 - width / 2);
-      if (phoneRange) {
-        for (const part of ink) {
-          addX(Math.floor(keep.left - BIG_KEEP_PX - part.right));
-          addX(Math.ceil(keep.right + BIG_KEEP_PX - part.left));
-          if (leastCovering) {
-            addX(keep.left - part.left);
-            addX(keep.right - part.right);
-          }
-        }
-      }
     }
     for (const ex of [spot.x, spot.x - size / 2, spot.x + size / 2, spot.x + size / 2 + BIG_GAP_PX]) addX(ex - originX);
     addY(BIG_EDGE_PX);
@@ -335,36 +284,21 @@ function findBigMoment(
     addY(centerY - height / 2);
     addY(plate.top - BIG_CLEAR_PX - height);
     addY(plate.bottom + BIG_CLEAR_PX);
-    if (phoneRange) {
-      addY(Math.floor(plate.top - BIG_KEEP_PX - height));
-      addY(Math.ceil(plate.bottom + BIG_KEEP_PX));
-    }
-    for (const keep of clearObstacles) {
+    for (const keep of obstacles) {
       addY(keep.top - obstacleGap - height);
       addY(keep.bottom + obstacleGap);
       addY((keep.top + keep.bottom) / 2 - height / 2);
-      if (phoneRange) {
-        for (const part of ink) {
-          addY(Math.floor(keep.top - BIG_KEEP_PX - part.bottom));
-          addY(Math.ceil(keep.bottom + BIG_KEEP_PX - part.top));
-          if (leastCovering) {
-            addY(keep.top - part.top);
-            addY(keep.bottom - part.bottom);
-          }
-        }
-      }
     }
     addY(spot.y - height / 2);
-    let best: { place: BigPlacement; covered: number; cost: number } | null = null;
+    let best: { place: BigPlacement; cost: number } | null = null;
     for (const top of ys) {
       for (const left of xs) {
-        const covered = fit(left, top);
-        if (covered === null) continue;
+        if (!fit(left, top)) continue;
         // Sit as close to the plate's centre as the clear space allows.
         const cost = (left + originX - centerX) ** 2 + (top + originY - centerY) ** 2;
-        if (!best || covered < best.covered || (covered === best.covered && cost < best.cost - 0.5)) {
+        if (!best || cost < best.cost - 0.5) {
           const { nameOnLeft, stacked, showName } = layout;
-          best = { place: { left, top, size, width, height, originX, originY, nameOnLeft, stacked, showName }, covered, cost };
+          best = { place: { left, top, size, width, height, originX, originY, nameOnLeft, stacked, showName }, cost };
         }
       }
     }
@@ -374,8 +308,7 @@ function findBigMoment(
     let best: ReturnType<typeof search> = null;
     for (const layout of layouts) {
       const candidate = search(layout, checkPath);
-      if (candidate && (!best || candidate.covered < best.covered
-        || (candidate.covered === best.covered && candidate.cost < best.cost - 0.5))) best = candidate;
+      if (candidate && (!best || candidate.cost < best.cost - 0.5)) best = candidate;
     }
     return best?.place ?? null;
   };
@@ -410,10 +343,6 @@ function findBigMoment(
   const stacked: BigLayout[] = stackedW <= viewW - 2 * BIG_EDGE_PX && stackedH <= viewH - 2 * BIG_EDGE_PX
     ? [{ width: stackedW, height: stackedH, originX: stackedW / 2, originY: size / 2, nameOnLeft: false, stacked: true, showName: true, freeTable: true }]
     : [];
-  // A phone puts the word under the emblem; elsewhere it goes beside it.
-  if (phoneRange === "adjacent") return bestOf(stacked, true) ?? bestOf(stacked, false);
-  if (phoneRange === "adjacent-beside") return bestOf(beside, true) ?? bestOf(beside, false);
-  if (leastCovering) return bestOf([...stacked, ...beside], false);
   const narrow = window.matchMedia?.("(max-width: 640px)")?.matches ?? false;
   const [first, second] = narrow ? [stacked, beside] : [beside, stacked];
   return bestOf(first, true) ?? bestOf(second, true);

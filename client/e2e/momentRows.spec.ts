@@ -94,23 +94,36 @@ function expectPhoneRest(rest: FrameSample): void {
   if (!plate) return;
   const emblem = rest.emblem!.box;
   const word = rest.word!.box;
-  const left = Math.min(emblem.left, word.left);
-  const right = Math.max(emblem.left + emblem.width, word.left + word.width);
-  const top = Math.min(emblem.top, word.top);
-  const bottom = Math.max(emblem.top + emblem.height, word.top + word.height);
-  const gap = Math.hypot(
-    Math.max(0, plate.left - right, left - plate.left - plate.width),
-    Math.max(0, plate.top - bottom, top - plate.top - plate.height),
-  );
-  expect(gap, "the big label rests within a small gap of its plate").toBeLessThanOrEqual(26);
+  expect(emblem.width, "the full phone monarch size").toBeCloseTo(72, 0);
+  expect(centerOf(emblem).x, "the emblem is centered on the plate").toBeCloseTo(centerOf(plate).x, 0);
+  expect(centerOf(word).x, "the word is centered on the plate").toBeCloseTo(centerOf(plate).x, 0);
+  expect(word.top - emblem.top - emblem.height, "the word is below the emblem").toBeCloseTo(8, 0);
+  expect(plate.top - emblem.top, "the emblem's offset is identical on every board").toBeCloseTo(120, 0);
+  expect(plate.top - (word.top + word.height), "the same 12px above each board's plate").toBeCloseTo(12, 0);
+  expect(rest.cuePointerEvents, "the cue takes no taps").toBe("none");
 }
 
-function expectRestClear(rest: FrameSample): void {
-  expect(rest.pocketSurfaces, "cards and controls were measured at rest").toBeDefined();
-  const covered = (rest.pocketSurfaces ?? []).filter(({ box }) => [rest.emblem!.box, rest.word!.box].some((ink) =>
-    Math.min(box.left + box.width, ink.left + ink.width) - Math.max(box.left, ink.left) > 1
-    && Math.min(box.top + box.height, ink.top + ink.height) - Math.max(box.top, ink.top) > 1));
-  expect(covered, "the resting emblem and word clear every card and control").toEqual([]);
+function expectTableRest(rest: FrameSample, phone: boolean): void {
+  const { handStrip } = rest;
+  expect(handStrip, "the hand strip is drawn at rest").not.toBeNull();
+  if (!handStrip) return;
+  const emblem = rest.emblem!.box;
+  const word = rest.word!.box;
+  const left = Math.min(emblem.left, word.left);
+  const right = Math.max(emblem.left + emblem.width, word.left + word.width);
+  const bottom = Math.max(emblem.top + emblem.height, word.top + word.height);
+  expect((left + right) / 2, "the label is centered on the hand strip").toBeCloseTo(centerOf(handStrip).x, 0);
+  expect(handStrip.top - bottom, "the label stands above the hand strip").toBeCloseTo(phone ? 16 : 66, 0);
+}
+
+function expectRestClear(rest: FrameSample, phone: boolean): void {
+  expect(rest.pocketSurfaces, "painted surfaces were measured at rest").toBeDefined();
+  const covered = (rest.pocketSurfaces ?? []).filter(({ box }) => [rest.emblem!.box, rest.word!.box].some((ink) => {
+    const x = Math.min(box.left + box.width, ink.left + ink.width) - Math.max(box.left, ink.left);
+    const y = Math.min(box.top + box.height, ink.top + ink.height) - Math.max(box.top, ink.top);
+    return phone ? x >= 0 && y >= 0 : x > 1 && y > 1;
+  }));
+  expect(covered, phone ? "the emblem and word clear buttons, priority and life" : "the resting emblem and word clear cards and controls").toEqual([]);
 }
 
 function expectIncomingFlight(frames: FrameSample[], rest: FrameSample): void {
@@ -253,12 +266,18 @@ async function runRow(page: Page, row: TableRow, touch: boolean): Promise<void> 
   const expected = expectationOf(scene, row);
   await loadScene(page, scene);
   await prepareScene(page, scene.board, touch);
-  await startRecording(page, { moment: row.kind, slot: scene.slot, designation: expected.designation });
+  await startRecording(page, { moment: row.kind, slot: scene.slot, designation: expected.designation, phone: touch });
   try {
     await resolveMomentScene(page, scene);
     await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some((frame) => frame.cue || frame.glow !== null)),
       { message: `${row.kind} draws its label or glow after the scene resolves`, timeout: 15_000 }).toBe(true);
   } catch (error) {
+    const frames = await stopRecording(page);
+    await test.info().attach("rest anchor when cue did not open", {
+      body: JSON.stringify({ board: scene.name, viewport: page.viewportSize(), plate: frames.at(-1)?.plate,
+        handStrip: frames.at(-1)?.handStrip }, null, 2),
+      contentType: "application/json",
+    });
     const state = await savedGame(page).catch(() => undefined);
     if (state) {
       await test.info().attach("engine progress when cue did not open", {
@@ -279,8 +298,11 @@ async function runRow(page: Page, row: TableRow, touch: boolean): Promise<void> 
   if (expected.landing !== "glow") {
     const rest = frames[firstSteady(frames, labelledFrame(frames, expected))]!;
     try {
-      if (touch) expectPhoneRest(rest);
-      expectRestClear(rest);
+      if (scene.slot === "table") expectTableRest(rest, touch);
+      else {
+        if (touch) expectPhoneRest(rest);
+        expectRestClear(rest, touch);
+      }
       if (scene.incomingFlight) expectIncomingFlight(frames, rest);
     } catch (error) {
       await test.info().attach("cue pocket at rest", { body: JSON.stringify(rest, null, 2), contentType: "application/json" });
@@ -323,6 +345,17 @@ for (const layout of LAYOUTS) {
     }
   });
 }
+
+test.describe("daybreak beside The Celestus's trigger on a 1920×1080 desktop", () => {
+  test.use({ viewport: { width: 1920, height: 1080 }, hasTouch: false, isMobile: false, deviceScaleFactor: 2 });
+
+  test("day breaks at the hand strip", async ({ page }) => {
+    const day = ROWS.find((row) => row.kind === "day");
+    if (!day) throw new Error("missing day row");
+    await runRow(page, day, false);
+    await expect(page.getByTestId("stack-panel").getByRole("group", { name: /^The Celestus, Triggered ability$/i })).toBeVisible();
+  });
+});
 
 test("every row of the moment table has a scene", () => {
   expect(ROWS.length, "the moment table has rows").toBeGreaterThan(0);

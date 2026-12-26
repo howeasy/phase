@@ -15,8 +15,8 @@ import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
-  BIG_GAP_PX, momentKeepsOut, momentPlate, momentSpot, momentStackIsLeaving, momentTableKeepsOut,
-  placeBigMoment, type BigPlacement, type MomentSpot, restTargets,
+  BIG_GAP_PX, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
+  placeBigMoment, placePhoneSeatMoment, placeTableMoment, type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
 /** A moment's art as a plain circle, filling its positioned parent. What it opens with stays: a
@@ -56,15 +56,12 @@ const WORD_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
 const EMBLEM_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
 /** Consecutive unchanged plate frames before placement is frozen. */
 export const BIG_STABLE_FRAMES = 3;
-/** Leave time to place and arm the cue even if the stack is slow to exit. */
-const STACK_EXIT_PLACEMENT_RESERVE_MS = 150;
-
 const sameRect = (a: DOMRect, b: DOMRect) =>
   Math.abs(a.left - b.left) <= 0.5 && Math.abs(a.top - b.top) <= 0.5
   && Math.abs(a.width - b.width) <= 0.5 && Math.abs(a.height - b.height) <= 0.5;
 
 /**
- * The big emblem at a player's plate or the table's badge: grows in, stands
+ * The big emblem at a player's plate or the hand strip: grows in, stands
  * still, then glides in one straight line into the badge's spot while its words
  * fade. A moment with no home badge fades out where it stands instead. It is
  * drawn once, on the page's top layer.
@@ -86,7 +83,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const [place, setPlace] = useState<BigPlacement | null>(null);
   const failed = useRef(false);
   const placementStarted = useRef<number | null>(null);
-  const stable = useRef<{ plate: HTMLElement; rect: DOMRect; count: number } | null>(null);
+  const stable = useRef<{ anchor: HTMLElement; rect: DOMRect; count: number } | null>(null);
   const armed = useRef(false);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
@@ -113,15 +110,15 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       }
       return;
     }
-    const host = momentPlate(slot, moment);
+    const host = momentRestAnchor(slot, phone);
     if (!host) {
       stable.current = null;
       return;
     }
-    const plate = host.getBoundingClientRect();
+    const anchor = host.getBoundingClientRect();
     const previous = stable.current;
-    const count = previous?.plate === host && sameRect(previous.rect, plate) ? previous.count + 1 : 1;
-    stable.current = { plate: host, rect: plate, count };
+    const count = previous?.anchor === host && sameRect(previous.rect, anchor) ? previous.count + 1 : 1;
+    stable.current = { anchor: host, rect: anchor, count };
     if (count < BIG_STABLE_FRAMES) return;
     const spot = momentSpot(slot, moment);
     const word = wordRef.current;
@@ -129,12 +126,9 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const wordBox = word.getBoundingClientRect();
     if (wordBox.width <= 0 || wordBox.height <= 0) return;
     const name = { width: wordBox.width, height: wordBox.height };
-    const waitForStack = phone && (phase === "travel" || (phase === "label"
-      && (cuePhaseLeftMs(id) ?? BIG_PLACE_LIMIT_MS - (now - placementStarted.current)) > STACK_EXIT_PLACEMENT_RESERVE_MS))
-      && momentStackIsLeaving();
-    // Try the adjacent pocket while the stack is still drawn. If it is blocked,
-    // give the departing panel a chance to clear it before freezing the flight target or label.
-    const next = placeBigMoment(spot, plate, name, momentKeepsOut(phone), momentTableKeepsOut(phone), phone, waitForStack);
+    const next = slot === "table" ? placeTableMoment(spot, anchor, name, phone)
+      : phone ? placePhoneSeatMoment(anchor, name)
+      : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut());
     if (!next) return;
     restTargets.set(id, { x: next.left + next.originX, y: next.top + next.originY, size: next.size });
     flushSync(() => setPlace(next));
