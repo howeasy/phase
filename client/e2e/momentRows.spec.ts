@@ -384,12 +384,12 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
+  const arrivals = frames.flatMap(({ arrivalLayers }) => arrivalLayers ? [arrivalLayers] : []);
   if (row.kind === "dungeonCompleted") {
-    const arrivals = frames.flatMap(({ arrivalLayers }) => arrivalLayers ? [arrivalLayers] : []);
-    expect(arrivals.length, "Grizzly Bears is in flight while the emblem and word are visible").toBeGreaterThan(0);
-    for (const { cue, card } of arrivals) {
-      expect(cue, "the emblem and word paint above the arriving card").toBeGreaterThan(card);
-    }
+    expect(arrivals.some(({ surface }) => surface === "label"), "Grizzly Bears overlaps the visible Dungeon Completed cue").toBe(true);
+  }
+  for (const { cue, card, surface } of arrivals) {
+    expect(cue, `the ${surface} paints above the arriving card where they overlap`).toBeGreaterThan(card);
   }
   if (expected.landing !== "glow") {
     const rest = frames[firstSteady(frames, labelledFrame(frames, expected), touch && scene.slot !== "table")]!;
@@ -492,6 +492,28 @@ test.describe("daybreak beside The Celestus's trigger on a 1920×1080 desktop", 
     await runRow(page, day, false);
     await expect(page.getByTestId("stack-panel").getByRole("group", { name: /^The Celestus, Triggered ability$/i })).toBeVisible();
   });
+});
+
+test("arrival sampling checks the transfer portal only where its visible flight overlaps the card", async ({ page }) => {
+  await page.setContent(`
+    <div style="position:fixed; inset:0; z-index:46">
+      <div data-board-card-flight="resolve-permanent" style="position:absolute; left:60px; top:20px; width:40px; height:40px; background:blue"></div>
+    </div>
+    <div style="position:fixed; inset:0; z-index:47">
+      <div data-moment-flight="monarch" style="position:absolute; left:20px; top:20px; width:40px; height:40px; background:gold"></div>
+    </div>
+  `);
+  const spec = { moment: "monarch", word: "Monarch", slot: 1, designation: "monarch", phone: false };
+  const sampleArrival = async () => {
+    await startRecording(page, spec);
+    return (await stopRecording(page))[0]?.arrivalLayers;
+  };
+  expect(await sampleArrival()).toBeUndefined();
+  const flight = page.locator("[data-moment-flight]");
+  await flight.evaluate((node) => { node.style.left = "40px"; });
+  expect(await sampleArrival()).toEqual({ cue: 47, card: 46, surface: "transfer" });
+  await flight.evaluate((node) => { node.style.visibility = "hidden"; });
+  expect(await sampleArrival()).toBeUndefined();
 });
 
 test("every row of the moment table has a scene", () => {

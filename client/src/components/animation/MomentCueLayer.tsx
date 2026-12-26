@@ -68,6 +68,7 @@ function CueFlight({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
   const phone = useIsPhoneScreen();
   const [path, setPath] = useState<{ size: number; frames: Keyframe[] } | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const origin = useRef<MomentSpot | null>(null);
   const destination = useRef<MomentSpot | null>(null);
   const paintedEndpoint = useRef(false);
@@ -76,13 +77,14 @@ function CueFlight({ cue }: { cue: MomentCue }) {
     const to = momentRestTarget(cue.id);
     reportCueTravelPocket(cue.id, to !== null);
     if (path) {
+      if (!to) {
+        paintedEndpoint.current = false;
+        if (!blocked) flushSync(() => setBlocked(true));
+        return;
+      }
       const flight = animation.current;
       if (!flight) {
         skipCueTravel(cue.id);
-        return;
-      }
-      if (!to) {
-        paintedEndpoint.current = false;
         return;
       }
       if (phone && origin.current && flight.effect && !samePlace(to, destination.current)) {
@@ -90,6 +92,7 @@ function CueFlight({ cue }: { cue: MomentCue }) {
         destination.current = to;
         paintedEndpoint.current = false;
       }
+      if (blocked) flushSync(() => setBlocked(false));
       if (flight.playState === "finished") {
         // Keep the filled final frame through a paint before replacing it with the label.
         if (paintedEndpoint.current) finishCueTravel(cue.id);
@@ -116,7 +119,7 @@ function CueFlight({ cue }: { cue: MomentCue }) {
       ref={ref}
       data-moment-flight={cue.moment}
       className="absolute left-0 top-0 flex items-center justify-center overflow-hidden rounded-full bg-[#0b1120]"
-      style={{ width: path?.size, height: path?.size, visibility: path ? undefined : "hidden", boxShadow: `0 0 12px ${glowOf(cue)}` }}
+      style={{ width: path?.size, height: path?.size, visibility: path && !blocked ? undefined : "hidden", boxShadow: `0 0 12px ${glowOf(cue)}` }}
     >
       <MomentArt moment={cue.moment} />
     </div>

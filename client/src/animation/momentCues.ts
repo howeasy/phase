@@ -169,6 +169,20 @@ function stopBadgeTimer(id: number): void {
   badgeTimers.delete(id);
 }
 
+function watchBadge(cue: MomentCue): void {
+  if (!hidesNewBadge(cue) || cue.keepBadgeWhileQueued || badgeTimers.has(cue.id)) return;
+  badgeTimers.set(cue.id, setTimeout(() => {
+    badgeTimers.delete(cue.id);
+    const { cues } = useMomentCues.getState();
+    // A running cue with a clear pocket owns its badge until handoff.
+    const waiting = (other: MomentCue) => !other.arrived && !other.keepBadgeWhileQueued
+      && (!other.running || pocketWait?.id === other.id);
+    if (!cues.some((other) => other.id === cue.id && waiting(other))) return;
+    useMomentCues.setState({ cues: cues.map((other) => sameHomeBadge(other, cue) && hidesNewBadge(other) && waiting(other)
+      ? { ...other, keepBadgeWhileQueued: true } : other) });
+  }, CUE_WAIT_LIMIT_MS));
+}
+
 function watchPocket(id: number): void {
   if (pocketWait?.id === id) return;
   pocketWait = { id, timer: setTimeout(() => {
@@ -252,7 +266,9 @@ function pauseRunningCues(): void {
   useMomentCues.setState({ cues: cues.flatMap((cue) => {
     if (!cue.running) return [cue];
     if (cue.arrived) return [];
-    return [{ ...cue, running: false, phase: first(cue), armed: false, labelLeftMs: undefined }];
+    const waiting = { ...cue, running: false, phase: first(cue), armed: false, labelLeftMs: undefined };
+    watchBadge(waiting);
+    return [waiting];
   }) });
 }
 
@@ -391,16 +407,7 @@ function queueCues(added: NewCue[]): void {
     ...cue, id: ++lastId, running: false, queuedAt,
     keepBadgeWhileQueued: cues.some((other) => (other.arrived || other.keepBadgeWhileQueued) && sameHomeBadge(other, cue)),
   }));
-  for (const cue of queued) {
-    if (!hidesNewBadge(cue) || cue.keepBadgeWhileQueued) continue;
-    badgeTimers.set(cue.id, setTimeout(() => {
-      badgeTimers.delete(cue.id);
-      const { cues: current } = useMomentCues.getState();
-      if (!current.some((other) => other.id === cue.id && !other.arrived && !other.keepBadgeWhileQueued)) return;
-      useMomentCues.setState({ cues: current.map((other) => sameHomeBadge(other, cue) && hidesNewBadge(other) && !other.keepBadgeWhileQueued
-        ? { ...other, keepBadgeWhileQueued: true } : other) });
-    }, CUE_WAIT_LIMIT_MS));
-  }
+  for (const cue of queued) watchBadge(cue);
   useMomentCues.setState({ cues: [...cues, ...queued] });
   startWaiting();
 }

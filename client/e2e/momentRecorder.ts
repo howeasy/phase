@@ -38,8 +38,8 @@ export interface FrameSample {
   word: WordSample | null;
   glow: Drawn | null;
   flight: Drawn | null;
-  /** Root stacking levels while the permanent arrives during the label. */
-  arrivalLayers?: { cue: number; card: number };
+  /** Root stacking levels where a resolving permanent overlaps painted cue art or words. */
+  arrivalLayers?: { cue: number; card: number; surface: "label" | "transfer" };
   /** The rendered seat plate on the other side of the cue's resting gap. */
   plate: Box | null;
   /** The hand strip the table cue stands above. */
@@ -89,6 +89,27 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const box = node.getBoundingClientRect();
       return { left: box.left, top: box.top, width: box.width, height: box.height };
     };
+    const clippedBoxOf = (node: Element): Box => {
+      let { left, top, right, bottom } = node.getBoundingClientRect();
+      for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        if (style.display === "contents" || (style.overflowX === "visible" && style.overflowY === "visible")) continue;
+        const frame = parent.getBoundingClientRect();
+        const sx = parent.offsetWidth ? frame.width / parent.offsetWidth : 1;
+        const sy = parent.offsetHeight ? frame.height / parent.offsetHeight : 1;
+        const clipLeft = frame.left + parent.clientLeft * sx;
+        const clipTop = frame.top + parent.clientTop * sy;
+        if (style.overflowX !== "visible") {
+          left = Math.max(left, clipLeft);
+          right = Math.min(right, clipLeft + parent.clientWidth * sx);
+        }
+        if (style.overflowY !== "visible") {
+          top = Math.max(top, clipTop);
+          bottom = Math.min(bottom, clipTop + parent.clientHeight * sy);
+        }
+      }
+      return { left, top, width: right - left, height: bottom - top };
+    };
     const laidOut = (node: Element): boolean => {
       for (let current: Element | null = node; current && current !== document.documentElement; current = current.parentElement) {
         const style = getComputedStyle(current);
@@ -108,6 +129,12 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       && box.left + box.width <= window.innerWidth + 0.5 && box.top + box.height <= window.innerHeight + 0.5;
     const intersectsViewport = (box: Box) => box.width > 0 && box.height > 0
       && box.left < innerWidth && box.left + box.width > 0 && box.top < innerHeight && box.top + box.height > 0;
+    const overlaps = (a: Box, b: Box) => a.left < b.left + b.width && a.left + a.width > b.left
+      && a.top < b.top + b.height && a.top + a.height > b.top;
+    const rootLayer = (node: Element): number => {
+      while (node.parentElement && node.parentElement !== document.body) node = node.parentElement;
+      return Number(getComputedStyle(node).zIndex);
+    };
     const sampleDrawn = (node: HTMLElement): Drawn => {
       const box = boxOf(node);
       const laid = laidOut(node);
@@ -136,6 +163,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const wordNode = cue?.querySelector<HTMLElement>("[data-moment-word]") ?? null;
       const glowNode = document.querySelector<HTMLElement>(`[data-moment-glow="${spec.moment}"]`);
       const flightNode = document.querySelector<HTMLElement>(`[data-moment-flight="${spec.moment}"]`);
+      const flight = flightNode ? sampleDrawn(flightNode) : null;
       let emblem: EmblemSample | null = null;
       if (emblemNode) {
         const box = boxOf(emblemNode);
@@ -169,15 +197,20 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       ) : null;
       let pocketSurfaces: FrameSample["pocketSurfaces"];
       let arrivalLayers: FrameSample["arrivalLayers"];
-      if (spec.moment === "dungeonCompleted" && cue && phase === "label"
-        && emblem?.onScreen && emblem.opacity > 0 && word?.onScreen && word.opacity > 0) {
-        const card = document.querySelector("[data-board-card-flight='resolve-permanent']:not([data-board-card-still])");
-        if (card && laidOut(card) && opacityOf(card) > 0 && intersectsViewport(boxOf(card))) {
-          const rootLayer = (node: Element): number => {
-            while (node.parentElement && node.parentElement !== document.body) node = node.parentElement;
-            return Number(getComputedStyle(node).zIndex);
-          };
-          arrivalLayers = { cue: rootLayer(cue), card: rootLayer(card) };
+      const labelInk = cue && phase === "label" && emblem?.onScreen && emblem.opacity > 0 && word?.onScreen && word.opacity > 0
+        ? { node: cue, boxes: [emblem.box, word.box] } : null;
+      const transferInk = flightNode && flight?.onScreen && flight.opacity > 0 ? { node: flightNode, box: flight.box } : null;
+      if (labelInk || transferInk) {
+        for (const card of document.querySelectorAll("[data-board-card-flight='resolve-permanent']:not([data-board-card-still])")) {
+          if (!laidOut(card) || opacityOf(card) <= 0) continue;
+          const box = clippedBoxOf(card);
+          if (!intersectsViewport(box)) continue;
+          if (labelInk?.boxes.some((part) => overlaps(box, part))) {
+            arrivalLayers = { cue: rootLayer(labelInk.node), card: rootLayer(card), surface: "label" };
+          } else if (transferInk && overlaps(box, transferInk.box)) {
+            arrivalLayers = { cue: rootLayer(transferInk.node), card: rootLayer(card), surface: "transfer" };
+          }
+          if (arrivalLayers) break;
         }
       }
       const fullyDrawn = emblem?.onScreen && emblem.opacity >= 0.99 && word?.onScreen && word.opacity >= 0.9;
@@ -189,31 +222,12 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
             + "[data-testid='turn-status-line'], [data-testid='priority-mode-chips'], "
             + "[data-hand-chip], [data-hand-organizer], [data-hand-raise-target], [data-life-total], [data-testid^='horde-clock-']"
           : "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-command-card], [data-zone-fan-card], [data-held-hand-card], [data-stack-entry], button, [data-testid='stack-panel']";
-        if (spec.phone && spec.moment === "initiative" && spec.slot !== 0) {
+        if (spec.phone) {
           selector += ", [data-testid='stack-panel'] :is(button, [role='button'], [data-stack-count], [data-stack-pile-scroller], [data-testid='stack-next-badge'])";
         }
         pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap((node) => {
           if (!laidOut(node) || opacityOf(node) === 0) return [];
-          const rect = node.getBoundingClientRect();
-          let { left, top, right, bottom } = rect;
-          for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-            const style = getComputedStyle(parent);
-            if (style.display === "contents" || (style.overflowX === "visible" && style.overflowY === "visible")) continue;
-            const frame = parent.getBoundingClientRect();
-            const sx = parent.offsetWidth ? frame.width / parent.offsetWidth : 1;
-            const sy = parent.offsetHeight ? frame.height / parent.offsetHeight : 1;
-            const clipLeft = frame.left + parent.clientLeft * sx;
-            const clipTop = frame.top + parent.clientTop * sy;
-            if (style.overflowX !== "visible") {
-              left = Math.max(left, clipLeft);
-              right = Math.min(right, clipLeft + parent.clientWidth * sx);
-            }
-            if (style.overflowY !== "visible") {
-              top = Math.max(top, clipTop);
-              bottom = Math.min(bottom, clipTop + parent.clientHeight * sy);
-            }
-          }
-          const box = { left, top, width: right - left, height: bottom - top };
+          const box = clippedBoxOf(node);
           if (!intersectsViewport(box)) return [];
           const surface = node.getAttribute("aria-label") || node.title || node.dataset.testid
             || node.querySelector("img[alt]")?.getAttribute("alt") || node.textContent?.trim()
@@ -232,7 +246,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         emblem,
         word,
         glow: glowNode ? sampleDrawn(glowNode) : null,
-        flight: flightNode ? sampleDrawn(flightNode) : null,
+        flight,
         arrivalLayers,
         plate: plate ? boxOf(plate) : null,
         handStrip: handStrip ? boxOf(handStrip) : null,

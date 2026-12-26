@@ -217,7 +217,7 @@ describe("the big emblem", () => {
     expect(word()!.style.display).not.toBe("none");
   });
 
-  it.each(["cityBlessing", "speedStarted"] as const)("gives %s time to place after a stalled frame", (moment) => {
+  it.each(["cityBlessing", "speedStarted"] as const)("drops %s if its pocket stays unavailable", (moment) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const phone = moment === "speedStarted";
     if (phone) {
@@ -245,13 +245,15 @@ describe("the big emblem", () => {
       drawFrame();
     }
     expect(label()).toBeNull();
-    act(() => vi.advanceTimersByTime(10_000));
+    act(() => vi.advanceTimersByTime(1_199));
+    expect(useMomentCues.getState().cues).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(useMomentCues.getState().cues).toHaveLength(0);
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
     control?.remove();
     plate.setAttribute("data-box", "65 744 220 40");
     settle();
-    expect(label()).toHaveAttribute("data-moment-cue", moment);
-    expect(useMomentCues.getState().cues[0]?.armed).toBe(true);
+    expect(label()).toBeNull();
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
   });
 
@@ -498,6 +500,35 @@ describe("the badge handoff", () => {
 });
 
 describe("a travelling cue", () => {
+  it("hides a phone transfer when its destination becomes blocked and hands off once it clears", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    render(<><Plate /><MomentCueLayer /></>);
+    show({ phase: "travel", from: { seat: 0, spot: { x: 50, y: 400, size: 24 } }, queuedAt: performance.now() });
+    drawFrame();
+    const target = momentRestTarget(1)!;
+    const flight = document.querySelector<HTMLElement>("[data-moment-flight='monarch']")!;
+    const animation = animationOn(flight)!;
+    expect(flight).toBeVisible();
+
+    const control = el(`<button data-hand-chip data-box="${target.x - 20} ${target.y - 10} 40 20">View full hand</button>`);
+    animation.playState = "finished";
+    drawFrame();
+    expect(momentRestTarget(1)).toBeNull();
+    expect(flight).not.toBeVisible();
+    drawFrame();
+    expect(flight.isConnected).toBe(true);
+    expect(label()).toBeNull();
+
+    control.remove();
+    drawFrame();
+    expect(flight).toBeVisible();
+    expect(animationOn(flight)).toBe(animation);
+    drawFrame();
+    expect(flight.isConnected).toBe(false);
+    expect(label()).toHaveAttribute("data-moment-cue", "monarch");
+  });
+
   it("paints the incoming initiative endpoint before handing off to the label", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1], initiative: 0 });
@@ -682,17 +713,19 @@ describe("big emblem placement", () => {
 
   it.each([
     '<button data-box="280 242 40 30">Collapse</button>',
+    '<span data-stack-count data-box="280 242 40 20">2</span>',
+    '<div data-stack-pile-scroller data-box="280 242 40 20"></div>',
     '<span data-testid="stack-next-badge" data-box="280 242 40 20">Next</span>',
-  ])("allows an opponent initiative over the stack title and keeps its controls clear (%s)", (control) => {
+  ])("allows the phone monarch over the stack title and keeps its controls clear (%s)", (control) => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     const plate = new DOMRect(300, 104, 90, 40);
     const name = { width: 116, height: 28 };
     const panel = el('<div data-testid="stack-panel"><span data-box="277 238 50 20">Stack</span></div>');
-    expect(placePhoneSeatMoment(plate, name, "opponent", "initiative")).not.toBeNull();
+    expect(placePhoneSeatMoment(plate, name, "opponent")).not.toBeNull();
     const surface = el(control);
     panel.append(surface);
-    expect(placePhoneSeatMoment(plate, name, "opponent", "initiative")).toBeNull();
+    expect(placePhoneSeatMoment(plate, name, "opponent")).toBeNull();
   });
 
   it("keeps the centered spot when a card's keyword button sits beneath the phone emblem", () => {
@@ -746,6 +779,23 @@ describe("big emblem placement", () => {
 });
 
 describe("the day/night big emblem", () => {
+  it("keeps the phone hand-strip cue off a stack control that enters its pocket", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
+    render(<><DayNightBadge /><MomentCueLayer /></>);
+    screen.getByRole("img", { name: "Night" }).setAttribute("data-box", "300 720 24 24");
+    el('<div data-player-hand data-box="65 754 240 40"></div>');
+    show({ slot: "table", moment: "night" });
+    const target = momentRestTarget(1)!;
+    expect(label()).toBeVisible();
+
+    el(`<div data-testid="stack-panel"><span data-stack-count data-box="${target.x - 10} ${target.y - 10} 20 20">2</span></div>`);
+    drawFrame();
+    expect(momentRestTarget(1)).toBeNull();
+    expect(label()).not.toBeVisible();
+  });
+
   it.each([
     { width: 390, height: 844, left: "150px", top: "634px" },
     { width: 1280, height: 800, left: "116px", top: "682px" },

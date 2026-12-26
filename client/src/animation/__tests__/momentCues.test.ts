@@ -657,6 +657,22 @@ describe("stopping", () => {
 });
 
 describe("speed and reduced motion", () => {
+  it.each([1.5, 2])("keeps a placed monarch badge hidden until landing at pace %s", (pace) => {
+    usePreferencesStore.setState({ animationSpeedMultiplier: pace });
+    play([monarch(1)], { monarch: 1 });
+    placeLabels();
+
+    vi.advanceTimersByTime(2_000);
+    expect(cues()[0]).toMatchObject({ phase: pace === 2 ? "label" : "fold", arrived: false });
+    expect(cues()[0].keepBadgeWhileQueued).toBeFalsy();
+
+    const landingAt = (BIG_CUE_MS.label + BIG_EMBLEM_MS.glide) * pace;
+    vi.advanceTimersByTime(landingAt - 2_001);
+    expect(cues()[0].arrived).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(cues()[0].arrived).toBe(true);
+  });
+
   it.each([0.5, 1, 2])("reveals the badge as the reduced-motion fade finishes at speed %s", (pace) => {
     reduced = true;
     usePreferencesStore.setState({ animationSpeedMultiplier: pace });

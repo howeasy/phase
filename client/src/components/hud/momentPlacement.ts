@@ -56,8 +56,8 @@ const PHONE_CONTROLS = [
   "[data-testid='turn-status-line']", "[data-testid='priority-mode-chips']",
   "[data-hand-chip]", "[data-hand-organizer]", "[data-hand-raise-target]", LIFE,
 ].join(", ");
-// An opponent's initiative may overlap the stack header's title and background.
-const PHONE_INITIATIVE_STACK_KEEPS = "[data-testid='stack-panel'] :is(button, [role='button'], [data-stack-count], [data-stack-pile-scroller], [data-testid='stack-next-badge'])";
+// Cues can overlap the stack header's title and background.
+const PHONE_STACK_KEEPS = "[data-testid='stack-panel'] :is(button, [role='button'], [data-stack-count], [data-stack-pile-scroller], [data-testid='stack-next-badge'])";
 
 export const BIG_SCALE = 2.5;
 const BIG_PHONE_SCALE = 3;
@@ -249,7 +249,7 @@ function clippedSurfaceRect(node: Element): DOMRect {
 
 /** A single full-size rest spot on the table side of the phone plate. */
 export function placePhoneSeatMoment(
-  plate: DOMRect, name: BigSize, side: "bottom" | "opponent", moment?: Moment,
+  plate: DOMRect, name: BigSize, side: "bottom" | "opponent",
 ): BigPlacement | null {
   const place = aboveAnchor(plate, name, PHONE_SEAT_SIZE_PX, BIG_CLEAR_PX, true);
   if (side === "opponent") {
@@ -257,18 +257,26 @@ export function placePhoneSeatMoment(
     // A tab can be narrower than the word. Shift only the overflow at the window edge.
     place.left = Math.max(0, Math.min(place.left, window.innerWidth - place.width));
   }
-  const { left, top, width, height, size, originX } = place;
+  const { left, top, width, height } = place;
   if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
+  return phoneMomentOverlaps(place, name, `${PHONE_CONTROLS}, ${PHONE_STACK_KEEPS}`) ? null : place;
+}
+
+/** Only the emblem and word occupy the stacked phone pocket. */
+function phoneMomentOverlaps(place: BigPlacement, name: BigSize, keeps: string): boolean {
+  const { left, top, height, size, originX } = place;
   const center = left + originX;
   const emblem = { left: center - size / 2, right: center + size / 2, top, bottom: top + size };
   const word = { left: center - name.width / 2, right: center + name.width / 2,
     top: top + size + BIG_GAP_PX, bottom: top + height };
-  const keeps = side === "opponent" && moment === "initiative"
-    ? `${PHONE_CONTROLS}, ${PHONE_INITIATIVE_STACK_KEEPS}` : PHONE_CONTROLS;
-  const blocked = drawnBoxes(keeps, clippedSurfaceRect).some((control) =>
+  return drawnBoxes(keeps, clippedSurfaceRect).some((control) =>
     [emblem, word].some((box) => box.left < control.right && box.right > control.left
       && box.top < control.bottom && box.bottom > control.top));
-  return blocked ? null : place;
+}
+
+/** The table cue pins to the hand strip once placed, but the stack may move into that pocket. */
+export function phoneTableMomentBlocked(place: BigPlacement, name: BigSize): boolean {
+  return phoneMomentOverlaps(place, name, PHONE_STACK_KEEPS);
 }
 
 /** The spectator's bottom plate stands in for an absent hand strip. */

@@ -17,7 +17,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentPocketOverlaps, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  placeBigMoment, placeClearBigMoment, placePhoneSeatMoment, placeTableMoment, placeTableMomentAtPlate,
+  phoneTableMomentBlocked, placeBigMoment, placeClearBigMoment, placePhoneSeatMoment, placeTableMoment, placeTableMomentAtPlate,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -103,16 +103,19 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   useEachFrame(() => {
     if (folding) return;
     const clearRing = !phone && moment === "ringTemptsYou";
-    if (place && !blocked && !followsPlate.current && !clearRing) {
+    if (place && !blocked && !phone && !followsPlate.current && !clearRing) {
       // Keep the desktop flight and its handoff on one endpoint.
-      if (phone || slot === "table" || phase !== "label" || travelled || !handEnteredMomentPocket(place)) return;
+      if (slot === "table" || phase !== "label" || travelled || !handEnteredMomentPocket(place)) return;
     }
-    const host = momentRestAnchor(slot, phone);
-    const anchor = host?.element.getBoundingClientRect();
-    if (!host || !anchor || anchor.width <= 0 || anchor.height <= 0) {
+    const blockPocket = () => {
       stable.current = null;
       restTargets.delete(id);
       if (place && !blocked) flushSync(() => setBlocked(true));
+    };
+    const host = momentRestAnchor(slot, phone);
+    const anchor = host?.element.getBoundingClientRect();
+    if (!host || !anchor || anchor.width <= 0 || anchor.height <= 0) {
+      blockPocket();
       return;
     }
     if (!place || blocked) {
@@ -125,7 +128,10 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     if (ring && place && !blocked && !momentPocketOverlaps(place, [anchor, ...ring.keeps, ...ring.table])) return;
     const spot = momentSpot(slot, moment);
     const word = wordRef.current;
-    if (!spot || !word) return;
+    if (!spot || !word) {
+      blockPocket();
+      return;
+    }
     // Once animated, the word's painted rect includes its grow-in transform.
     const wordBox = nameSize.current ?? word.getBoundingClientRect();
     if (wordBox.width <= 0 || wordBox.height <= 0) return;
@@ -134,11 +140,13 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const ringGeometry = ring && JSON.stringify([window.innerWidth, window.innerHeight, spot, name,
       ...[anchor, ...ring.keeps, ...ring.table].map(({ left, top, width, height }) => [left, top, width, height])]);
     if (ringGeometry && ringGeometry === blockedRingGeometry.current) return;
-    const next = host.side === "hand" ? placeTableMoment(spot, anchor, name, phone)
+    const candidate = host.side === "hand"
+      ? (place && !followsPlate.current ? place : placeTableMoment(spot, anchor, name, phone))
       : slot === "table" ? placeTableMomentAtPlate(spot, anchor, name, phone)
-      : phone ? placePhoneSeatMoment(anchor, name, host.side, moment)
+      : phone ? placePhoneSeatMoment(anchor, name, host.side)
       : ring ? placeClearBigMoment(spot, anchor, name, ring.keeps, ring.table)
       : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut());
+    const next = phone && host.side === "hand" && candidate && phoneTableMomentBlocked(candidate, name) ? null : candidate;
     blockedRingGeometry.current = next ? null : ringGeometry;
     if (!next) {
       restTargets.delete(id);
