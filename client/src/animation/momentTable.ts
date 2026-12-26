@@ -85,7 +85,7 @@ export type MomentSpec = { [E in EventType]: MomentSpecBase<E> }[EventType];
 
 const defineMoment = <E extends EventType>(spec: MomentSpecBase<E>): MomentSpec => spec as MomentSpec;
 
-const seatHolds = (state: GameState, slot: CueSlot, test: (seat: PlayerId) => boolean): boolean =>
+const seatHolds = (_state: GameState, slot: CueSlot, test: (seat: PlayerId) => boolean): boolean =>
   slot !== "table" && test(slot);
 
 const playerSpeed = (state: GameState, slot: CueSlot): number =>
