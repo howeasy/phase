@@ -148,7 +148,11 @@ import { OptionalCostModalContent } from "../components/modal/OptionalCostModal.
 import { ChooseOneOfBranchModal } from "../components/modal/ChooseOneOfBranchModal.tsx";
 import { LifeRedistributionModal } from "../components/modal/LifeRedistributionModal.tsx";
 import { ModeChoiceModal } from "../components/modal/ModeChoiceModal.tsx";
-import { DeclareShortcutModal, RespondToShortcutModal } from "../components/modal/LoopShortcutModal.tsx";
+import {
+  DeclareShortcutModal,
+  RespondToShortcutModal,
+  RespondToShortcutWatchOverlay,
+} from "../components/modal/LoopShortcutModal.tsx";
 import {
   PrecastCopyShortcutOfferModal,
   RespondToPrecastCopyShortcutModal,
@@ -236,6 +240,7 @@ import { useAnimationStore } from "../stores/animationStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 import { skipsDrawMotion } from "../animation/cardFlightTiming.ts";
+import { applyAwaitedSeats, useClearEndedAbsences } from "../game/seatAbsence.ts";
 import { MULLIGAN_REVIEW_OVERLAP } from "../components/hand/handFanPresentation.ts";
 import {
   FORMAT_DEFAULTS,
@@ -465,6 +470,7 @@ export function GamePage() {
     | { status: "reconnecting"; attempt: number; maxAttempts: number }
     | { status: "failed" }
   >({ status: "idle" });
+  useClearEndedAbsences(gameId, useCallback(() => setOpponentDisconnected(false), []));
 
   // P2P 3-4p multiplayer additions
   const [disconnectChoice, setDisconnectChoice] = useState<
@@ -542,30 +548,17 @@ export function GamePage() {
       case "waitingForOpponent":
         setWaitingForOpponent(true);
         break;
-      case "opponentDisconnected": {
-        setOpponentDisconnected(true);
-        // 2-player: mark the single opponent as disconnected
-        const myId = useMultiplayerStore.getState().activePlayerId ?? 0;
-        const oppId = myId === 0 ? 1 : 0;
-        useMultiplayerStore.getState().setPlayerDisconnected(oppId);
-        useMultiplayerStore.getState().showToast(
-          t("gamePage.toasts.playerDisconnected", { name: getOpponentDisplayName(oppId) }),
-          {
-            countdownSeconds: event.graceSeconds,
-            key: playerToastKey(oppId),
-          },
+      case "awaitedSeats":
+        setOpponentDisconnected(
+          applyAwaitedSeats(event.seats, (seat) =>
+            t("gamePage.toasts.playerDisconnected", { name: getPlayerDisplayName(seat) }),
+          ),
         );
         break;
-      }
-      case "opponentReconnected": {
-        setOpponentDisconnected(false);
-        // 2-player: clear disconnected status
-        const myId = useMultiplayerStore.getState().activePlayerId ?? 0;
-        const oppId = myId === 0 ? 1 : 0;
-        useMultiplayerStore.getState().setPlayerReconnected(oppId);
-        useMultiplayerStore.getState().clearToast(playerToastKey(oppId));
+      // The old notices stay for announcement cuts; AwaitedSeats is the only wait list.
+      case "opponentDisconnected":
+      case "opponentReconnected":
         break;
-      }
       case "reconnecting":
         setReconnectState({
           status: "reconnecting",
@@ -699,8 +692,7 @@ export function GamePage() {
         // Also the terminal surface for a native AI driver fault (the adapter
         // emits `aiDriverFault`, then this `error`): the game cannot continue.
         useMultiplayerStore.getState().showToast(event.message);
-        // Native engine sockets emit an error before close; the provider disposes
-        // that terminal adapter, so no reconnectFailed event follows.
+        // Native failures have no retry episode to publish the persistent banner.
         if (!isOnlineMode && !isGameOver()) {
           setReconnectState({ status: "failed" });
         }
@@ -718,7 +710,7 @@ export function GamePage() {
         });
         break;
     }
-  }, [gameId, navigate, joinCode, serverParam, isOnlineMode, t, handleTakebackEvent, markGameOver, isGameOver]);
+  }, [gameId, navigate, joinCode, serverParam, isOnlineMode, mode, t, handleTakebackEvent, markGameOver, isGameOver]);
 
   const handleP2PEvent = useCallback((event: P2PAdapterEvent) => {
     switch (event.type) {
@@ -967,6 +959,7 @@ export function GamePage() {
       launchAiSeats={location.state?.aiSeats}
       freshAiLaunch={navigationType === "PUSH" && locationState?.freshAiGameId === gameId}
       onWsEvent={routesWsEvents ? handleWsEvent : undefined}
+      onWatchFailed={() => navigate("/multiplayer", { replace: true })}
       onP2PEvent={routesP2PEvents ? handleP2PEvent : undefined}
       onReady={
         mode === "online" || mode === "spectate" || mode === "p2p-host" || mode === "p2p-join"
@@ -1280,6 +1273,9 @@ function GamePageContent({
   // Card-report picker is valid in a live, participating game (never spectate).
   const canReportCard = gameState != null && !isSpectatorMode;
   const canActForWaitingState = useCanActForWaitingState();
+  // `usePlayerId()` answers seat 0 for a watcher, so the pre-game and between-games prompts
+  // need this too. Not `useSpectatorMode()`: a knocked-out player still has their own.
+  const watching = mode === "spectate";
   const boardChoiceLayerActive = useMemo(() => {
     const choice = getBoardChoiceView(waitingFor, objects, gameState?.allows_cancel_cast);
     return canActForWaitingState && choice != null;
@@ -1479,6 +1475,8 @@ function GamePageContent({
     ),
     [handleKickPlayer, isOnlineMode, opponentDisplayName, isP2PHost, splitBoardActive],
   );
+  // At every size, unlike the desktop hand reserve: the column clips, so a rail outside it takes focus unseen.
+  const { limits: railDragBounds, fitScale: railFitScale } = useRailDragBounds(!isSpectatorMode);
   // Use the mounted bottom HUD for overlay geometry, not the acting seat:
   // controlling another player's turn puts that player's plate here.
   const [playerHudElement, setPlayerHudElement] = useState<HTMLDivElement | null>(null);
@@ -1486,9 +1484,12 @@ function GamePageContent({
   // With the slim bar the action rail stops growing where the bar beside it
   // would no longer hold its controls; the saved scale is left alone.
   const [railMaxScale, setRailMaxScale] = useState(Infinity);
+  // The one drawn cap the rail, its status row and the HUD's docked buttons share:
+  // the layout's own cap and the largest scale whose content still fits the board.
+  const drawnRailScale = Math.min(railMaxScale, railFitScale);
   const playerHud = useMemo(
-    () => <PlayerHud ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={railMaxScale} />,
-    [sideControlsHost, railMaxScale],
+    () => <PlayerHud ref={setPlayerHudElement} sideControlsHost={sideControlsHost} railMaxScale={drawnRailScale} />,
+    [sideControlsHost, drawnRailScale],
   );
 
   useAudioContext("battlefield");
@@ -1782,7 +1783,6 @@ function GamePageContent({
   // scale moves the reserve with it. Zero below `lg` and for a spectator (who
   // has no action buttons), so mobile geometry is unchanged.
   const reservesRail = !isMobile && !isSpectatorMode;
-  const railDragBounds = useRailDragBounds(reservesRail);
   const playerHudBounds = usePlayerHudBounds(slimBar);
   // The docked log and the piles' scale change the room beside the bar: it refits in this commit, before paint.
   useLayoutEffect(() => { requestBarRefit(); }, [logPanelOpen, playerPilesScale]);
@@ -2081,7 +2081,9 @@ function GamePageContent({
         tabIndex={-1}
         data-game-board-column=""
         data-connection-banner={isReconnecting ? "" : undefined}
-        className="relative min-h-0 min-w-0 flex-1 overflow-hidden contain-paint outline-none"
+        // Clip, not hidden: a hidden box can still be scrolled by focus() or
+        // scrollIntoView, and nothing here scrolls it back. Older Safari keeps hidden.
+        className="relative min-h-0 min-w-0 flex-1 overflow-hidden supports-[overflow:clip]:overflow-clip contain-paint outline-none"
         data-corner-column=""
         // A marker the browser tests read to sample frames while a card is carried.
         data-card-carried={cardCarried || undefined}
@@ -2271,17 +2273,19 @@ function GamePageContent({
           data-tap-through
         >
           <BoardInputGatedContext.Provider value={isReconnecting}>
-            <GameBoard
-              effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout}
-              oppHud={oppHud}
-              playerHud={slimBar ? undefined : playerHud}
-              commandUnderPilesFor={opponentDockPlayerId}
-              commandReserve={commandReserve}
-              commandInRail={slimBar && !isSpectatorMode}
-              onKickPlayer={isP2PHost ? handleKickPlayer : undefined}
-              onViewZone={handleViewZone}
-              tableWashHost={tableWashHost}
-            />
+            {(!watching || reconnectState.status !== "failed" || gameState) && (
+              <GameBoard
+                effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout}
+                oppHud={oppHud}
+                playerHud={slimBar ? undefined : playerHud}
+                commandUnderPilesFor={opponentDockPlayerId}
+                commandReserve={commandReserve}
+                commandInRail={slimBar && !isSpectatorMode}
+                onKickPlayer={isP2PHost ? handleKickPlayer : undefined}
+                onViewZone={handleViewZone}
+                tableWashHost={tableWashHost}
+              />
+            )}
           </BoardInputGatedContext.Provider>
         </div>
 
@@ -2424,7 +2428,7 @@ function GamePageContent({
         target={{ kind: "widget", key: "actionRail" }}
         flexZone="actionRail"
         scaleKey="actionRail"
-        maxScale={railMaxScale}
+        maxScale={drawnRailScale}
         releaseLimits={railDragBounds}
         resizeCorner="bl"
         // The rail spans the middle of tablet boards. Only its actual controls
@@ -2517,7 +2521,7 @@ function GamePageContent({
               <div data-tap-through className="hidden max-lg:portrait:block max-lg:portrait:w-full">
                 <TurnStatusLine />
               </div>
-              <ActionRailStatusRow playerHud={playerHudElement} />
+              <ActionRailStatusRow playerHud={playerHudElement} railMaxScale={drawnRailScale} />
               <div
                 data-testid="action-column"
                 data-tap-through
@@ -2574,6 +2578,7 @@ function GamePageContent({
         // not offer Concede then, nor a draft exit that records a loss or leaves
         // the pod before the results screen has recorded the real result.
         gameOver={gameOver}
+        watching={watching}
         // Offered when the adapter carries takeback and this page renders its
         // takeback events, while the game is unfinished: the engine refuses a
         // takeback after the game has ended (`game/takeback.rs`).
@@ -2738,6 +2743,7 @@ function GamePageContent({
             onClose={() => setAiDecisionCaptureEnabled(false)}
           />
           <ResolutionProgressOverlay />
+          <RespondToShortcutWatchOverlay />
 
           {preferencesOpen && (
             <PreferencesModal
@@ -2801,7 +2807,23 @@ function GamePageContent({
           {/* Eye to Eye / Mouth to Mouth: real-time clicking contest + result banner. */}
           <ContestOverlay />
 
-          <DialogHost>
+          <DialogHost
+            viewers={
+              <>
+                {/* Ability choice picker (planeswalkers, multi-ability permanents) */}
+                <AbilityChoiceModal />
+
+                {/* Player-attached Aura viewer (Curse cycle, Paradox Haze, etc.).
+                    Mounted here — not from inside HudPlate where the badge lives —
+                    so the dialog's `fixed inset-0` shell anchors to the viewport
+                    instead of HudPlate's transform-CB bounding box. */}
+                <PlayerEnchantmentsDialog />
+
+                {/* Archenemy scheme viewer, opened from ArchenemyPanel. */}
+                <SchemesDialog />
+              </>
+            }
+          >
             {waitingFor != null &&
               isClickThroughWaitingFor(waitingFor, objects) &&
               canActForWaitingState && <TargetingOverlay boardRef={containerRef} playerHud={playerHudElement} />}
@@ -2860,18 +2882,6 @@ function GamePageContent({
 
             {/* Scry/Dig/Surveil card choice modal */}
             <CardChoiceModal />
-
-            {/* Ability choice picker (planeswalkers, multi-ability permanents) */}
-            <AbilityChoiceModal />
-
-            {/* Player-attached Aura viewer (Curse cycle, Paradox Haze, etc.).
-                Mounted here — not from inside HudPlate where the badge lives —
-                so the dialog's `fixed inset-0` shell anchors to the viewport
-                instead of HudPlate's transform-CB bounding box. */}
-            <PlayerEnchantmentsDialog />
-
-            {/* Archenemy scheme viewer, opened from ArchenemyPanel. */}
-            <SchemesDialog />
 
             {/* Permanent-attachment fan (Equipment / Aura / Fortification on a
                 battlefield object): a centered spread of the host + attachments,
@@ -2963,7 +2973,7 @@ function GamePageContent({
             />
           )}
 
-          {waitingFor?.type === "CompanionReveal" &&
+          {!watching && waitingFor?.type === "CompanionReveal" &&
             waitingFor.data.player === playerId && (
               <CompanionRevealPrompt
                 eligibleCompanions={waitingFor.data.eligible_companions}
@@ -2975,7 +2985,7 @@ function GamePageContent({
               they are in the pending set. Each player decides independently.
               Held back until the CR 103.1 starting-player contest finishes so the
               dice aren't hidden behind this modal. */}
-          {waitingFor?.type === "MulliganDecision" &&
+          {!watching && waitingFor?.type === "MulliganDecision" &&
             !startingContestActive &&
             (() => {
               const entry = waitingFor.data.pending.find(
@@ -3010,7 +3020,7 @@ function GamePageContent({
               );
             })()}
 
-          {waitingFor?.type === "MulliganDecision" &&
+          {!watching && waitingFor?.type === "MulliganDecision" &&
             !startingContestActive &&
             !waitingFor.data.pending.some((e) => e.player === playerId) && (
               <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -3023,7 +3033,7 @@ function GamePageContent({
               </div>
             )}
 
-          {waitingFor?.type === "OpeningHandBottomCards" &&
+          {!watching && waitingFor?.type === "OpeningHandBottomCards" &&
             (() => {
               const entry = waitingFor.data.pending.find(
                 (e) => e.player === playerId,
@@ -3039,7 +3049,7 @@ function GamePageContent({
               );
             })()}
 
-          {waitingFor?.type === "BetweenGamesSideboard" &&
+          {!watching && waitingFor?.type === "BetweenGamesSideboard" &&
             waitingFor.data.player === playerId &&
             (() => {
               const pool = deckPools?.find((p) => p.player === playerId);
@@ -3107,7 +3117,7 @@ function GamePageContent({
               />
             )}
 
-          {waitingFor?.type === "ChooseStartingPlayer" &&
+          {!watching && waitingFor?.type === "ChooseStartingPlayer" &&
             !startingContestActive &&
             !canActForWaitingState && (
               <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -4030,7 +4040,8 @@ export function GameOverScreen({
   const assignedSeat = useMultiplayerStore((s) => s.activePlayerId);
   const seatOrigin = seatSource(seatMode);
   const localSeat = seatOrigin === "seat-zero" ? PLAYER_ID : assignedSeat;
-  const seatKnown = localSeat !== null;
+  // A watcher's 255 is no seat either.
+  const seatKnown = localSeat !== null && localSeat !== SPECTATOR_PLAYER_ID;
   const activePlayerId = localSeat ?? PLAYER_ID;
 
   // Horde-aware: a seat with no life total shows its remaining library ("Library
@@ -4050,7 +4061,7 @@ export function GameOverScreen({
   const isVictory = isGameVictory(winner, localSeat, gameState?.derived);
   const isDraw = winner == null;
   // A winner is neither the victory nor the defeat of a client with no known seat, or of a spectator.
-  const outcomeUnknown = winner != null && (!seatKnown || localSeat === SPECTATOR_PLAYER_ID);
+  const outcomeUnknown = winner != null && !seatKnown;
 
   const turnCount = gameState?.turn_number ?? 0;
   const gameDuration = gameStartedAt
@@ -5736,7 +5747,10 @@ function MeldChoiceModal() {
   const { t } = useTranslation("game");
   const dispatch = useGameDispatch();
   const waitingFor = useGameStore((s) => s.waitingFor);
+  const canActForWaitingState = useCanActForWaitingState();
   const objects = useGameStore((s) => s.gameState?.objects);
+
+  if (!canActForWaitingState) return null;
 
   if (waitingFor?.type === "MeldPairChoice") {
     const choices = waitingFor.data.choices;
