@@ -87,6 +87,19 @@ export const MOMENT_SCENES: Record<string, MomentScene> = {
   dungeonCompleted: staged("dungeonCompleted", "dungeon-completed", 0, DUNGEON_COMPLETED),
 };
 
+/** The same rows reached by an opponent resolving their spell on the viewer's turn. */
+export const PHONE_OPPONENT_SCENES = [
+  staged("initiative", "two-seat initiative", 1, {
+    seats: 2, stack: [1, "seasoned dungeoneer"], extra: { initiative: 0 },
+  }, { badgeNew: true, incomingFlight: true, followUp: /^Seasoned Dungeoneer,/ }),
+  staged("initiative", "four-seat initiative", 3, {
+    seats: 4, stack: [3, "seasoned dungeoneer"], extra: { initiative: 0 },
+  }, { badgeNew: true, incomingFlight: true, followUp: /^Seasoned Dungeoneer,/ }),
+  staged("monarch", "four-seat monarch", 3, { seats: 4, stack: [3, "court of cunning"] }, {
+    badgeNew: true, followUp: /^Court of Cunning,/,
+  }),
+];
+
 /** One row of the moment table, read from the table's own source. */
 export interface TableRow {
   kind: string;

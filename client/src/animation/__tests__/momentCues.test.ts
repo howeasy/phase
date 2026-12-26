@@ -487,6 +487,25 @@ describe("several cues", () => {
     expect(cues()).toEqual([]);
   });
 
+  it("plays a seat cue that spent longer than the age limit behind day/night flips", () => {
+    commit(board({ day_night: "Day" }), []);
+    const flips = ["Night", "Day", "Night", "Day", "Night"] as const;
+    for (const face of flips) play([dayNight(face)], { day_night: face });
+    vi.advanceTimersByTime(100);
+    play([initiative(2)], { initiative: 2 });
+    const queuedAt = cues().at(-1)!.queuedAt;
+
+    for (const [index, face] of flips.entries()) {
+      expect(shown()).toEqual([["table", face === "Day" ? "day" : "night", "flip"]]);
+      vi.advanceTimersByTime(CUE_PHASE_MS.flip - (index === 0 ? 100 : 0));
+      placeLabels();
+      vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    }
+
+    expect(performance.now() - queuedAt).toBeGreaterThan(LATE_CUE_MS);
+    expect(shown()).toEqual([[2, "initiative", "label"]]);
+  });
+
   it("drops a cue that waited too long", () => {
     play([monarch(1), initiative(1)], { monarch: 1, initiative: 1 });
     const [first, second] = cues();

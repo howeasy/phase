@@ -271,6 +271,7 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
       ref={ref}
       style={{ zoom: "var(--screen-scale)" }}
       data-player-hud={playerId}
+      data-bottom-player-hud=""
       data-phased-out={isPhasedOut ? "true" : undefined}
       className={slimBar
         ? `relative z-20 inline-flex min-w-0 max-w-full shrink-0 flex-row items-center ${isPhasedOut ? "opacity-40 grayscale" : ""}`

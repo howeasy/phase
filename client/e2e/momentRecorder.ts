@@ -31,16 +31,18 @@ export interface WordSample extends Drawn {
 export interface FrameSample {
   time: number;
   cue: boolean;
+  phase: string | null;
   emblem: EmblemSample | null;
   word: WordSample | null;
   glow: Drawn | null;
   flight: Drawn | null;
-  /** The rendered seat plate the phone cue stands above. */
+  /** The rendered seat plate on the other side of the cue's resting gap. */
   plate: Box | null;
   /** The hand strip the table cue stands above. */
   handStrip: Box | null;
-  cuePointerEvents: string | null;
-  /** Painted surfaces at the first fully visible rest frame. */
+  /** The browser found a target underneath the emblem, outside the cue subtree. */
+  hitsUnderEmblem: boolean;
+  /** Painted surfaces during a phone label, or at the first fully visible desktop rest frame. */
   pocketSurfaces?: { surface: string; box: Box }[];
   /** The row's home badge, when one is laid out (even while the cue still hides it). */
   badge: Drawn | null;
@@ -149,14 +151,20 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const badgeNode = drawnBadges[0] ?? homeNodes.find((node) => laidOut(node) && intersectsViewport(boxOf(node))) ?? null;
       const plateNodes = spec.slot === "table" ? [] : Array.from(document.querySelectorAll<HTMLElement>(`[data-player-hud="${spec.slot}"]`));
       const plates = plateNodes.filter((node) => laidOut(node) && opacityOf(node) > 0 && intersectsViewport(boxOf(node)));
-      const seat = plates.find((node) => node.tagName === "DIV") ?? plates[0];
+      const tab = spec.phone ? plates.find((node) => node.matches("[data-opponent-strip] button")) : undefined;
+      const seat = tab ?? plates.find((node) => node.tagName === "DIV") ?? plates[0];
       const plate = spec.phone ? seat?.querySelector("[data-hud-plate]") ?? seat : seat;
       const handStrip = spec.slot === "table" ? document.querySelector("[data-player-hand]") : null;
+      const phase = cue?.dataset.momentPhase ?? null;
+      const hit = spec.phone && emblem?.onScreen ? document.elementFromPoint(
+        emblem.box.left + emblem.box.width / 2, emblem.box.top + emblem.box.height / 2,
+      ) : null;
       let pocketSurfaces: FrameSample["pocketSurfaces"];
-      if (plate && !sampledPocket && emblem?.onScreen && emblem.opacity >= 0.99 && word?.onScreen && word.opacity >= 0.9) {
+      const fullyDrawn = emblem?.onScreen && emblem.opacity >= 0.99 && word?.onScreen && word.opacity >= 0.9;
+      if (plate && (spec.phone ? phase === "label" : !sampledPocket && fullyDrawn)) {
         sampledPocket = true;
         const selector = spec.phone
-          ? "button, [role='button'], [data-testid='turn-status-line'], [data-life-total], [data-testid^='horde-clock-']"
+          ? "button, [role='button'], [data-action-button-panel], [data-testid='turn-status-line'], [data-life-total], [data-testid^='horde-clock-']"
           : "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-command-card], [data-zone-fan-card], [data-held-hand-card], [data-stack-entry], button, [data-testid='stack-panel']";
         pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap((node) => {
           if (!laidOut(node) || opacityOf(node) === 0) return [];
@@ -181,13 +189,14 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       return {
         time: performance.now(),
         cue: cue !== null,
+        phase,
         emblem,
         word,
         glow: glowNode ? sampleDrawn(glowNode) : null,
         flight: flightNode ? sampleDrawn(flightNode) : null,
         plate: plate ? boxOf(plate) : null,
         handStrip: handStrip ? boxOf(handStrip) : null,
-        cuePointerEvents: cue ? getComputedStyle(cue).pointerEvents : null,
+        hitsUnderEmblem: hit !== null && !cue?.contains(hit),
         pocketSurfaces,
         badge: badgeNode ? sampleDrawn(badgeNode) : null,
         badges: drawnBadges.length,

@@ -18,6 +18,13 @@ import { momentRestTarget, momentSpot, type MomentSpot } from "../hud/momentPlac
 const glowOf = (cue: MomentCue) => `${MOMENTS[cue.moment].color}b3`;
 const spotOf = (cue: MomentCue) => momentSpot(cue.slot, cue.moment);
 
+function flightFrames(from: MomentSpot, to: MomentSpot, size: number): Keyframe[] {
+  const at = ({ x, y }: Pick<MomentSpot, "x" | "y">, scale: number) =>
+    ({ transform: `translate(${x - size / 2}px, ${y - size / 2}px) scale(${scale})` });
+  const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+  return [at(from, from.size / size), at(middle, 1.25), at(to, to.size / size)];
+}
+
 /** Runs the moment cues while the game is on screen, and draws what moves
  *  between the plates. Owns the seat emblem and hides its badge until it lands. */
 export function MomentCueLayer() {
@@ -61,8 +68,18 @@ function CueFlight({ cue }: { cue: MomentCue }) {
   const phone = useIsPhoneScreen();
   const [path, setPath] = useState<{ size: number; frames: Keyframe[]; duration: number } | null>(null);
   const origin = useRef<MomentSpot | null>(null);
+  const destination = useRef<MomentSpot | null>(null);
+  const animation = useCueAnimation(ref, path?.frames ?? null, { duration: path?.duration ?? CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)" });
   useEachFrame(() => {
-    if (path) return;
+    if (path) {
+      if (!phone || !origin.current) return;
+      const to = momentRestTarget(cue.id);
+      const effect = animation.current?.effect as KeyframeEffect | null | undefined;
+      if (!to || !effect || samePlace(to, destination.current)) return;
+      effect.setKeyframes(flightFrames(origin.current, to, path.size));
+      destination.current = to;
+      return;
+    }
     const from = origin.current ?? travelStart(cue);
     if (!from) {
       skipCueTravel(cue.id);
@@ -73,16 +90,13 @@ function CueFlight({ cue }: { cue: MomentCue }) {
     const to = momentRestTarget(cue.id);
     if (!to) return;
     placeCueTravel(cue.id);
-    const at = ({ x, y }: Pick<MomentSpot, "x" | "y">, scale: number) =>
-      ({ transform: `translate(${x - to.size / 2}px, ${y - to.size / 2}px) scale(${scale})` });
-    const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+    destination.current = to;
     flushSync(() => setPath({
       size: to.size,
-      frames: [at(from, from.size / to.size), at(middle, 1.25), at(to, 1)],
+      frames: flightFrames(from, to, to.size),
       duration: Math.max(1, cuePhaseLeftMs(cue.id) ?? CUE_PHASE_MS.travel),
     }));
   });
-  useCueAnimation(ref, path?.frames ?? null, { duration: path?.duration ?? CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)" });
   return (
     <div
       ref={ref}

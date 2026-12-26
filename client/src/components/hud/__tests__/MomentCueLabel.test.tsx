@@ -33,7 +33,7 @@ const original = {
   offsetWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!,
   animate: HTMLElement.prototype.animate,
 };
-interface FakeAnimation { target: Element; frames: Keyframe[]; duration: number; easing: string; playbackRate: number; cancel: () => void; pause: () => void }
+interface FakeAnimation { target: Element; frames: Keyframe[]; duration: number; easing: string; playbackRate: number; cancel: () => void; pause: () => void; effect: { setKeyframes: (frames: Keyframe[]) => void } }
 const animations: FakeAnimation[] = [];
 let reduced = false;
 /** Frames wait here until a test draws one, so it can change the layout before that. */
@@ -65,8 +65,9 @@ beforeEach(() => {
   });
   animations.length = 0;
   HTMLElement.prototype.animate = (function animate(this: HTMLElement, keyframes: Keyframe[], options?: number | KeyframeAnimationOptions) {
-    const animation = {
+    const animation: FakeAnimation = {
       target: this, frames: keyframes, playbackRate: 1, cancel: vi.fn(), pause: vi.fn(),
+      effect: { setKeyframes: (next) => { animation.frames = next; } },
       duration: typeof options === "number" ? options : Number(options?.duration ?? 0),
       easing: String(typeof options === "number" ? "linear" : options?.easing ?? "linear"),
     };
@@ -493,26 +494,44 @@ describe("a travelling cue", () => {
 });
 
 describe("big emblem placement", () => {
-  it("publishes the fixed phone initiative flight destination while the stack is still drawn", () => {
+  it("moves the phone initiative flight destination and its held label with the plate", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
-    el('<div data-player-hud="1" data-box="65 754 240 40"><div data-hud-plate data-box="65 754 220 40"></div></div>');
+    el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 240 40"><div data-hud-plate data-box="65 754 220 40"></div></div>');
     el('<div inert><div data-testid="stack-panel" data-box="0 580 390 174"></div></div>');
     render(<MomentCueLayer />);
-    mount({ phase: "travel", moment: "initiative", from: { seat: 0, spot: { x: 70, y: 60, size: 24 } } });
+    const from = { seat: 0, spot: { x: 70, y: 60, size: 24 } };
+    mount({ phase: "travel", moment: "initiative", from, queuedAt: performance.now() });
     settle();
     drawFrame();
     const target = momentRestTarget(1);
     expect(target).toEqual({ x: 175, y: 670, size: 72 });
     const flight = document.querySelector<HTMLElement>("[data-moment-flight='initiative']")!;
-    expect(animationOn(flight)?.frames.at(-1)?.transform).toBe("translate(139px, 634px) scale(1)");
+    const animation = animationOn(flight);
+    expect(animation?.frames.at(-1)?.transform).toBe("translate(139px, 634px) scale(1)");
+    move("[data-hud-plate]", "75 744 220 40");
+    drawFrame();
+    drawFrame();
+    expect(momentRestTarget(1)).toEqual({ x: 185, y: 660, size: 72 });
+    expect(animationOn(flight)).toBe(animation);
+    expect(animation?.frames.at(-1)?.transform).toBe("translate(149px, 624px) scale(1)");
+
+    mount({ phase: "label", moment: "initiative", from });
+    drawFrame();
+    expect(label()).toHaveStyle({ top: "624px" });
+    const appearance = animationOn(word());
+    expect(appearance).toBeDefined();
+    move("[data-hud-plate]", "75 734 220 40");
+    drawFrame();
+    expect(label()).toHaveStyle({ top: "614px" });
+    expect(animationOn(word())).toBe(appearance);
   });
 
   it("uses the full phone size and the same offset above a plate with creatures", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     el('<div data-permanent-card data-box="0 400 390 340"></div>');
-    const place = placePhoneSeatMoment(new DOMRect(65, 754, 240, 40), { width: 116, height: 28 });
+    const place = placePhoneSeatMoment(new DOMRect(65, 754, 240, 40), { width: 116, height: 28 }, "bottom");
     expect(place).toMatchObject({
       left: 127, top: 634, size: 72, originX: 58, originY: 36, stacked: true, showName: true,
     });
@@ -522,13 +541,21 @@ describe("big emblem placement", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     el('<div data-testid="turn-status-line" data-box="130 680 100 30">Your priority</div>');
-    expect(placePhoneSeatMoment(new DOMRect(65, 754, 240, 40), { width: 116, height: 28 })).toBeNull();
+    expect(placePhoneSeatMoment(new DOMRect(65, 754, 240, 40), { width: 116, height: 28 }, "bottom")).toBeNull();
   });
 
-  it("has no alternate rest spot above the modeled top opponent tab at 390 × 844", () => {
+  it("rests below an opponent tab and shifts inward only by the overflow", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
-    expect(placePhoneSeatMoment(new DOMRect(65, 104, 110, 40), { width: 116, height: 28 })).toBeNull();
+    expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent"))
+      .toMatchObject({ left: 274, top: 156, size: 72, originX: 58, originY: 36 });
+  });
+
+  it("leaves a priority panel in the fixed opponent spot uncovered", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el('<div data-action-button-panel data-box="300 160 90 30"></div>');
+    expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent")).toBeNull();
   });
 
   it("rests just below a top plate when the intervening controls are invisible", () => {
@@ -563,6 +590,28 @@ describe("big emblem placement", () => {
 });
 
 describe("the day/night big emblem", () => {
+  it.each([
+    { width: 390, height: 844, left: "150px", top: "634px" },
+    { width: 1280, height: 800, left: "116px", top: "682px" },
+  ])("shows the large cue above the spectator's bottom plate without a rendered hand at $width px", ({ width, height, left, top }) => {
+    vi.stubGlobal("innerWidth", width);
+    vi.stubGlobal("innerHeight", height);
+    useGameStore.setState({ gameMode: "spectate", gameState: buildGameState({ day_night: "Night" }) });
+    render(<>
+      <div data-player-hand />
+      <div data-player-hud="1" data-box="0 60 240 40" />
+      <div data-bottom-player-hud data-player-hud="0" data-box="0 744 390 50">
+        <div data-hud-plate data-box="95 754 200 40" />
+      </div>
+      <DayNightBadge />
+      <MomentCueLayer />
+    </>);
+    screen.getByRole("img", { name: "Night" }).setAttribute("data-box", "300 720 24 24");
+    show({ slot: "table", moment: "night" });
+    expect(label()).toHaveTextContent("Night");
+    expect(label()).toHaveStyle({ left, top });
+  });
+
   it("keeps the previous face while nightfall waits behind a seat cue", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Day" }) });
     render(<><DayNightBadge /><MomentCueLayer /></>);

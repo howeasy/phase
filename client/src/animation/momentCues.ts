@@ -35,6 +35,8 @@ export interface MomentCue {
   phase: CuePhase;
   running: boolean;
   queuedAt: number;
+  /** Total table playback when this cue joined the queue. */
+  tablePlaybackAtQueueMs?: number;
   /** The current run, renewed when a held cue plays again. */
   run?: { startedAt: number };
   /** The holder the art leaves, and where it was when the change was committed. */
@@ -118,6 +120,24 @@ const readEvents = new WeakSet<GameEvent>();
 const NIGHT_FADE_ID = 0;
 let lastId = 0;
 let owners = 0;
+
+// Seat cues still age while blocked by other seat cues. The table's ordered
+// face changes debit only the wall-clock time they actually occupy the queue.
+let tablePlaybackMs = 0;
+let tablePlaybackStartedAt: number | null = null;
+
+function tableTimeAt(now: number): number {
+  return tablePlaybackMs + (tablePlaybackStartedAt === null ? 0 : now - tablePlaybackStartedAt);
+}
+
+function syncTablePlayback(running: boolean, now: number): void {
+  if (running) {
+    tablePlaybackStartedAt ??= now;
+  } else {
+    tablePlaybackMs = tableTimeAt(now);
+    tablePlaybackStartedAt = null;
+  }
+}
 
 /** How long after the last dialog closes before held cues play. */
 export const DIALOG_SETTLE_MS = 250;
@@ -219,6 +239,7 @@ function pauseRunningCues(): void {
   const running = cues.filter((cue) => cue.running);
   if (running.length === 0) return;
   for (const cue of running) stopClock(cue.id);
+  syncTablePlayback(false, performance.now());
   if (running.some((cue) => cue.slot === "table" && !cue.arrived)) {
     stopClock(NIGHT_FADE_ID);
     useMomentCues.setState({ nightFade: null });
@@ -332,9 +353,11 @@ function startWaiting(): void {
   if (useCueHold.getState().held) return;
   const { cues } = useMomentCues.getState();
   const now = performance.now();
-  const latest = now - LATE_CUE_MS * Math.max(1, cuePace());
+  const ageLimit = LATE_CUE_MS * Math.max(1, cuePace());
+  const tableTime = tableTimeAt(now);
   // Every queued table transition supplies the previous face for the next flip.
-  const kept = cues.filter((cue) => cue.running || cue.slot === "table" || cue.playAfterHold || cue.queuedAt >= latest);
+  const kept = cues.filter((cue) => cue.running || cue.slot === "table" || cue.playAfterHold
+    || now - cue.queuedAt - (tableTime - (cue.tablePlaybackAtQueueMs ?? tableTime)) <= ageLimit);
   let busy = kept.some((cue) => cue.running);
   const started: number[] = [];
   const next = kept.map((cue) => {
@@ -344,6 +367,7 @@ function startWaiting(): void {
     const still = skipsDrawMotion() && (cue.phase === "travel" || cue.phase === "flip");
     return { ...cue, running: true, run: { startedAt: now }, phase: still ? "label" as const : cue.phase, armed: false, arrived: false };
   });
+  syncTablePlayback(next.some((cue) => cue.running && cue.slot === "table"), now);
   if (started.length === 0 && kept.length === cues.length) return;
   const table = next.some((cue) => started.includes(cue.id) && cue.slot === "table");
   const ms = skipsDrawMotion() ? REDUCED_FADE_MS : NIGHT_FADE_MS;
@@ -357,9 +381,10 @@ type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from" | "turnsOver"
 function queueCues(added: NewCue[]): void {
   if (added.length === 0) return;
   const queuedAt = performance.now();
+  const tablePlaybackAtQueueMs = tableTimeAt(queuedAt);
   useMomentCues.setState(({ cues }) => ({
     cues: [...cues, ...added.map((cue): MomentCue => ({
-      ...cue, id: ++lastId, running: false, queuedAt,
+      ...cue, id: ++lastId, running: false, queuedAt, tablePlaybackAtQueueMs,
       keepBadgeWhileQueued: cues.some((other) => (other.arrived || (!other.running && other.keepBadgeWhileQueued))
         && sameHomeBadge(other, cue)),
     }))],
@@ -381,6 +406,8 @@ export function cancelMomentCues(): void {
     settleTimer = null;
   }
   for (const id of [...clocks.keys()]) stopClock(id);
+  tablePlaybackMs = 0;
+  tablePlaybackStartedAt = null;
   const { cues, nightFade } = useMomentCues.getState();
   if (cues.length > 0 || nightFade) useMomentCues.setState({ cues: [], nightFade: null });
   syncHeld();
@@ -400,6 +427,7 @@ function releaseHeldCues(): void {
   const state = useGameStore.getState().gameState;
   if (!state) return;
   const { cues } = useMomentCues.getState();
+  const tablePlaybackAtQueueMs = tableTimeAt(closeAt);
   const groups = new Map<Moment, MomentCue[]>();
   for (const cue of cues) {
     if (cue.running || !MOMENTS[cue.moment].holder) continue;
@@ -418,7 +446,7 @@ function releaseHeldCues(): void {
     const spec = MOMENTS[cue.moment];
     const kept = coalesced.has(cue.id) ? coalesced.get(cue.id) : cue;
     if (!kept || (spec.holder && !spec.holds(state, kept.slot, kept.moment))) return [];
-    return [{ ...kept, queuedAt: closeAt, armed: false, playAfterHold: !spec.holder }];
+    return [{ ...kept, queuedAt: closeAt, tablePlaybackAtQueueMs, armed: false, playAfterHold: !spec.holder }];
   }) });
   startWaiting();
 }

@@ -49,7 +49,7 @@ const NAME = "[data-hud-name-row] > span[title], [data-seat-name], [data-opponen
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
 /** Cards and the stack panel: table space the big emblem must not rest over. */
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-testid='stack-panel'], [data-stack-entry]";
-const PHONE_CONTROLS = `button, [role='button'], [data-testid='turn-status-line'], ${LIFE}`;
+const PHONE_CONTROLS = `button, [role='button'], [data-action-button-panel], [data-testid='turn-status-line'], ${LIFE}`;
 
 export const BIG_SCALE = 2.5;
 const BIG_PHONE_SCALE = 3;
@@ -131,13 +131,29 @@ export function seatPlate(seat: PlayerId): HTMLElement | null {
 /** The table's badge when its host draws it twice: GamePage mounts a hidden copy on the phone's left dock. */
 const tableBadge = (designation: string): HTMLElement | null => firstRendered(`[data-designation="${designation}"]`);
 
-/** The seat's plate or the hand strip where a table cue stands before gliding to its badge. */
-export function momentRestAnchor(slot: CueSlot, phone: boolean): HTMLElement | null {
-  if (slot === "table") return firstRendered("[data-player-hand]");
-  const seat = seatPlate(slot);
-  if (!phone) return seat;
+interface RestAnchor {
+  element: HTMLElement;
+  side: "bottom" | "opponent" | "hand";
+}
+
+function innerPlate(seat: HTMLElement | null): HTMLElement | null {
   const plate = seat?.querySelector<HTMLElement>("[data-hud-plate]");
   return isShown(plate) ? plate : seat;
+}
+
+/** The rendered surface the large cue stands beside. The badge still owns the glide destination. */
+export function momentRestAnchor(slot: CueSlot, phone: boolean): RestAnchor | null {
+  if (slot === "table") {
+    const hand = firstRendered("[data-player-hand]");
+    if (hand) return { element: hand, side: "hand" };
+    const bottom = innerPlate(firstRendered("[data-bottom-player-hud]"));
+    return bottom && { element: bottom, side: "bottom" };
+  }
+  const seat = phone
+    ? firstRendered(`[data-opponent-strip] button[data-player-hud="${slot}"]`) ?? seatPlate(slot)
+    : seatPlate(slot);
+  const element = phone ? innerPlate(seat) : seat;
+  return element && { element, side: seat?.hasAttribute("data-bottom-player-hud") ? "bottom" : "opponent" };
 }
 
 /** Where `slot`'s badge for `moment` is: its home badge, the "+N" it is behind, or the place beside the life total it would take. */
@@ -181,9 +197,14 @@ function aboveAnchor(
   };
 }
 
-/** A single full-size, centered rest spot directly above the phone plate. */
-export function placePhoneSeatMoment(plate: DOMRect, name: BigSize): BigPlacement | null {
+/** A single full-size rest spot on the table side of the phone plate. */
+export function placePhoneSeatMoment(plate: DOMRect, name: BigSize, side: "bottom" | "opponent"): BigPlacement | null {
   const place = aboveAnchor(plate, name, PHONE_SEAT_SIZE_PX, BIG_CLEAR_PX, true);
+  if (side === "opponent") {
+    place.top = plate.bottom + BIG_CLEAR_PX;
+    // A tab can be narrower than the word. Shift only the overflow at the window edge.
+    place.left = Math.max(0, Math.min(place.left, window.innerWidth - place.width));
+  }
   const { left, top, width, height, size, originX } = place;
   if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
   const center = left + originX;
@@ -191,9 +212,16 @@ export function placePhoneSeatMoment(plate: DOMRect, name: BigSize): BigPlacemen
   const word = { left: center - name.width / 2, right: center + name.width / 2,
     top: top + size + BIG_GAP_PX, bottom: top + height };
   const blocked = drawnBoxes(PHONE_CONTROLS, (node) => visibleRect(node)).some((control) =>
-    [emblem, word].some((box) => box.left <= control.right && box.right >= control.left
-      && box.top <= control.bottom && box.bottom >= control.top));
+    [emblem, word].some((box) => box.left < control.right && box.right > control.left
+      && box.top < control.bottom && box.bottom > control.top));
   return blocked ? null : place;
+}
+
+/** The spectator's bottom plate stands in for an absent hand strip. */
+export function placeTableMomentAtPlate(spot: MomentSpot, plate: DOMRect, name: BigSize, phone: boolean): BigPlacement | null {
+  if (phone) return placePhoneSeatMoment(plate, name, "bottom");
+  const stacked = window.matchMedia?.("(max-width: 640px)")?.matches ?? false;
+  return aboveAnchor(plate, name, spot.size * BIG_SCALE, BIG_CLEAR_PX, stacked);
 }
 
 /** Day and night share the hand strip's spot; their badge only anchors the glide. */
