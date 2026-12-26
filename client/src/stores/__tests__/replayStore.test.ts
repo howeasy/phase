@@ -1,28 +1,44 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ReplayHeader } from "../../adapter/types";
+import { formatConfigFactory, gameStateFactory } from "../../test/factories/gameStateFactory";
 
 type Step = "initialize" | "loadReplay" | "header" | "seek";
 const STEPS: Step[] = ["initialize", "loadReplay", "header", "seek"];
 
-const h = vi.hoisted(() => ({
-  parkFirstAt: null as string | null,
-  release: null as null | (() => void),
-  built: [] as Array<Record<string, ReturnType<typeof vi.fn>>>,
+const h = vi.hoisted((): {
+  parkFirstAt: Step | null;
+  release: (() => void) | null;
+  built: Array<Record<Step | "dispose", ReturnType<typeof vi.fn>>>;
+} => ({
+  parkFirstAt: null,
+  release: null,
+  built: [],
 }));
 
 vi.mock("../../adapter/replay-adapter", () => ({
   ReplayAdapter: vi.fn().mockImplementation(function () {
     const index = h.built.length;
-    const step = <T,>(name: string, value: T) =>
+    const step = <T,>(name: Step, value: T) =>
       vi.fn(() =>
         index === 0 && h.parkFirstAt === name
           ? new Promise<T>((resolve) => { h.release = () => resolve(value); })
           : Promise.resolve(value),
       );
+    const formatConfig = formatConfigFactory.build();
+    const state = gameStateFactory.build({ format_config: formatConfig });
+    const header: ReplayHeader = {
+      format_config: formatConfig,
+      match_config: { match_type: "Bo1" },
+      player_count: state.players.length,
+      first_player: 0,
+      seed: 1,
+      deck_data: null,
+    };
     const adapter = {
       initialize: step("initialize", undefined),
       loadReplay: step("loadReplay", 3),
-      header: step("header", {}),
-      seek: step("seek", { players: [] }),
+      header: step("header", header),
+      seek: step("seek", state),
       dispose: vi.fn(),
     };
     h.built.push(adapter);
@@ -32,6 +48,7 @@ vi.mock("../../adapter/replay-adapter", () => ({
 
 import { useReplayStore } from "../replayStore";
 import { useGameStore } from "../gameStore";
+import { useMultiplayerStore } from "../multiplayerStore";
 import { useUiStore } from "../uiStore";
 
 const flush = async () => {
@@ -44,6 +61,7 @@ describe("replayStore.loadReplay currency", () => {
     h.built.length = 0;
     h.parkFirstAt = null;
     h.release = null;
+    useMultiplayerStore.setState({ playerNames: new Map(), opponentDisplayName: null });
   });
 
   it.each(STEPS)("unload() while the load is parked in %s disposes the adapter and publishes nothing", async (parked) => {
@@ -81,6 +99,21 @@ describe("replayStore.loadReplay currency", () => {
     expect(useReplayStore.getState().adapter).toBe(current);
     expect(useGameStore.getState().adapter).toBe(current);
     expect(useGameStore.getState().gameId).toBe("replay");
+  });
+
+  it("publishes a replay without the previous game's player names", async () => {
+    useMultiplayerStore.setState({
+      playerNames: new Map([[0, "Ada"], [1, "Grace"]]),
+      opponentDisplayName: "Grace",
+    });
+
+    await useReplayStore.getState().loadReplay("{}");
+
+    expect(useGameStore.getState()).toMatchObject({ gameId: "replay", gameMode: "spectate" });
+    expect(useMultiplayerStore.getState()).toMatchObject({
+      playerNames: new Map(),
+      opponentDisplayName: null,
+    });
   });
 });
 
