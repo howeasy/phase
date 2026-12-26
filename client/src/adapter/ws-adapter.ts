@@ -1,5 +1,6 @@
 import type { DeckListData } from "../multiplayer/seatTypes";
 import { PROTOCOL_VERSION, LOBBY_PROTOCOL_VERSION, MIN_SUPPORTED_LOBBY_PROTOCOL as MIN_SUPPORTED_SERVER_LOBBY_PROTOCOL } from "../generated/protocol-versions";
+import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { initializeLanCapabilities, isLanEndpoint } from "../services/lan";
 import { observeSocketDiagnostics, type SocketDiagnosticObserver } from "../services/socketDiagnostics";
 import { completeSocketDiagnostics, DIAGNOSTIC_HISTORY_LIMIT, type SocketReconnectOutcome } from "../services/troubleshooting";
@@ -55,6 +56,7 @@ import {
   type SetupConfirmationOutcome,
   type SetupFrameMessage,
 } from "../services/setupConfirmation";
+import { spectatorHandshakeBackoff } from "../services/spectatorHandshake";
 import i18n from "i18next";
 import { isValidWebSocketUrl, mixedContentBlockReason } from "../services/serverDetection";
 import type { FullSessionKey, WsSessionData } from "../services/multiplayerSession";
@@ -140,6 +142,29 @@ function terminalReplyDelivery(data: unknown): FullTerminalDelivery | null {
     throw new Error("Malformed terminal delivery");
   }
   return delivery;
+}
+
+/**
+ * The awaited-seat list a follow-up frame carries, total over JSON input:
+ * `null` when any entry is malformed, so a bad list never replaces the last one.
+ */
+function awaitedSeats(value: unknown): { playerId: PlayerId; graceSeconds: number }[] | null {
+  if (!Array.isArray(value)) return null;
+  const seats: { playerId: PlayerId; graceSeconds: number }[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const player = "player" in entry ? entry.player : undefined;
+    const grace = "grace_seconds" in entry ? entry.grace_seconds : undefined;
+    if (
+      typeof player !== "number" || !Number.isInteger(player)
+      || player < 0 || player >= SPECTATOR_PLAYER_ID
+    ) return null;
+    // The server sends a u32, and one deadline per seat.
+    if (typeof grace !== "number" || !Number.isInteger(grace) || grace < 0 || grace > 0xffff_ffff) return null;
+    if (seats.some((seat) => seat.playerId === player)) return null;
+    seats.push({ playerId: player, graceSeconds: grace });
+  }
+  return seats;
 }
 
 export async function bootstrapFullTerminalDelivery(
@@ -1628,8 +1653,9 @@ export type WsAdapterEvent =
   | { type: "passwordRequired"; gameCode: string }
   | { type: "waitingForOpponent" }
   | { type: "opponentJoined"; opponentName?: string }
-  | { type: "opponentDisconnected"; graceSeconds: number }
+  | { type: "opponentDisconnected" }
   | { type: "opponentReconnected" }
+  | { type: "awaitedSeats"; seats: { playerId: PlayerId; graceSeconds: number }[] }
   | { type: "playerDisconnected"; playerId: PlayerId; graceSeconds: number }
   | { type: "playerReconnected"; playerId: PlayerId }
   | { type: "gamePaused"; disconnectedPlayer: PlayerId; timeoutSeconds: number }
@@ -2270,7 +2296,7 @@ export class WebSocketAdapter implements EngineAdapter {
   }
 
   async initialize(): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
+    const initialization = new Promise<void>((resolve, reject) => {
       this.initResolve = resolve;
       this.initReject = reject;
 
@@ -2334,6 +2360,12 @@ export class WebSocketAdapter implements EngineAdapter {
       };
       void initializeConnection().catch((error: Error) => this.rejectInitialization(error));
     });
+    if (this.mode !== "spectate") return initialization;
+
+    const deadline = setTimeout(() => {
+      this.rejectInitialization(new AdapterError("WS_ERROR", "Timed out waiting for the watched game", true));
+    }, SETUP_CONFIRMATION_TIMEOUT_MS);
+    return initialization.finally(() => clearTimeout(deadline));
   }
 
   /**
@@ -2494,19 +2526,8 @@ export class WebSocketAdapter implements EngineAdapter {
     // then the previous socket (if still current) keeps its own binding, and
     // this attachment's supersession is tracked by `preparation` alone.
     const bootstrap = this.stateCodec.begin();
-    try {
-      // Only explicit providers prepare before dialing. The shared default
-      // races capability discovery without delaying socket creation.
-      const provider = this.stateCodec.selectProvider(this.stateCodecProvider);
-      const prepared = provider
-        ? await this.prepareStateCodecSession(provider, preparation.signal)
-        : { kind: "session" as const, session: null };
-      if (this.disposed || this.stateCodecPreparation !== preparation || prepared.kind === "aborted") {
-        if (prepared.kind === "session") prepared.session?.close();
-        if (this.stateCodecPreparation === preparation) this.socketOpening = false;
-        return;
-      }
-      socket = await openPhaseSocket(this.serverUrl, {
+    const open = (provider: StateCodecSessionProvider | null | undefined, session: StateCodecSession | null) =>
+      openPhaseSocket(this.serverUrl, {
         requireFull: true,
         socketFactory: this.nativeSocketOptions()?.socketFactory,
         signal: this.disposeAbort.signal,
@@ -2514,7 +2535,7 @@ export class WebSocketAdapter implements EngineAdapter {
         stateCodecSession: provider === undefined
           ? getSharedAdapter().openStateCodecSession("ifReady")
             .then((session) => this.stateCodec.selectLease(session))
-          : this.stateCodec.selectLease(prepared.session),
+          : this.stateCodec.selectLease(session),
         stateCodecBootstrap: () => this.stateCodec.status(bootstrap, this.ws, this.disposed),
         onStateCodecRecovery: (state) => this.stateCodec.handleRecovery(
           bootstrap, state, this.ws, this.disposed,
@@ -2537,6 +2558,31 @@ export class WebSocketAdapter implements EngineAdapter {
         },
         onFrameSent: () => diagnostics?.didSend(),
       });
+    const backoff = this.mode === "spectate" && !this.reconnectInFlight
+      ? spectatorHandshakeBackoff(preparation.signal)
+      : undefined;
+    try {
+      while (true) {
+        // Only explicit providers prepare before dialing. The shared default
+        // races capability discovery without delaying socket creation.
+        const provider = this.stateCodec.selectProvider(this.stateCodecProvider);
+        const prepared = provider
+          ? await this.prepareStateCodecSession(provider, preparation.signal)
+          : { kind: "session" as const, session: null };
+        if (this.disposed || this.stateCodecPreparation !== preparation || prepared.kind === "aborted") {
+          if (prepared.kind === "session") prepared.session?.close();
+          if (this.stateCodecPreparation === preparation) this.socketOpening = false;
+          return;
+        }
+        try {
+          // Adopt the handshake without an extra promise-resolution turn.
+          socket = await open(provider, prepared.session);
+          break;
+        } catch (error) {
+          if (!backoff) throw error;
+          await backoff(error);
+        }
+      }
     } catch (err) {
       // A newer attachment owns the opening latch, the pending initialization
       // and the reconnect episode: this older handshake's failure is not theirs.
@@ -5060,13 +5106,19 @@ export class WebSocketAdapter implements EngineAdapter {
         break;
       }
 
-      case "OpponentDisconnected": {
-        const data = msg.data as { grace_seconds: number; full_key?: FullSessionKey };
+      case "AwaitedSeats": {
+        const data = (msg.data ?? {}) as { full_key?: FullSessionKey; seats?: unknown };
         if (!this.acceptFollowUpFullSessionKey(data.full_key)) break;
-        this.emit({
-          type: "opponentDisconnected",
-          graceSeconds: data.grace_seconds,
-        });
+        const seats = awaitedSeats(data.seats);
+        if (seats === null) break;
+        this.emit({ type: "awaitedSeats", seats });
+        break;
+      }
+
+      case "OpponentDisconnected": {
+        const data = (msg.data ?? {}) as { full_key?: FullSessionKey };
+        if (!this.acceptFollowUpFullSessionKey(data.full_key)) break;
+        this.emit({ type: "opponentDisconnected" });
         break;
       }
 
