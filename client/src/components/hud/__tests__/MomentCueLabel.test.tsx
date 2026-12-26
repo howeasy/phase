@@ -680,6 +680,21 @@ describe("big emblem placement", () => {
     expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent")).toBeNull();
   });
 
+  it.each([
+    '<button data-box="280 242 40 30">Collapse</button>',
+    '<span data-testid="stack-next-badge" data-box="280 242 40 20">Next</span>',
+  ])("allows an opponent initiative over the stack title and keeps its controls clear (%s)", (control) => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    const plate = new DOMRect(300, 104, 90, 40);
+    const name = { width: 116, height: 28 };
+    const panel = el('<div data-testid="stack-panel"><span data-box="277 238 50 20">Stack</span></div>');
+    expect(placePhoneSeatMoment(plate, name, "opponent", "initiative")).not.toBeNull();
+    const surface = el(control);
+    panel.append(surface);
+    expect(placePhoneSeatMoment(plate, name, "opponent", "initiative")).toBeNull();
+  });
+
   it("keeps the centered spot when a card's keyword button sits beneath the phone emblem", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);

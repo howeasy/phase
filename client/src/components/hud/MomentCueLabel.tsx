@@ -3,10 +3,11 @@ import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_EMBLEM_MS, REDUCED_FADE_MS, cuePhaseLeftMs, pauseCueLabel, placeCueLabel, startWaiting,
+  BIG_EMBLEM_MS, REDUCED_FADE_MS, cuePhaseLeftMs, pauseCueLabel, placeCueLabel,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
+import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { isArtLoaded, useDesignationTokenArt } from "../../hooks/useDesignationTokenArt.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
@@ -76,7 +77,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const seatColor = useSeatColor(slot === "table" ? null : slot);
   const holds = useGameStore((state) => {
     const game = state.gameState;
-    return game ? (slot === "table" && !cue.deferred) || spec.holds(game, slot, moment) : false;
+    return game ? slot === "table" || spec.holds(game, slot, moment) : false;
   });
   const outerRef = useRef<HTMLDivElement>(null);
   const emblemRef = useRef<HTMLSpanElement>(null);
@@ -135,7 +136,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     if (ringGeometry && ringGeometry === blockedRingGeometry.current) return;
     const next = host.side === "hand" ? placeTableMoment(spot, anchor, name, phone)
       : slot === "table" ? placeTableMomentAtPlate(spot, anchor, name, phone)
-      : phone ? placePhoneSeatMoment(anchor, name, host.side)
+      : phone ? placePhoneSeatMoment(anchor, name, host.side, moment)
       : ring ? placeClearBigMoment(spot, anchor, name, ring.keeps, ring.table)
       : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut());
     blockedRingGeometry.current = next ? null : ringGeometry;
@@ -155,11 +156,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   });
 
   useLayoutEffect(() => {
-    if (!cue.running) {
-      if (place && !blocked) startWaiting();
-      return;
-    }
-    if (phase !== "label") return;
+    if (!cue.running || phase !== "label") return;
     if (place && !blocked) placeCueLabel(id);
     else if (blocked) pauseCueLabel(id);
   }, [place, blocked, phase, id, cue.running]);
@@ -221,7 +218,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
           data-moment-cue={visible ? moment : undefined}
           data-moment-phase={phase}
           data-form={visible ? "big" : undefined}
-          className="pointer-events-none fixed z-[45] flex items-center text-left normal-case tracking-normal select-none"
+          className={`pointer-events-none fixed ${GAME_Z_LAYER.momentCue} flex items-center text-left normal-case tracking-normal select-none`}
           style={{
             left: place?.left ?? 0,
             top: place?.top ?? 0,

@@ -2,7 +2,7 @@ import { useLayoutEffect, type RefObject } from "react";
 import { create } from "zustand";
 
 import type { DayNight, GameEvent, GameState, PlayerId } from "../adapter/types.ts";
-import { momentRestTarget, momentSpot, type MomentSpot } from "../components/hud/momentPlacement.ts";
+import { momentSpot, type MomentSpot } from "../components/hud/momentPlacement.ts";
 import { useAnimationStore } from "../stores/animationStore.ts";
 import { type GameStore, useGameStore } from "../stores/gameStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
@@ -52,8 +52,6 @@ export interface MomentCue {
   reducedFold?: boolean;
   /** This badge was already revealed, by an earlier handoff or the wait limit. */
   keepBadgeWhileQueued?: boolean;
-  /** This cue yielded the playback slot while its pocket was blocked. */
-  deferred?: boolean;
   /** The Ring's level this cue reached in the update's event order. */
   level?: number;
   /** The home badge is new to its seat, so it is hidden until this cue lands. */
@@ -86,9 +84,8 @@ interface MomentCueState {
 
 export const useMomentCues = create<MomentCueState>(() => ({ cues: [], nightFade: null }));
 
-/** A deferred table emblem already played its flip and no longer owns the face. */
 export function useTableMomentCue(): MomentCue | undefined {
-  return useMomentCues((state) => state.cues.find((cue) => cue.slot === "table" && !cue.deferred));
+  return useMomentCues((state) => state.cues.find((cue) => cue.slot === "table"));
 }
 
 export function tableMomentFace(cue: MomentCue | undefined, committed: DayNight | null): DayNight | null {
@@ -176,12 +173,7 @@ function watchPocket(id: number): void {
   if (pocketWait?.id === id) return;
   pocketWait = { id, timer: setTimeout(() => {
     pocketWait = null;
-    const { cues } = useMomentCues.getState();
-    const blocked = cues.find((cue) => cue.id === id && cue.running);
-    if (!blocked) return;
-    useMomentCues.setState({ cues: cues.map((cue) => cue === blocked
-      ? { ...cue, running: false, deferred: true } : cue) });
-    startWaiting();
+    dropCues((cue) => cue.id === id && cue.running);
   }, CUE_WAIT_LIMIT_MS) };
 }
 
@@ -253,7 +245,7 @@ function pauseRunningCues(): void {
     useMomentCues.setState({ nightFade: null });
   }
   const first = (cue: MomentCue): CuePhase => {
-    if (cue.slot === "table") return cue.deferred ? "label" : "flip";
+    if (cue.slot === "table") return "flip";
     if (cue.from) return "travel";
     return cue.phase === "glow" ? "glow" : "label";
   };
@@ -368,14 +360,12 @@ export function travelStart(cue: MomentCue): MomentSpot | null {
  * Start the next cue when nothing is running. Every slot, the table's included,
  * shares one queue (including each cue's glide and tail), so two never overlap.
  * The night fade starts when the table's cue reaches the front, not before.
- * A deferred cue re-joins playback when its pocket is ready.
  */
 export function startWaiting(): void {
   if (useCueHold.getState().held) return;
   const { cues } = useMomentCues.getState();
   if (cues.some((cue) => cue.running)) return;
-  const first = cues.find((cue) => !cue.deferred || (cue.phase === "glow"
-    ? momentSpot(cue.slot, cue.moment) : momentRestTarget(cue.id)));
+  const first = cues[0];
   if (!first) return;
   const reduced = skipsDrawMotion();
   const still = reduced && (first.phase === "travel" || first.phase === "flip");
@@ -384,7 +374,7 @@ export function startWaiting(): void {
     phase: still ? "label" : first.phase, armed: false, arrived: false,
   };
   const next = cues.map((cue) => cue === first ? started : cue);
-  const table = started.slot === "table" && !started.deferred;
+  const table = started.slot === "table";
   const ms = reduced ? REDUCED_FADE_MS : NIGHT_FADE_MS;
   armPhaseClock(started);
   if (table) startClock(NIGHT_FADE_ID, ms);

@@ -131,9 +131,9 @@ describe("one cue", () => {
     play([monarch(1)], { monarch: 1 });
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     // The label clock starts only once the emblem is placed.
-    vi.advanceTimersByTime(10_000);
-    expect(shown()).toEqual([]);
-    clearPocket(cues()[0].id);
+    vi.advanceTimersByTime(1_999);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    expect(cues()[0].armed).toBeFalsy();
     placeLabels();
     vi.advanceTimersByTime(BIG_CUE_MS.label - 1);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
@@ -143,17 +143,15 @@ describe("one cue", () => {
     expect(cues()).toEqual([]);
   });
 
-  it("does not time out an unplaced label when the animation speed changes", () => {
+  it("keeps the wall-clock placement limit when the animation speed changes", () => {
     usePreferencesStore.setState({ animationSpeedMultiplier: 0.05 });
     play([monarch(1)], { monarch: 1 });
     vi.advanceTimersByTime(50);
     usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
-    vi.advanceTimersByTime(10_000);
-    clearPocket(cues()[0].id);
+    vi.advanceTimersByTime(1_949);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
-    placeLabels();
-    vi.advanceTimersByTime(BIG_CUE_MS.label * 0.5);
-    expect(shown()).toEqual([[1, "monarch", "fold"]]);
+    vi.advanceTimersByTime(1);
+    expect(cues()).toEqual([]);
   });
 
   it("resumes the rest of the label hold when its pocket clears again", () => {
@@ -162,8 +160,7 @@ describe("one cue", () => {
     placeCueLabel(id);
     vi.advanceTimersByTime(200);
     pauseCueLabel(id);
-    vi.advanceTimersByTime(10_000);
-    clearPocket(id);
+    vi.advanceTimersByTime(1_999);
     expect(shown()).toEqual([[1, "cityBlessing", "label"]]);
     placeCueLabel(id);
     vi.advanceTimersByTime(BIG_CUE_MS.label - 201);
@@ -212,12 +209,6 @@ describe("one cue", () => {
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([monarch(1)]);
     expect(shown()).toEqual([[1, "monarch", "glow"]]);
-    document.body.replaceChildren();
-    vi.advanceTimersByTime(2_000);
-    expect(shown()).toEqual([]);
-    drawPlates(SEATS);
-    startWaiting();
-    expect(shown()).toEqual([[1, "monarch", "glow"]]);
     finishGlow();
     expect(cues()).toEqual([]);
   });
@@ -239,8 +230,7 @@ describe("one cue", () => {
     expect(shown()).toEqual([["table", "night", "flip"]]);
     vi.advanceTimersByTime(CUE_PHASE_MS.flip);
     expect(shown()).toEqual([["table", "night", "label"]]);
-    vi.advanceTimersByTime(10_000);
-    clearPocket(cues()[0].id);
+    vi.advanceTimersByTime(1_999);
     expect(shown()).toEqual([["table", "night", "label"]]);
     placeLabels();
     vi.advanceTimersByTime(BIG_CUE_MS.label - 1);
@@ -396,8 +386,7 @@ describe("several cues", () => {
   it("opens the label in place when the renderer cannot place the flight", () => {
     commit(board({ initiative: 3 }), []);
     play([initiative(0)], { initiative: 0 });
-    vi.advanceTimersByTime(10_000);
-    clearPocket(cues()[0].id);
+    vi.advanceTimersByTime(1_999);
     expect(shown()).toEqual([[0, "initiative", "travel"]]);
     skipCueTravel(cues()[0].id);
     expect(cues()[0]).toMatchObject({ phase: "label", from: undefined });
@@ -523,7 +512,7 @@ describe("several cues", () => {
     expect(shown()).toEqual([[2, "initiative", "label"]]);
   });
 
-  it("reveals overdue badges and lets a night flip pass a blocked cue that still plays later", () => {
+  it("reveals the overdue badge, drops the blocked cue, and starts the next cue", () => {
     play([monarch(1), dayNight("Night")], { monarch: 1, day_night: "Night" });
     const { id } = cues()[0];
     vi.advanceTimersByTime(1_999);
@@ -531,20 +520,14 @@ describe("several cues", () => {
     expect(cues()[0].keepBadgeWhileQueued).toBeFalsy();
     vi.advanceTimersByTime(1);
     expect(shown()).toEqual([["table", "night", "flip"]]);
-    expect(cues()[0]).toMatchObject({ id, running: false, keepBadgeWhileQueued: true });
+    expect(cues().some((cue) => cue.id === id), "no cue remains to hide the monarch badge").toBe(false);
 
     vi.advanceTimersByTime(CUE_PHASE_MS.flip);
     placeLabels();
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
-    vi.advanceTimersByTime(10_000);
-    expect(shown()).toEqual([]);
-    expect(cues().map((cue) => cue.id)).toEqual([id]);
-
+    // A late clear pocket and placement callback cannot bring back the expired emblem.
     clearPocket(id);
-    expect(shown()).toEqual([[1, "monarch", "label"]]);
-    expect(cues()[0].keepBadgeWhileQueued).toBe(true);
-    placeLabels();
-    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    placeCueLabel(id);
     expect(cues()).toEqual([]);
   });
 });

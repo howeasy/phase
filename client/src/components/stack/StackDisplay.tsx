@@ -1090,7 +1090,7 @@ export function StackDisplay({
                 <span className="text-[11px] font-semibold uppercase tracking-[0.24em] text-gray-400">
                   {t("stack.title")}
                 </span>
-                <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200">
+                <span data-stack-count className="rounded-full bg-cyan-500/15 px-2 py-0.5 text-[10px] font-semibold text-cyan-200">
                   {liveStack.length}
                 </span>
               </div>

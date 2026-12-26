@@ -38,6 +38,8 @@ export interface FrameSample {
   word: WordSample | null;
   glow: Drawn | null;
   flight: Drawn | null;
+  /** Root stacking levels while the permanent arrives during the label. */
+  arrivalLayers?: { cue: number; card: number };
   /** The rendered seat plate on the other side of the cue's resting gap. */
   plate: Box | null;
   /** The hand strip the table cue stands above. */
@@ -45,7 +47,7 @@ export interface FrameSample {
   /** The browser found a target underneath the emblem, outside the cue subtree. */
   hitsUnderEmblem: boolean;
   /** Painted surfaces during a phone or desktop Ring hold, or at the first fully visible frame of other desktop rows. */
-  pocketSurfaces?: { surface: string; box: Box }[];
+  pocketSurfaces?: { surface: string; box: Box; stackControl?: "button" | "next" }[];
   /** The row's home badge, when one is laid out (even while the cue still hides it). */
   badge: Drawn | null;
   /** Home badges drawn visibly on screen this frame. */
@@ -166,15 +168,30 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         emblem.box.left + emblem.box.width / 2, emblem.box.top + emblem.box.height / 2,
       ) : null;
       let pocketSurfaces: FrameSample["pocketSurfaces"];
+      let arrivalLayers: FrameSample["arrivalLayers"];
+      if (spec.moment === "dungeonCompleted" && cue && phase === "label"
+        && emblem?.onScreen && emblem.opacity > 0 && word?.onScreen && word.opacity > 0) {
+        const card = document.querySelector("[data-board-card-flight='resolve-permanent']:not([data-board-card-still])");
+        if (card && laidOut(card) && opacityOf(card) > 0 && intersectsViewport(boxOf(card))) {
+          const rootLayer = (node: Element): number => {
+            while (node.parentElement && node.parentElement !== document.body) node = node.parentElement;
+            return Number(getComputedStyle(node).zIndex);
+          };
+          arrivalLayers = { cue: rootLayer(cue), card: rootLayer(card) };
+        }
+      }
       const fullyDrawn = emblem?.onScreen && emblem.opacity >= 0.99 && word?.onScreen && word.opacity >= 0.9;
       const sampleHold = spec.phone || spec.moment === "ringTemptsYou";
       if (plate && (sampleHold ? phase === "label" : !sampledPocket && fullyDrawn)) {
         sampledPocket = true;
-        const selector = spec.phone
+        let selector = spec.phone
           ? "[data-action-button-panel], [data-mobile-action-right] :is(button, [role='button']), "
             + "[data-testid='turn-status-line'], [data-testid='priority-mode-chips'], "
             + "[data-hand-chip], [data-hand-organizer], [data-hand-raise-target], [data-life-total], [data-testid^='horde-clock-']"
           : "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-command-card], [data-zone-fan-card], [data-held-hand-card], [data-stack-entry], button, [data-testid='stack-panel']";
+        if (spec.phone && spec.moment === "initiative" && spec.slot !== 0) {
+          selector += ", [data-testid='stack-panel'] :is(button, [role='button'], [data-stack-count], [data-stack-pile-scroller], [data-testid='stack-next-badge'])";
+        }
         pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap((node) => {
           if (!laidOut(node) || opacityOf(node) === 0) return [];
           const rect = node.getBoundingClientRect();
@@ -201,7 +218,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
           const surface = node.getAttribute("aria-label") || node.title || node.dataset.testid
             || node.querySelector("img[alt]")?.getAttribute("alt") || node.textContent?.trim()
             || `${node.tagName} ${node.dataset.objectId ?? ""}`.trim();
-          return [{ surface, box }];
+          const stackControl = node.matches("[data-testid='stack-next-badge']") ? "next"
+            : node.matches("[data-testid='stack-panel'] :is(button, [role='button'])") ? "button" : undefined;
+          return [{ surface, box, stackControl }];
         });
       }
       const designations = drawn(Array.from(document.querySelectorAll<HTMLElement>("[data-designation]")));
@@ -214,6 +233,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         word,
         glow: glowNode ? sampleDrawn(glowNode) : null,
         flight: flightNode ? sampleDrawn(flightNode) : null,
+        arrivalLayers,
         plate: plate ? boxOf(plate) : null,
         handStrip: handStrip ? boxOf(handStrip) : null,
         hitsUnderEmblem: hit !== null && !cue?.contains(hit),

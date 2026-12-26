@@ -113,18 +113,24 @@ function expectPhoneRest(rest: FrameSample, opponent: boolean, viewportWidth: nu
   expect(rest.hitsUnderEmblem, "hit testing at the emblem reaches the surface underneath").toBe(true);
 }
 
-function expectPhoneHold(frames: FrameSample[], rest: FrameSample, opponent: boolean, viewportWidth: number): void {
+function expectPhoneHold(frames: FrameSample[], rest: FrameSample, scene: MomentScene, viewportWidth: number): void {
   const start = frames.indexOf(rest);
   const fold = frames.findIndex((frame, index) => index > start && frame.phase === "fold");
   expect(fold, "the cue stays up through the hold and reaches the fold").toBeGreaterThan(start + 1);
   const hold = frames.slice(start, fold);
+  if (scene.kind === "initiative" && scene.slot !== 0) {
+    expect(hold.some(({ pocketSurfaces }) =>
+      (pocketSurfaces?.filter(({ stackControl }) => stackControl === "button").length ?? 0) >= 2
+      && pocketSurfaces?.some(({ stackControl }) => stackControl === "next")),
+    "the live stack buttons and Next mark are sampled during the opponent's initiative hold").toBe(true);
+  }
   expect(hold.at(-1)!.time - rest.time, "clearance is sampled across the hold").toBeGreaterThan(1_200);
   for (const frame of hold) {
     expect(frame.phase, "the label remains mounted throughout the hold").toBe("label");
     expect(frame.emblem?.onScreen && frame.word?.onScreen, "the full cue stays visible through the hold").toBe(true);
     expect(frame.emblem!.opacity).toBeGreaterThanOrEqual(0.99);
     expect(frame.word!.opacity).toBeGreaterThanOrEqual(0.9);
-    expectPhoneRest(frame, opponent, viewportWidth);
+    expectPhoneRest(frame, scene.slot !== 0, viewportWidth);
     expectRestClear(frame, true);
   }
 }
@@ -378,12 +384,19 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
+  if (row.kind === "dungeonCompleted") {
+    const arrivals = frames.flatMap(({ arrivalLayers }) => arrivalLayers ? [arrivalLayers] : []);
+    expect(arrivals.length, "Grizzly Bears is in flight while the emblem and word are visible").toBeGreaterThan(0);
+    for (const { cue, card } of arrivals) {
+      expect(cue, "the emblem and word paint above the arriving card").toBeGreaterThan(card);
+    }
+  }
   if (expected.landing !== "glow") {
     const rest = frames[firstSteady(frames, labelledFrame(frames, expected), touch && scene.slot !== "table")]!;
     try {
       if (scene.slot === "table") expectTableRest(rest, touch);
       else {
-        if (touch) expectPhoneHold(frames, rest, scene.slot !== 0, page.viewportSize()!.width);
+        if (touch) expectPhoneHold(frames, rest, scene, page.viewportSize()!.width);
         else if (row.kind === "ringTemptsYou") expectDesktopRingHold(frames, rest);
         else expectRestClear(rest, false);
       }

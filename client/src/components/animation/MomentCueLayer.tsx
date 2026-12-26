@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, finishCueTravel, hidesNewBadge, placeCueGlow, reportCueTravelPocket, skipCueTravel, startMomentCues, startWaiting,
+  CUE_PHASE_MS, finishCueTravel, hidesNewBadge, placeCueGlow, reportCueTravelPocket, skipCueTravel, startMomentCues,
   travelStart, useMomentCueHeld, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
@@ -36,9 +36,8 @@ export function MomentCueLayer() {
   const all = useMomentCues((state) => state.cues);
   const held = useMomentCueHeld();
   const cues = all.filter((cue) => cue.running);
-  const measuring = all.filter((cue) => cue.running || (cue.deferred && !held));
   const travelling = cues.filter((cue) => cue.phase === "travel");
-  const glowing = measuring.filter((cue) => cue.phase === "glow");
+  const glowing = cues.filter((cue) => cue.phase === "glow");
   // Dialogs reveal seat badges. A newly gained table badge waits for its first handoff.
   // A cue queued for the same home badge leaves it revealed once its predecessor lands.
   const hidden = all.filter((cue) => (!held || cue.slot === "table")
@@ -47,9 +46,9 @@ export function MomentCueLayer() {
   const hasLayer = hidden.length + travelling.length + glowing.length > 0;
   return (
     <>
-      {measuring.map((cue) => <SeatMomentLabel key={cue.id} cue={cue} />)}
+      {cues.map((cue) => <SeatMomentLabel key={cue.id} cue={cue} />)}
       {hasLayer && createPortal(
-        <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.handDrag}`}>
+        <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.momentCue}`}>
           {hidden.map((cue) => {
             const home = MOMENTS[cue.moment].home!;
             const scope = cue.slot === "table" ? "" : `[data-player-hud="${cue.slot}"] `;
@@ -140,10 +139,8 @@ function CueGlow({ cue }: { cue: MomentCue }) {
   });
   useCueAnimation(ref, cue.running && spot ? (reduced ? STILL_GLOW : GLOW) : null, { duration: CUE_PHASE_MS.glow, easing: "ease-out" });
   useLayoutEffect(() => {
-    if (!spot) return;
-    if (cue.running) placeCueGlow(cue.id);
-    else startWaiting();
-  }, [spot, cue.id, cue.running]);
+    if (spot) placeCueGlow(cue.id);
+  }, [spot, cue.id]);
   if (!spot || !cue.running) return null;
   return (
     <div

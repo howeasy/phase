@@ -56,6 +56,8 @@ const PHONE_CONTROLS = [
   "[data-testid='turn-status-line']", "[data-testid='priority-mode-chips']",
   "[data-hand-chip]", "[data-hand-organizer]", "[data-hand-raise-target]", LIFE,
 ].join(", ");
+// An opponent's initiative may overlap the stack header's title and background.
+const PHONE_INITIATIVE_STACK_KEEPS = "[data-testid='stack-panel'] :is(button, [role='button'], [data-stack-count], [data-stack-pile-scroller], [data-testid='stack-next-badge'])";
 
 export const BIG_SCALE = 2.5;
 const BIG_PHONE_SCALE = 3;
@@ -246,7 +248,9 @@ function clippedSurfaceRect(node: Element): DOMRect {
 }
 
 /** A single full-size rest spot on the table side of the phone plate. */
-export function placePhoneSeatMoment(plate: DOMRect, name: BigSize, side: "bottom" | "opponent"): BigPlacement | null {
+export function placePhoneSeatMoment(
+  plate: DOMRect, name: BigSize, side: "bottom" | "opponent", moment?: Moment,
+): BigPlacement | null {
   const place = aboveAnchor(plate, name, PHONE_SEAT_SIZE_PX, BIG_CLEAR_PX, true);
   if (side === "opponent") {
     place.top = plate.bottom + BIG_CLEAR_PX;
@@ -259,7 +263,9 @@ export function placePhoneSeatMoment(plate: DOMRect, name: BigSize, side: "botto
   const emblem = { left: center - size / 2, right: center + size / 2, top, bottom: top + size };
   const word = { left: center - name.width / 2, right: center + name.width / 2,
     top: top + size + BIG_GAP_PX, bottom: top + height };
-  const blocked = drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect).some((control) =>
+  const keeps = side === "opponent" && moment === "initiative"
+    ? `${PHONE_CONTROLS}, ${PHONE_INITIATIVE_STACK_KEEPS}` : PHONE_CONTROLS;
+  const blocked = drawnBoxes(keeps, clippedSurfaceRect).some((control) =>
     [emblem, word].some((box) => box.left < control.right && box.right > control.left
       && box.top < control.bottom && box.bottom > control.top));
   return blocked ? null : place;

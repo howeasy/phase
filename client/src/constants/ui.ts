@@ -62,6 +62,8 @@ export const GAME_Z_LAYER = {
   boardOverlay: "z-[38]",
   dialogHost: "z-40",
   handDrag: "z-[45]",
+  /** Above the board's card flights (46), below modal surfaces. */
+  momentCue: "z-[47]",
   modal: "z-50",
   floatingOverlay: "z-[60]",
   mobileHeldCard: "z-[180]",
