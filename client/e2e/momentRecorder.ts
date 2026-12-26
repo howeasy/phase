@@ -34,9 +34,10 @@ export interface FrameSample {
   emblem: EmblemSample | null;
   word: WordSample | null;
   glow: Drawn | null;
+  flight: Drawn | null;
   /** The rendered seat plate or table badge that anchors the cue. */
   plate: Box | null;
-  /** Nearby painted surfaces, captured when the phone cue first opens. */
+  /** Nearby painted surfaces at the first fully visible rest frame. */
   pocketSurfaces?: { surface: string; box: Box }[];
   /** The row's home badge, when one is laid out (even while the cue still hides it). */
   badge: Drawn | null;
@@ -44,6 +45,7 @@ export interface FrameSample {
   badges: number;
   /** Every designation badge drawn visibly on screen this frame. */
   designations: number;
+  unrelatedDesignations: number;
 }
 
 export interface RecordSpec {
@@ -53,7 +55,6 @@ export interface RecordSpec {
   slot: number | "table";
   /** The home badge's data-designation, or null when the row has no badge. */
   designation: string | null;
-  phone?: boolean;
 }
 
 interface MomentRecorder {
@@ -94,6 +95,13 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
     const onScreen = (box: Box) => box.width > 0 && box.height > 0
       && box.left >= -0.5 && box.top >= -0.5
       && box.left + box.width <= window.innerWidth + 0.5 && box.top + box.height <= window.innerHeight + 0.5;
+    const intersectsViewport = (box: Box) => box.width > 0 && box.height > 0
+      && box.left < innerWidth && box.left + box.width > 0 && box.top < innerHeight && box.top + box.height > 0;
+    const sampleDrawn = (node: HTMLElement): Drawn => {
+      const box = boxOf(node);
+      const laid = laidOut(node);
+      return { box, opacity: laid ? opacityOf(node) : 0, onScreen: laid && onScreen(box) };
+    };
     const drawn = (nodes: HTMLElement[]) => nodes.filter((node) => {
       if (!laidOut(node) || opacityOf(node) <= 0.5) return false;
       const box = node.getBoundingClientRect();
@@ -113,6 +121,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const emblemNode = cue?.querySelector<HTMLElement>("[data-moment-emblem]") ?? null;
       const wordNode = cue?.querySelector<HTMLElement>("[data-moment-word]") ?? null;
       const glowNode = document.querySelector<HTMLElement>(`[data-moment-glow="${spec.moment}"]`);
+      const flightNode = document.querySelector<HTMLElement>(`[data-moment-flight="${spec.moment}"]`);
       let emblem: EmblemSample | null = null;
       if (emblemNode) {
         const box = boxOf(emblemNode);
@@ -131,53 +140,55 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         const laid = laidOut(wordNode);
         word = { box, opacity: laid ? opacityOf(wordNode) : 0, onScreen: laid && onScreen(box), text: (wordNode.textContent ?? "").trim() };
       }
-      let glow: Drawn | null = null;
-      if (glowNode) {
-        const box = boxOf(glowNode);
-        const laid = laidOut(glowNode);
-        glow = { box, opacity: laid ? opacityOf(glowNode) : 0, onScreen: laid && onScreen(box) };
-      }
-      const drawnBadges = drawn(badgeNodes());
-      const badgeNode = drawnBadges[0] ?? badgeNodes().find(laidOut) ?? null;
+      const homeNodes = badgeNodes();
+      const drawnBadges = drawn(homeNodes);
+      const badgeNode = drawnBadges[0] ?? homeNodes.find((node) => laidOut(node) && intersectsViewport(boxOf(node))) ?? null;
       const plateNodes = spec.slot === "table" ? [] : Array.from(document.querySelectorAll<HTMLElement>(`[data-player-hud="${spec.slot}"]`));
-      const plates = drawn(plateNodes);
+      const plates = plateNodes.filter((node) => laidOut(node) && opacityOf(node) > 0 && intersectsViewport(boxOf(node)));
       const plate = spec.slot === "table" ? badgeNode : plates.find((node) => node.tagName === "DIV") ?? plates[0];
       const plateBox = plate ? boxOf(plate) : null;
       let pocketSurfaces: FrameSample["pocketSurfaces"];
-      if (spec.phone && cue && plateBox && !sampledPocket) {
+      if (plateBox && !sampledPocket && emblem?.onScreen && emblem.opacity >= 0.99 && word?.onScreen && word.opacity >= 0.9) {
         sampledPocket = true;
-        const selector = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-testid='stack-panel'], [data-stack-entry], button, [data-player-bar-slot]";
+        const selector = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-command-card], [data-zone-fan-card], [data-held-hand-card], [data-stack-entry], button, [data-testid='stack-panel']";
         pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap((node) => {
-          const box = boxOf(node);
-          if (!laidOut(node) || opacityOf(node) === 0 || box.width <= 0 || box.height <= 0
-            || box.left + box.width <= 0 || box.left >= innerWidth
-            || box.top + box.height < plateBox.top - 160 || box.top > plateBox.top + plateBox.height + 160) return [];
-          const marker = node.getAttributeNames().find((name) => /^data-(permanent-card|hand-card|drawer-card|opponent-hand-card|stack-entry|player-bar-slot)$/.test(name));
+          if (!laidOut(node) || opacityOf(node) === 0) return [];
+          const rect = node.getBoundingClientRect();
+          let { left, top, right, bottom } = rect;
+          for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+            const style = getComputedStyle(parent);
+            if (style.display === "contents" || (style.overflowX === "visible" && style.overflowY === "visible")) continue;
+            const clip = parent.getBoundingClientRect();
+            if (style.overflowX !== "visible") { left = Math.max(left, clip.left); right = Math.min(right, clip.right); }
+            if (style.overflowY !== "visible") { top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom); }
+          }
+          const box = { left, top, width: right - left, height: bottom - top };
+          if (!intersectsViewport(box)) return [];
           const surface = node.getAttribute("aria-label") || node.title || node.dataset.testid
-            || (marker ? `${marker} ${node.getAttribute(marker) || node.dataset.objectId || ""}`.trim() : node.tagName);
+            || node.querySelector("img[alt]")?.getAttribute("alt") || node.textContent?.trim()
+            || `${node.tagName} ${node.dataset.objectId ?? ""}`.trim();
           return [{ surface, box }];
         });
       }
-      let badge: Drawn | null = null;
-      if (badgeNode) {
-        const box = boxOf(badgeNode);
-        badge = { box, opacity: opacityOf(badgeNode), onScreen: laidOut(badgeNode) && onScreen(box) };
-      }
+      const designations = drawn(Array.from(document.querySelectorAll<HTMLElement>("[data-designation]")));
       return {
         time: performance.now(),
         cue: cue !== null,
         emblem,
         word,
-        glow,
+        glow: glowNode ? sampleDrawn(glowNode) : null,
+        flight: flightNode ? sampleDrawn(flightNode) : null,
         plate: plateBox,
         pocketSurfaces,
-        badge,
+        badge: badgeNode ? sampleDrawn(badgeNode) : null,
         badges: drawnBadges.length,
-        designations: drawn(Array.from(document.querySelectorAll<HTMLElement>("[data-designation]"))).length,
+        designations: designations.length,
+        unrelatedDesignations: designations.filter((node) => node.dataset.designation !== spec.designation).length,
       };
     };
     const recorder: MomentRecorder = { frames, stop: () => { running = false; } };
     window.__momentFrames = recorder;
+    frames.push(sample());
     const tick = () => {
       if (!running) return;
       frames.push(sample());

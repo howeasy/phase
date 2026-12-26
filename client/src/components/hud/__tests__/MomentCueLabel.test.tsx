@@ -494,6 +494,30 @@ describe("a travelling cue", () => {
 });
 
 describe("big emblem placement", () => {
+  it("waits for the phone stack to clear before publishing the initiative flight's destination", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el('<div data-player-hud="1" data-box="65 754 240 40"></div>');
+    el('<div data-hand-card data-box="0 794 390 50"></div>');
+    const leaving = el('<div inert><div data-testid="stack-panel" data-box="0 580 390 174"></div></div>');
+    render(<MomentCueLayer />);
+    const source = el('<div data-player-hud="0" data-box="20 40 100 40"></div>');
+    mount({ phase: "travel", moment: "initiative", from: { seat: 0, spot: null } });
+    settle();
+    const flight = document.querySelector<HTMLElement>("[data-moment-flight='initiative']")!;
+    expect(momentRestTarget(1)).toBeNull();
+    expect(animationOn(flight)).toBeUndefined();
+    source.parentElement!.remove();
+    leaving.remove();
+    drawFrame();
+    drawFrame();
+    const target = momentRestTarget(1);
+    expect(target).not.toBeNull();
+    expect(target!.y).toBeLessThan(754);
+    expect(animationOn(flight)?.frames.at(-1)?.transform)
+      .toBe(`translate(${target!.x - target!.size / 2}px, ${target!.y - target!.size / 2}px) scale(1)`);
+  });
+
   it("waits for a resolved phone stack to clear the plate pocket before freezing the cue", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
@@ -544,6 +568,34 @@ describe("big emblem placement", () => {
     expect(plate.top - bottom).toBeLessThanOrEqual(24);
   });
 
+  it("keeps the word next to a crowded phone plate and chooses the smaller obstruction", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    const plate = new DOMRect(0, 730, 390, 40);
+    const cardRow = new DOMRect(0, 608, 390, 118);
+    const controlRow = new DOMRect(0, 812, 390, 32);
+    const place = placeBigMoment(
+      { x: 195, y: 750, size: 24 }, plate, { width: 120, height: 28 }, [controlRow], [cardRow], true,
+    );
+    expect(place).toMatchObject({ showName: true });
+    expect(place!.top).toBeGreaterThanOrEqual(plate.bottom);
+    expect(place!.top + place!.height).toBeLessThanOrEqual(controlRow.top);
+  });
+
+  it("chooses the adjacent side with the least coverage when the phone has no clear pocket", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    const plate = new DOMRect(0, 730, 390, 40);
+    const cards = new DOMRect(0, 640, 390, 90);
+    const hand = new DOMRect(0, 800, 390, 44);
+    const place = placeBigMoment(
+      { x: 195, y: 750, size: 24 }, plate, { width: 120, height: 28 }, [hand], [cards], true,
+    );
+    expect(place).toMatchObject({ stacked: false, showName: true });
+    expect(place!.top).toBeGreaterThanOrEqual(plate.bottom);
+    expect(place!.top - plate.bottom).toBeLessThanOrEqual(24);
+  });
+
   it("reserves the veiled landing tile and the drawn hand's gap on a phone", () => {
     const landing = el('<div style="visibility:visible"><div data-permanent-card class="invisible" style="visibility:hidden" data-box="40 440 80 100"></div></div>');
     const hand = el('<div data-hand-card data-box="100 700 90 130"></div>');
@@ -553,6 +605,13 @@ describe("big emblem placement", () => {
       new DOMRect(100, hand.getBoundingClientRect().top - HAND_GAP_PX, 90, 130 + HAND_GAP_PX),
     ]);
     expect(momentKeepsOut(true)).toEqual([new DOMRect(100, 700 - HAND_GAP_PX, 90, 130 + HAND_GAP_PX)]);
+  });
+
+  it("reserves only the exposed part of a phone battlefield card in a scrolled row", () => {
+    const row = el('<div data-battlefield-row="creatures" style="overflow-y:auto" data-box="0 400 390 100"><div data-permanent-card data-box="80 470 70 90"></div></div>');
+    Object.defineProperties(row, { clientWidth: { value: 390 }, clientHeight: { value: 100 } });
+    expect(momentTableKeepsOut(true)).toEqual([new DOMRect(80, 470, 70, 30)]);
+    expect(momentTableKeepsOut()).toEqual([new DOMRect(80, 470, 70, 90)]);
   });
 
   it("rests just below a top plate when the intervening controls are invisible", () => {
@@ -654,6 +713,7 @@ describe("the day/night big emblem", () => {
     const badges = screen.getAllByRole("img", { name: "Night" });
     expect(badges).toHaveLength(2);
     badges[1].setAttribute("data-box", "800 100 24 24");
+    expect(badges[1]).toHaveClass("w-fit");
     expect(momentPlate("table", "night")).toBe(badges[1]);
     expect(momentSpot("table", "night")).toMatchObject({ x: 812, y: 112, size: 24 });
   });

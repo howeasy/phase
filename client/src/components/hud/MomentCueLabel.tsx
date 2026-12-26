@@ -3,7 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, REDUCED_FADE_MS, cuePhaseLeftMs, placeCueLabel, skipCueLabel,
+  BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, REDUCED_FADE_MS, cuePhaseLeftMs, placeCueLabel, skipCueLabel, skipCueTravel,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
@@ -98,14 +98,19 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
 
   useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
+  useLayoutEffect(() => { placementStarted.current = null; }, [phase]);
 
   useEachFrame(() => {
     if (place || failed.current) return;
     const now = performance.now();
     placementStarted.current ??= now;
     if (now - placementStarted.current >= BIG_PLACE_LIMIT_MS) {
-      failed.current = true;
-      skipCueLabel(id);
+      if (phone && phase === "travel") {
+        skipCueTravel(id);
+      } else {
+        failed.current = true;
+        skipCueLabel(id);
+      }
       return;
     }
     const host = momentPlate(slot, moment);
@@ -124,11 +129,11 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const wordBox = word.getBoundingClientRect();
     if (wordBox.width <= 0 || wordBox.height <= 0) return;
     const name = { width: wordBox.width, height: wordBox.height };
-    const waitForStack = phone && phase === "label"
-      && (cuePhaseLeftMs(id) ?? BIG_PLACE_LIMIT_MS - (now - placementStarted.current)) > STACK_EXIT_PLACEMENT_RESERVE_MS
+    const waitForStack = phone && (phase === "travel" || (phase === "label"
+      && (cuePhaseLeftMs(id) ?? BIG_PLACE_LIMIT_MS - (now - placementStarted.current)) > STACK_EXIT_PLACEMENT_RESERVE_MS))
       && momentStackIsLeaving();
     // Try the adjacent pocket while the stack is still drawn. If it is blocked,
-    // give the departing panel a chance to clear it before freezing a farther spot.
+    // give the departing panel a chance to clear it before freezing the flight target or label.
     const next = placeBigMoment(spot, plate, name, momentKeepsOut(phone), momentTableKeepsOut(phone), phone, waitForStack);
     if (!next) return;
     restTargets.set(id, { x: next.left + next.originX, y: next.top + next.originY, size: next.size });

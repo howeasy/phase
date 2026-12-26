@@ -26,6 +26,10 @@ export interface MomentScene {
   badgeValue?: number;
   /** The row's home badge is new to its seat, so the cue keeps it hidden until the emblem lands. */
   badgeNew: boolean;
+  /** The scene transfers a designation from another seat. */
+  incomingFlight?: boolean;
+  /** Accessible name of the trigger to resolve after the spell. */
+  followUp?: RegExp;
 }
 
 function staged(kind: string, name: string, slot: number | "table", board: BoardScene, extra: Partial<MomentScene> = {}): MomentScene {
@@ -39,11 +43,11 @@ const MONARCH_YOU: BoardScene = { seats: 2, stack: [0, "court of cunning"] };
 const RING_TEMPTED: BoardScene = { seats: 2, play: "birthday escape", battlefield: ["island"], creatures: [] };
 // A step that is neither the first nor the last: seat 0 at speed 1, Bolt deals 3 to seat 1, the trigger raises speed to
 // 2. The target keeps its 20 life: a lethal Bolt would end the 2-player game before the trigger resolves.
-const SPEED_STEP: BoardScene = { seats: 2, play: "lightning bolt", target: 1, speed: 1 };
+const SPEED_STEP: BoardScene = { seats: 2, play: "lightning bolt", target: "Ajani", speed: 1 };
 // Endrider Catalyzer enters with Start your engines!, so the state-based action sets seat 0's speed to 1.
 const SPEED_STARTED: BoardScene = { seats: 2, stack: [0, "endrider catalyzer"] };
 // Seat 0 starts at speed 3. Seat 1 survives Bolt at 17 life, so there's still a game in which to resolve the speed trigger.
-const SPEED_MAX: BoardScene = { seats: 2, play: "lightning bolt", target: 1, speed: 3 };
+const SPEED_MAX: BoardScene = { seats: 2, play: "lightning bolt", target: "Ajani", speed: 3 };
 // Two legendary Storied creatures are on the battlefield; The Celestus enters as the third historic permanent.
 const ENDURING_STORY: BoardScene = {
   seats: 2, stack: [0, "the celestus"], battlefield: ["thorin oakenshield", "bifur, melodic rider"],
@@ -58,9 +62,11 @@ const DUNGEON_COMPLETED: BoardScene = {
 /** One scene per row of the moment table, keyed by the row's name. */
 export const MOMENT_SCENES: Record<string, MomentScene> = {
   // monarch-you: seat 0 resolves Court of Cunning and becomes the monarch.
-  monarch: staged("monarch", "monarch-you", 0, MONARCH_YOU, { badgeNew: true }),
+  monarch: staged("monarch", "monarch-you", 0, MONARCH_YOU, { badgeNew: true, followUp: /^Court of Cunning,/ }),
   // initiative-you: seat 3 holds the initiative; seat 0 resolves Seasoned Dungeoneer and takes it.
-  initiative: staged("initiative", "initiative-you", 0, BIG_MOMENT_BOARDS.initiative, { badgeNew: true }),
+  initiative: staged("initiative", "initiative-you", 0, BIG_MOMENT_BOARDS.initiative, {
+    badgeNew: true, incomingFlight: true, followUp: /^Seasoned Dungeoneer,/,
+  }),
   // city-blessing: Twilight Prophet enters as seat 0's tenth permanent with Ascend.
   cityBlessing: staged("cityBlessing", "city-blessing", 0, BIG_MOMENT_BOARDS.blessingStack, { badgeNew: true }),
   // day-breaks: seat 0 activates The Celestus's ability while it is night.
@@ -70,11 +76,11 @@ export const MOMENT_SCENES: Record<string, MomentScene> = {
   // ring: Birthday Escape resolves with no creature on the board, so no Ring-bearer is chosen.
   ringTemptsYou: staged("ringTemptsYou", "ring", 0, RING_TEMPTED, { level: 1, badgeNew: true }),
   // speed: a speed step below max only glows the badge the player already has.
-  speed: staged("speed", "speed-step", 0, SPEED_STEP, { badgeValue: 2 }),
+  speed: staged("speed", "speed-step", 0, SPEED_STEP, { badgeValue: 2, followUp: /Start your engines!/i }),
   // speed-started: Endrider Catalyzer enters with Start your engines!, setting seat 0's speed to 1.
   speedStarted: staged("speedStarted", "speed-started", 0, SPEED_STARTED, { badgeValue: 1, badgeNew: true }),
   // speed-max: seat 0 starts at speed 3 and a Bolt's life loss raises it to max speed 4.
-  speedMax: staged("speedMax", "speed-max", 0, SPEED_MAX, { badgeValue: 4 }),
+  speedMax: staged("speedMax", "speed-max", 0, SPEED_MAX, { badgeValue: 4, followUp: /Start your engines!/i }),
   // enduring-story: The Celestus enters as the third historic permanent beside two Storied legendaries.
   enduringStory: staged("enduringStory", "enduring-story", 0, ENDURING_STORY, { badgeNew: true }),
   // dungeon-completed: Grizzly Bears resolves while the venture marker rests on Undercity's last room.

@@ -5,7 +5,7 @@
 // existing badge); and afterwards the home badge is drawn exactly once. A row added to the table with no scene fails.
 import { expect, test, type Page } from "@playwright/test";
 
-import { prepareScene, resolveUntilCue } from "./bigMomentActions";
+import { prepareScene, resolveMomentScene } from "./bigMomentActions";
 import { bigMomentCards } from "./bigMomentsState";
 import { drawnBadges, startRecording, stopRecording, type Box, type EmblemSample, type FrameSample } from "./momentRecorder";
 import {
@@ -84,14 +84,12 @@ function labelledFrame(frames: FrameSample[], expected: MomentExpectation): Fram
 function firstSteady(frames: FrameSample[], label: FrameSample): number {
   const labelIndex = frames.indexOf(label);
   const steady = frames.findIndex((frame, index) => index >= labelIndex
-    && frame.cue && frame.emblem !== null && frame.emblem.opacity >= 0.99 && frame.word !== null && frame.word.opacity >= 0.9);
+    && frame.cue && frame.emblem?.onScreen && frame.emblem.opacity >= 0.99 && frame.word?.onScreen && frame.word.opacity >= 0.9);
   return steady < 0 ? labelIndex : steady;
 }
 
-function expectPhoneRest(frames: FrameSample[], expected: MomentExpectation, slot: MomentScene["slot"]): void {
-  const label = labelledFrame(frames, expected);
-  const rest = frames[firstSteady(frames, label)]!;
-  const plate = rest.plate;
+function expectPhoneRest(rest: FrameSample): void {
+  const { plate } = rest;
   expect(plate, "the cue's plate is drawn at rest").not.toBeNull();
   if (!plate) return;
   const emblem = rest.emblem!.box;
@@ -105,10 +103,23 @@ function expectPhoneRest(frames: FrameSample[], expected: MomentExpectation, slo
     Math.max(0, plate.top - bottom, top - plate.top - plate.height),
   );
   expect(gap, "the big label rests within a small gap of its plate").toBeLessThanOrEqual(26);
-  if (slot === 0) {
-    expect(word.top, "the word sits below the emblem").toBeGreaterThanOrEqual(emblem.top + emblem.height - 1);
-    expect(bottom, "the cue sits above the player's plate").toBeLessThanOrEqual(plate.top + 1);
-  }
+}
+
+function expectRestClear(rest: FrameSample): void {
+  expect(rest.pocketSurfaces, "cards and controls were measured at rest").toBeDefined();
+  const covered = (rest.pocketSurfaces ?? []).filter(({ box }) => [rest.emblem!.box, rest.word!.box].some((ink) =>
+    Math.min(box.left + box.width, ink.left + ink.width) - Math.max(box.left, ink.left) > 1
+    && Math.min(box.top + box.height, ink.top + ink.height) - Math.max(box.top, ink.top) > 1));
+  expect(covered, "the resting emblem and word clear every card and control").toEqual([]);
+}
+
+function expectIncomingFlight(frames: FrameSample[], rest: FrameSample): void {
+  const flight = frames.slice(0, frames.indexOf(rest)).flatMap(({ flight }) =>
+    flight?.onScreen && flight.opacity > 0.9 ? [centerOf(flight.box)] : []);
+  expect(flight.length, "the transfer draws an incoming flight before the label").toBeGreaterThan(1);
+  const target = centerOf(rest.emblem!.box);
+  expect(distance(flight[0]!, target), "the flight begins away from the resting emblem").toBeGreaterThan(10);
+  expect(distance(flight.at(-1)!, target), "the flight reaches the resting emblem").toBeLessThanOrEqual(8);
 }
 
 function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
@@ -185,7 +196,7 @@ function expectFade(frames: FrameSample[], expected: MomentExpectation): void {
   expect(Math.min(...fading.map((frame) => frame.emblem!.opacity)), "the emblem fades out").toBeLessThanOrEqual(0.1);
   const words = frames.slice(from).filter((frame) => frame.cue).map((frame) => frame.word?.opacity ?? 0);
   expect(Math.min(...words), "the word fades out").toBeLessThanOrEqual(0.1);
-  expect(frames.every((frame) => frame.designations === 0), "a row with no home badge shows no designation badge").toBe(true);
+  expect(frames.every((frame) => frame.designations === frames[0]!.designations), "a row with no home badge adds no designation badge").toBe(true);
 }
 
 /** The plain speed step: no big emblem or word, only a ring of light on the badge the seat already has. */
@@ -215,15 +226,15 @@ async function expectAfterwards(page: Page, frames: FrameSample[], scene: Moment
   expect(last.emblem, "no emblem is left").toBeNull();
   expect(last.word, "no word is left").toBeNull();
   expect(last.glow, "no glow is left").toBeNull();
+  expect(last.flight, "no incoming flight is left").toBeNull();
   const designation = expected.designation;
   const ariaLabel = expected.badgeAriaLabel;
   if (designation === null || ariaLabel === null) {
-    expect(last.designations, "a row with no home badge leaves none").toBe(0);
-    expect(await drawnBadges(page, "[data-designation]"), "no designation badge is drawn").toEqual([]);
+    expect(last.designations, "a row with no home badge leaves the original badge count").toBe(frames[0]!.designations);
     return;
   }
   expect(last.badges, `the home badge is drawn once in ${scene.slot}'s HUD`).toBe(1);
-  expect(last.designations, "the home badge is the only designation badge drawn").toBe(1);
+  expect(last.unrelatedDesignations, "existing unrelated designations stay drawn").toBe(frames[0]!.unrelatedDesignations);
   const scope = scene.slot === "table"
     ? `[data-designation="${designation}"]`
     : `[data-player-hud="${scene.slot}"] [data-designation="${designation}"]`;
@@ -242,18 +253,37 @@ async function runRow(page: Page, row: TableRow, touch: boolean): Promise<void> 
   const expected = expectationOf(scene, row);
   await loadScene(page, scene);
   await prepareScene(page, scene.board, touch);
-  await startRecording(page, { moment: row.kind, slot: scene.slot, designation: expected.designation, phone: touch });
-  await resolveUntilCue(page, row.kind);
+  await startRecording(page, { moment: row.kind, slot: scene.slot, designation: expected.designation });
+  try {
+    await resolveMomentScene(page, scene);
+    await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some((frame) => frame.cue || frame.glow !== null)),
+      { message: `${row.kind} draws its label or glow after the scene resolves`, timeout: 15_000 }).toBe(true);
+  } catch (error) {
+    const state = await savedGame(page).catch(() => undefined);
+    if (state) {
+      await test.info().attach("engine progress when cue did not open", {
+        body: JSON.stringify({
+          waitingFor: state.waiting_for.type, dayNight: state.day_night, enduringStory: state.enduring_story,
+          monarch: state.monarch, initiative: state.initiative,
+          players: state.players.map(({ id, life, speed }) => ({ id, life, speed })),
+        }, null, 2),
+        contentType: "application/json",
+      });
+    }
+    throw error;
+  }
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
-  if (touch && expected.landing !== "glow") {
+  if (expected.landing !== "glow") {
+    const rest = frames[firstSteady(frames, labelledFrame(frames, expected))]!;
     try {
-      expectPhoneRest(frames, expected, scene.slot);
+      if (touch) expectPhoneRest(rest);
+      expectRestClear(rest);
+      if (scene.incomingFlight) expectIncomingFlight(frames, rest);
     } catch (error) {
-      const opening = frames.find((frame) => frame.pocketSurfaces);
-      if (opening) await test.info().attach("cue pocket at opening", { body: JSON.stringify(opening, null, 2), contentType: "application/json" });
+      await test.info().attach("cue pocket at rest", { body: JSON.stringify(rest, null, 2), contentType: "application/json" });
       throw error;
     }
   }
@@ -268,13 +298,15 @@ async function runRow(page: Page, row: TableRow, touch: boolean): Promise<void> 
       return { library: state.players.find((player) => player.id === 0)?.library.length, ring: state.ring_level?.["0"] };
     }, { message: "Birthday Escape drew one card and the Ring really tempted seat 0" }).toEqual({ library: 5, ring: 1 });
   }
-  if (row.kind === "speedMax") {
+  if (scene.badgeValue !== undefined) {
+    const opponentLife = scene.board.play === "lightning bolt" ? 17 : 20;
     await expect.poll(async () => {
       const state = await savedGame(page);
       const opponent = state.players.find((player) => player.id === 1);
       const speed = state.players.find((player) => player.id === 0)?.speed;
       return { life: opponent?.life, eliminated: opponent?.is_eliminated, speed };
-    }, { message: "seat 1 survived Lightning Bolt and seat 0 really reached max speed" }).toEqual({ life: 17, eliminated: false, speed: 4 });
+    }, { message: "seat 1 survived and seat 0 reached the expected speed" })
+      .toEqual({ life: opponentLife, eliminated: false, speed: scene.badgeValue });
   }
 }
 

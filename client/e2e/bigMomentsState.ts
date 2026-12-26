@@ -65,8 +65,8 @@ export interface BoardScene {
   stack?: [seat: number, card: Card];
   /** A card seat 0 casts or plays from its hand through the UI. */
   play?: Card;
-  /** Whose seat is picked as the target of the cast spell; the UI choice, not a life total. */
-  target?: number;
+  /** The target's name as shown in the board's choice buttons. */
+  target?: string;
   /** Seat 0 activates The Celestus's ability that turns night into day or day into night. */
   celestus?: true;
   /** Seat 0 starts with this speed. */

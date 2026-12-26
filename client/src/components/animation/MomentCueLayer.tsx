@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, cuePhaseLeftMs, hidesNewBadge, skipCueTravel, startMomentCues, travelStart, useMomentCueHeld, useMomentCues,
+  CUE_PHASE_MS, cuePhaseLeftMs, hidesNewBadge, placeCueTravel, skipCueTravel, startMomentCues, travelStart, useMomentCueHeld, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, sameHomeBadge } from "../../animation/momentTable.ts";
@@ -10,6 +10,7 @@ import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
 import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
+import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
 import { momentRestTarget, momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
@@ -57,16 +58,21 @@ export function MomentCueLayer() {
 /** The badge's art on its way from the old holder's plate to the new holder's big emblem rest spot. */
 function CueFlight({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
+  const phone = useIsPhoneScreen();
   const [path, setPath] = useState<{ size: number; frames: Keyframe[]; duration: number } | null>(null);
+  const origin = useRef<MomentSpot | null>(null);
   useEachFrame(() => {
     if (path) return;
-    const from = travelStart(cue);
+    const from = origin.current ?? travelStart(cue);
     if (!from) {
       skipCueTravel(cue.id);
       return;
     }
+    // The old holder's badge can disappear while the destination settles.
+    if (phone) origin.current = from;
     const to = momentRestTarget(cue.id);
     if (!to) return;
+    placeCueTravel(cue.id);
     const at = ({ x, y }: Pick<MomentSpot, "x" | "y">, scale: number) =>
       ({ transform: `translate(${x - to.size / 2}px, ${y - to.size / 2}px) scale(${scale})` });
     const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };

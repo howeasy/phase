@@ -7,7 +7,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
 import {
   BIG_CUE_MS, BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, CUE_PHASE_MS, LATE_CUE_MS, MAX_WAITING_CUES, NIGHT_FADE_MS, REDUCED_FADE_MS, momentUpdateStarts, placeCueLabel,
-  readMoments, skipCueLabel, skipCueTravel, startMomentCues, tableMomentFace, travelStart, useMomentCues,
+  placeCueTravel, readMoments, skipCueLabel, skipCueTravel, startMomentCues, tableMomentFace, travelStart, useMomentCues,
 } from "../momentCues.ts";
 
 const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
@@ -363,6 +363,32 @@ describe("the new moments", () => {
 });
 
 describe("several cues", () => {
+  it("starts the full phone transfer clock when the destination is ready", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
+    commit(board({ initiative: 3 }), []);
+    play([initiative(0)], { initiative: 0 });
+    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS - 1);
+    expect(shown()).toEqual([[0, "initiative", "travel"]]);
+    placeCueTravel(cues()[0].id);
+    vi.advanceTimersByTime(CUE_PHASE_MS.travel * 0.5 - 1);
+    expect(shown()).toEqual([[0, "initiative", "travel"]]);
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([[0, "initiative", "label"]]);
+  });
+
+  it("opens the phone label in place when the flight destination never settles", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    commit(board({ initiative: 3 }), []);
+    play([initiative(0)], { initiative: 0 });
+    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS);
+    expect(cues()[0]).toMatchObject({ phase: "label", from: undefined });
+    placeLabels();
+    expect(cues()[0].armed).toBe(true);
+  });
+
   it("plays A to B to A as two moves, one after the other, never sharing the glide", () => {
     commit(board({ monarch: 0 }), [monarch(0)]);
     placeLabels();
@@ -438,10 +464,10 @@ describe("several cues", () => {
     expect(waiting.map((cue) => [cue.moment, cue.phase])).toEqual([["monarch", "glow"], ["cityBlessing", "label"], ["initiative", "glow"]]);
   });
 
-  it("keeps the table face continuous when more than three flips wait behind a seat cue", () => {
+  it("keeps the table face continuous past the waiting-cue age limit", () => {
     commit(board({ day_night: "Day" }), []);
     play([monarch(1)], { monarch: 1 });
-    const flips = ["Night", "Day", "Night", "Day"] as const;
+    const flips = ["Night", "Day", "Night", "Day", "Night", "Day"] as const;
     for (const face of flips) play([dayNight(face)], { day_night: face });
 
     expect(tableMomentFace(cues().find((cue) => cue.slot === "table"), "Day")).toBe("Day");

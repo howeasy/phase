@@ -2,6 +2,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { CELESTUS_ID, HAND_ID, type BoardScene } from "./bigMomentsState";
+import type { MomentScene } from "./momentScenes";
 
 const PAY_OR_AUTO = /^(?:Auto|Pay)$/;
 
@@ -58,8 +59,9 @@ export async function prepareScene(page: Page, scene: BoardScene, touch: boolean
       await dragFromHandToBoard(page, HAND_ID);
     }
     if (scene.target !== undefined) {
-      await page.locator(`[data-player-hud="${scene.target}"] [data-hud-target], button[data-player-hud="${scene.target}"]`)
-        .filter({ visible: true }).first().click();
+      // The plate can open or retarget the board preview. Commit the choice
+      // through the targeting overlay's explicit confirmation.
+      await page.locator("[data-board-choice-actions]").getByRole("button", { name: `Choose: ${scene.target}`, exact: true }).click();
     }
   }
   if (scene.celestus) {
@@ -82,21 +84,13 @@ async function clickResolve(page: Page): Promise<boolean> {
   });
 }
 
-/**
- * Resolve the stack until a cue for `moment` is drawn: its flight, its label, or its glow on an existing badge. An
- * up-to discard prompt, if the spell opens one, is answered with no cards.
- */
-export async function resolveUntilCue(page: Page, moment: string): Promise<void> {
-  const marker = page.locator(
-    `[data-moment-cue="${moment}"], [data-moment-flight="${moment}"], [data-moment-glow="${moment}"]`,
-  );
-  const discard = discardNoneButton(page);
-  await expect(async () => {
-    if (await marker.count() === 0) {
-      if (await discard.isVisible()) await confirmDiscardNone(page);
-      else await clickResolve(page);
-      await page.mouse.move(1, 1);
-    }
-    await expect(marker).not.toHaveCount(0, { timeout: 1_000 });
-  }).toPass({ timeout: 45_000 });
+/** Drive the known stack steps once so a delayed cue cannot trigger another Resolve press. */
+export async function resolveMomentScene(page: Page, scene: MomentScene): Promise<void> {
+  const resolve = (step: string) => expect.poll(() => clickResolve(page), { message: step, timeout: 15_000 }).toBe(true);
+  await resolve("Resolve the scene's spell or ability");
+  if (scene.followUp) {
+    await expect(page.getByTestId("stack-panel").getByRole("group", { name: scene.followUp })).toBeVisible();
+    await resolve("Resolve the trigger that creates the moment");
+  }
+  if (scene.board.play === "into the night") await confirmDiscardNone(page);
 }

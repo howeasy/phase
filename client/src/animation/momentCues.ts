@@ -3,6 +3,7 @@ import { create } from "zustand";
 
 import type { DayNight, GameEvent, GameState, PlayerId } from "../adapter/types.ts";
 import { momentSpot, type MomentSpot } from "../components/hud/momentPlacement.ts";
+import { isPhoneViewport } from "../hooks/useIsPhoneScreen.ts";
 import { useAnimationStore } from "../stores/animationStore.ts";
 import { type GameStore, useGameStore } from "../stores/gameStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
@@ -74,7 +75,7 @@ export const REDUCED_FADE_MS = 200;
 
 /** Cap for ordinary waiting cues in one plate. */
 export const MAX_WAITING_CUES = 3;
-/** A cue that waited longer than this is dropped. Slower animation speeds stretch it. */
+/** An ordinary seat cue that waited longer than this is dropped. Slower animation speeds stretch it. */
 export const LATE_CUE_MS = 8_000;
 /** How long after the change the crown may still leave from where its old holder's plate was. */
 const FRESH_SPOT_MS = 300;
@@ -193,7 +194,7 @@ function startClock(id: number, leftMs: number, arrivalMs?: number, unpaced = fa
 
 /** Start the clock of the phase `cue` is in. A label first waits for its emblem to be placed. */
 function armPhaseClock(cue: MomentCue): void {
-  if (cue.phase === "label") {
+  if (cue.phase === "label" || (cue.phase === "travel" && isPhoneViewport())) {
     startClock(cue.id, BIG_PLACE_LIMIT_MS, undefined, true);
     return;
   }
@@ -271,6 +272,10 @@ function endPhase(id: number): void {
   }
   const cue = useMomentCues.getState().cues.find((other) => other.id === id && other.running);
   if (!cue) return;
+  if (cue.phase === "travel" && clocks.get(id)?.unpaced) {
+    skipCueTravel(id);
+    return;
+  }
   // A label waits for its emblem to be placed; if that never happens, skip the cue and show the badge.
   if (cue.phase === "label" && !cue.armed) {
     dropCues((other) => other.id === id);
@@ -287,7 +292,14 @@ export function skipCueTravel(id: number): void {
   if (!cues.some((cue) => cue.id === id && cue.phase === "travel")) return;
   // Without a flight, the label grows in at the rest spot instead of treating the cue as travelled.
   useMomentCues.setState({ cues: cues.map((cue) => (cue.id === id ? { ...cue, from: undefined } : cue)) });
-  endPhase(id);
+  setPhase(id, "label");
+}
+
+/** A phone flight waits for the destination pocket before its travel clock starts. */
+export function placeCueTravel(id: number): void {
+  if (clocks.get(id)?.unpaced && useMomentCues.getState().cues.some((cue) => cue.id === id && cue.phase === "travel")) {
+    startClock(id, CUE_PHASE_MS.travel);
+  }
 }
 
 /** No emblem can be placed: skip the cue and show the badge. */
@@ -321,7 +333,8 @@ function startWaiting(): void {
   const { cues } = useMomentCues.getState();
   const now = performance.now();
   const latest = now - LATE_CUE_MS * Math.max(1, cuePace());
-  const kept = cues.filter((cue) => cue.running || cue.playAfterHold || cue.queuedAt >= latest);
+  // Every queued table transition supplies the previous face for the next flip.
+  const kept = cues.filter((cue) => cue.running || cue.slot === "table" || cue.playAfterHold || cue.queuedAt >= latest);
   let busy = kept.some((cue) => cue.running);
   const started: number[] = [];
   const next = kept.map((cue) => {

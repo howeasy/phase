@@ -211,7 +211,7 @@ export function DayNightBadge() {
   const flip = cue?.running && cue.phase === "flip" ? cue : null;
   return (
     <BadgeTip text={isDay ? t("badges.dayTooltip") : t("badges.nightTooltip")} touch="toggle">
-      <span role="img" data-designation="dayNight" aria-label={isDay ? t("badges.day") : t("badges.night")} className="relative inline-flex shrink-0">
+      <span role="img" data-designation="dayNight" aria-label={isDay ? t("badges.day") : t("badges.night")} className="relative inline-flex w-fit shrink-0">
         <DayNightFace isDay={flip ? flip.moment === "day" : isDay} turn={flip ? "in" : undefined} />
         {flip?.turnsOver && (
           <span key={flip.id} className="absolute inset-0">
