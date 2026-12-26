@@ -265,15 +265,16 @@ async function runRow(page: Page, row: TableRow, touch: boolean): Promise<void> 
   if (row.kind === "ringTemptsYou") {
     await expect.poll(async () => {
       const state = await savedGame(page);
-      return state.players.find((player) => player.id === 0)?.library.length;
-    }, { message: "Birthday Escape has drawn one card as well as tempting seat 0" }).toBe(5);
+      return { library: state.players.find((player) => player.id === 0)?.library.length, ring: state.ring_level?.["0"] };
+    }, { message: "Birthday Escape drew one card and the Ring really tempted seat 0" }).toEqual({ library: 5, ring: 1 });
   }
   if (row.kind === "speedMax") {
     await expect.poll(async () => {
       const state = await savedGame(page);
       const opponent = state.players.find((player) => player.id === 1);
-      return { life: opponent?.life, eliminated: opponent?.is_eliminated };
-    }, { message: "seat 1 survived Lightning Bolt so the speed trigger could resolve" }).toEqual({ life: 17, eliminated: false });
+      const speed = state.players.find((player) => player.id === 0)?.speed;
+      return { life: opponent?.life, eliminated: opponent?.is_eliminated, speed };
+    }, { message: "seat 1 survived Lightning Bolt and seat 0 really reached max speed" }).toEqual({ life: 17, eliminated: false, speed: 4 });
   }
 }
 
