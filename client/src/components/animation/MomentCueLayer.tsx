@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, hidesNewBadge, placeCueTravel, skipCueTravel, startMomentCues, travelStart, useMomentCueHeld, useMomentCues,
+  CUE_PHASE_MS, finishCueTravel, hidesNewBadge, placeCueGlow, reportCueTravelPocket, skipCueTravel, startMomentCues, startWaiting,
+  travelStart, useMomentCueHeld, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, sameHomeBadge } from "../../animation/momentTable.ts";
@@ -28,15 +29,16 @@ function flightFrames(from: MomentSpot, to: MomentSpot, size: number): Keyframe[
 /** Runs the moment cues while the game is on screen, and draws what moves
  *  between the plates. Owns the seat emblem and hides its badge until it lands. */
 export function MomentCueLayer() {
-  useEffect(() => startMomentCues(), []);
+  useLayoutEffect(() => startMomentCues(), []);
   useEffect(() => preloadDesignationArt(
     [...new Set(Object.values(MOMENTS).flatMap((spec) => (spec.art.token ? [spec.art.token] : [])))],
   ), []);
   const all = useMomentCues((state) => state.cues);
   const held = useMomentCueHeld();
   const cues = all.filter((cue) => cue.running);
+  const measuring = all.filter((cue) => cue.running || (cue.deferred && !held));
   const travelling = cues.filter((cue) => cue.phase === "travel");
-  const glowing = cues.filter((cue) => cue.phase === "glow");
+  const glowing = measuring.filter((cue) => cue.phase === "glow");
   // Dialogs reveal seat badges. A newly gained table badge waits for its first handoff.
   // A cue queued for the same home badge leaves it revealed once its predecessor lands.
   const hidden = all.filter((cue) => (!held || cue.slot === "table")
@@ -45,7 +47,7 @@ export function MomentCueLayer() {
   const hasLayer = hidden.length + travelling.length + glowing.length > 0;
   return (
     <>
-      {cues.map((cue) => <SeatMomentLabel key={cue.id} cue={cue} />)}
+      {measuring.map((cue) => <SeatMomentLabel key={cue.id} cue={cue} />)}
       {hasLayer && createPortal(
         <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.handDrag}`}>
           {hidden.map((cue) => {
@@ -69,29 +71,41 @@ function CueFlight({ cue }: { cue: MomentCue }) {
   const [path, setPath] = useState<{ size: number; frames: Keyframe[] } | null>(null);
   const origin = useRef<MomentSpot | null>(null);
   const destination = useRef<MomentSpot | null>(null);
+  const paintedEndpoint = useRef(false);
   const animation = useCueAnimation(ref, path?.frames ?? null, { duration: CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)" });
-  useLayoutEffect(() => {
-    if (path) placeCueTravel(cue.id);
-  }, [path, cue.id]);
   useEachFrame(() => {
+    const to = momentRestTarget(cue.id);
+    reportCueTravelPocket(cue.id, to !== null);
     if (path) {
-      if (!phone || !origin.current) return;
-      const to = momentRestTarget(cue.id);
-      const effect = animation.current?.effect as KeyframeEffect | null | undefined;
-      if (!to || !effect || samePlace(to, destination.current)) return;
-      effect.setKeyframes(flightFrames(origin.current, to, path.size));
-      destination.current = to;
+      const flight = animation.current;
+      if (!flight) {
+        skipCueTravel(cue.id);
+        return;
+      }
+      if (!to) {
+        paintedEndpoint.current = false;
+        return;
+      }
+      if (phone && origin.current && flight.effect && !samePlace(to, destination.current)) {
+        (flight.effect as KeyframeEffect).setKeyframes(flightFrames(origin.current, to, path.size));
+        destination.current = to;
+        paintedEndpoint.current = false;
+      }
+      if (flight.playState === "finished") {
+        // Keep the filled final frame through a paint before replacing it with the label.
+        if (paintedEndpoint.current) finishCueTravel(cue.id);
+        else paintedEndpoint.current = true;
+      }
       return;
     }
     const from = origin.current ?? travelStart(cue);
+    // The old holder's badge can disappear while the destination settles.
+    origin.current = from;
+    if (!to) return;
     if (!from) {
       skipCueTravel(cue.id);
       return;
     }
-    // The old holder's badge can disappear while the destination settles.
-    if (phone) origin.current = from;
-    const to = momentRestTarget(cue.id);
-    if (!to) return;
     destination.current = to;
     flushSync(() => setPath({
       size: to.size,
@@ -124,8 +138,13 @@ function CueGlow({ cue }: { cue: MomentCue }) {
     const next = spotOf(cue);
     if (!samePlace(next, spot)) flushSync(() => setSpot(next));
   });
-  useCueAnimation(ref, spot && (reduced ? STILL_GLOW : GLOW), { duration: CUE_PHASE_MS.glow, easing: "ease-out" });
-  if (!spot) return null;
+  useCueAnimation(ref, cue.running && spot ? (reduced ? STILL_GLOW : GLOW) : null, { duration: CUE_PHASE_MS.glow, easing: "ease-out" });
+  useLayoutEffect(() => {
+    if (!spot) return;
+    if (cue.running) placeCueGlow(cue.id);
+    else startWaiting();
+  }, [spot, cue.id, cue.running]);
+  if (!spot || !cue.running) return null;
   return (
     <div
       ref={ref}

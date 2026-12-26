@@ -44,7 +44,7 @@ export interface FrameSample {
   handStrip: Box | null;
   /** The browser found a target underneath the emblem, outside the cue subtree. */
   hitsUnderEmblem: boolean;
-  /** Painted surfaces during a phone label, or at the first fully visible desktop rest frame. */
+  /** Painted surfaces during a phone or desktop Ring hold, or at the first fully visible frame of other desktop rows. */
   pocketSurfaces?: { surface: string; box: Box }[];
   /** The row's home badge, when one is laid out (even while the cue still hides it). */
   badge: Drawn | null;
@@ -167,7 +167,8 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       ) : null;
       let pocketSurfaces: FrameSample["pocketSurfaces"];
       const fullyDrawn = emblem?.onScreen && emblem.opacity >= 0.99 && word?.onScreen && word.opacity >= 0.9;
-      if (plate && (spec.phone ? phase === "label" : !sampledPocket && fullyDrawn)) {
+      const sampleHold = spec.phone || spec.moment === "ringTemptsYou";
+      if (plate && (sampleHold ? phase === "label" : !sampledPocket && fullyDrawn)) {
         sampledPocket = true;
         const selector = spec.phone
           ? "[data-action-button-panel], [data-mobile-action-right] :is(button, [role='button']), "

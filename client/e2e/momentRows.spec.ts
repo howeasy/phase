@@ -34,29 +34,31 @@ function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-async function loadScene(page: Page, scene: MomentScene): Promise<void> {
+async function loadScene(page: Page, scene: MomentScene, { checkArt = true } = {}): Promise<void> {
   // The designation pictures preload as the board opens: wait for both sidecars and for the bytes themselves.
-  const sidecars = Promise.all([
+  const sidecars = checkArt ? Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/scryfall-data.json"), { timeout: 60_000 }),
     page.waitForResponse((response) => response.url().endsWith("/scryfall-token-images.json"), { timeout: 60_000 }),
-  ]);
+  ]) : null;
   await openSave(page, JSON.stringify(scene.state), "auto",
     {
-      animationSpeedMultiplier: ANIMATION_SPEED, spellPaymentMode: "auto",
+      animationSpeedMultiplier: checkArt ? ANIMATION_SPEED : 1, spellPaymentMode: "auto",
       ...(scene.slot !== "table" && scene.slot !== 0 ? { followActiveOpponent: false } : {}),
     }, bigMomentCards, MOMENT_ART);
-  await sidecars;
-  await expect.poll(() => page.evaluate(async (urls) => {
-    const loaded = await Promise.all(urls.map((url) => {
-      const { promise, resolve } = Promise.withResolvers<boolean>();
-      const image = new Image();
-      image.onload = () => resolve(image.naturalWidth > 0);
-      image.onerror = () => resolve(false);
-      image.src = url;
-      return promise;
-    }));
-    return loaded.every(Boolean);
-  }, Object.values(MOMENT_ART_URLS)), { timeout: 15_000 }).toBe(true);
+  if (sidecars) {
+    await sidecars;
+    await expect.poll(() => page.evaluate(async (urls) => {
+      const loaded = await Promise.all(urls.map((url) => {
+        const { promise, resolve } = Promise.withResolvers<boolean>();
+        const image = new Image();
+        image.onload = () => resolve(image.naturalWidth > 0);
+        image.onerror = () => resolve(false);
+        image.src = url;
+        return promise;
+      }));
+      return loaded.every(Boolean);
+    }, Object.values(MOMENT_ART_URLS)), { timeout: 15_000 }).toBe(true);
+  }
   await expect(page.locator(CUE)).toHaveCount(0);
 }
 
@@ -148,6 +150,24 @@ function expectRestClear(rest: FrameSample, phone: boolean): void {
     return phone ? x > 0 && y > 0 : x > 1 && y > 1;
   }));
   expect(covered, phone ? "the emblem and word clear buttons, priority and life" : "the resting emblem and word clear cards and controls").toEqual([]);
+}
+
+function expectDesktopRingHold(frames: FrameSample[], rest: FrameSample): void {
+  const start = frames.indexOf(rest);
+  const fold = frames.findIndex((frame, index) => index > start && frame.phase === "fold");
+  expect(fold, "the Ring has a sampled hold before its fold").toBeGreaterThan(start + 1);
+  for (const frame of frames.slice(start, fold)) {
+    expect(frame.phase, "the Ring stays in the label phase throughout its hold").toBe("label");
+    expect(frame.plate, "the Ring has a plate beside its pocket").not.toBeNull();
+    expect(frame.emblem?.onScreen && frame.word?.onScreen, "the Ring and its word stay on screen").toBe(true);
+    for (const { box } of [frame.emblem!, frame.word!]) {
+      const plate = frame.plate!;
+      expect(box.left >= plate.left + plate.width || box.left + box.width <= plate.left
+        || box.top >= plate.top + plate.height || box.top + box.height <= plate.top,
+      "the resting Ring stays beside the plate").toBe(true);
+    }
+    expectRestClear(frame, false);
+  }
 }
 
 async function tapThroughCityBlessing(page: Page): Promise<void> {
@@ -364,6 +384,7 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
       if (scene.slot === "table") expectTableRest(rest, touch);
       else {
         if (touch) expectPhoneHold(frames, rest, scene.slot !== 0, page.viewportSize()!.width);
+        else if (row.kind === "ringTemptsYou") expectDesktopRingHold(frames, rest);
         else expectRestClear(rest, false);
       }
       if (scene.incomingFlight) expectIncomingFlight(frames, rest);
@@ -411,6 +432,32 @@ for (const layout of LAYOUTS) {
         await runRow(page, row, layout.hasTouch);
       });
     }
+    const stressMoment = layout.hasTouch ? "speedStarted" : "cityBlessing";
+    test.describe(`placement stress: ${stressMoment}`, () => {
+      test.describe.configure({ retries: 0 });
+      for (let attempt = 1; attempt <= 20; attempt += 1) {
+        test(`draws the emblem and word after resolving the spell (${attempt}/20)`, async ({ page }) => {
+          const scene = MOMENT_SCENES[stressMoment]!;
+          await loadScene(page, scene, { checkArt: false });
+          await Promise.all([
+            page.waitForFunction((moment) => {
+              const cue = document.querySelector(`[data-moment-cue="${moment}"][data-moment-phase="label"]`);
+              if (!cue || !cue.getClientRects().length) return false;
+              const style = getComputedStyle(cue);
+              if (style.visibility !== "visible" || Number(style.opacity) <= 0) return false;
+              return ["[data-moment-emblem]", "[data-moment-word]"].every((selector) => {
+                const part = cue.querySelector(selector);
+                if (!part) return false;
+                const box = part.getBoundingClientRect();
+                return box.width > 0 && box.height > 0 && box.left >= 0 && box.top >= 0
+                  && box.right <= innerWidth && box.bottom <= innerHeight;
+              });
+            }, stressMoment, { timeout: 15_000 }),
+            resolveMomentScene(page, scene),
+          ]);
+        });
+      }
+    });
     if (layout.hasTouch) {
       for (const scene of PHONE_OPPONENT_SCENES) {
         test(`${scene.name}: opponent emblem and clearance throughout the hold`, async ({ page }) => {

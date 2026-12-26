@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
+import { restTargets } from "../../components/hud/momentPlacement.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, CUE_PHASE_MS, LATE_CUE_MS, MAX_WAITING_CUES, NIGHT_FADE_MS, REDUCED_FADE_MS, momentUpdateStarts, placeCueLabel,
-  placeCueTravel, readMoments, skipCueLabel, skipCueTravel, startMomentCues, tableMomentFace, travelStart, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, NIGHT_FADE_MS, REDUCED_FADE_MS, momentUpdateStarts, placeCueGlow, placeCueLabel,
+  finishCueTravel, pauseCueLabel, readMoments, skipCueTravel, startMomentCues, startWaiting, tableMomentFace, travelStart, useMomentCues,
 } from "../momentCues.ts";
 
 const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
@@ -45,9 +46,17 @@ function play(events: GameEvent[], overrides: Partial<GameState> = {}, options =
 const cues = () => useMomentCues.getState().cues;
 const shown = () => cues().filter((cue) => cue.running).map((cue) => [cue.slot, cue.moment, cue.phase]);
 const BIG_LABEL_AND_FOLD = BIG_CUE_MS.label + BIG_CUE_MS.fold;
+const finishGlow = () => {
+  placeCueGlow(cues()[0].id);
+  vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+};
 /** Placement happens in the label; the unit state has no plates, so place every running label now. */
 const placeLabels = () => {
   for (const cue of cues()) if (cue.running && cue.phase === "label" && !cue.armed) placeCueLabel(cue.id);
+};
+const clearPocket = (id: number) => {
+  restTargets.set(id, { x: 100, y: 100, size: 64 });
+  startWaiting();
 };
 
 /** A plate for each of `seats`, 100px apart, that the browser lays out. */
@@ -80,6 +89,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stop();
+  restTargets.clear();
   document.body.replaceChildren();
   usePreferencesStore.setState(usePreferencesStore.getInitialState(), true);
   useGameStore.setState(useGameStore.getInitialState(), true);
@@ -121,8 +131,9 @@ describe("one cue", () => {
     play([monarch(1)], { monarch: 1 });
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     // The label clock starts only once the emblem is placed.
-    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS - 1);
-    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    vi.advanceTimersByTime(10_000);
+    expect(shown()).toEqual([]);
+    clearPocket(cues()[0].id);
     placeLabels();
     vi.advanceTimersByTime(BIG_CUE_MS.label - 1);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
@@ -132,22 +143,33 @@ describe("one cue", () => {
     expect(cues()).toEqual([]);
   });
 
-  it("skips the cue and shows the badge when no emblem can be placed", () => {
-    play([monarch(1)], { monarch: 1 });
-    expect(shown()).toEqual([[1, "monarch", "label"]]);
-    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS);
-    expect(cues()).toEqual([]);
-  });
-
-  it("gives the plate the full placement window even at fast animation speeds", () => {
+  it("does not time out an unplaced label when the animation speed changes", () => {
     usePreferencesStore.setState({ animationSpeedMultiplier: 0.05 });
     play([monarch(1)], { monarch: 1 });
     vi.advanceTimersByTime(50);
     usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
-    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS - 51);
+    vi.advanceTimersByTime(10_000);
+    clearPocket(cues()[0].id);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label * 0.5);
+    expect(shown()).toEqual([[1, "monarch", "fold"]]);
+  });
+
+  it("resumes the rest of the label hold when its pocket clears again", () => {
+    play([blessing(1)], { city_blessing: [1] });
+    const { id } = cues()[0];
+    placeCueLabel(id);
+    vi.advanceTimersByTime(200);
+    pauseCueLabel(id);
+    vi.advanceTimersByTime(10_000);
+    clearPocket(id);
+    expect(shown()).toEqual([[1, "cityBlessing", "label"]]);
+    placeCueLabel(id);
+    vi.advanceTimersByTime(BIG_CUE_MS.label - 201);
+    expect(shown()).toEqual([[1, "cityBlessing", "label"]]);
     vi.advanceTimersByTime(1);
-    expect(cues()).toEqual([]);
+    expect(shown()).toEqual([[1, "cityBlessing", "fold"]]);
   });
 
   it("marks arrival at the end of the glide, before the fold's tail ends", () => {
@@ -180,7 +202,7 @@ describe("one cue", () => {
     play([event(2)], { [moment]: 2 });
     expect(shown()).toEqual([[2, moment, "travel"]]);
     expect(cues()[0].from?.seat).toBe(0);
-    vi.advanceTimersByTime(CUE_PHASE_MS.travel);
+    finishCueTravel(cues()[0].id);
     expect(shown()).toEqual([[2, moment, "label"]]);
   });
 
@@ -190,7 +212,13 @@ describe("one cue", () => {
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([monarch(1)]);
     expect(shown()).toEqual([[1, "monarch", "glow"]]);
-    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    document.body.replaceChildren();
+    vi.advanceTimersByTime(2_000);
+    expect(shown()).toEqual([]);
+    drawPlates(SEATS);
+    startWaiting();
+    expect(shown()).toEqual([[1, "monarch", "glow"]]);
+    finishGlow();
     expect(cues()).toEqual([]);
   });
 
@@ -211,7 +239,8 @@ describe("one cue", () => {
     expect(shown()).toEqual([["table", "night", "flip"]]);
     vi.advanceTimersByTime(CUE_PHASE_MS.flip);
     expect(shown()).toEqual([["table", "night", "label"]]);
-    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS - 1);
+    vi.advanceTimersByTime(10_000);
+    clearPocket(cues()[0].id);
     expect(shown()).toEqual([["table", "night", "label"]]);
     placeLabels();
     vi.advanceTimersByTime(BIG_CUE_MS.label - 1);
@@ -241,7 +270,7 @@ describe("one cue", () => {
     expect(cues()).toEqual([]);
   });
 
-  it("goes on in place when the art cannot fly or no emblem can be placed", () => {
+  it("goes on in place when the art cannot fly", () => {
     commit(board({ monarch: 0 }), [monarch(0)]);
     placeLabels();
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
@@ -250,7 +279,8 @@ describe("one cue", () => {
     skipCueTravel(id);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     expect(cues()[0].from).toBeUndefined();
-    skipCueLabel(id);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     expect(cues()).toEqual([]);
     skipCueTravel(id);
     expect(cues()).toEqual([]);
@@ -295,10 +325,10 @@ describe("the new moments", () => {
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([speed(1, 1, 2)], seats({ 1: 2 }));
     expect(cues()[0]).toMatchObject({ moment: "speed", phase: "glow", badgeNew: false });
-    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    finishGlow();
     play([speed(1, 2, 3)], seats({ 1: 3 }));
     expect(cues()[0]).toMatchObject({ moment: "speed", phase: "glow", badgeNew: false });
-    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    finishGlow();
     play([speed(1, 3, 4)], seats({ 1: 4 }));
     expect(cues()[0]).toMatchObject({ moment: "speedMax", badgeNew: false });
   });
@@ -337,11 +367,11 @@ describe("the new moments", () => {
 
     play([speed(1, 1, 2)], seats({ 1: 2 }));
     expect(shown()).toEqual([[1, "speed", "glow"]]);
-    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    finishGlow();
 
     play([speed(1, 2, 3)], seats({ 1: 3 }));
     expect(shown()).toEqual([[1, "speed", "glow"]]);
-    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    finishGlow();
 
     play([speed(1, 3, 4)], seats({ 1: 4 }));
     expect(shown()).toEqual([[1, "speedMax", "label"]]);
@@ -363,40 +393,13 @@ describe("the new moments", () => {
 });
 
 describe("several cues", () => {
-  it("gives a desktop transfer its full flight time after measuring the frozen rest spot", () => {
-    vi.stubGlobal("innerWidth", 1280);
-    vi.stubGlobal("innerHeight", 720);
+  it("opens the label in place when the renderer cannot place the flight", () => {
     commit(board({ initiative: 3 }), []);
     play([initiative(0)], { initiative: 0 });
-    vi.advanceTimersByTime(CUE_PHASE_MS.travel - 100);
-    placeCueTravel(cues()[0].id);
-    vi.advanceTimersByTime(CUE_PHASE_MS.travel - 1);
+    vi.advanceTimersByTime(10_000);
+    clearPocket(cues()[0].id);
     expect(shown()).toEqual([[0, "initiative", "travel"]]);
-    vi.advanceTimersByTime(1);
-    expect(shown()).toEqual([[0, "initiative", "label"]]);
-  });
-
-  it("starts the full phone transfer clock when the destination is ready", () => {
-    vi.stubGlobal("innerWidth", 390);
-    vi.stubGlobal("innerHeight", 844);
-    usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
-    commit(board({ initiative: 3 }), []);
-    play([initiative(0)], { initiative: 0 });
-    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS - 1);
-    expect(shown()).toEqual([[0, "initiative", "travel"]]);
-    placeCueTravel(cues()[0].id);
-    vi.advanceTimersByTime(CUE_PHASE_MS.travel * 0.5 - 1);
-    expect(shown()).toEqual([[0, "initiative", "travel"]]);
-    vi.advanceTimersByTime(1);
-    expect(shown()).toEqual([[0, "initiative", "label"]]);
-  });
-
-  it("opens the phone label in place when the flight destination never settles", () => {
-    vi.stubGlobal("innerWidth", 390);
-    vi.stubGlobal("innerHeight", 844);
-    commit(board({ initiative: 3 }), []);
-    play([initiative(0)], { initiative: 0 });
-    vi.advanceTimersByTime(BIG_PLACE_LIMIT_MS);
+    skipCueTravel(cues()[0].id);
     expect(cues()[0]).toMatchObject({ phase: "label", from: undefined });
     placeLabels();
     expect(cues()[0].armed).toBe(true);
@@ -408,7 +411,7 @@ describe("several cues", () => {
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     play([monarch(1), monarch(0)]);
     expect(shown()).toEqual([[1, "monarch", "travel"]]);
-    vi.advanceTimersByTime(CUE_PHASE_MS.travel);
+    finishCueTravel(cues()[0].id);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     placeLabels();
     vi.advanceTimersByTime(BIG_CUE_MS.label);
@@ -417,7 +420,7 @@ describe("several cues", () => {
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
     vi.advanceTimersByTime(1);
     expect(shown()).toEqual([[0, "monarch", "travel"]]);
-    vi.advanceTimersByTime(CUE_PHASE_MS.travel);
+    finishCueTravel(cues()[0].id);
     expect(shown()).toEqual([[0, "monarch", "label"]]);
   });
 
@@ -470,14 +473,15 @@ describe("several cues", () => {
     expect(shown()).toEqual([[2, "initiative", "label"]]);
   });
 
-  it("keeps at most three waiting in a plate and drops the oldest", () => {
+  it("keeps every waiting cue in order when more than three share a plate", () => {
     play([monarch(1), initiative(1), monarch(1), blessing(1), initiative(1)], { monarch: 1, initiative: 1, city_blessing: [1] });
     const waiting = cues().filter((cue) => !cue.running);
-    expect(waiting).toHaveLength(MAX_WAITING_CUES);
-    expect(waiting.map((cue) => [cue.moment, cue.phase])).toEqual([["monarch", "glow"], ["cityBlessing", "label"], ["initiative", "glow"]]);
+    expect(waiting.map((cue) => [cue.moment, cue.phase])).toEqual([
+      ["initiative", "label"], ["monarch", "glow"], ["cityBlessing", "label"], ["initiative", "glow"],
+    ]);
   });
 
-  it("keeps the table face continuous past the waiting-cue age limit", () => {
+  it("keeps the table face continuous across queued flips", () => {
     commit(board({ day_night: "Day" }), []);
     play([monarch(1)], { monarch: 1 });
     const flips = ["Night", "Day", "Night", "Day", "Night", "Day"] as const;
@@ -500,7 +504,7 @@ describe("several cues", () => {
     expect(cues()).toEqual([]);
   });
 
-  it("plays a seat cue that spent longer than the age limit behind day/night flips", () => {
+  it("plays a seat cue after a long queue of day/night flips", () => {
     commit(board({ day_night: "Day" }), []);
     const flips = ["Night", "Day", "Night", "Day", "Night"] as const;
     for (const face of flips) play([dayNight(face)], { day_night: face });
@@ -515,14 +519,30 @@ describe("several cues", () => {
       vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     }
 
-    expect(performance.now() - queuedAt).toBeGreaterThan(LATE_CUE_MS);
+    expect(performance.now() - queuedAt).toBeGreaterThan(8_000);
     expect(shown()).toEqual([[2, "initiative", "label"]]);
   });
 
-  it("drops a cue that waited too long", () => {
-    play([monarch(1), initiative(1)], { monarch: 1, initiative: 1 });
-    const [first, second] = cues();
-    useMomentCues.setState({ cues: [first, { ...second, queuedAt: second.queuedAt - LATE_CUE_MS }] });
+  it("reveals overdue badges and lets a night flip pass a blocked cue that still plays later", () => {
+    play([monarch(1), dayNight("Night")], { monarch: 1, day_night: "Night" });
+    const { id } = cues()[0];
+    vi.advanceTimersByTime(1_999);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    expect(cues()[0].keepBadgeWhileQueued).toBeFalsy();
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([["table", "night", "flip"]]);
+    expect(cues()[0]).toMatchObject({ id, running: false, keepBadgeWhileQueued: true });
+
+    vi.advanceTimersByTime(CUE_PHASE_MS.flip);
+    placeLabels();
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    vi.advanceTimersByTime(10_000);
+    expect(shown()).toEqual([]);
+    expect(cues().map((cue) => cue.id)).toEqual([id]);
+
+    clearPocket(id);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    expect(cues()[0].keepBadgeWhileQueued).toBe(true);
     placeLabels();
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     expect(cues()).toEqual([]);
@@ -647,7 +667,7 @@ describe("stopping", () => {
     const { id } = cues()[0];
     useGameStore.setState((s) => ({ rewindCount: s.rewindCount + 1 }));
     play([initiative(1)], { initiative: 1 });
-    skipCueLabel(id);
+    placeCueLabel(id);
     skipCueTravel(id);
     expect(shown()).toEqual([[1, "initiative", "label"]]);
   });

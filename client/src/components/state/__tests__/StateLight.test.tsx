@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../../adapter/types.ts";
 import {
-  BIG_CUE_MS, CUE_PHASE_MS, cancelMomentCues, placeCueLabel, skipCueLabel, startMomentCues, useMomentCues,
+  BIG_CUE_MS, CUE_PHASE_MS, cancelMomentCues, placeCueLabel, startMomentCues, useMomentCues,
   type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -77,7 +77,6 @@ describe("the wash during seat moment cues", () => {
 
   it.each([
     ["ends", () => useMomentCues.setState({ cues: [] })],
-    ["is skipped", () => skipCueLabel(1)],
     ["is cancelled", cancelMomentCues],
     ["is turned off at speed zero", () => usePreferencesStore.setState({ animationSpeedMultiplier: 0 })],
   ] as const)("retains an existing tone and releases it when the cue %s", (reason, release) => {

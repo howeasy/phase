@@ -3,7 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, REDUCED_FADE_MS, cuePhaseLeftMs, placeCueLabel, skipCueLabel, skipCueTravel,
+  BIG_EMBLEM_MS, REDUCED_FADE_MS, cuePhaseLeftMs, pauseCueLabel, placeCueLabel, startWaiting,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
@@ -15,8 +15,8 @@ import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
-  BIG_GAP_PX, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  placeBigMoment, placePhoneSeatMoment, placeTableMoment, placeTableMomentAtPlate,
+  BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentPocketOverlaps, momentRestAnchor, momentSpot, momentTableKeepsOut,
+  placeBigMoment, placeClearBigMoment, placePhoneSeatMoment, placeTableMoment, placeTableMomentAtPlate,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -76,7 +76,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const seatColor = useSeatColor(slot === "table" ? null : slot);
   const holds = useGameStore((state) => {
     const game = state.gameState;
-    return game ? slot === "table" || spec.holds(game, slot, moment) : false;
+    return game ? (slot === "table" && !cue.deferred) || spec.holds(game, slot, moment) : false;
   });
   const outerRef = useRef<HTMLDivElement>(null);
   const emblemRef = useRef<HTMLSpanElement>(null);
@@ -85,10 +85,8 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const [blocked, setBlocked] = useState(false);
   const nameSize = useRef<{ width: number; height: number } | null>(null);
   const followsPlate = useRef(false);
-  const failed = useRef(false);
-  const placementStarted = useRef<number | null>(null);
   const stable = useRef<{ anchor: HTMLElement; rect: DOMRect; count: number } | null>(null);
-  const armed = useRef(false);
+  const blockedRingGeometry = useRef<string | null>(null);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
   const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot; reducedAtStart: boolean } | null>(null);
@@ -99,35 +97,31 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
 
   useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
-  useLayoutEffect(() => { placementStarted.current = null; }, [phase]);
+  useLayoutEffect(() => { stable.current = null; }, [phase]);
 
   useEachFrame(() => {
-    if (failed.current || (place && (!followsPlate.current || folding))) return;
-    const now = performance.now();
-    placementStarted.current ??= now;
-    if (!place && now - placementStarted.current >= BIG_PLACE_LIMIT_MS) {
-      if (phone && phase === "travel") {
-        skipCueTravel(id);
-      } else {
-        failed.current = true;
-        skipCueLabel(id);
-      }
-      return;
+    if (folding) return;
+    const clearRing = !phone && moment === "ringTemptsYou";
+    if (place && !blocked && !followsPlate.current && !clearRing) {
+      // Keep the desktop flight and its handoff on one endpoint.
+      if (phone || slot === "table" || phase !== "label" || travelled || !handEnteredMomentPocket(place)) return;
     }
     const host = momentRestAnchor(slot, phone);
-    if (!host) {
+    const anchor = host?.element.getBoundingClientRect();
+    if (!host || !anchor || anchor.width <= 0 || anchor.height <= 0) {
       stable.current = null;
       restTargets.delete(id);
       if (place && !blocked) flushSync(() => setBlocked(true));
       return;
     }
-    const anchor = host.element.getBoundingClientRect();
-    if (!place) {
+    if (!place || blocked) {
       const previous = stable.current;
       const count = previous?.anchor === host.element && sameRect(previous.rect, anchor) ? previous.count + 1 : 1;
       stable.current = { anchor: host.element, rect: anchor, count };
       if (count < BIG_STABLE_FRAMES) return;
     }
+    const ring = clearRing ? { keeps: momentKeepsOut(), table: momentTableKeepsOut(true) } : null;
+    if (ring && place && !blocked && !momentPocketOverlaps(place, [anchor, ...ring.keeps, ...ring.table])) return;
     const spot = momentSpot(slot, moment);
     const word = wordRef.current;
     if (!spot || !word) return;
@@ -135,10 +129,16 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const wordBox = nameSize.current ?? word.getBoundingClientRect();
     if (wordBox.width <= 0 || wordBox.height <= 0) return;
     const name = { width: wordBox.width, height: wordBox.height };
+    // The search is only needed again when the available space has changed.
+    const ringGeometry = ring && JSON.stringify([window.innerWidth, window.innerHeight, spot, name,
+      ...[anchor, ...ring.keeps, ...ring.table].map(({ left, top, width, height }) => [left, top, width, height])]);
+    if (ringGeometry && ringGeometry === blockedRingGeometry.current) return;
     const next = host.side === "hand" ? placeTableMoment(spot, anchor, name, phone)
       : slot === "table" ? placeTableMomentAtPlate(spot, anchor, name, phone)
       : phone ? placePhoneSeatMoment(anchor, name, host.side)
+      : ring ? placeClearBigMoment(spot, anchor, name, ring.keeps, ring.table)
       : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut());
+    blockedRingGeometry.current = next ? null : ringGeometry;
     if (!next) {
       restTargets.delete(id);
       if (place && !blocked) flushSync(() => setBlocked(true));
@@ -155,10 +155,14 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   });
 
   useLayoutEffect(() => {
-    if (!place || phase !== "label" || armed.current) return;
-    armed.current = true;
-    placeCueLabel(id);
-  }, [place, phase, id]);
+    if (!cue.running) {
+      if (place && !blocked) startWaiting();
+      return;
+    }
+    if (phase !== "label") return;
+    if (place && !blocked) placeCueLabel(id);
+    else if (blocked) pauseCueLabel(id);
+  }, [place, blocked, phase, id, cue.running]);
 
   useLayoutEffect(() => {
     if (!folding || !place || fadeMs !== null) return;
@@ -189,7 +193,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     if (cue.arrived && holds && glide && !samePlace(glide.target, momentSpot(slot, moment))) setBadgeMovedDuringGlide(true);
   }, [cue.arrived, holds, glide, slot, moment]);
 
-  const visible = place !== null && phase !== "travel";
+  const visible = cue.running && place !== null && phase !== "travel";
   const outerFrames = fadeWholeEmblem ? REDUCED_OUT : travelled ? null : reducedAppearance ? REDUCED_IN : GROW_FRAMES;
   const wordFrames = fadeWholeEmblem ? null : folding ? WORD_OUT : travelled ? WORD_IN : null;
   useCueAnimation(outerRef, visible ? outerFrames : null, {

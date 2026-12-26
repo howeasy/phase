@@ -16,7 +16,7 @@ import {
   buildGameState, buildLegalActionsResult, buildPlayer, waitingForFactory,
 } from "../../test/factories/gameStateFactory.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, LATE_CUE_MS, placeCueLabel, startMomentCues, useMomentCueHeld, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, finishCueTravel, placeCueGlow, placeCueLabel, startMomentCues, useMomentCueHeld, useMomentCues,
 } from "../momentCues.ts";
 import { ModalPanelShell } from "../../components/ui/ModalPanelShell.tsx";
 
@@ -34,7 +34,11 @@ const board = (overrides: Partial<GameState> = {}) => buildGameState({
 });
 const DISCARD = waitingForFactory.discardChoice().build();
 /** The table's flip, then an unplaced label's placement window, which drops the cue. */
-const TABLE_CUE = CUE_PHASE_MS.flip + BIG_PLACE_LIMIT_MS;
+function playTableCue() {
+  vi.advanceTimersByTime(CUE_PHASE_MS.flip);
+  placeCueLabel(cues()[0].id);
+  vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
+}
 const seatLabel = () => {
   for (const cue of useMomentCues.getState().cues) {
     if (cue.running && cue.slot !== "table" && cue.phase === "label" && !cue.armed) placeCueLabel(cue.id);
@@ -239,7 +243,7 @@ describe("only what still holds after the wait", () => {
     expect(shown()).toEqual([[2, "monarch", "travel"]]);
     expect(cues()[0].from?.seat).toBe(0);
 
-    vi.advanceTimersByTime(CUE_PHASE_MS.travel);
+    finishCueTravel(cues()[0].id);
     expect(shown()).toEqual([[2, "monarch", "label"]]);
     seatLabel();
     vi.advanceTimersByTime(BIG_CUE_MS.label);
@@ -249,7 +253,7 @@ describe("only what still holds after the wait", () => {
     seatLabel();
     vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
     expect(shown()).toEqual([[2, "initiative", "travel"]]);
-    vi.advanceTimersByTime(CUE_PHASE_MS.travel);
+    finishCueTravel(cues()[0].id);
     expect(shown()).toEqual([[2, "initiative", "label"]]);
     seatLabel();
     vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
@@ -270,9 +274,9 @@ describe("only what still holds after the wait", () => {
     setPrompt(false);
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
     expect(shown()).toEqual([["table", "night", "flip"]]);
-    vi.advanceTimersByTime(TABLE_CUE);
+    playTableCue();
     expect(shown()).toEqual([["table", "day", "flip"]]);
-    vi.advanceTimersByTime(TABLE_CUE);
+    playTableCue();
     expect(cues()).toEqual([]);
   });
 
@@ -319,7 +323,8 @@ describe("only what still holds after the wait", () => {
     ] as const) {
       expect(shown()).toEqual([[1, moment, phase]]);
       expect(cues()[0].level).toBe(level);
-      seatLabel();
+      if (phase === "glow") placeCueGlow(cues()[0].id);
+      else seatLabel();
       vi.advanceTimersByTime(phase === "glow" ? CUE_PHASE_MS.glow : BIG_CUE_MS.label + BIG_CUE_MS.fold);
     }
     expect(cues()).toEqual([]);
@@ -339,12 +344,12 @@ describe("only what still holds after the wait", () => {
     expect(shown()).toEqual([[1, "initiative", "label"]]);
   });
 
-  it("counts the late drop from the close, not from the queueing", () => {
+  it("keeps the table cue through a long dialog hold", () => {
     render(<PromptHarness />);
     setPrompt(true);
     play([dayNight("Night")], { day_night: "Night" });
 
-    vi.advanceTimersByTime(LATE_CUE_MS + 1_000);
+    vi.advanceTimersByTime(10_000);
     expect(shown()).toEqual([]);
     expect(cues()).toHaveLength(1);
     const closeAt = performance.now();
@@ -388,7 +393,7 @@ describe("a shell that is answered, exiting, or inert", () => {
     expect(shown()).toEqual([]);
     vi.advanceTimersByTime(1);
     expect(shown()).toEqual([["table", "night", "flip"]]);
-    vi.advanceTimersByTime(TABLE_CUE);
+    playTableCue();
     expect(cues()).toEqual([]);
 
     await act(async () => {

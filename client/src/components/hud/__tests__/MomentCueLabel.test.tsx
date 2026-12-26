@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameState } from "../../../adapter/types.ts";
+import type { GameEvent, GameState } from "../../../adapter/types.ts";
 import {
-  BIG_EMBLEM_MS, BIG_PLACE_LIMIT_MS, REDUCED_FADE_MS, cancelMomentCues, holdMomentCues, placeCueLabel, useMomentCues,
+  BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cancelMomentCues, holdMomentCues, placeCueLabel, useMomentCues,
   type CueSlot, type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
@@ -11,7 +11,7 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
-import { buildGameState, buildPlayer } from "../../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../../test/factories/gameStateFactory.ts";
 import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
 import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
 import { DayNightBadge, MonarchBadge } from "../HudBadges.tsx";
@@ -33,7 +33,7 @@ const original = {
   offsetWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!,
   animate: HTMLElement.prototype.animate,
 };
-interface FakeAnimation { target: Element; frames: Keyframe[]; duration: number; easing: string; playbackRate: number; cancel: () => void; pause: () => void; effect: { setKeyframes: (frames: Keyframe[]) => void } }
+interface FakeAnimation { target: Element; frames: Keyframe[]; duration: number; easing: string; playbackRate: number; playState: AnimationPlayState; cancel: () => void; pause: () => void; effect: { setKeyframes: (frames: Keyframe[]) => void } }
 const animations: FakeAnimation[] = [];
 let reduced = false;
 /** Frames wait here until a test draws one, so it can change the layout before that. */
@@ -66,7 +66,7 @@ beforeEach(() => {
   animations.length = 0;
   HTMLElement.prototype.animate = (function animate(this: HTMLElement, keyframes: Keyframe[], options?: number | KeyframeAnimationOptions) {
     const animation: FakeAnimation = {
-      target: this, frames: keyframes, playbackRate: 1, cancel: vi.fn(), pause: vi.fn(),
+      target: this, frames: keyframes, playbackRate: 1, playState: "running", cancel: vi.fn(), pause: vi.fn(),
       effect: { setKeyframes: (next) => { animation.frames = next; } },
       duration: typeof options === "number" ? options : Number(options?.duration ?? 0),
       easing: String(typeof options === "number" ? "linear" : options?.easing ?? "linear"),
@@ -100,6 +100,7 @@ afterEach(() => {
   HTMLElement.prototype.animate = original.animate;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 const mount = (...cues: Partial<MomentCue>[]) => act(() => useMomentCues.setState({
@@ -114,6 +115,9 @@ const label = () => document.querySelector<HTMLElement>("[data-moment-cue]");
 const emblem = () => document.querySelector<HTMLElement>("[data-moment-emblem]");
 const word = () => document.querySelector<HTMLElement>("[data-moment-word]");
 const animationOn = (target: Element | null) => animations.filter((animation) => animation.target === target).at(-1);
+const commit = (state: GameState, seq: number, events: GameEvent[] = []) => act(() => {
+  useGameStore.getState().commitEngineSnapshot({ state, seq, legalResult: buildLegalActionsResult() }, { events });
+});
 
 /** An opponent's plate, 300px wide, with the life total in the middle and the badge right of it. */
 function Plate({ onTarget, as: Tag = "div" }: { onTarget?: () => void; as?: "div" | "button" }) {
@@ -180,19 +184,92 @@ describe("the big emblem", () => {
     expect(label()!.getAttribute("style")).toBe(placed);
   });
 
-  it.each([60, 120])("uses the same placement deadline at %s Hz", (hz) => {
-    const now = vi.spyOn(performance, "now");
-    render(<><Plate /><MomentCueLayer /></>);
+  it("waits for a missing plate, then for the plate to settle", () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    render(<MomentCueLayer />);
     mount({ phase: "label" });
-    for (let frame = 0; frame < BIG_PLACE_LIMIT_MS * hz / 1000; frame += 1) {
-      now.mockReturnValue(frame * 1000 / hz);
-      move("[data-player-hud='1']", `100 ${frame} 300 40`);
+    act(() => vi.advanceTimersByTime(10_000));
+    settle();
+    expect(label()).toBeNull();
+    const plate = el('<div data-player-hud="1" data-box="100 0 300 40"></div>');
+    for (let frame = 0; frame < 45; frame += 1) {
+      act(() => vi.advanceTimersByTime(20));
+      plate.setAttribute("data-box", `100 ${frame} 300 40`);
       drawFrame();
     }
+    expect(label()).toBeNull();
     expect(useMomentCues.getState().cues).toHaveLength(1);
-    now.mockReturnValue(BIG_PLACE_LIMIT_MS);
+    settle();
+    expect(label()).toHaveAttribute("data-moment-cue", "monarch");
+  });
+
+  it("waits for a desktop Ring pocket when every candidate covers a card", () => {
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 768);
+    render(<><Plate /><MomentCueLayer /></>);
+    const card = el('<div data-permanent-card data-box="0 40 1024 728"></div>');
+    show({ moment: "ringTemptsYou" });
+    expect(label()).toBeNull();
+    expect(useMomentCues.getState().cues).toHaveLength(1);
+    card.remove();
     drawFrame();
-    expect(useMomentCues.getState().cues).toEqual([]);
+    expect(label()).toHaveAttribute("data-moment-cue", "ringTemptsYou");
+    expect(word()!.style.display).not.toBe("none");
+  });
+
+  it.each(["cityBlessing", "speedStarted"] as const)("gives %s time to place after a stalled frame", (moment) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const phone = moment === "speedStarted";
+    if (phone) {
+      vi.stubGlobal("innerWidth", 390);
+      vi.stubGlobal("innerHeight", 844);
+    }
+    const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1] });
+    commit(before, 1);
+    const plate = el('<div data-player-hud="1" data-bottom-player-hud data-box="65 754 220 40"></div>');
+    const control = phone ? el('<button data-hand-chip data-box="120 660 100 40">View full hand</button>') : null;
+    render(<MomentCueLayer />);
+    if (phone) {
+      commit({ ...before, players: [before.players[0]!, buildPlayer({ id: 1, speed: 1 })] }, 2,
+        [{ type: "SpeedChanged", data: { player: 1, old_speed: null, new_speed: 1 } }]);
+    } else {
+      commit({ ...before, city_blessing: [1] }, 2, [{ type: "CityBlessingGained", data: { player_id: 1 } }]);
+    }
+    expect(screen.getByTestId("moment-cue-layer").querySelector("style")).toBeInTheDocument();
+    if (phone) settle();
+    else drawFrame();
+    expect(label()).toBeNull();
+    for (let frame = 0; frame < 40; frame += 1) {
+      act(() => vi.advanceTimersByTime(20));
+      if (!phone) plate.setAttribute("data-box", `65 ${754 + frame} 220 40`);
+      drawFrame();
+    }
+    expect(label()).toBeNull();
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    control?.remove();
+    plate.setAttribute("data-box", "65 744 220 40");
+    settle();
+    expect(label()).toHaveAttribute("data-moment-cue", moment);
+    expect(useMomentCues.getState().cues[0]?.armed).toBe(true);
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+  });
+
+  it("clears a desktop pocket when a new hand card enters it during the label", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    show({ moment: "ringTemptsYou" });
+    const rest = label()!;
+    const left = parseFloat(rest.style.left);
+    const top = parseFloat(rest.style.top);
+    const width = parseFloat(rest.style.width);
+    const height = parseFloat(rest.style.height);
+    el(`<div data-hand-card data-box="${left} ${top} ${width} ${height}"></div>`);
+    drawFrame();
+    expect(word()?.style.display).not.toBe("none");
+    const newLeft = parseFloat(rest.style.left);
+    const newTop = parseFloat(rest.style.top);
+    expect(newLeft >= left + width || newLeft + parseFloat(rest.style.width) <= left
+      || newTop >= top + height || newTop + parseFloat(rest.style.height) <= top).toBe(true);
   });
 
   it("takes no taps and no focus: the badge and the target button below keep theirs", () => {
@@ -421,6 +498,28 @@ describe("the badge handoff", () => {
 });
 
 describe("a travelling cue", () => {
+  it("paints the incoming initiative endpoint before handing off to the label", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1], initiative: 0 });
+    commit(before, 1);
+    el('<div data-player-hud="0" data-box="600 400 200 40"></div>');
+    render(<><Plate /><MomentCueLayer /></>);
+    commit({ ...before, initiative: 1 }, 2, [{ type: "InitiativeTaken", data: { player_id: 1 } }]);
+    settle();
+    drawFrame();
+    const flight = document.querySelector("[data-moment-flight='initiative']")!;
+    const animation = animationOn(flight)!;
+    act(() => vi.advanceTimersByTime(CUE_PHASE_MS.travel));
+    expect(flight.isConnected).toBe(true);
+    expect(label()).toBeNull();
+    animation.playState = "finished";
+    drawFrame();
+    expect(flight.isConnected).toBe(true);
+    drawFrame();
+    expect(flight.isConnected).toBe(false);
+    expect(label()).toHaveAttribute("data-moment-cue", "initiative");
+  });
+
   it("lands at the big emblem's rest spot so the word fades in there", () => {
     render(<><Plate /><MomentCueLayer /></>);
     mount({ phase: "travel", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() });
@@ -496,8 +595,9 @@ describe("a travelling cue", () => {
   });
 
   it("opens the label in place when the old plate is missing", () => {
-    render(<MomentCueLayer />);
+    render(<><Plate /><MomentCueLayer /></>);
     show({ phase: "travel", from: { seat: 0, spot: null } });
+    drawFrame();
     expect(useMomentCues.getState().cues[0].phase).toBe("label");
     expect(useMomentCues.getState().cues[0].from).toBeUndefined();
   });
