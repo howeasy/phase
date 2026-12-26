@@ -107,7 +107,8 @@ function measureFit(
     // The slot that cuts: a marked box around the row, or the row itself.
     const slot = row.closest<HTMLElement>("[data-badge-slot]") ?? row;
     const edge = slot.getBoundingClientRect();
-    const drawn = slot === row ? items : [row.parentElement!];
+    // A wrapping status cluster can fit its slot while its inline badge row spills.
+    const drawn = slot === row ? items : [row.parentElement!, row];
     // Painted boxes, both sides: a row aligned to its end overflows at its start, which `scrollWidth` leaves out.
     const cut = drawn.some((node) => {
       const box = node.getBoundingClientRect();

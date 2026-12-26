@@ -849,19 +849,13 @@ function OpponentTab({
   // turn; the seat fill is a turn mark, not a target mark.
   const showTurnFill = turnActive && !isValidTarget;
   const hasPhoneCornerAura = isPhone && auraIds.length > 0 && !isEliminated;
-  // A counted chip leaves only one narrow column beside the avatar. On the
-  // tightest tabs, give the name and number separate lines in that column.
-  const stackNameAndLife = hasPhoneCornerAura && compact && !splitOverview && auraIds.length > 1 && !player.has_no_life_total;
-  const stackedColumn = stackNameAndLife ? [
-    "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:absolute",
-    "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:left-[1.875rem]",
-    "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:right-[calc(var(--opponent-aura-room)_+_0.375rem)]",
-    "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:leading-none",
-  ].join(" ") : "";
+  // A counted Aura takes the end of the portrait row. On narrow tabs, put
+  // the readout and status above that row, where the controls can wrap.
+  const wrapStatus = hasPhoneCornerAura && compact && !splitOverview && auraIds.length > 1;
   // Shared pieces so the comfortable (two-row) and compact (single-row) layouts
   // render identical content without duplication — only their arrangement differs.
   const nameSpan = (
-    <span className={`flex min-w-0 flex-1 items-center justify-center gap-1 ${stackedColumn} ${stackNameAndLife ? "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:bottom-3" : ""}`}>
+    <span className="flex min-w-0 flex-1 items-center justify-center gap-1">
       <span
         data-opponent-tab-name=""
         className={`min-w-0 truncate text-center text-[9px] font-semibold uppercase tracking-[0.1em] @min-[11rem]:text-[10px] @min-[11rem]:tracking-[0.18em] ${showTurnFill ? "font-bold @min-[11rem]:text-[11px]" : ""}`}
@@ -927,7 +921,7 @@ function OpponentTab({
     ? { ...tabStyle, "--opponent-aura-room": `${(splitOverview ? 0.8125 : 0.6875) + auraCountWidth}rem` } as CSSProperties
     : tabStyle;
   const statusCluster = (
-    <div className={`flex shrink-0 items-center gap-1 ${hasPhoneCornerAura ? "group-not-has-[.opponent-tab-badges-inline]/tab:pr-[var(--opponent-aura-room)]" : ""} ${stackNameAndLife ? "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:ml-auto" : ""}`}>
+    <div className={`flex shrink-0 items-center gap-1 ${hasPhoneCornerAura ? "group-not-has-[.opponent-tab-badges-inline]/tab:pr-[var(--opponent-aura-room)]" : ""} ${wrapStatus ? "@max-[6rem]:w-full @max-[6rem]:flex-wrap @max-[6rem]:justify-center @max-[6rem]:!pr-0" : ""}`}>
       {/* Tabbed layout: the active player's tab names the step. A narrow tab
           drops it (the mock-up hides the chip on narrow panes too), as does one
           where it would shorten the name; the strip on the shown board still
@@ -945,7 +939,7 @@ function OpponentTab({
       {waitingReasonText && (
         <span
           title={waitingReasonText}
-          className="max-w-[6.5rem] shrink-0 truncate rounded-sm border border-amber-200/50 bg-amber-300/18 px-1 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-amber-100"
+          className={`max-w-[6.5rem] shrink-0 truncate rounded-sm border border-amber-200/50 bg-amber-300/18 px-1 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-amber-100 ${wrapStatus ? "@max-[6rem]:max-w-full" : ""}`}
         >
           {waitingReasonText}
         </span>
@@ -956,9 +950,7 @@ function OpponentTab({
         // (labeled deck count) instead.
         <HordeClockReadout playerId={playerId} size="sm" />
       ) : (
-        <span data-life-total={playerId} className={`flex items-center gap-0.5 text-xs font-semibold tabular-nums @min-[10rem]:text-sm ${tabNumberClass} ${stackedColumn} ${stackNameAndLife
-          ? "group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:bottom-0 group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:justify-end group-not-has-[.opponent-tab-badges-inline]/tab:@max-[6rem]:[&>svg]:hidden"
-          : ""}`}>
+        <span data-life-total={playerId} className={`flex items-center gap-0.5 text-xs font-semibold tabular-nums @min-[10rem]:text-sm ${tabNumberClass} ${wrapStatus ? "@max-[6rem]:min-w-0 @max-[6rem]:[overflow-wrap:anywhere] @max-[6rem]:[&>svg]:hidden" : ""}`}>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden className="h-2.5 w-2.5 text-rose-400/90">
             <path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z" />
           </svg>
@@ -1013,6 +1005,9 @@ function OpponentTab({
       )}
     </div>
   );
+  const avatar = (
+    <OpponentAvatar label={label} avatarIdentity={avatarIdentity} seatColor={seatColor} compact={compact} />
+  );
 
   return (
     <button
@@ -1052,25 +1047,28 @@ function OpponentTab({
           <span className="sr-only">{t("opponentHud.underAttack", { name: label })}</span>
         </>
       )}
-      <OpponentAvatar
-        label={label}
-        avatarIdentity={avatarIdentity}
-        seatColor={seatColor}
-        compact={compact}
-      />
+      {!compact && avatar}
       <NextUpBadge
         playerId={playerId}
         compact={compact}
         className={`absolute left-1/2 z-20 -translate-x-1/2 -translate-y-1/2 ${splitOverview ? "top-0.5" : "-top-0.5"}`}
       />
       {compact ? (
-        // Compact: a single thin row — name + life (with status badges) only.
-        // Trades the board-composition breakdown for vertical real-estate; the
-        // player taps the tab to focus an opponent for full detail.
-        <>
-          {nameSpan}
-          {statusCluster}
-        </>
+        wrapStatus ? (
+          <div className={`contents @max-[6rem]:flex @max-[6rem]:w-full @max-[6rem]:min-w-0 @max-[6rem]:flex-col @max-[6rem]:gap-0.5 group-has-[[data-next-up]]/tab:@max-[6rem]:pt-2 ${hasIncoming ? "@max-[6rem]:pt-4" : ""}`}>
+            <div className="contents @max-[6rem]:order-last @max-[6rem]:flex @max-[6rem]:items-center @max-[6rem]:gap-0.5 @max-[6rem]:pr-[var(--opponent-aura-room)]">
+              {avatar}
+              {nameSpan}
+            </div>
+            {statusCluster}
+          </div>
+        ) : (
+          <>
+            {avatar}
+            {nameSpan}
+            {statusCluster}
+          </>
+        )
       ) : (
         // Comfortable: name + life own the top row so the name never competes
         // with the board stats for width (the source of both the varying empty
