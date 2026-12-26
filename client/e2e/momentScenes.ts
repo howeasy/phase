@@ -121,7 +121,7 @@ export function readMomentTable(): TableRow[] {
   const body = /export const MOMENTS: Record<Moment, MomentSpec> = \{([\s\S]*?)\n\};/.exec(TABLE_SOURCE)?.[1];
   if (!body) throw new Error("could not read MOMENTS from client/src/animation/momentTable.ts");
   const rows: TableRow[] = [];
-  for (const block of body.split(/\n  (?=[A-Za-z]+: defineMoment<)/).slice(1)) {
+  for (const block of body.split(/\n {2}(?=[A-Za-z]+: defineMoment<)/).slice(1)) {
     const kind = /^([A-Za-z]+): defineMoment</.exec(block)?.[1];
     const wordKey = /word: "([^"]+)"/.exec(block)?.[1];
     const glyph = /glyph: "([^"]+)"/.exec(block)?.[1];
