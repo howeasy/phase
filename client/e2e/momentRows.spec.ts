@@ -34,7 +34,7 @@ function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-async function loadScene(page: Page, scene: MomentScene, { checkArt = true } = {}): Promise<void> {
+async function loadScene(page: Page, scene: MomentScene, { checkArt = true, classicFlights = false } = {}): Promise<void> {
   // The designation pictures preload as the board opens: wait for both sidecars and for the bytes themselves.
   const sidecars = checkArt ? Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/scryfall-data.json"), { timeout: 60_000 }),
@@ -43,6 +43,7 @@ async function loadScene(page: Page, scene: MomentScene, { checkArt = true } = {
   await openSave(page, JSON.stringify(scene.state), "auto",
     {
       animationSpeedMultiplier: checkArt ? ANIMATION_SPEED : 1, spellPaymentMode: "auto",
+      ...(classicFlights ? { cardAnimationStyle: "classic" } : {}),
       ...(scene.slot !== "table" && scene.slot !== 0 ? { followActiveOpponent: false } : {}),
     }, bigMomentCards, MOMENT_ART);
   if (sidecars) {
@@ -91,6 +92,7 @@ function firstSteady(frames: FrameSample[], label: FrameSample, phone = false): 
   const steady = frames.findIndex((frame, index) => index >= labelIndex
     && frame.cue && frame.emblem?.onScreen && frame.emblem.opacity >= 0.99
     && (!phone || frame.settled) && frame.word?.onScreen && frame.word.opacity >= 0.9);
+  if (phone) expect(steady, "the phone cue completes its entrance before folding").toBeGreaterThanOrEqual(labelIndex);
   return steady < 0 ? labelIndex : steady;
 }
 
@@ -110,7 +112,7 @@ function expectPhoneRest(rest: FrameSample, opponent: boolean, viewportWidth: nu
     const gap = opponent ? emblem.top - (plate.top + plate.height) : plate.top - (word.top + word.height);
     expect(gap, "the same 12px from the plate toward the table").toBeCloseTo(12, 0);
   }
-  expect(centerOf(word).x, "the word shares the emblem's center").toBeCloseTo(center, 0);
+  expect(centerOf(word).x, "the word shares the emblem's center").toBeCloseTo(centerOf(emblem).x, 0);
   expect(word.top - emblem.top - emblem.height, "the word is below the emblem").toBeCloseTo(8, 0);
   expect(rest.hitsUnderEmblem, "hit testing at the emblem reaches the surface underneath").toBe(true);
 }
@@ -131,7 +133,8 @@ function expectPhoneHold(frames: FrameSample[], rest: FrameSample, scene: Moment
       expect(frame.emblem!.box, "the opponent emblem holds its original box").toEqual(rest.emblem!.box);
       expect(frame.word!.box, "the opponent word holds its original box").toEqual(rest.word!.box);
     }
-    expectRestClear(frame, true);
+    // An opponent's pocket is locked before the hold. Stack changes during it cannot move the cue.
+    expectRestClear(frame, true, scene.slot !== 0);
   }
   return hold;
 }
@@ -149,14 +152,52 @@ function expectTableRest(rest: FrameSample, phone: boolean): void {
   expect(handStrip.top - bottom, "the label stands above the hand strip").toBeCloseTo(phone ? 16 : 66, 0);
 }
 
-function expectRestClear(rest: FrameSample, phone: boolean): void {
+function expectRestClear(rest: FrameSample, phone: boolean, allowStack = false): void {
   expect(rest.pocketSurfaces, "painted surfaces were measured at rest").toBeDefined();
-  const covered = (rest.pocketSurfaces ?? []).filter(({ box }) => [rest.emblem!.box, rest.word!.box].some((ink) => {
-    const x = Math.min(box.left + box.width, ink.left + ink.width) - Math.max(box.left, ink.left);
-    const y = Math.min(box.top + box.height, ink.top + ink.height) - Math.max(box.top, ink.top);
-    return phone ? x > 0 && y > 0 : x > 1 && y > 1;
-  }));
+  const cueBoxes = allowStack ? [cueBlock(rest)] : [rest.emblem!.box, rest.word!.box];
+  const covered = (rest.pocketSurfaces ?? []).filter(({ box, stackControl }) => !(allowStack && stackControl)
+    && cueBoxes.some((ink) => {
+      const x = Math.min(box.left + box.width, ink.left + ink.width) - Math.max(box.left, ink.left);
+      const y = Math.min(box.top + box.height, ink.top + ink.height) - Math.max(box.top, ink.top);
+      return phone ? x > 0 && y > 0 : x > 1 && y > 1;
+    }));
   expect(covered, phone ? "the emblem and word clear buttons, priority and life" : "the resting emblem and word clear cards and controls").toEqual([]);
+}
+
+function cueBlock(frame: FrameSample): Box {
+  const emblem = frame.emblem!.box;
+  const word = frame.word!.box;
+  const left = Math.min(emblem.left, word.left);
+  const top = Math.min(emblem.top, word.top);
+  return { left, top, width: Math.max(emblem.left + emblem.width, word.left + word.width) - left,
+    height: Math.max(emblem.top + emblem.height, word.top + word.height) - top };
+}
+
+/** A stack overlap is legal only when both regions lack a full-block pocket at placement. */
+function expectOpponentStackPocket(rest: FrameSample, width: number, height: number): void {
+  const surfaces = rest.pocketSurfaces!;
+  const block = cueBlock(rest);
+  expect(block.top).toBeGreaterThanOrEqual(-0.5);
+  expect(block.left).toBeGreaterThanOrEqual(-0.5);
+  expect(block.top + block.height).toBeLessThanOrEqual(height + 0.5);
+  expect(block.left + block.width).toBeLessThanOrEqual(width + 0.5);
+  if (!surfaces.some(({ box, stackControl }) => stackControl && overlapsBox(box, block))) return;
+
+  const panel = rest.stackPanel;
+  expect(panel, "the covered stack control belongs to a painted panel").not.toBeNull();
+  if (!panel) return;
+  const panelOnRight = centerOf(panel).x >= width / 2;
+  const xs = [0, width - block.width, panelOnRight ? panel.left - block.width : panel.left + panel.width,
+    ...surfaces.flatMap(({ box }) => [box.left - block.width, box.left + box.width])];
+  const ys = [0, height - block.height, panel.top + panel.height,
+    ...surfaces.flatMap(({ box }) => [box.top - block.height, box.top + box.height])];
+  const free = xs.some((left) => ys.some((top) => {
+    if (left < 0 || top < 0 || left + block.width > width || top + block.height > height) return false;
+    const below = top >= panel.top + panel.height;
+    const beside = panelOnRight ? left + block.width <= panel.left : left >= panel.left + panel.width;
+    return (below || beside) && !surfaces.some(({ box }) => overlapsBox(box, { ...block, left, top }));
+  }));
+  expect(free, "an overlapping fallback has no free spot below the panel or beside it toward the middle").toBe(false);
 }
 
 function expectDesktopRingHold(frames: FrameSample[], rest: FrameSample): void {
@@ -343,8 +384,10 @@ async function expectAfterwards(page: Page, frames: FrameSample[], scene: Moment
 async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentScene | undefined = MOMENT_SCENES[row.kind]): Promise<void> {
   expect(scene, `a scene that reaches ${row.kind}`).toBeDefined();
   if (!scene) return;
+  const stageOverlap = row.kind === "dungeonCompleted" && !touch;
+  if (stageOverlap) scene = withWaitingSpell(scene);
   const expected = expectationOf(scene, row);
-  await loadScene(page, scene);
+  await loadScene(page, scene, { classicFlights: stageOverlap });
   const inactiveTab = touch && scene.slot !== "table" && scene.slot !== 0 && scene.board.seats === 4;
   if (inactiveTab) {
     await page.locator("[data-opponent-strip] button[data-player-hud='1']").tap();
@@ -352,9 +395,11 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     await expect(page.getByTestId(`player-area-${scene.slot}`)).toHaveCount(0);
   }
   await startRecording(page, { moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: touch });
+  let stagedAt: number | null = null;
   try {
     await prepareScene(page, scene.board, touch);
     await resolveMomentScene(page, scene);
+    if (stageOverlap) stagedAt = await resolveBearThroughDungeonCue(page);
     await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some(({ cue, emblem, glow }) =>
       (cue && emblem?.onScreen && emblem.opacity > 0) || (glow?.onScreen && glow.opacity > 0))),
       { message: `${row.kind} draws its label or glow after the scene resolves`, timeout: 15_000 }).toBe(true);
@@ -386,19 +431,25 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
   const arrivals = frames.flatMap(({ arrivalLayers }) => arrivalLayers);
-  if (row.kind === "dungeonCompleted") {
-    expect(arrivals.some(({ surface }) => surface === "emblem" || surface === "word"),
-      "Grizzly Bears overlaps the visible Dungeon Completed emblem or word").toBe(true);
+  if (stagedAt !== null) {
+    const since = stagedAt;
+    const stagedFrames = frames.filter(({ time }) => time >= since);
+    expect(stagedFrames.some(({ arrivalLayers }) => arrivalLayers.some(({ surface, overlaps }) => overlaps && surface === "emblem")),
+      "the staged Grizzly Bears flight crosses the visible Dungeon Completed emblem").toBe(true);
   }
   for (const { cue, card, surface } of arrivals) {
-    expect(cue, `the ${surface} paints above the arriving card where they overlap`).toBeGreaterThan(card);
+    expect(cue, `the ${surface} root layer paints above the card flight root layer`).toBeGreaterThan(card);
   }
   if (expected.landing !== "glow") {
     const rest = frames[firstSteady(frames, labelledFrame(frames, expected), touch && scene.slot !== "table")]!;
     try {
       if (scene.slot === "table") expectTableRest(rest, touch);
       else {
-        if (touch) expectPhoneHold(frames, rest, scene, page.viewportSize()!.width, scene.slot !== 0);
+        if (touch) {
+          const { width, height } = page.viewportSize()!;
+          expectPhoneHold(frames, rest, scene, width, scene.slot !== 0);
+          if (scene.slot !== 0) expectOpponentStackPocket(rest, width, height);
+        }
         else if (row.kind === "ringTemptsYou") expectDesktopRingHold(frames, rest);
         else expectRestClear(rest, false);
       }
@@ -485,7 +536,7 @@ for (const layout of LAYOUTS) {
   });
 }
 
-/** Keep a real spell under the initiative trigger so the stack stays open throughout the cue. */
+/** Keep a real spell under the first resolution so the stack stays open when the cue appears. */
 function withWaitingSpell(scene: MomentScene): MomentScene {
   const lower = boardState({ seats: scene.board.seats, stack: [0, "grizzly bears"] });
   const [spell] = lower.stack as Json[];
@@ -504,12 +555,42 @@ function withWaitingSpell(scene: MomentScene): MomentScene {
   };
 }
 
+/** Resolve the waiting bear during the hold and give its real flight a path through the measured cue. */
+async function resolveBearThroughDungeonCue(page: Page): Promise<number> {
+  const staged = await page.waitForFunction(() => {
+    const frame = window.__momentFrames?.frames.at(-1);
+    const resolve = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-testid=action-column] button"))
+      .find((button) => !button.disabled && button.textContent?.trim() === "Resolve" && button.getBoundingClientRect().width > 0);
+    // Let the first bear land before routing the second one through the cue.
+    if (!frame?.settled || !frame.emblem?.onScreen || !resolve
+      || document.querySelector('[data-board-card-flight="resolve-permanent"]')) return null;
+    const { left, top, width, height } = frame.emblem.box;
+    const style = document.createElement("style");
+    style.textContent = `
+      @keyframes bear-through-dungeon { from { translate: -16px; } to { translate: 16px; } }
+      [data-board-card-flight="resolve-permanent"]:not([data-board-card-still]) {
+        left: ${left + width / 2 - 32}px !important;
+        top: ${top + height / 2 - 32}px !important;
+        transform: none !important;
+        animation: bear-through-dungeon 240ms linear both;
+      }
+    `;
+    document.head.append(style);
+    const time = performance.now();
+    resolve.click();
+    return time;
+  }, undefined, { timeout: 3_000 });
+  const time = await staged.jsonValue();
+  if (time === null) throw new Error("the waiting bear was not resolved during the dungeon cue");
+  return time;
+}
+
 function overlapsBox(a: Box, b: Box): boolean {
   return a.left < b.left + b.width && a.left + a.width > b.left
     && a.top < b.top + b.height && a.top + a.height > b.top;
 }
 
-async function recordOpponentStackHold(page: Page, scene: MomentScene, blocked: boolean): Promise<void> {
+async function recordOpponentStackHold(page: Page, scene: MomentScene, mode: "blocked" | "clear" | "closed"): Promise<void> {
   const row = ROWS.find(({ kind }) => kind === scene.kind)!;
   const expected = expectationOf(scene, row);
   const { width, height } = page.viewportSize()!;
@@ -527,39 +608,51 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, blocked: 
   await expect(collapse).toBeVisible();
   await expect(swap).toBeVisible();
   await expect(next).toBeVisible();
-  // Stage the collision at both sizes using the live panel and the rendered plate.
-  const dock = await collapse.evaluate((button, slot) => {
-    const seat = document.querySelector(`[data-opponent-strip] button[data-player-hud="${slot}"]`)
-      ?? document.querySelector(`[data-player-hud="${slot}"]`)!;
-    const plate = (seat.querySelector("[data-hud-plate]") ?? seat).getBoundingClientRect();
-    const panel = button.closest("[data-testid='stack-panel']")!.getBoundingClientRect();
-    const control = button.getBoundingClientRect();
-    const center = Math.max(36, Math.min(plate.left + plate.width / 2, innerWidth - 36));
-    return { left: center - (control.left + control.width / 2 - panel.left), bottom: plate.bottom };
-  }, scene.slot);
-  await page.addStyleTag({ content: `
-    [data-flex-zone="stackPanel"]:has([aria-label="Collapse stack panel"]) {
-      left: ${dock.left}px !important;
-      right: auto !important;
-      top: ${dock.bottom + (blocked ? 84 : 160)}px !important;
-    }
-  ` });
+  if (mode === "closed") {
+    await resolveMomentScene(page, { ...scene, followUp: undefined });
+    await expect(panel.getByRole("group", { name: scene.followUp })).toBeVisible();
+    await collapse.tap();
+    const collapsed = panel.getByTestId("stack-collapsed-tab");
+    await expect(collapsed).toBeVisible();
+    await collapsed.evaluate(async (button) => {
+      // The collapsed tab slides to its dock before the cue chooses a spot.
+      let previous = button.getBoundingClientRect().left;
+      let steady = 0;
+      while (steady < 3) {
+        await new Promise<number>((resolve) => requestAnimationFrame(resolve));
+        const left = button.getBoundingClientRect().left;
+        steady = Math.abs(left - previous) < 0.1 ? steady + 1 : 0;
+        previous = left;
+      }
+    });
+  } else {
+    // Stage the collision using the live panel and the rendered plate.
+    const dock = await collapse.evaluate((button, slot) => {
+      const seat = document.querySelector(`[data-opponent-strip] button[data-player-hud="${slot}"]`)
+        ?? document.querySelector(`[data-player-hud="${slot}"]`)!;
+      const plate = (seat.querySelector("[data-hud-plate]") ?? seat).getBoundingClientRect();
+      const panel = button.closest("[data-testid='stack-panel']")!.getBoundingClientRect();
+      const control = button.getBoundingClientRect();
+      const center = Math.max(36, Math.min(plate.left + plate.width / 2, innerWidth - 36));
+      return { left: center - (control.left + control.width / 2 - panel.left), bottom: plate.bottom };
+    }, scene.slot);
+    await page.addStyleTag({ content: `
+      [data-flex-zone="stackPanel"]:has([aria-label="Collapse stack panel"]) {
+        left: ${dock.left}px !important;
+        right: auto !important;
+        top: ${dock.bottom + (mode === "blocked" ? 84 : 160)}px !important;
+      }
+    ` });
+  }
   await startRecording(page, { moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: true });
-  await resolveMomentScene(page, scene);
+  await resolveMomentScene(page, mode === "closed" ? { ...scene, followUp: undefined } : scene);
   const cue = page.locator(`[data-moment-cue="${row.kind}"][data-moment-phase="label"]`);
   await page.waitForFunction(() => {
     const frame = window.__momentFrames?.frames.at(-1);
     return frame?.settled && frame.emblem?.onScreen && frame.word?.onScreen;
   });
-  await expect(next).toBeVisible();
-  if (width === 390 && height === 844) {
-    await test.info().attach(blocked ? "still-blocked" : "still-normal", {
-      body: await page.screenshot(),
-      contentType: "image/png",
-    });
-    await expect(cue).toBeVisible();
-  }
-  if (blocked) {
+  if (mode !== "closed") await expect(next).toBeVisible();
+  if (mode === "blocked") {
     const button = (await collapse.boundingBox())!;
     await page.touchscreen.tap(button.x + button.width / 2, button.y + button.height / 2);
     await expect(panel.getByTestId("stack-collapsed-tab")).toBeVisible();
@@ -568,7 +661,19 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, blocked: 
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
   const frames = await stopRecording(page);
   const rest = frames[firstSteady(frames, labelledFrame(frames, expected), true)]!;
-  const hold = expectPhoneHold(frames, rest, scene, width, blocked);
+  await test.info().attach("chosen opponent pocket", {
+    body: JSON.stringify({ width, height, seats: scene.board.seats, mode, ...rest }, null, 2),
+    contentType: "application/json",
+  });
+  const hold = expectPhoneHold(frames, rest, scene, width, mode !== "clear");
+  expectOpponentStackPocket(rest, width, height);
+  if (scene.incomingFlight) expectIncomingFlight(frames, rest);
+  expectGlide(frames, expected);
+  if (mode === "closed") {
+    expect(rest.pocketSurfaces?.some(({ stackControl }) => stackControl === "collapsed"),
+      "the collapsed stack tab was sampled").toBe(true);
+    return;
+  }
   const openHold = hold.find(({ pocketSurfaces }) =>
     pocketSurfaces?.some(({ surface, stackControl }) => stackControl === "button" && surface === "Collapse stack panel")
     && pocketSurfaces.some(({ surface, stackControl }) => stackControl === "button" && /^Dock stack on the/.test(surface))
@@ -578,24 +683,26 @@ async function recordOpponentStackHold(page: Page, scene: MomentScene, blocked: 
   const halfWidth = Math.max(emblem!.box.width, word!.box.width) / 2;
   const fixedX = Math.max(halfWidth, Math.min(centerOf(plate!).x, width - halfWidth));
   const fixedY = plate!.top + plate!.height + 12;
-  const fixedEmblem = { ...emblem!.box, left: fixedX - emblem!.box.width / 2, top: fixedY };
-  const fixedWord = { ...word!.box, left: fixedX - word!.box.width / 2, top: fixedY + emblem!.box.height + 8 };
+  const block = cueBlock(openHold!);
+  const fixed = { ...block, left: fixedX - block.width / 2, top: fixedY };
   expect(openHold!.pocketSurfaces!.some(({ stackControl, box }) =>
-    stackControl && (overlapsBox(box, fixedEmblem) || overlapsBox(box, fixedWord))),
-  "a stack control intersects the fixed spot in the blocked scene").toBe(blocked);
-  if (blocked) {
-    expect(emblem!.box).not.toEqual(fixedEmblem);
-  }
+    stackControl && overlapsBox(box, fixed)),
+  "a stack control intersects the fixed spot in the blocked scene").toBe(mode === "blocked");
 }
 
-for (const viewport of [{ width: 320, height: 720 }, { width: 390, height: 844 }]) {
-  test.describe(`opponent phone stack clearance at ${viewport.width}px`, () => {
+for (const viewport of [
+  { width: 320, height: 720 }, { width: 390, height: 844 }, { width: 430, height: 932 }, { width: 844, height: 390 },
+]) {
+  test.describe(`opponent phone stack clearance at ${viewport.width}×${viewport.height}`, () => {
     test.use({ actionTimeout: 15_000, viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
     for (const scene of PHONE_OPPONENT_SCENES.filter(({ kind }) => kind === "initiative")) {
       test(`${scene.name}: the cue clears the live stack and stays put`, async ({ page }) => {
         const staged = withWaitingSpell(scene);
-        await recordOpponentStackHold(page, staged, true);
-        if (viewport.width === 390) await recordOpponentStackHold(page, staged, false);
+        await recordOpponentStackHold(page, staged, "blocked");
+        if (viewport.width === 390) await recordOpponentStackHold(page, staged, "clear");
+      });
+      test(`${scene.name}: the cue clears a collapsed stack`, async ({ page }) => {
+        await recordOpponentStackHold(page, withWaitingSpell(scene), "closed");
       });
     }
   });
@@ -612,7 +719,7 @@ test.describe("daybreak beside The Celestus's trigger on a 1920×1080 desktop", 
   });
 });
 
-test("arrival sampling checks the transfer portal only where its visible flight overlaps the card", async ({ page }) => {
+test("arrival sampling checks the visible transfer portal with and without overlap", async ({ page }) => {
   await page.setContent(`
     <div style="position:fixed; inset:0; z-index:46">
       <div data-board-card-flight="resolve-permanent" style="position:absolute; left:60px; top:20px; width:40px; height:40px; background:blue"></div>
@@ -626,10 +733,10 @@ test("arrival sampling checks the transfer portal only where its visible flight 
     await startRecording(page, spec);
     return (await stopRecording(page))[0]?.arrivalLayers;
   };
-  expect(await sampleArrival()).toEqual([]);
+  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "transfer", overlaps: false }]);
   const flight = page.locator("[data-moment-flight]");
   await flight.evaluate((node) => { node.style.left = "40px"; });
-  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "transfer" }]);
+  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "transfer", overlaps: true }]);
   await flight.evaluate((node) => { node.style.visibility = "hidden"; });
   expect(await sampleArrival()).toEqual([]);
 });
@@ -649,11 +756,11 @@ test("arrival sampling records the visible emblem and word independently", async
     await startRecording(page, spec);
     return (await stopRecording(page))[0]?.arrivalLayers;
   };
-  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "emblem" }]);
+  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "emblem", overlaps: true }]);
   await page.locator("[data-moment-word]").evaluate((node) => { node.style.opacity = "1"; });
   expect(await sampleArrival()).toEqual([
-    { cue: 47, card: 46, surface: "emblem" },
-    { cue: 47, card: 46, surface: "word" },
+    { cue: 47, card: 46, surface: "emblem", overlaps: true },
+    { cue: 47, card: 46, surface: "word", overlaps: true },
   ]);
 });
 

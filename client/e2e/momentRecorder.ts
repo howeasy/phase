@@ -40,8 +40,9 @@ export interface FrameSample {
   word: WordSample | null;
   glow: Drawn | null;
   flight: Drawn | null;
-  /** Root stacking levels where a resolving permanent overlaps painted cue art or words. */
-  arrivalLayers: { cue: number; card: number; surface: "emblem" | "word" | "transfer" }[];
+  /** Root stacking levels whenever a resolving permanent and cue surface are both painted. */
+  arrivalLayers: { cue: number; card: number; surface: "emblem" | "word" | "transfer"; overlaps: boolean }[];
+  stackPanel: Box | null;
   /** The rendered seat plate on the other side of the cue's resting gap. */
   plate: Box | null;
   /** The hand strip the table cue stands above. */
@@ -49,7 +50,7 @@ export interface FrameSample {
   /** The browser found a target underneath the emblem, outside the cue subtree. */
   hitsUnderEmblem: boolean;
   /** Painted surfaces during a phone or desktop Ring hold, or at the first fully visible frame of other desktop rows. */
-  pocketSurfaces?: { surface: string; box: Box; stackControl?: "button" | "next" }[];
+  pocketSurfaces?: { surface: string; box: Box; stackControl?: "button" | "next" | "collapsed" }[];
   /** The row's home badge, when one is laid out (even while the cue still hides it). */
   badge: Drawn | null;
   /** Home badges drawn visibly on screen this frame. */
@@ -200,13 +201,13 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       let pocketSurfaces: FrameSample["pocketSurfaces"];
       const arrivalLayers: FrameSample["arrivalLayers"] = [];
       const visibleInk: { node: HTMLElement; box: Box; surface: FrameSample["arrivalLayers"][number]["surface"] }[] = [];
-      if (emblemNode && emblem?.onScreen && emblem.opacity > 0) {
+      if (emblemNode && emblem && intersectsViewport(emblem.box) && emblem.opacity > 0) {
         visibleInk.push({ node: emblemNode, box: emblem.box, surface: "emblem" });
       }
-      if (wordNode && word?.onScreen && word.opacity > 0) {
+      if (wordNode && word && intersectsViewport(word.box) && word.opacity > 0) {
         visibleInk.push({ node: wordNode, box: word.box, surface: "word" });
       }
-      if (flightNode && flight?.onScreen && flight.opacity > 0) {
+      if (flightNode && flight && intersectsViewport(flight.box) && flight.opacity > 0) {
         visibleInk.push({ node: flightNode, box: flight.box, surface: "transfer" });
       }
       if (visibleInk.length > 0) {
@@ -216,7 +217,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
           if (!intersectsViewport(box)) continue;
           const cardLayer = rootLayer(card);
           for (const ink of visibleInk) {
-            if (overlaps(box, ink.box)) arrivalLayers.push({ cue: rootLayer(ink.node), card: cardLayer, surface: ink.surface });
+            arrivalLayers.push({ cue: rootLayer(ink.node), card: cardLayer, surface: ink.surface, overlaps: overlaps(box, ink.box) });
           }
         }
       }
@@ -243,10 +244,13 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
             || node.querySelector("img[alt]")?.getAttribute("alt") || node.textContent?.trim()
             || `${node.tagName} ${node.dataset.objectId ?? ""}`.trim();
           const stackControl = node.matches("[data-testid='stack-next-badge']") ? "next"
+            : node.matches("[data-testid='stack-collapsed-tab']") ? "collapsed"
             : node.matches("[data-testid='stack-panel'] :is(button, [role='button'])") ? "button" : undefined;
           return [{ surface, box, stackControl }];
         });
       }
+      const panel = pocketSurfaces && document.querySelector("[data-testid='stack-panel']");
+      const stackPanel = panel && laidOut(panel) && opacityOf(panel) > 0 ? clippedBoxOf(panel) : null;
       const designations = drawn(Array.from(document.querySelectorAll<HTMLElement>("[data-designation]")));
       return {
         time: performance.now(),
@@ -260,6 +264,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         glow: glowNode ? sampleDrawn(glowNode) : null,
         flight,
         arrivalLayers,
+        stackPanel,
         plate: plate ? boxOf(plate) : null,
         handStrip: handStrip ? boxOf(handStrip) : null,
         hitsUnderEmblem: hit !== null && !cue?.contains(hit),

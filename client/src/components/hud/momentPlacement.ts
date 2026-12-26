@@ -257,14 +257,14 @@ export function placePhoneSeatMoment(
     place.top = plate.bottom + BIG_CLEAR_PX;
     // A tab can be narrower than the word. Shift only the overflow at the window edge.
     place.left = Math.max(0, Math.min(place.left, window.innerWidth - place.width));
-    return placePhoneOpponentMoment(place, name);
+    return placePhoneOpponentMoment(place);
   }
   const { left, top, width, height } = place;
   if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
   return phoneMomentOverlaps(place, name, drawnBoxes(`${PHONE_CONTROLS}, ${PHONE_STACK_KEEPS}`, clippedSurfaceRect)) ? null : place;
 }
 
-/** Only the emblem and word occupy the stacked phone pocket. */
+/** Painted bounds for the fixed own-seat and table phone cues. */
 function phoneMomentInk(place: BigPlacement, name: BigSize): BigBox[] {
   const { left, top, height, size, originX } = place;
   const center = left + originX;
@@ -279,14 +279,14 @@ function phoneMomentOverlaps(place: BigPlacement, name: BigSize, keeps: readonly
     box.left < control.right && box.right > control.left && box.top < control.bottom && box.bottom > control.top));
 }
 
-function placePhoneOpponentMoment(fixed: BigPlacement, name: BigSize): BigPlacement {
+function placePhoneOpponentMoment(fixed: BigPlacement): BigPlacement {
   const controls = drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect);
   const stack = drawnBoxes(STACK_CONTROLS, clippedSurfaceRect);
-  const stackBlocked = phoneMomentOverlaps(fixed, name, stack);
+  const stackBlocked = phoneBlockOverlaps(fixed, stack);
   const keeps = [...controls, ...stack];
   const fits = ({ left, top, width, height }: BigPlacement) =>
     left >= 0 && top >= 0 && left + width <= window.innerWidth && top + height <= window.innerHeight;
-  const clear = (place: BigPlacement) => fits(place) && !phoneMomentOverlaps(place, name, keeps);
+  const clear = (place: BigPlacement) => fits(place) && !phoneBlockOverlaps(place, keeps);
   if (clear(fixed)) return fixed;
 
   const [panel] = stackBlocked ? drawnBoxes(STACK_PANEL, clippedSurfaceRect) : [];
@@ -297,19 +297,74 @@ function placePhoneOpponentMoment(fixed: BigPlacement, name: BigSize): BigPlacem
     : 0;
   const down = [below];
   const across = [beside];
-  const inkBoxes = phoneMomentInk(fixed, name);
-  // On either line, a blocked interval ends when one piece of ink passes an obstacle's far edge.
+  // On either line, a blocked interval ends when the block passes an obstacle's far edge.
   for (const keep of keeps) {
-    for (const ink of inkBoxes) {
-      down.push(keep.bottom + BIG_KEEP_PX - ink.top);
-      across.push(inward < 0 ? ink.right - keep.left + BIG_KEEP_PX : keep.right + BIG_KEEP_PX - ink.left);
-    }
+    down.push(keep.bottom + BIG_KEEP_PX - fixed.top);
+    across.push(inward < 0 ? fixed.left + fixed.width - keep.left + BIG_KEEP_PX : keep.right + BIG_KEEP_PX - fixed.left);
   }
   const candidates = [
     ...down.filter((shift) => shift >= below).map((shift) => ({ shift, place: { ...fixed, top: fixed.top + shift } })),
     ...across.filter((shift) => shift >= beside).map((shift) => ({ shift, place: { ...fixed, left: fixed.left + inward * shift } })),
   ];
-  return candidates.sort((a, b) => a.shift - b.shift).find(({ place }) => clear(place))?.place ?? fixed;
+  const onLine = candidates.sort((a, b) => a.shift - b.shift).find(({ place }) => clear(place));
+  if (onLine) return onLine.place;
+
+  const viewport = { left: 0, top: 0, right: window.innerWidth - fixed.width, bottom: window.innerHeight - fixed.height };
+  if (panel) {
+    // A control can close the straight line while leaving room further along the same side of the panel.
+    const belowPanel = { ...viewport, top: panel.bottom };
+    const besidePanel = inward < 0
+      ? { ...viewport, right: Math.min(viewport.right, panel.left - fixed.width) }
+      : { ...viewport, left: Math.max(0, panel.right) };
+    const clearPockets = [belowPanel, besidePanel].flatMap((bounds) => {
+      const place = nearestPhonePocket(fixed, bounds, keeps);
+      return place ? [place] : [];
+    });
+    clearPockets.sort((a, b) => phoneShiftSquared(fixed, a) - phoneShiftSquared(fixed, b));
+    if (clearPockets[0]) return clearPockets[0];
+  } else {
+    const clearPocket = nearestPhonePocket(fixed, viewport, keeps);
+    if (clearPocket) return clearPocket;
+  }
+
+  // Keep the fixed spot if it fits and clears the HUD. Only the stack can yield here.
+  return nearestPhonePocket(fixed, viewport, controls) ?? {
+    ...fixed,
+    left: Math.max(0, Math.min(fixed.left, viewport.right)),
+    top: Math.max(0, Math.min(fixed.top, viewport.bottom)),
+  };
+}
+
+const phoneShiftSquared = (from: BigPlacement, to: BigPlacement) =>
+  (to.left - from.left) ** 2 + (to.top - from.top) ** 2;
+
+function phoneBlockOverlaps({ left, top, width, height }: BigPlacement, keeps: readonly DOMRect[]): boolean {
+  return keeps.some((keep) => left < keep.right && left + width > keep.left && top < keep.bottom && top + height > keep.top);
+}
+
+/** Bounds are for the block's top-left. A nearest free point lies at the fixed coordinate or on an obstacle or bounds edge. */
+function nearestPhonePocket(fixed: BigPlacement, bounds: BigBox, keeps: readonly DOMRect[]): BigPlacement | null {
+  if (bounds.left > bounds.right || bounds.top > bounds.bottom) return null;
+  const xs = new Set([Math.max(bounds.left, Math.min(fixed.left, bounds.right))]);
+  const ys = new Set([Math.max(bounds.top, Math.min(fixed.top, bounds.bottom))]);
+  for (const keep of keeps) {
+    // Round outward to layout precision so a box that touches an edge stays clear when painted.
+    xs.add(Math.floor((keep.left - fixed.width) * 64) / 64);
+    xs.add(Math.ceil(keep.right * 64) / 64);
+    ys.add(Math.floor((keep.top - fixed.height) * 64) / 64);
+    ys.add(Math.ceil(keep.bottom * 64) / 64);
+  }
+  let best: BigPlacement | null = null;
+  for (const left of xs) {
+    if (left < bounds.left || left > bounds.right) continue;
+    for (const top of ys) {
+      if (top < bounds.top || top > bounds.bottom) continue;
+      const place = { ...fixed, left, top };
+      if ((!best || phoneShiftSquared(fixed, place) < phoneShiftSquared(fixed, best))
+        && !phoneBlockOverlaps(place, keeps)) best = place;
+    }
+  }
+  return best;
 }
 
 /** The table cue pins to the hand strip once placed, but the stack may move into that pocket. */

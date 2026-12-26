@@ -133,7 +133,8 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       blockPocket();
       return;
     }
-    // Once animated, the word's painted rect includes its grow-in transform.
+    // Measure the intrinsic word once, before animation. Placement adds the emblem and gap
+    // to these dimensions and positions their shared flex box.
     const wordBox = nameSize.current ?? word.getBoundingClientRect();
     if (wordBox.width <= 0 || wordBox.height <= 0) return;
     const name = { width: wordBox.width, height: wordBox.height };
@@ -258,7 +259,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
           <span
             ref={wordRef}
             data-moment-word=""
-            className="rounded-[10px] border bg-[#0b1120] px-2.5 py-1.5 text-[14px] font-bold leading-none whitespace-nowrap text-slate-50"
+            className="w-max shrink-0 rounded-[10px] border bg-[#0b1120] px-2.5 py-1.5 text-[14px] font-bold leading-none whitespace-nowrap text-slate-50"
             style={{ borderColor: slot === "table" ? TABLE_COLOR : seatColor, display: place && !place.showName ? "none" : undefined }}
           >
             {t(spec.word, { level: cue.level })}

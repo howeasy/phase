@@ -744,6 +744,15 @@ describe("big emblem placement", () => {
       .toMatchObject({ left: 274, top: 351 });
   });
 
+  it("checks the full block beside the panel when both straight lines are blocked", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 390);
+    el('<div data-testid="stack-panel" data-box="190 150 200 200"><button data-box="320 160 40 30">Collapse</button></div>');
+    el('<div data-action-button-panel data-box="0 150 190 40"></div>');
+    expect(placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent"))
+      .toMatchObject({ left: 74, top: 190, width: 116, height: 108 });
+  });
+
   it.each([true, false])("locks the opponent's flight and hold when the panel changes (initially blocked=%s)", (initiallyBlocked) => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
@@ -781,6 +790,20 @@ describe("big emblem placement", () => {
     expect(label()).toHaveClass("pointer-events-none");
     expect(animationOn(label())?.duration).toBe(BIG_EMBLEM_MS.appear);
     expect(momentRestTarget(1)).toEqual({ x: 345, y: 192, size: 72 });
+  });
+
+  it.each([
+    '<div data-testid="turn-status-line" data-box="0 340 844 22">Your priority</div>',
+    '<div data-action-button-panel data-box="0 340 844 22"></div>',
+    '<button data-hand-chip data-box="0 340 844 22">View full hand</button>',
+    '<span data-life-total data-box="0 340 844 22">20</span>',
+  ])("moves the short-screen stack fallback just clear of %s", (control) => {
+    vi.stubGlobal("innerWidth", 844);
+    vi.stubGlobal("innerHeight", 390);
+    el('<div data-testid="stack-panel" data-box="0 180 844 210"><button data-box="380 280 84 44">Collapse</button></div>');
+    el(control);
+    expect(placePhoneSeatMoment(new DOMRect(377, 248, 90, 40), { width: 116, height: 28 }, "opponent"))
+      .toMatchObject({ left: 364, top: 232, width: 116, height: 108, originX: 58, originY: 36 });
   });
 
 
