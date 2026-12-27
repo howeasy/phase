@@ -923,7 +923,7 @@ describe("a travelling cue", () => {
     const control = el(`<button data-hand-chip data-box="${target.x - 20} ${target.y - 10} 40 20">View full hand</button>`);
     await act(async () => { animation.finish(); });
     drawFrame();
-    drawFrame();
+    expect(flight.closest("[data-moment-overlay]")).toHaveClass("z-0");
     const fade = animationOn(flight)!;
     expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
     expect(animation.cancel).not.toHaveBeenCalled();
