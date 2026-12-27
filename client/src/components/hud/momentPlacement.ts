@@ -312,8 +312,15 @@ export function momentRouteClears(
 ): boolean {
   const panels = panelKeepBoxes();
   const hud = `[data-player-hud="${seat}"]`;
-  // Only the badge and its backing can receive the handoff, never a sibling control.
+  // Travel starts at the pre-commit badge. Removing it can centre the old
+  // holder's name or life total in that very space before the first frame.
+  const departure = middle && {
+    left: badge.x - badge.size / 2, right: badge.x + badge.size / 2,
+    top: badge.y - badge.size / 2, bottom: badge.y + badge.size / 2,
+  };
   const backing = (node: Element, box: DOMRect) => {
+    if (departure && node.matches(`${NAME}, ${LIFE}`) && node.closest(hud) && !node.matches(CONTROL)
+      && hitsKeep(departure, box)) return true;
     if (badge.x < box.left || badge.x > box.right || badge.y < box.top || badge.y > box.bottom) return false;
     if (node.matches(DOCKED_BAR)) return !!node.closest(hud) || !!node.querySelector(hud);
     return !!node.closest(hud) && (node.matches(`${hud}, ${hud} > [data-hud-target], [data-hud-plate], [data-testid="bar-more-badges"]`)

@@ -837,6 +837,36 @@ describe("badge visibility", () => {
 });
 
 describe("a travelling cue", () => {
+  it("flies from the vacated badge when the old holder's turn text recentres into its edge", async () => {
+    el(`<div data-player-hud="0" data-box="100 640 800 40">
+      <span class="two-mains-who" data-box="308 650 90 20">Your turn</span>
+    </div>`);
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    const spot = { x: 300, y: 660, size: 24 };
+    show({ phase: "travel", from: departure(spot), queuedAt: performance.now() });
+    drawFrame();
+    const flight = document.querySelector("[data-moment-flight='monarch']");
+    expect(flight).toBeVisible();
+    await act(async () => { animationOn(flight)!.finish(); });
+    drawFrame();
+    drawFrame();
+    expect(label()).toBeVisible();
+    expect(word()).toHaveTextContent("Monarch");
+  });
+
+  it("still blocks a sibling button in the vacated badge space", () => {
+    el(`<div data-player-hud="0" data-box="100 640 800 40">
+      <button data-box="308 650 90 20">Undo</button>
+    </div>`);
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    show({ phase: "travel", from: departure({ x: 300, y: 660, size: 24 }), queuedAt: performance.now() });
+    drawFrame();
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+    expect(document.querySelector("[data-moment-glow='monarch']")).toBeVisible();
+  });
+
   it("replaces an own-plate phone transfer with a flash when its destination becomes blocked", async () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
