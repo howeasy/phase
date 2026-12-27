@@ -13,15 +13,19 @@ import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
-import { buildGameState, buildLegalActionsResult, buildPlayer, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
+import {
+  buildGameState, buildLegalActionsResult, buildPlayer, buildTargetSelectionProgress, buildTargetSelectionSlot,
+  gameStateFactory, waitingForFactory,
+} from "../../../test/factories/gameStateFactory.ts";
 import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
 import { ArchenemyPanel } from "../../board/ArchenemyPanel.tsx";
 import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
 import { PlanechasePanel } from "../../board/PlanechasePanel.tsx";
+import { ColumnEdgeHandle } from "../../flexlayout/ColumnEdgeHandle.tsx";
 import { InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import {
-  HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut,
+  HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, boardControlsClear, momentKeepsOut, momentTableKeepsOut,
   momentBadge, momentRestAnchor, momentRouteClears, momentSpot, placeBigMoment, placePhoneSeatMoment, restTargets, seatPlate,
 } from "../momentPlacement.ts";
 
@@ -357,6 +361,13 @@ describe("the big emblem", () => {
     expect(momentRouteClears(badge, rest, 1, true)).toBe(true);
     el('<button data-box="116 190 32 32"><span>Library</span></button>');
     expect(momentRouteClears(badge, rest, 1, true)).toBe(false);
+  });
+
+  it("keeps the resting emblem and its flight clear of the lands/support resize grip", () => {
+    render(<ColumnEdgeHandle onResizeStart={vi.fn()} onResizeEnd={vi.fn()} />);
+    screen.getByRole("separator").setAttribute("data-box", "92 150 16 100");
+    expect(boardControlsClear(new DOMRect(70, 170, 60, 60), false)).toBe(false);
+    expect(momentRouteClears({ x: 100, y: 100, size: 24 }, { x: 100, y: 300, size: 60 }, 1, false)).toBe(false);
   });
 
   it("blocks a phone route when the growing edge crosses an action button between samples", () => {
@@ -1551,6 +1562,26 @@ describe("a label in every host that draws a seat", () => {
     expect(placed, `${slot} placed its label`).not.toBeNull();
     expect(placed).toHaveAttribute("data-form", "big");
     expect(placed!.style.visibility, "visible once placed").not.toBe("hidden");
+  });
+
+  it("hands the landed emblem to the badge when TargetSelection opens during the tail", async () => {
+    useGameStore.setState({ gameMode: "local" });
+    render(<><OpponentHud /><MomentCueLayer /></>);
+    move('[data-player-hud="1"]', "100 0 300 40");
+    move('[data-designation="monarch"]', "220 8 24 24");
+    show({});
+    await act(async () => { animationOn(label())!.finish(); });
+    await act(async () => { animationOn(emblem())!.finish(); });
+    expect(useMomentCues.getState().cues[0].arrived).toBe(true);
+    expect(emblem()).toBeVisible();
+
+    act(() => useGameStore.setState({ waitingFor: waitingForFactory.targetSelection({
+      player: 0,
+      target_slots: [buildTargetSelectionSlot({ legal_targets: [{ Player: 1 }] })],
+      selection: buildTargetSelectionProgress({ current_legal_targets: [{ Player: 1 }] }),
+    }).build() }));
+    expect(document.querySelector('button[data-hud-plate] [data-designation="monarch"]')).toBeVisible();
+    expect(emblem()).toBeNull();
   });
 
   it("shows a live initiative change on the spectator's three-seat opponent strip", () => {

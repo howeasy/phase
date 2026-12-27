@@ -98,7 +98,8 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const choosing = useGameStore(({ waitingFor, gameState }) => waitingFor?.type === "DeclareAttackers"
     || waitingFor?.type === "DeclareBlockers" || isClickThroughDialog(waitingFor, gameState?.objects));
   useLayoutEffect(() => {
-    if (!canAct || !choosing || cue.badgeOnly || cue.arrived) return;
+    if (!canAct || !choosing || cue.badgeOnly) return;
+    if (cue.arrived) return finishCuePhase(id, phase);
     if (!place) return reportCuePocket(id, phase, false);
     // Latch the handoff even if the player answers before the fade ends. CueFlight owns travel.
     interrupt(id);

@@ -49,7 +49,7 @@ const NAME = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
 // The rail, stack, drawers and dialogs already paint above the cue. Only the grid is below it.
 const CONTROL = "button, a[href], [role='button'], [role='slider'], input, select";
-const BOARD_CONTROLS = `${CONTROL}, [data-hand-raise-target], [data-moment-obstacle], ${LIFE}`;
+const BOARD_CONTROLS = `${CONTROL}, [data-flex-splitter], [data-hand-raise-target], [data-moment-obstacle], ${LIFE}`;
 const DESKTOP_CONTROLS = `${BOARD_CONTROLS}, ${NAME}, ${DOCKED_BAR}`;
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-opponent-hand-card]";
 const OPPONENT_TABS = "[data-opponent-strip] button[data-player-hud]";
