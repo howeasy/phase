@@ -292,20 +292,6 @@ function boxClears(left: number, top: number, width: number, height: number, cle
   return true;
 }
 
-function sampleRoute(from: MomentSpot, to: MomentSpot, clear: (x: number, y: number) => boolean): boolean {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 16));
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const size = from.size + t * (to.size - from.size);
-    const x = from.x + t * dx;
-    const y = from.y + t * dy;
-    if (!clear(x, y) || !boxClears(x - size / 2, y - size / 2, size, size, clear)) return false;
-  }
-  return true;
-}
-
 /** Read the live keep-outs once before moving; a blocked straight line gets no replacement route. */
 export function momentRouteClears(
   badge: MomentSpot, rest: MomentSpot, seat: PlayerId, phone: boolean, middle?: MomentSpot,
@@ -323,18 +309,15 @@ export function momentRouteClears(
       && hitsKeep(departure, box)) return true;
     if (badge.x < box.left || badge.x > box.right || badge.y < box.top || badge.y > box.bottom) return false;
     if (node.matches(DOCKED_BAR)) return !!node.closest(hud) || !!node.querySelector(hud);
-    return !!node.closest(hud) && (node.matches(`${hud}, ${hud} > [data-hud-target], [data-hud-plate], [data-testid="bar-more-badges"]`)
+    // The +N button anchors a flash, but unlike a badge backing it must block the glide.
+    return !!node.closest(hud) && (node.matches(`${hud}, ${hud} > [data-hud-target], [data-hud-plate]`)
       || !!node.querySelector("[data-designation]"));
   };
-  const controls = drawnBoxes(phone ? `${PHONE_CONTROLS}, ${hud} button` : DESKTOP_CONTROLS, backing);
+  const controls = drawnBoxes(`${CONTROL}, ${phone ? PHONE_CONTROLS : DESKTOP_CONTROLS}`, backing);
   if (!phone) controls.push(...handKeepBoxes());
-  const clear = (x: number, y: number) => {
-    const control = document.elementFromPoint(x, y)?.closest(CONTROL);
-    return !control || backing(control, control.getBoundingClientRect());
-  };
   const gap = phone ? 0 : BIG_KEEP_PX;
   const clears = (from: MomentSpot, to: MomentSpot) =>
-    routeClears(from, to, panels, gap) && routeClears(from, to, controls, gap) && sampleRoute(from, to, clear);
+    routeClears(from, to, panels, gap) && routeClears(from, to, controls, gap);
   return middle ? clears(badge, middle) && clears(middle, rest) : clears(badge, rest);
 }
 

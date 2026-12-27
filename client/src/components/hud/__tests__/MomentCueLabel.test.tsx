@@ -336,16 +336,24 @@ describe("the big emblem", () => {
   });
 
   it("rejects a phone route across a board button but not an ordinary card between clear endpoints", () => {
-    const card = el("<div data-permanent-card></div>");
-    const button = el('<button data-box="116 190 32 32"><span>Library</span></button>');
+    const card = el('<div data-permanent-card data-box="80 180 80 110"></div>');
     const badge = { x: 100, y: 100, size: 24 };
     const rest = { x: 100, y: 300, size: 72 };
     hit.mockReturnValue(card);
     expect(momentRouteClears(badge, rest, 1, true)).toBe(true);
+    const button = el('<button data-box="116 190 32 32"><span>Library</span></button>');
     const box = button.getBoundingClientRect();
     hit.mockImplementation((x, y) => x >= box.left && x < box.right && y >= box.top && y < box.bottom
       ? button.firstElementChild : card);
     expect(momentRouteClears(badge, rest, 1, true)).toBe(false);
+  });
+
+  it("blocks a phone route when the growing edge crosses a keyword button between samples", () => {
+    const button = el('<button data-keyword-badge data-box="60 126 20.5 10.9">Flying</button>');
+    const box = button.getBoundingClientRect();
+    hit.mockImplementation((x, y) => x >= box.left && x < box.right && y >= box.top && y < box.bottom ? button : null);
+    // At y=140 the emblem extends left to x=78 and covers the button's lower right corner.
+    expect(momentRouteClears({ x: 100, y: 100, size: 24 }, { x: 100, y: 196, size: 72 }, 1, true)).toBe(false);
   });
 
   it("allows the badge backing but not a sibling button across the fold on the same plate", () => {
@@ -525,6 +533,23 @@ describe("the big emblem", () => {
     move('[data-testid="bar-more-badges"]', `${window.innerWidth} 8 28 24`);
     drawFrame();
     expect(flash()).toBeNull();
+  });
+
+  it("fades in place and flashes +N instead of gliding over its count", async () => {
+    el(`<div data-player-hud="1" data-box="100 0 260 40">
+      <div data-plate-badges data-badge-cap="0">
+        <span data-designation="monarch" style="display:none"></span>
+      </div>
+      <button data-testid="bar-more-badges" data-box="260 8 28 24">+1</button>
+    </div>`);
+    render(<MomentCueLayer />);
+    show({});
+    await act(async () => { animationOn(label())!.finish(); });
+    const fade = animationOn(emblem())!;
+    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    await act(async () => { fade.finish(); });
+    expect(label()).toBeNull();
+    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "262px", top: "8px" });
   });
 
   it("flashes the overflow chip when a full stack leaves no pocket and the badge is folded away", () => {
