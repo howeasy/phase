@@ -582,7 +582,7 @@ export function PlayerBar({
                   aria-expanded={open}
                   onClick={(event) => { event.stopPropagation(); toggle(event); }}
                   onKeyDown={keepActivationKeysLocal}
-                  className="flex h-6 min-w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/15 bg-slate-900 px-1 text-[11px] font-bold text-slate-200"
+                  className="relative flex h-6 min-w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/15 bg-slate-900 px-1 text-[11px] font-bold text-slate-200"
                 >
                   +{hiddenBadges}
                 </button>

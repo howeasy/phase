@@ -977,7 +977,7 @@ function RespondToShortcutWatch({ data }: { data: RespondData }) {
   // No backdrop: a seat that cannot answer keeps the board and the game menu.
   return (
     <div className={`pointer-events-none game-board-x fixed inset-y-0 ${GAME_Z_LAYER.modal} flex items-start justify-center`}>
-      <section data-moment-obstacle="" className="pointer-events-auto mt-24 flex w-[min(28rem,calc(100%-2rem))] flex-col gap-3 rounded-lg border border-cyan-300/20 bg-black/80 px-4 py-3 text-cyan-100 shadow-2xl backdrop-blur-sm">
+      <section className="pointer-events-auto mt-24 flex w-[min(28rem,calc(100%-2rem))] flex-col gap-3 rounded-lg border border-cyan-300/20 bg-black/80 px-4 py-3 text-cyan-100 shadow-2xl backdrop-blur-sm">
         <div>
           <h2 className="text-sm font-semibold">{t("comboShortcut.respondTitle")}</h2>
           <p className="mt-1 text-xs text-cyan-100/80">

@@ -100,7 +100,7 @@ export function ChooseXValueUI() {
         {/* Re-enable events on the panel: when DialogHost is click-through
             (peeked convoke payment) or `pointer-events: none`, the strip must
             opt back in — same contract as ManaPaymentUI (CR 702.51a). */}
-        <div data-moment-obstacle="" className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[320px] max-w-[420px]">
+        <div className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[320px] max-w-[420px]">
           <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
             {t("mana.chooseXTitle")}
             {cardName && (

@@ -1068,7 +1068,6 @@ export function StackDisplay({
     // retain their last props. Inert also removes their controls from tab order.
     <div
       inert={!hasLiveStack}
-      data-stack-leaving={!panelOpen ? "" : undefined}
       style={hasLiveStack ? undefined : { pointerEvents: "none" }}
       onClickCapture={(event) => {
         // Portaled menus are outside the inert DOM, even though React captures

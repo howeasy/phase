@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 
 import {
   CUE_PHASE_MS, REDUCED_FADE_MS, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
@@ -8,12 +8,12 @@ import {
 import { MOMENT_KINDS, MOMENTS } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
-import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
+import { useEachFrame } from "../../hooks/useEachFrame.ts";
 import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { emblemStyle, MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
-import { momentRouteClears, momentSpot, restTargets, type MomentSpot } from "../hud/momentPlacement.ts";
+import { momentBadge, momentRouteClears, restTargets, type MomentSpot } from "../hud/momentPlacement.ts";
 
 const glowOf = (cue: MomentCue) => `${MOMENTS[cue.moment].color}b3`;
 
@@ -36,10 +36,12 @@ export function MomentCueLayer() {
   return (
     <>
       <SeatMomentLabel key={cue.id} cue={cue} />
-      {(cue.phase === "travel" || cue.phase === "glow") && (
+      {cue.phase === "glow" && <CueGlow key={`glow-${cue.id}`} cue={cue} />}
+      {cue.phase === "travel" && (
         <div aria-hidden data-moment-overlay="" data-testid="moment-cue-layer"
-          className={`pointer-events-none fixed inset-0 ${cue.phase === "travel" && cue.badgeOnly ? "z-0" : GAME_Z_LAYER.momentCue}`}>
-          {cue.phase === "travel" ? <CueFlight key={cue.id} cue={cue} /> : <CueGlow key={cue.id} cue={cue} />}
+          style={{ translate: "var(--undo-board-shake, none)" }}
+          className={`pointer-events-none fixed inset-0 ${cue.badgeOnly ? "z-0" : GAME_Z_LAYER.momentCue}`}>
+          <CueFlight key={cue.id} cue={cue} />
         </div>
       )}
     </>
@@ -119,38 +121,40 @@ const STILL_GLOW: Keyframe[] = [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { o
 
 /** A ring of light for a short cue, including one that waited behind another. */
 function CueGlow({ cue }: { cue: MomentCue }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const [spot, setSpot] = useState<MomentSpot | null>(null);
+  const [home, setHome] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    setSpot(momentSpot(cue.slot, cue.moment, true));
+    setHome(momentBadge(cue.slot, cue.moment)?.element ?? null);
   }, [cue.slot, cue.moment]);
   useEachFrame(() => {
-    const next = momentSpot(cue.slot, cue.moment, true);
+    const next = momentBadge(cue.slot, cue.moment)?.element;
     if (!next) flushSync(() => finishCuePhase(cue.id, "glow"));
-    else if (!samePlace(next, spot)) flushSync(() => setSpot(next));
+    else if (next !== home) flushSync(() => setHome(next));
   });
-  const playback = useCueAnimation(ref, spot || cue.armed ? BADGE_GLOW : null, {
+  // Stay inside the badge's stacking context even when a picker raises the entire grid.
+  return home && createPortal(<BadgeRing cue={cue} />, home);
+}
+
+function BadgeRing({ cue }: { cue: MomentCue }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const playback = useCueAnimation(ref, BADGE_GLOW, {
     duration: CUE_PHASE_MS.glow, easing: "ease-out",
     onFinish: () => finishCuePhase(cue.id, "glow"),
   });
-  const placed = !!(spot || cue.armed);
   useLayoutEffect(() => {
     (playback.current?.effect as KeyframeEffect | null)?.setKeyframes(reduced ? STILL_GLOW : BADGE_GLOW);
-  }, [placed, playback, reduced]);
+  }, [playback, reduced]);
   useLayoutEffect(() => {
-    if (spot) reportCuePocket(cue.id, "glow", true);
-  }, [spot, cue.id]);
+    reportCuePocket(cue.id, "glow", true);
+  }, [cue.id]);
   return (
-    <div
+    <span
       ref={ref}
-      data-moment-glow={spot ? cue.moment : undefined}
-      className="absolute rounded-full"
-      style={{
-        left: spot ? spot.x - spot.size / 2 : undefined, top: spot ? spot.y - spot.size / 2 : undefined,
-        width: spot?.size, height: spot?.size, visibility: spot ? undefined : "hidden",
-        boxShadow: `inset 0 0 6px 2px ${glowOf(cue)}`,
-      }}
+      aria-hidden
+      data-moment-overlay=""
+      data-moment-glow={cue.moment}
+      className="pointer-events-none absolute inset-0 rounded-[inherit]"
+      style={{ boxShadow: `inset 0 0 6px 2px ${glowOf(cue)}` }}
     />
   );
 }

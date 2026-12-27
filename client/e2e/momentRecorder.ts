@@ -36,22 +36,19 @@ export interface FrameSample {
   settled: boolean;
   /** A matching cue can mount for placement and never get far enough to draw. */
   placementPhase: string | null;
-  /** The phone opponent portal has a position, including while the incoming emblem is still in flight. */
-  opponentPlaced: boolean;
   emblem: EmblemSample | null;
   word: WordSample | null;
   glow: Drawn | null;
   flight: Drawn | null;
   /** Root stacking levels whenever a resolving permanent and cue surface are both painted. */
   arrivalLayers: { cue: number; card: number; surface: "emblem" | "word" | "transfer"; overlaps: boolean }[];
-  stackPanel: Box | null;
   /** The rendered seat plate on the other side of the cue's resting gap. */
   plate: Box | null;
   opponentTabs?: { seat: number; box: Box }[];
   /** The browser found a target underneath the emblem, outside the cue subtree. */
   hitsUnderEmblem: boolean;
-  /** Painted surfaces around opponent placement, during a phone hold, or at the first fully visible desktop frame. */
-  pocketSurfaces?: { surface: string; box: Box; stackControl?: "button" | "next" | "collapsed" }[];
+  /** Grid surfaces during a phone hold or at the first fully visible desktop frame. */
+  pocketSurfaces?: { surface: string; box: Box }[];
   /** The row's home badge, when one is laid out. */
   badge: Drawn | null;
   /** Home badges drawn visibly on screen this frame. */
@@ -86,7 +83,6 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
     const frames: FrameSample[] = [];
     let running = true;
     let sampledPocket = false;
-    let sampledOpponentPlacement = false;
     const boxOf = (node: Element): Box => {
       const box = node.getBoundingClientRect();
       return { left: box.left, top: box.top, width: box.width, height: box.height };
@@ -169,8 +165,6 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         .find((node) => node.textContent?.trim() === spec.word);
       const placementPhase = measuringWord?.parentElement?.dataset.momentPhase ?? null;
       const opponent = spec.phone && spec.slot !== 0;
-      const label = cue ?? measuringWord?.parentElement;
-      const opponentPlaced = opponent && Number.parseFloat(label?.style.width ?? "0") > 0;
       const emblemNode = cue?.querySelector<HTMLElement>("[data-moment-emblem]") ?? null;
       const wordNode = cue?.querySelector<HTMLElement>("[data-moment-word]") ?? null;
       const glowNode = document.querySelector<HTMLElement>(`[data-moment-glow="${spec.moment}"]`);
@@ -230,32 +224,20 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         }
       }
       const fullyDrawn = emblem?.onScreen && emblem.opacity >= 0.99 && word?.onScreen && word.opacity >= 0.9;
-      const samplingPlacement = opponent && label && !sampledOpponentPlacement;
-      if (plate && (samplingPlacement || (spec.phone ? phase === "label" : !sampledPocket && fullyDrawn))) {
+      if (plate && (spec.phone ? phase === "label" : !sampledPocket && fullyDrawn)) {
         sampledPocket = true;
-        sampledOpponentPlacement ||= opponentPlaced;
-        let selector = spec.phone
-          ? "[data-action-button-panel], [data-mobile-action-right] :is(button, [role='button']), "
-            + "[data-testid='turn-status-line'], [data-testid='priority-mode-chips'], "
-            + "[data-hand-chip], [data-hand-organizer], [data-hand-raise-target], [data-life-total], [data-testid^='horde-clock-']"
-          : "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], button";
-        selector += ", [data-stack-entry], [data-testid='stack-panel'], "
-          + "[data-testid='stack-panel'] :is(button, [role='button'], [data-testid='stack-next-badge'], [data-stack-count], [data-stack-pile-scroller])";
-        pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap((node) => {
+        const controls = "button, [role='button'], [role='slider'], [data-hand-raise-target], [data-life-total], [data-testid^='horde-clock-']";
+        const selector = spec.phone ? controls : `${controls}, [data-permanent-card], [data-hand-card], [data-opponent-hand-card]`;
+        pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(`[data-board-grid] :is(${selector})`)).flatMap((node) => {
           if (!laidOut(node) || opacityOf(node) === 0) return [];
           const box = clippedBoxOf(node);
           if (!intersectsViewport(box)) return [];
           const surface = node.getAttribute("aria-label") || node.title || node.dataset.testid
             || node.querySelector("img[alt]")?.getAttribute("alt") || node.textContent?.trim()
             || `${node.tagName} ${node.dataset.objectId ?? ""}`.trim();
-          const stackControl = node.matches("[data-testid='stack-next-badge']") ? "next"
-            : node.matches("[data-testid='stack-collapsed-tab']") ? "collapsed"
-            : node.matches("[data-testid='stack-panel'] :is(button, [role='button'])") ? "button" : undefined;
-          return [{ surface, box, stackControl }];
+          return [{ surface, box }];
         });
       }
-      const panel = pocketSurfaces && document.querySelector("[data-testid='stack-panel']");
-      const stackPanel = panel && laidOut(panel) && opacityOf(panel) > 0 ? clippedBoxOf(panel) : null;
       const opponentTabs = opponent && pocketSurfaces
         ? Array.from(document.querySelectorAll<HTMLElement>("[data-opponent-strip] button[data-player-hud]"))
           .filter((node) => laidOut(node) && opacityOf(node) > 0 && intersectsViewport(boxOf(node)))
@@ -270,13 +252,11 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         settled: phase === "label" && [cue, wordNode].every((node) =>
           node?.getAnimations().every(({ effect }) => effect?.getComputedTiming().progress === 1)),
         placementPhase,
-        opponentPlaced,
         emblem,
         word,
         glow: glowNode ? sampleDrawn(glowNode) : null,
         flight,
         arrivalLayers,
-        stackPanel,
         plate: plate ? boxOf(plate) : null,
         opponentTabs,
         hitsUnderEmblem: hit !== null && !cue?.contains(hit),

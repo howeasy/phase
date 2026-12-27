@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cuePace, finishCuePhase,
+  BIG_CUE_MS, BIG_EMBLEM_MS, REDUCED_FADE_MS, finishCuePhase,
   markCueArrived, reportCuePocket, useMomentCues, type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
@@ -18,7 +18,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { isClickThroughDialog } from "../../viewmodel/dialogPrompts.ts";
 import {
-  BIG_GAP_PX, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
+  BIG_GAP_PX, boardControlsClear, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
   momentRouteClears, onBoard, placeBigMoment, placePhoneSeatMoment, pocketStillClear,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
@@ -84,7 +84,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const labelReduced = useRef<boolean | null>(null);
   const [place, setPlace] = useState<BigPlacement | null>(null);
   const held = useRef<(() => boolean) | null>(null);
-  const stackDeadline = useRef<number | null>(null);
+  const wordGone = useRef(false);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
   const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
@@ -106,25 +106,21 @@ function BigMoment({ cue }: { cue: MomentCue }) {
 
   useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
   useEachFrame(() => {
-    if (cue.badgeOnly || cue.arrived || (folding && (!place || glide))) return;
+    if (cue.badgeOnly || cue.arrived || (folding && !place)) return;
+    if (glide) {
+      // Only the fading word still occupies the pocket; the emblem has left it.
+      const word = wordRef.current;
+      if (!wordGone.current && place?.showName && word && !boardControlsClear(word.getBoundingClientRect(), phone)) {
+        flushSync(() => interrupt(id));
+      }
+      return;
+    }
     // CueFlight checks the same fixed pocket on arrival. Never chase a moving plate.
     if (place) {
       if (phase !== "travel" && !held.current?.()) flushSync(() => interrupt(id));
       return;
     }
     const flashBadge = () => flushSync(() => reportCuePocket(id, phase, false));
-    // AnimatePresence retains the resolved spell's panel. Give it one travel beat,
-    // but never resume a stale handoff or place it over a replacement spell.
-    if (phone || stackDeadline.current !== null) {
-      const panel = document.querySelector("[data-stack-panel]");
-      const leaving = panel?.closest("[data-stack-leaving]");
-      if (leaving) stackDeadline.current ??= cue.queuedAt + CUE_PHASE_MS.travel * cuePace();
-      if (stackDeadline.current !== null) {
-        const replaced = (panel && !leaving) || useGameStore.getState().gameState?.stack.length;
-        if (replaced || performance.now() >= stackDeadline.current) return flashBadge();
-        if (leaving) return;
-      }
-    }
     const host = momentRestAnchor(slot, phone);
     const anchor = host?.box;
     const spot = momentSpot(slot, moment);
@@ -202,7 +198,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     duration: folding ? BIG_EMBLEM_MS.wordFade : BIG_EMBLEM_MS.appear,
     easing: folding ? "linear" : EASE_APPEAR,
     endDelay: labelling ? BIG_EMBLEM_MS.hold : 0,
-    onFinish: labelling && travelled ? finishLabel : undefined,
+    onFinish: folding ? () => { wordGone.current = true; } : labelling && travelled ? finishLabel : undefined,
   });
   useLayoutEffect(() => {
     if (cue.badgeOnly || !labelling || !reduced || reducedAppearance) return;
@@ -264,6 +260,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
           data-form={visible ? "big" : undefined}
           className={`pointer-events-none fixed ${cue.badgeOnly ? "z-0" : GAME_Z_LAYER.momentCue} flex items-center text-left normal-case tracking-normal select-none`}
           style={{
+            translate: "var(--undo-board-shake, none)",
             left: place?.left ?? 0,
             top: place?.top ?? 0,
             width: place?.width,

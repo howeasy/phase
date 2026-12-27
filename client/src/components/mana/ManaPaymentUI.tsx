@@ -370,7 +370,7 @@ export function ManaPaymentUI() {
   if (isManaAbilityPayment && !manaAbilityPayment) {
     return (
       <div className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4">
-        <div data-moment-obstacle="" className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
+        <div className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
           <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
             {t("mana.payMana")}
           </h3>
@@ -406,7 +406,7 @@ export function ManaPaymentUI() {
             DialogHost wrapper is `pointer-events: none` so board taps reach the
             artifacts/creatures, but the Pay/Cancel controls must still respond.
             The surrounding full-width strip stays pass-through. */}
-        <div data-moment-obstacle="" className="pointer-events-auto relative rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
+        <div className="pointer-events-auto relative rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
           {/* CR 702.51a: collapse cue for convoke/improvise payment — slides this
               panel off any creature it overlaps so the player can tap it. Only
               shown while the panel is in place (peeked state surfaces the
