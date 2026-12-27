@@ -1,5 +1,6 @@
 import type { PlayerId } from "../../adapter/types.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import { playerAnchorSelectors } from "../../utils/objectAnchorSelector.ts";
 import { scrollportRect } from "../../utils/visibleRect.ts";
 
@@ -553,6 +554,15 @@ export function pocketStillClear(
   const dx = box.left - original.box.left + (box.width - original.box.width) / 2;
   const dy = box.top - original.box.top + (box.height - original.box.height) / 2;
   if (Math.hypot(dx, dy) > place.size / 2) return false;
+  const x = place.left + place.width / 2;
+  const y = place.top + place.height / 2;
+  const distance = (rect: DOMRect) => Math.hypot(x - rect.left - rect.width / 2, y - rect.top - rect.height / 2);
+  const ownerDistance = distance(box);
+  for (const player of useGameStore.getState().gameState?.players ?? []) {
+    if (player.id === slot) continue;
+    const other = momentRestAnchor(player.id, phone);
+    if (other && distance(other.box) <= ownerDistance) return false;
+  }
   if (phone && host.side === "opponent" && !pocketBelongsToOwner(place, opponentPocketEdges(place, slot))) return false;
   // Ordinary cards can enter beneath a cue. Local board choices interrupt it separately.
   return boardControlsClear(place, phone);

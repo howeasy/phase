@@ -408,6 +408,28 @@ describe("the big emblem", () => {
     expect(word()).toHaveTextContent("Monarch");
   });
 
+  it("clips a wider word to its measured width throughout the hold", () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    mount({});
+    move("[data-moment-word]", "0 0 48.5 28");
+    drawFrame();
+    move("[data-moment-word]", "0 0 120 28");
+    drawFrame();
+    expect(word()).toHaveStyle({ width: "48.5px" });
+    expect(word()).toHaveClass("truncate");
+  });
+
+  it("fades in place when another desktop plate moves nearer without touching the cue", async () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    const other = el('<div data-bottom-player-hud data-player-hud="0" data-box="100 600 300 40"></div>');
+    show({});
+    const { left, top, width, height } = label()!.style;
+    other.dataset.box = `${parseFloat(left) + parseFloat(width) / 2 - 50} ${parseFloat(top) + parseFloat(height) + 1} 100 20`;
+    await expectInterruptedLabel();
+    expect(document.querySelector("[data-moment-glow]")?.parentElement).toBe(screen.getByRole("img", { name: "Monarch" }));
+  });
+
   it("fades in the original desktop pocket when the plate moves over half an emblem without a resize", async () => {
     render(<><Plate /><MomentCueLayer /></>);
     move('[data-designation="monarch"]', "220 8 24 24");
@@ -442,18 +464,31 @@ describe("the big emblem", () => {
     expect(document.querySelector('[data-moment-glow="monarch"]')?.parentElement).toBe(screen.getByRole("img", { name: "Monarch" }));
   });
 
-  it("ignores a higher stack and action rail even when their controls intersect the flight and rest", () => {
+  it.each([true, false])("only flashes the badge if the phone rest spot is covered at launch (covered: %s)", (covered) => {
     delete document.body.dataset.boardGrid;
-    el('<div data-board-grid data-box="0 0 390 844"><div data-player-hud="1" data-box="100 0 180 40"></div></div>');
-    el('<div data-testid="stack-panel" data-box="0 40 390 700"><button data-box="0 40 390 700">Collapse</button></div>');
-    el('<div data-action-button-panel data-box="0 40 390 700"><button data-box="0 40 390 700">Resolve</button></div>');
+    const grid = el(`<div data-board-grid data-box="0 0 390 844">
+      <div data-player-hud="1" data-box="100 0 180 40"><span data-designation="monarch" data-box="220 8 24 24"></span></div>
+    </div>`);
+    const panel = el('<div data-testid="stack-panel"><button>Collapse</button></div>');
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
-    render(<MomentCueLayer />);
-    show({ phase: "travel", from: departure({ x: 190, y: 615, size: 24 }), queuedAt: performance.now() });
-    drawFrame();
-    expect(document.querySelector("[data-moment-flight]")).toBeVisible();
-    expect(restTargets.get(1)?.canLand()).toBe(true);
+    const originalHit = document.elementFromPoint;
+    document.elementFromPoint = (x, y) => covered && x === 190 && y === 88 ? panel.firstElementChild : grid;
+    try {
+      render(<MomentCueLayer />);
+      show({ phase: "travel", from: departure({ x: 190, y: 615, size: 24 }), queuedAt: performance.now() });
+      drawFrame();
+      if (covered) {
+        expect(document.querySelector("[data-moment-flight]")).toBeNull();
+        expect(label()).toBeNull();
+        expect(document.querySelector("[data-moment-glow]")?.parentElement).toBe(grid.querySelector("[data-designation]"));
+      } else {
+        expect(document.querySelector("[data-moment-flight]")).toBeVisible();
+        expect(restTargets.get(1)?.canLand()).toBe(true);
+      }
+    } finally {
+      document.elementFromPoint = originalHit;
+    }
   });
 
   it.each(["label", "glow"] as const)("ignores %s motion and mutations but still detects a moving card", (phase) => {

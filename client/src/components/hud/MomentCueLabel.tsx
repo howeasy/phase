@@ -82,7 +82,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const emblemRef = useRef<HTMLSpanElement>(null);
   const wordRef = useRef<HTMLSpanElement>(null);
   const labelReduced = useRef<boolean | null>(null);
-  const [place, setPlace] = useState<BigPlacement | null>(null);
+  const [place, setPlace] = useState<(BigPlacement & { wordWidth: number }) | null>(null);
   const held = useRef<(() => boolean) | null>(null);
   const wordGone = useRef(false);
   const folding = phase === "fold";
@@ -143,22 +143,17 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       flashBadge();
       return;
     }
-    const x = next.left + next.width / 2;
-    const y = next.top + next.height / 2;
-    const distance = (box: DOMRect) => Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2);
-    const ownerDistance = distance(anchor);
-    for (const player of useGameStore.getState().gameState?.players ?? []) {
-      if (player.id === slot) continue;
-      const other = momentRestAnchor(player.id, phone);
-      if (other && distance(other.box) <= ownerDistance) return flashBadge();
-    }
+    // Live panels intercept hits above the grid; an exiting stack is already inert.
+    const hit = document.elementFromPoint?.(next.left + next.originX, next.top + next.originY);
+    if (hit && !hit.closest("[data-board-grid]")) return flashBadge();
     const valid = () => pocketStillClear(next, slot, phone, host);
+    if (!valid()) return flashBadge();
     held.current = valid;
     restTargets.set(id, {
       spot: { x: next.left + next.originX, y: next.top + next.originY, size: next.size },
       canLand: () => onBoard(next) && valid(),
     });
-    flushSync(() => setPlace(next));
+    flushSync(() => setPlace({ ...next, wordWidth: name.width }));
   });
 
   useLayoutEffect(() => {
@@ -286,8 +281,8 @@ function BigMoment({ cue }: { cue: MomentCue }) {
           <span
             ref={wordRef}
             data-moment-word=""
-            className="w-max shrink-0 rounded-[10px] border bg-[#0b1120] px-2.5 py-1.5 text-[14px] font-bold leading-none whitespace-nowrap text-slate-50"
-            style={{ borderColor: seatColor, display: place && !place.showName ? "none" : undefined }}
+            className="w-max shrink-0 truncate rounded-[10px] border bg-[#0b1120] px-2.5 py-1.5 text-[14px] font-bold leading-none text-slate-50"
+            style={{ width: place?.wordWidth, borderColor: seatColor, display: place && !place.showName ? "none" : undefined }}
           >
             {t(spec.word)}
           </span>
