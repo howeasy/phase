@@ -492,6 +492,14 @@ describe("a player goes out", () => {
     expect(travelStart(cues()[0]), "too late: the plate is gone").toBeNull();
   });
 
+  it("discards even a fresh departure point when the viewport changes before takeoff", () => {
+    commit(board({ monarch: 1 }), [monarch(1)]);
+    out([lost(1), monarch(2)], [1], { monarch: 2 })();
+    drawPlates([0, 2, 3]);
+    vi.stubGlobal("innerWidth", window.innerWidth + 100);
+    expect(travelStart(cues()[0])).toBeNull();
+  });
+
   it("the state alone is enough to know who goes out", () => {
     commit(board({ monarch: 1 }), [monarch(1)]);
     out([], [1], { monarch: 1 });

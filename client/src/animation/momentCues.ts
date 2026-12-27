@@ -27,7 +27,7 @@ export interface MomentCue {
   running: boolean;
   queuedAt: number;
   /** The holder the art leaves, and where it was when the change was committed. */
-  from?: { seat: PlayerId; spot: MomentSpot | null };
+  from?: { seat: PlayerId; spot: MomentSpot | null; viewWidth: number; viewHeight: number };
   /** Playback started after the label or glow was placed. */
   armed?: boolean;
   /** The fold reached its badge handoff. */
@@ -126,7 +126,8 @@ export function skipCueTravel(id: number): void {
 /** Where the art of a travelling cue takes off, or null when that place is gone. */
 export function travelStart(cue: MomentCue): MomentSpot | null {
   if (!cue.from) return null;
-  const fresh = performance.now() - cue.queuedAt <= FRESH_SPOT_MS;
+  const fresh = performance.now() - cue.queuedAt <= FRESH_SPOT_MS
+    && cue.from.viewWidth === window.innerWidth && cue.from.viewHeight === window.innerHeight;
   return (fresh ? cue.from.spot : null) ?? momentSpot(cue.from.seat, cue.moment);
 }
 
@@ -277,7 +278,9 @@ function handleCommit(next: GameStore, previous: GameStore): void {
     if (again || source === slot) return [{ ...base, phase: "glow", badgeOnly: again && moment === "initiative" }];
     if (source === null) return [{ ...base, phase: "label" }];
     // React has not drawn the new board yet, so a plate that closes with it can still be measured.
-    return [{ ...base, phase: "travel", from: { seat: source, spot: momentSpot(source, moment) } }];
+    return [{ ...base, phase: "travel", from: {
+      seat: source, spot: momentSpot(source, moment), viewWidth: window.innerWidth, viewHeight: window.innerHeight,
+    } }];
   }));
 }
 

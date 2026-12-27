@@ -55,9 +55,8 @@ const ANIMATED_SETTLE_FRAMES = 48;
 /** Hard ceiling even if the page reports a finite animation running forever. */
 export const MAX_MEASURE_FRAMES = 120;
 const RECT_EPSILON = 0.5;
-/** Every arrow overlay marks itself with this so its own rendering cannot wake
- *  the measurement loop that produced it. */
-const OVERLAY_SELECTOR = "[data-arrow-overlay]";
+/** These portals draw over the board without moving any card or plate. */
+const OVERLAY_SELECTOR = "[data-arrow-overlay], [data-moment-overlay]";
 
 function rectsDiffer(previous: LiveRect | undefined, next: LiveRect): boolean {
   if (previous == null) return true;
@@ -270,8 +269,7 @@ export function visiblePart(element: Element, rect: LiveRect): LiveRect | null {
 /** Whether any finite animation is still running on the page. A native
  *  (Web Animations) move changes no attribute and raises no start or end event,
  *  so this is the only signal that a card is still travelling. Endless
- *  decorative loops do not count, and neither do arrow overlays animating
- *  themselves. */
+ *  decorative loops and overlay animations do not count. */
 export function cardsInMotion(): boolean {
   if (typeof document.getAnimations !== "function") return false;
   // Asked by every overlay render; the answer holds for one animation frame.

@@ -17,7 +17,8 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  momentRouteClears, onBoard, panelEnteredMomentPocket, placeBigMoment, placePhoneSeatMoment, pocketCovered,
+  momentRouteClears, onBoard, opponentStillOwns, panelEnteredMomentPocket, placeBigMoment, placePhoneSeatMoment,
+  pocketCovered, pocketFits,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -71,8 +72,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const labelReduced = useRef<boolean | null>(null);
   const [place, setPlace] = useState<BigPlacement | null>(null);
   const nameSize = useRef<{ width: number; height: number } | null>(null);
-  const fixedOpponentRest = useRef(false);
-  const followsPlate = useRef(false);
+  const held = useRef<{ phone: boolean; opponent: boolean; valid: () => boolean } | null>(null);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
   const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
@@ -88,12 +88,13 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     // Once launched, check the original pocket only on arrival.
     if (phase === "travel" && place) return;
     const flashBadge = () => flushSync(() => reportCuePocket(id, phase, false));
-    if (place && (fixedOpponentRest.current || (!phone && !followsPlate.current))) {
-      if (panelEnteredMomentPocket(place)) {
+    if (place && held.current) {
+      const rest = held.current;
+      if (phone !== rest.phone || !rest.valid()) {
         flashBadge();
         return;
       }
-      if (fixedOpponentRest.current || travelled || !handEnteredMomentPocket(place)) return;
+      if (rest.opponent || (!phone && (travelled || !handEnteredMomentPocket(place)))) return;
     }
     const host = momentRestAnchor(slot, phone);
     const anchor = host?.box;
@@ -125,11 +126,22 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       return;
     }
     nameSize.current = name;
-    fixedOpponentRest.current = phoneOpponent;
-    followsPlate.current = phone;
+    const viewWidth = window.innerWidth;
+    const viewHeight = window.innerHeight;
+    held.current = {
+      phone, opponent: phoneOpponent,
+      valid: () => {
+        if (phone && !phoneOpponent) return true; // The bottom label follows its plate below.
+        if (!pocketFits(next) || panelEnteredMomentPocket(next)) return false;
+        if (phoneOpponent) return opponentStillOwns(next, slot, host.tab);
+        return (viewWidth === window.innerWidth && viewHeight === window.innerHeight)
+          || (samePlace(anchor, momentRestAnchor(slot, false)?.box ?? null) && !pocketCovered(next, name, false));
+      },
+    };
     restTargets.set(id, {
       spot: target,
-      canLand: () => onBoard(target)
+      canLand: () => onBoard(target) && pocketFits(next)
+        && (!phoneOpponent || opponentStillOwns(next, slot, host.tab))
         && samePlace(anchor, momentRestAnchor(slot, phone)?.box ?? null)
         && (phone || momentSpot(slot, moment)?.size === spot.size)
         && !pocketCovered(next, name, phone),
@@ -216,6 +228,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
         <div
           ref={outerRef}
           aria-hidden
+          data-moment-overlay=""
           data-moment-cue={visible ? moment : undefined}
           data-moment-phase={phase}
           data-form={visible ? "big" : undefined}

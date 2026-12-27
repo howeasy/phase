@@ -322,7 +322,7 @@ function lastRendered(selector: string): HTMLElement | null {
 }
 
 /** The first selector, in priority order, with a laid-out match. */
-export function firstRenderedOf(selectors: readonly string[]): HTMLElement | null {
+function firstRenderedOf(selectors: readonly string[]): HTMLElement | null {
   for (const selector of selectors) {
     const el = firstRendered(selector);
     if (el) return el;

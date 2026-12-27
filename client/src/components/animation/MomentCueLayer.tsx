@@ -37,7 +37,7 @@ export function MomentCueLayer() {
     <>
       <SeatMomentLabel key={cue.id} cue={cue} />
       {(cue.phase === "travel" || cue.phase === "glow") && createPortal(
-        <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.momentCue}`}>
+        <div aria-hidden data-moment-overlay="" data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.momentCue}`}>
           {cue.phase === "travel" ? <CueFlight key={cue.id} cue={cue} /> : <CueGlow key={cue.id} cue={cue} />}
         </div>,
         document.body,

@@ -78,9 +78,9 @@ export const HAND_GAP_PX = 16;
 export const HAND_HOVER_ALLOWANCE_PX = 50;
 const HAND_LIFT_PX = HAND_GAP_PX + HAND_HOVER_ALLOWANCE_PX;
 
-function firstVisible(root: ParentNode, selector: string) {
+function firstVisible(root: ParentNode, selector: string, mode: "surface" | "anchor" = "surface") {
   for (const element of root.querySelectorAll<HTMLElement>(selector)) {
-    const box = clippedSurfaceRect(element);
+    const box = clippedSurfaceRect(element, mode);
     if (box) return { element, box };
   }
   return null;
@@ -103,7 +103,7 @@ function liftedHandBox(box: DOMRect): DOMRect {
 /** Draw flights can veil an already laid-out hand slot. Reserve where the card will appear. */
 function handKeepBoxes(): DOMRect[] {
   return Array.from(document.querySelectorAll("[data-hand-card]")).flatMap((card) => {
-    const box = clippedSurfaceRect(card, true);
+    const box = clippedSurfaceRect(card, "veiled");
     return box ? [liftedHandBox(box)] : [];
   });
 }
@@ -140,6 +140,7 @@ export function seatPlate(seat: PlayerId): HTMLElement | null {
 interface RestAnchor {
   element: HTMLElement;
   box: DOMRect;
+  tab: boolean;
   side: "bottom" | "opponent";
 }
 
@@ -150,7 +151,27 @@ export function momentRestAnchor(slot: PlayerId, phone: boolean): RestAnchor | n
     : visibleSeat(slot);
   if (!seat) return null;
   const anchor = phone ? firstVisible(seat.element, "[data-hud-plate]") ?? seat : seat;
-  return { ...anchor, side: seat.element.hasAttribute("data-bottom-player-hud") ? "bottom" : "opponent" };
+  return {
+    ...anchor, tab: seat.element.matches(OPPONENT_TABS),
+    side: seat.element.hasAttribute("data-bottom-player-hud") ? "bottom" : "opponent",
+  };
+}
+
+/** PlayerBar folds direct children after the cap, including any tooltip wrapper. */
+function foldedBadgeChip(slot: PlayerId, selector: string) {
+  const rows = document.querySelectorAll<HTMLElement>(`[data-player-hud="${slot}"] [data-plate-badges][data-badge-cap]`);
+  for (const row of rows) {
+    const parent = row.parentElement;
+    if (!parent) continue;
+    for (let i = Number(row.dataset.badgeCap); i < row.children.length; i++) {
+      const child = row.children[i];
+      if (!child.matches(selector) && !child.querySelector(selector)) continue;
+      const chip = firstVisible(parent, '[data-testid="bar-more-badges"]', "anchor");
+      if (chip) return chip;
+      break;
+    }
+  }
+  return null;
 }
 
 /** The home badge or the bar "+N" chip that contains it. Only non-flash cues can use a life-total proxy. */
@@ -159,9 +180,9 @@ export function momentSpot(slot: PlayerId, moment: Moment, badgeOnly = false): M
   if (!seat) return null;
   const { element: plate, box: plateBox } = seat;
   const selector = `[data-designation="${MOMENTS[moment].home.designation}"]`;
-  const drawn = firstVisible(plate, selector)
-    ?? firstVisible(document, `[data-player-hud="${slot}"] ${selector}`)
-    ?? firstVisible(document, `[data-player-hud="${slot}"] [data-testid="bar-more-badges"]`);
+  const drawn = firstVisible(plate, selector, "anchor")
+    ?? firstVisible(document, `[data-player-hud="${slot}"] ${selector}`, "anchor")
+    ?? foldedBadgeChip(slot, selector);
   if (drawn) {
     const { box } = drawn;
     return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
@@ -169,7 +190,7 @@ export function momentSpot(slot: PlayerId, moment: Moment, badgeOnly = false): M
   if (badgeOnly) return null;
   // Clipping changes the visible area, not the HUD's scale.
   const scale = plate.getBoundingClientRect().width / (plate.offsetWidth || 1);
-  const life = firstVisible(plate, LIFE)?.box;
+  const life = firstVisible(plate, LIFE, "anchor")?.box;
   const box = life ?? plateBox;
   const size = 24 * scale;
   return { x: life ? box.right + 14 * scale : box.left + box.width / 2, y: box.top + box.height / 2, size };
@@ -186,7 +207,8 @@ export function handEnteredMomentPocket({ left, top, width, height }: BigPlaceme
 }
 
 /** Intersect with the viewport and each clipping ancestor before using a box as an anchor or obstacle. */
-function clippedSurfaceRect(node: Element, includeVeiled = false): DOMRect | null {
+function clippedSurfaceRect(node: Element, mode: "surface" | "anchor" | "veiled" = "surface"): DOMRect | null {
+  const includeVeiled = mode === "veiled";
   const rect = node.getBoundingClientRect();
   let left = Math.max(0, rect.left);
   let right = Math.min(window.innerWidth, rect.right);
@@ -214,6 +236,8 @@ function clippedSurfaceRect(node: Element, includeVeiled = false): DOMRect | nul
     }
     if (right <= left || bottom <= top) return null;
   }
+  // A plate or obstacle contributes its visible area. A badge must be whole to within layout rounding.
+  if (mode === "anchor") return rect.width - (right - left) <= 0.5 && rect.height - (bottom - top) <= 0.5 ? rect : null;
   if (left === rect.left && top === rect.top && right === rect.right && bottom === rect.bottom) return rect;
   return new DOMRect(left, top, right - left, bottom - top);
 }
@@ -289,18 +313,13 @@ export function placePhoneSeatMoment(
   const width = Math.max(size, name.width);
   const height = size + BIG_GAP_PX + name.height;
   const place: BigPlacement = {
-    left: plate.left + (plate.width - width) / 2, top: plate.top - BIG_CLEAR_PX - height,
+    ...(side === "opponent" ? opponentOrigin(plate, width)
+      : { left: plate.left + (plate.width - width) / 2, top: plate.top - BIG_CLEAR_PX - height }),
     size, width, height, originX: width / 2, originY: size / 2,
     nameOnLeft: false, stacked: true, showName: true,
   };
-  if (side === "opponent") {
-    place.top = plate.bottom + BIG_CLEAR_PX;
-    // A tab can be narrower than the word. Shift only the overflow at the window edge.
-    place.left = Math.max(0, Math.min(place.left, window.innerWidth - place.width));
-    return placePhoneOpponentMoment(place, seat);
-  }
-  const { left, top } = place;
-  if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
+  if (side === "opponent") return placePhoneOpponentMoment(place, seat);
+  if (!pocketFits(place)) return null;
   return phoneMomentOverlaps(place, name, drawnBoxes(PHONE_CONTROLS))
     || panelEnteredMomentPocket(place) ? null : place;
 }
@@ -343,18 +362,36 @@ function pocketBelongsToOwner({ left, top }: PocketPoint, edges: readonly Pocket
   return edges.every(({ x, y, limit }) => x * left + y * top <= limit + 1e-7);
 }
 
+function opponentOrigin(plate: DOMRect, width: number): PocketPoint {
+  const left = plate.left + (plate.width - width) / 2;
+  return { left: Math.max(0, Math.min(left, window.innerWidth - width)), top: plate.bottom + BIG_CLEAR_PX };
+}
+
+export function pocketFits({ left, top, width, height }: BigPlacement): boolean {
+  return left >= 0 && top >= 0 && left + width <= window.innerWidth && top + height <= window.innerHeight;
+}
+
+function withinOwnerReach(origin: PocketPoint, place: BigPlacement, edges: readonly PocketEdge[]): boolean {
+  return edges.length === 0 || phoneShiftSquared(origin, place) <= (2 * place.size) ** 2;
+}
+
+/** Recheck the held pocket against the current tabs, without searching for a new one. */
+export function opponentStillOwns(place: BigPlacement, seat: PlayerId, wasTab: boolean): boolean {
+  const host = momentRestAnchor(seat, true);
+  if (!host || host.side !== "opponent" || (wasTab && !host.tab)) return false;
+  const edges = opponentPocketEdges(place, seat);
+  return pocketBelongsToOwner(place, edges) && withinOwnerReach(opponentOrigin(host.box, place.width), place, edges)
+    && !phoneBlockOverlaps(place, drawnBoxes(PHONE_CONTROLS));
+}
+
 function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefined): BigPlacement | null {
   const stack = stackKeepBoxes();
   const stackBlocked = phoneBlockOverlaps(fixed, stack);
   const keeps = [...drawnBoxes(`${PHONE_CONTROLS}, ${CUE_OBSTACLES}`), ...stack];
   const ownerEdges = opponentPocketEdges(fixed, seat);
   // The whole block translates without changing size, so its centre moves by the same amount as its top-left.
-  const withinOwnerReach = (place: BigPlacement) => ownerEdges.length === 0
-    || phoneShiftSquared(fixed, place) <= (2 * fixed.size) ** 2;
-  const fits = ({ left, top, width, height }: BigPlacement) =>
-    left >= 0 && top >= 0 && left + width <= window.innerWidth && top + height <= window.innerHeight;
-  const clear = (place: BigPlacement) => fits(place) && pocketBelongsToOwner(place, ownerEdges)
-    && withinOwnerReach(place) && !phoneBlockOverlaps(place, keeps);
+  const clear = (place: BigPlacement) => pocketFits(place) && pocketBelongsToOwner(place, ownerEdges)
+    && withinOwnerReach(fixed, place, ownerEdges) && !phoneBlockOverlaps(place, keeps);
   if (clear(fixed)) return fixed;
 
   const [panel] = stackBlocked ? drawnBoxes(STACK_PANEL) : [];
@@ -389,16 +426,16 @@ function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefine
       return place ? [place] : [];
     });
     clearPockets.sort((a, b) => phoneShiftSquared(fixed, a) - phoneShiftSquared(fixed, b));
-    if (clearPockets[0] && withinOwnerReach(clearPockets[0])) return clearPockets[0];
+    if (clearPockets[0] && withinOwnerReach(fixed, clearPockets[0], ownerEdges)) return clearPockets[0];
   } else {
     const clearPocket = nearestPhonePocket(fixed, viewport, keeps, ownerEdges);
-    if (clearPocket && withinOwnerReach(clearPocket)) return clearPocket;
+    if (clearPocket && withinOwnerReach(fixed, clearPocket, ownerEdges)) return clearPocket;
   }
 
   return null;
 }
 
-const phoneShiftSquared = (from: BigPlacement, to: BigPlacement) =>
+const phoneShiftSquared = (from: PocketPoint, to: PocketPoint) =>
   (to.left - from.left) ** 2 + (to.top - from.top) ** 2;
 
 function phoneBlockOverlaps(
