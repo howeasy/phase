@@ -1053,7 +1053,7 @@ describe("a label in every host that draws a seat", () => {
     expect(label()).toBeVisible();
     expect(label()).toHaveTextContent("Initiative");
     expect(label()).toHaveStyle({ left: "175px", top: "72px" });
-    expect(screen.getByRole("img", { name: "Initiative", exact: true }).closest("[data-player-hud]"))
+    expect(screen.getByRole("img", { name: "Initiative" }).closest("[data-player-hud]"))
       .toHaveAttribute("data-player-hud", "2");
   });
 });
