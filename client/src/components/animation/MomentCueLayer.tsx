@@ -10,6 +10,7 @@ import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { useEachFrame } from "../../hooks/useEachFrame.ts";
 import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
+import { useEffectiveOffline } from "../../stores/connectivityStore.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { emblemStyle, MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
@@ -28,9 +29,11 @@ function flightFrames(from: MomentSpot, middle: MomentSpot, to: MomentSpot, size
 /** Draws the running cue without changing the board's badges. */
 export function MomentCueLayer() {
   useLayoutEffect(() => startMomentCues(), []);
-  useEffect(() => preloadDesignationArt(
-    MOMENT_KINDS.map((kind) => MOMENTS[kind].art.token),
-  ), []);
+  // Offline play makes no image request ahead of time; a moment then shows its glyph.
+  const offline = useEffectiveOffline();
+  useEffect(() => {
+    if (!offline) preloadDesignationArt(MOMENT_KINDS.map((kind) => MOMENTS[kind].art.token));
+  }, [offline]);
   const cue = useMomentCues((state) => state.cues.find((item) => item.running));
   if (!cue) return null;
   return (
