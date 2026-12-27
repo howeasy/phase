@@ -363,8 +363,6 @@ export function ManaPaymentUI() {
   // CR 601.2g + CR 107.4f: mana payment and Phyrexian per-shard choice are
   // decisions for the caster alone; opponents see the mid-cast state via the
   // stack display, not an interactive panel.
-  const paymentRef = useRef<HTMLDivElement>(null);
-  useMomentCueDialog(isAnyPayment && !!player && canAct && peek?.peeked !== true, paymentRef);
   if (!isAnyPayment || !player || !canAct) return null;
 
   // CR 605.3a + CR 117.1d: an automatic mana ability's payment window is paid
@@ -372,8 +370,8 @@ export function ManaPaymentUI() {
   // withdrawal, the cancel that withdraws the activation.
   if (isManaAbilityPayment && !manaAbilityPayment) {
     return (
-      <div ref={paymentRef} className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4">
-        <div className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
+      <div className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4">
+        <div data-moment-obstacle="" className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
           <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
             {t("mana.payMana")}
           </h3>
@@ -398,7 +396,6 @@ export function ManaPaymentUI() {
   return (
     <AnimatePresence>
       <motion.div
-        ref={paymentRef}
         className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
         initial={{ y: 80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
@@ -410,7 +407,7 @@ export function ManaPaymentUI() {
             DialogHost wrapper is `pointer-events: none` so board taps reach the
             artifacts/creatures, but the Pay/Cancel controls must still respond.
             The surrounding full-width strip stays pass-through. */}
-        <div className="pointer-events-auto relative rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
+        <div data-moment-obstacle="" className="pointer-events-auto relative rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
           {/* CR 702.51a: collapse cue for convoke/improvise payment — slides this
               panel off any creature it overlaps so the player can tap it. Only
               shown while the panel is in place (peeked state surfaces the

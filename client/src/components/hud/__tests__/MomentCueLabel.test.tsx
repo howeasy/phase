@@ -252,6 +252,24 @@ describe("the big emblem", () => {
     expect(badge).toBeVisible();
   });
 
+  it("flashes the overflow chip when a full stack leaves no pocket and the badge is folded away", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el(`<div data-player-hud="1" data-box="100 0 260 40">
+      <span role="img" aria-label="Monarch" data-designation="monarch" style="display:none"></span>
+      <button data-testid="bar-more-badges" data-box="260 8 28 24">+1</button>
+    </div>`);
+    el('<div data-testid="stack-panel" data-box="0 40 390 804"></div>');
+    render(<MomentCueLayer />);
+    show({});
+
+    expect(label()).toBeNull();
+    expect(screen.queryByRole("img", { name: "Monarch" })).toBeNull();
+    expect(screen.getByRole("button", { name: "+1" })).toBeVisible();
+    expect(document.querySelector('[data-moment-glow="monarch"]'))
+      .toHaveStyle({ left: "262px", top: "8px", width: "24px" });
+  });
+
   it("clears a desktop pocket when a new hand card enters it during the label", () => {
     render(<><Plate /><MomentCueLayer /></>);
     show({ moment: "monarch" });
@@ -610,7 +628,7 @@ describe("a travelling cue", () => {
 
   it("lands at the big emblem's rest spot so the word fades in there", () => {
     render(<><Plate /><MomentCueLayer /></>);
-    mount({ phase: "travel", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() });
+    mount({ phase: "travel", from: { seat: 0, spot: { x: 50, y: 200, size: 24 } }, queuedAt: performance.now() });
     settle();
     drawFrame();
     const target = momentRestTarget(1);
@@ -629,7 +647,7 @@ describe("a travelling cue", () => {
 
   it("grows the word in and keeps the emblem on the spot when the flight arrives", () => {
     render(<><Plate /><MomentCueLayer /></>);
-    const from = { seat: 0, spot: { x: 50, y: 20, size: 24 } };
+    const from = { seat: 0, spot: { x: 50, y: 200, size: 24 } };
     const queuedAt = performance.now();
     mount({ phase: "travel", from, queuedAt });
     settle();
@@ -646,7 +664,7 @@ describe("a travelling cue", () => {
 
   it("keeps the desktop initiative flight and label at the original rest spot when the plate moves", () => {
     render(<><Plate /><MomentCueLayer /></>);
-    const from = { seat: 0, spot: { x: 50, y: 20, size: 24 } };
+    const from = { seat: 0, spot: { x: 50, y: 200, size: 24 } };
     const queuedAt = performance.now();
     show({ phase: "travel", moment: "initiative", from, queuedAt });
     drawFrame();
@@ -668,7 +686,7 @@ describe("a travelling cue", () => {
 
   it("clears a paused flight's rest target before the cue can replay", () => {
     render(<><Plate /><MomentCueLayer /></>);
-    const cue = { phase: "travel", from: { seat: 0, spot: { x: 50, y: 20, size: 24 } }, queuedAt: performance.now() } as const;
+    const cue = { phase: "travel", from: { seat: 0, spot: { x: 50, y: 200, size: 24 } }, queuedAt: performance.now() } as const;
     show(cue);
     const rest = momentRestTarget(1);
     expect(rest).not.toBeNull();
@@ -720,7 +738,7 @@ describe("big emblem placement", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 240 40"><div data-hud-plate data-box="65 754 220 40"></div></div>');
-    el('<div data-testid="stack-panel" data-box="0 380 390 174"></div>');
+    el('<div data-testid="stack-panel" data-box="250 380 140 174"></div>');
     render(<MomentCueLayer />);
     const from = { seat: 0, spot: { x: 70, y: 60, size: 24 } };
     mount({ phase: "travel", moment: "initiative", from, queuedAt: performance.now() });
@@ -929,6 +947,39 @@ describe("big emblem placement", () => {
     expect(label()).toHaveStyle({ top: `${top}px` });
     mount({ phase: "fold", from });
     expect(animationOn(emblem())?.frames.at(-1)?.transform).toBe(`translate(0px, ${122 - top - 36}px) scale(${24 / 72})`);
+  });
+
+  it.each(["fold", "travel"] as const)("does not cross an open stack during the %s", async (phase) => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el('<div data-player-hud="1" data-box="300 104 90 40"><span data-designation="monarch" data-box="333 110 24 24"></span></div>');
+    el(`<div data-testid="stack-panel" data-box="190 150 200 150">
+      <span data-stack-count data-box="290 160 24 20">2</span>
+      <button data-box="320 160 40 30">Collapse</button>
+    </div>`);
+    render(<MomentCueLayer />);
+
+    if (phase === "fold") {
+      show({});
+      expect(label()).toBeVisible();
+      expect(label()).toHaveStyle({ top: "301px" });
+      mount({ phase });
+      const fade = animationOn(emblem());
+      if (!fade) throw new Error("Expected an in-place fade");
+      expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+      expect(label()).toHaveStyle({ top: "301px" });
+      await act(async () => { fade.finish(); });
+    } else {
+      show({ phase, from: { seat: 0, spot: { x: 345, y: 122, size: 24 } }, queuedAt: performance.now() });
+      drawFrame();
+    }
+
+    expect(screen.getByRole("button", { name: "Collapse" })).toBeVisible();
+    expect(label()).toBeNull();
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+    const flash = document.querySelector('[data-moment-glow="monarch"]');
+    expect(flash).toBeVisible();
+    expect(flash).toHaveStyle({ left: "333px", top: "110px" });
   });
 
   it("replaces a locked opponent label with its badge flash if the stack moves over it", () => {

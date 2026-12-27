@@ -17,7 +17,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  placeBigMoment, placePhoneSeatMoment, stackEnteredMomentPocket,
+  momentRouteClears, panelEnteredMomentPocket, placeBigMoment, placePhoneSeatMoment,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -77,7 +77,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
   const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
-  const [fade, setFade] = useState<{ duration: number; endDelay?: number } | null>(null);
+  const [fade, setFade] = useState<{ duration: number; endDelay?: number; flashBadge?: true } | null>(null);
   const fadeWholeEmblem = reducedFold && !glide && !fade;
   const reducedAppearance = labelReduced.current ?? reduced;
   const travelled = !!cue.from && !reducedAppearance;
@@ -89,7 +89,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const flashBadge = () => flushSync(() => reportCuePocket(id, phase, false));
     if (place && (fixedOpponentRest.current || (!phone && !followsPlate.current))) {
       // Keep the flight and label at one endpoint only while it stays clear.
-      if (stackEnteredMomentPocket(place)) {
+      if (panelEnteredMomentPocket(place)) {
         flashBadge();
         return;
       }
@@ -168,8 +168,8 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   });
   useCueAnimation(emblemRef, fade ? REDUCED_OUT : null, {
     duration: fade?.duration ?? REDUCED_FADE_MS, endDelay: fade?.endDelay, easing: EASE_SOFT,
-    onFinish: finishFold,
-    arrival,
+    onFinish: fade?.flashBadge ? () => reportCuePocket(id, "fold", false) : finishFold,
+    arrival: fade?.flashBadge ? undefined : arrival,
   });
 
   useLayoutEffect(() => {
@@ -186,8 +186,13 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       setFade({ duration, endDelay: left - duration });
       return;
     }
-    const dx = spot.x - (place.left + place.originX);
-    const dy = spot.y - (place.top + place.originY);
+    const rest = { x: place.left + place.originX, y: place.top + place.originY, size: place.size };
+    if (!momentRouteClears(spot, rest, slot, phone)) {
+      setFade({ duration: REDUCED_FADE_MS, flashBadge: true });
+      return;
+    }
+    const dx = spot.x - rest.x;
+    const dy = spot.y - rest.y;
     setGlide({
       target: spot,
       frames: [
@@ -195,7 +200,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
         { transform: `translate(${dx}px, ${dy}px) scale(${spot.size / place.size})` },
       ],
     });
-  }, [folding, reducedFold, place, fade, cue.arrived, holds, glide, glideAnimation, slot, moment]);
+  }, [folding, reducedFold, place, fade, cue.arrived, holds, glide, glideAnimation, slot, moment, phone]);
 
   return createPortal(
         <div

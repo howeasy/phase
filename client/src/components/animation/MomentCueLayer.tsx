@@ -13,15 +13,16 @@ import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
-import { momentRestTarget, momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
+import { momentRestTarget, momentRouteClears, momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
 
 const glowOf = (cue: MomentCue) => `${MOMENTS[cue.moment].color}b3`;
 
-function flightFrames(from: MomentSpot, to: MomentSpot, size: number): Keyframe[] {
-  const at = ({ x, y }: Pick<MomentSpot, "x" | "y">, scale: number) =>
-    ({ transform: `translate(${x - size / 2}px, ${y - size / 2}px) scale(${scale})` });
-  const middle = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-  return [at(from, from.size / size), at(middle, 1.25), at(to, to.size / size)];
+const flightMiddle = (from: MomentSpot, to: MomentSpot, size: number): MomentSpot =>
+  ({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2, size: size * 1.25 });
+
+function flightFrames(from: MomentSpot, middle: MomentSpot, to: MomentSpot, size: number): Keyframe[] {
+  return [from, middle, to].map(({ x, y, size: drawnSize }) =>
+    ({ transform: `translate(${x - size / 2}px, ${y - size / 2}px) scale(${drawnSize / size})` }));
 }
 
 /** Draws the running cue without changing the board's badges. */
@@ -68,7 +69,9 @@ function CueFlight({ cue }: { cue: MomentCue }) {
         return;
       }
       if (phone && origin.current && flight.effect && !samePlace(to, destination.current)) {
-        (flight.effect as KeyframeEffect).setKeyframes(flightFrames(origin.current, to, path.size));
+        (flight.effect as KeyframeEffect).setKeyframes(flightFrames(
+          origin.current, flightMiddle(origin.current, to, path.size), to, path.size,
+        ));
         destination.current = to;
         paintedEndpoint.current = false;
       }
@@ -82,14 +85,19 @@ function CueFlight({ cue }: { cue: MomentCue }) {
     const from = origin.current ?? travelStart(cue);
     // Keep the departure point fixed even if the plate moves during the flight.
     origin.current = from;
-    if (!from) {
+    if (!from || !cue.from) {
       skipCueTravel(cue.id);
+      return;
+    }
+    const middle = flightMiddle(from, to, to.size);
+    if (!momentRouteClears(from, to, cue.from.seat, phone, middle)) {
+      flushSync(() => reportCuePocket(cue.id, "travel", false));
       return;
     }
     destination.current = to;
     flushSync(() => setPath({
       size: to.size,
-      frames: flightFrames(from, to, to.size),
+      frames: flightFrames(from, middle, to, to.size),
     }));
   });
   return (

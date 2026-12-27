@@ -1,8 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -87,14 +86,11 @@ export function ChooseXValueUI() {
 
   // CR 107.3a: X is chosen and announced by the spell's controller, so only that player gets
   // this panel; opponents observe via the stack ghost entry, not an interactive panel.
-  const coverRef = useRef<HTMLDivElement>(null);
-  useMomentCueDialog(isChooseX && canAct && hasValidBounds, coverRef);
   if (!isChooseX || !canAct || !hasValidBounds) return null;
 
   return (
     <AnimatePresence>
       <motion.div
-        ref={coverRef}
         className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
         initial={{ y: 80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
@@ -104,7 +100,7 @@ export function ChooseXValueUI() {
         {/* Re-enable events on the panel: when DialogHost is click-through
             (peeked convoke payment) or `pointer-events: none`, the strip must
             opt back in — same contract as ManaPaymentUI (CR 702.51a). */}
-        <div className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[320px] max-w-[420px]">
+        <div data-moment-obstacle="" className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[320px] max-w-[420px]">
           <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
             {t("mana.chooseXTitle")}
             {cardName && (

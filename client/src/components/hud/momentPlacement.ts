@@ -59,6 +59,7 @@ const STACK_PANEL = "[data-testid='stack-panel']";
 const STACK_CONTROLS = `${STACK_PANEL} :is(button, [role='button'], [data-testid='stack-next-badge'])`;
 const STACK_KEEPS = `${STACK_PANEL}, ${STACK_CONTROLS}, ${STACK_PANEL} :is([data-stack-count], [data-stack-pile-scroller]), [data-stack-entry]`;
 const OPPONENT_TABS = "[data-opponent-strip] button[data-player-hud]";
+const CUE_OBSTACLES = "[data-moment-obstacle]";
 
 export const BIG_SCALE = 2.5;
 const BIG_PHONE_SCALE = 3;
@@ -69,7 +70,6 @@ export const BIG_GAP_PX = 8;
 /** Clearance from the plate and from a name or life total. */
 const BIG_CLEAR_PX = 12;
 const BIG_KEEP_PX = 1;
-const BIG_SEARCH_STEPS = 12;
 
 /**
  * Hand cards get a visible gap above them. The desktop also reserves the 50px
@@ -160,12 +160,12 @@ export function momentRestAnchor(slot: PlayerId, phone: boolean): RestAnchor | n
   return element && { element, side: seat?.hasAttribute("data-bottom-player-hud") ? "bottom" : "opponent" };
 }
 
-/** The home badge, or when permitted, the player's bar "+N" or the spot beside the life total. */
+/** The home badge or the bar "+N" chip that contains it. Only non-flash cues can use a life-total proxy. */
 export function momentSpot(slot: PlayerId, moment: Moment, badgeOnly = false): MomentSpot | null {
   const plate = seatPlate(slot);
   if (!plate) return null;
   const badge = plate.querySelector(`[data-designation="${MOMENTS[moment].home.designation}"]`);
-  const drawn = isShown(badge) ? badge : !badgeOnly ? shownIn(plate, "[data-testid='bar-more-badges']")[0] : null;
+  const drawn = isShown(badge) ? badge : badge ? shownIn(plate, "[data-testid='bar-more-badges']")[0] : null;
   if (drawn) {
     const box = drawn.getBoundingClientRect();
     return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
@@ -215,8 +215,62 @@ function stackKeepBoxes(): DOMRect[] {
   return drawnBoxes(STACK_KEEPS, clippedSurfaceRect);
 }
 
-export function stackEnteredMomentPocket({ left, top, width, height }: BigPlacement): boolean {
-  return phoneBlockOverlaps({ left, top, width, height }, stackKeepBoxes());
+function panelKeepBoxes(): DOMRect[] {
+  return drawnBoxes(`${STACK_KEEPS}, ${CUE_OBSTACLES}`, clippedSurfaceRect);
+}
+
+export function panelEnteredMomentPocket(place: BigPlacement): boolean {
+  return phoneBlockOverlaps(place, panelKeepBoxes());
+}
+
+/** Time at which a linearly moving edge enters the open half-plane beyond `edge`. */
+function enters(start: number, end: number, edge: number): number {
+  if (start > edge) return 0;
+  return end > edge ? (edge - start) / (end - start) : Infinity;
+}
+
+/** A straight line with linear scale: all four moving edges must overlap a keep at the same time. */
+function routeClears(from: MomentSpot, to: MomentSpot, keeps: readonly DOMRect[], gap = BIG_KEEP_PX): boolean {
+  const a = from.size / 2;
+  const b = to.size / 2;
+  return !keeps.some(({ left, right, top, bottom }) => {
+    const entry = Math.max(
+      enters(from.x + a, to.x + b, left - gap),
+      enters(a - from.x, b - to.x, -right - gap),
+      enters(from.y + a, to.y + b, top - gap),
+      enters(a - from.y, b - to.y, -bottom - gap),
+    );
+    if (entry >= 1) return false;
+    const reverseEntry = Math.max(
+      enters(to.x + b, from.x + a, left - gap),
+      enters(b - to.x, a - from.x, -right - gap),
+      enters(to.y + b, from.y + a, top - gap),
+      enters(b - to.y, a - from.y, -bottom - gap),
+    );
+    return entry < 1 - reverseEntry;
+  });
+}
+
+function badgeRouteKeeps(badge: MomentSpot, plate: DOMRect | undefined, keeps: readonly DOMRect[]): DOMRect[] {
+  const half = badge.size / 2;
+  const box = { left: badge.x - half, top: badge.y - half, right: badge.x + half, bottom: badge.y + half };
+  // A badge lives on its own plate; that plate and the chrome behind the badge are intentional handoffs.
+  return keeps.filter((keep) => !hitsKeep(box, keep) && (!plate
+    || keep.left < plate.left - 1 || keep.right > plate.right + 1
+    || keep.top < plate.top - 1 || keep.bottom > plate.bottom + 1));
+}
+
+/** Read the live keep-outs once before moving; a blocked straight line gets no replacement route. */
+export function momentRouteClears(
+  badge: MomentSpot, rest: MomentSpot, seat: PlayerId, phone: boolean, middle?: MomentSpot,
+): boolean {
+  const panels = panelKeepBoxes();
+  const controls = badgeRouteKeeps(badge, seatPlate(seat)?.getBoundingClientRect(),
+    phone ? drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect) : momentKeepsOut());
+  const gap = phone ? 0 : BIG_KEEP_PX;
+  const clears = (from: MomentSpot, to: MomentSpot) =>
+    routeClears(from, to, panels, gap) && routeClears(from, to, controls, gap);
+  return middle ? clears(badge, middle) && clears(middle, rest) : clears(badge, rest);
 }
 
 /** The full-size rest spot on the table side of the phone plate. */
@@ -240,7 +294,7 @@ export function placePhoneSeatMoment(
   const { left, top } = place;
   if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
   return phoneMomentOverlaps(place, name, drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect))
-    || stackEnteredMomentPocket(place) ? null : place;
+    || panelEnteredMomentPocket(place) ? null : place;
 }
 
 /** Painted bounds for the fixed own-seat phone cue. */
@@ -284,7 +338,7 @@ function pocketBelongsToOwner({ left, top }: PocketPoint, edges: readonly Pocket
 function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefined): BigPlacement | null {
   const stack = stackKeepBoxes();
   const stackBlocked = phoneBlockOverlaps(fixed, stack);
-  const keeps = [...drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect), ...stack];
+  const keeps = [...drawnBoxes(`${PHONE_CONTROLS}, ${CUE_OBSTACLES}`, clippedSurfaceRect), ...stack];
   const ownerEdges = opponentPocketEdges(fixed, seat);
   // The whole block translates without changing size, so its centre moves by the same amount as its top-left.
   const withinOwnerReach = (place: BigPlacement) => ownerEdges.length === 0
@@ -397,40 +451,33 @@ export function placeBigMoment(
   const handTop = side === "bottom" ? handKeepBoxes().reduce((top, keep) =>
     keep.right > plate.left && keep.left < plate.right && keep.top < plate.top ? Math.min(top, keep.top) : top,
   Infinity) : Infinity;
-  const stack = stackKeepBoxes();
-  const obstacles = [...keeps, ...table, ...stack];
-  return (handTop < Infinity ? findBigMoment(spot, plate, name, keeps, obstacles, stack, "named", handTop) : null)
-    ?? findBigMoment(spot, plate, name, keeps, obstacles, stack, "named")
-    ?? findBigMoment(spot, plate, name, keeps, obstacles, stack, "clear-emblem");
+  const panels = panelKeepBoxes();
+  const pathKeeps = badgeRouteKeeps(spot, plate, keeps);
+  const obstacles = [...keeps, ...table, ...panels];
+  return (handTop < Infinity ? findBigMoment(spot, plate, name, pathKeeps, obstacles, panels, "named", handTop) : null)
+    ?? findBigMoment(spot, plate, name, pathKeeps, obstacles, panels, "named")
+    ?? findBigMoment(spot, plate, name, pathKeeps, obstacles, panels, "clear-emblem");
 }
 
 function findBigMoment(
-  spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], obstacles: readonly DOMRect[],
-  stack: readonly DOMRect[], form: "named" | "clear-emblem", bottomLimit = Infinity,
+  spot: MomentSpot, plate: DOMRect, name: BigSize, pathKeeps: readonly DOMRect[], obstacles: readonly DOMRect[],
+  panels: readonly DOMRect[], form: "named" | "clear-emblem", bottomLimit = Infinity,
 ): BigPlacement | null {
   const viewW = window.innerWidth;
   const viewH = window.innerHeight;
   const viewBottom = Math.min(viewH - BIG_EDGE_PX, bottomLimit);
   const size = spot.size * BIG_SCALE;
   const endHalf = spot.size / 2;
-  const finalBadge: BigBox = { left: spot.x - endHalf, top: spot.y - endHalf, right: spot.x + endHalf, bottom: spot.y + endHalf };
-  // A keep that the badge itself already sits on (the docked bar behind its badge, a name row
-  // it nests in) cannot veto the glide onto that badge.
-  const pathKeeps = keeps.filter((keep) => !hitsKeep(finalBadge, keep))
-    // The glide ends inside its own plate, so what that plate holds cannot veto it: only the rest spot keeps clear
-    // of it. Otherwise the emblem rests far below a top plate to be small by the time it crosses it.
-    .filter((keep) => !(keep.left >= plate.left - 1 && keep.right <= plate.right + 1
-      && keep.top >= plate.top - 1 && keep.bottom <= plate.bottom + 1));
-  const inWindow = (box: BigBox) => box.left >= 0 && box.top >= 0 && box.right <= viewW && box.bottom <= viewH;
+  const badgeInWindow = spot.x - endHalf >= 0 && spot.y - endHalf >= 0
+    && spot.x + endHalf <= viewW && spot.y + endHalf <= viewH;
   const touched = (box: BigBox, list: readonly DOMRect[]) => list.some((keep) => hitsKeep(box, keep));
   const overPlate = (box: BigBox) => box.left < plate.right && box.right > plate.left && box.top < plate.bottom && box.bottom > plate.top;
   const centerX = plate.left + plate.width / 2;
   const centerY = plate.top + plate.height / 2;
   const fits = (layout: BigLayout) => layout.width <= viewW - 2 * BIG_EDGE_PX && layout.height <= viewH - 2 * BIG_EDGE_PX;
-  const boxAt = (x: number, y: number, half: number): BigBox => ({ left: x - half, top: y - half, right: x + half, bottom: y + half });
 
   const search = (layout: BigLayout, checkPath: boolean): { place: BigPlacement; cost: number } | null => {
-    if (!fits(layout)) return null;
+    if (!fits(layout) || (checkPath && !badgeInWindow)) return null;
     const { width, height, originX, originY } = layout;
     const fit = (left: number, top: number): boolean => {
       const right = left + width;
@@ -438,16 +485,8 @@ function findBigMoment(
       if (left < BIG_EDGE_PX || top < BIG_EDGE_PX || right > viewW - BIG_EDGE_PX || bottom > viewBottom) return false;
       const box = { left, top, right, bottom };
       if (overPlate(box) || touched(box, obstacles)) return false;
-      const dx = spot.x - (left + originX);
-      const dy = spot.y - (top + originY);
-      // One straight eased line: the centre moves to the badge while the emblem shrinks to badge size.
-      for (let step = 0; step <= BIG_SEARCH_STEPS; step += 1) {
-        const t = step / BIG_SEARCH_STEPS;
-        const half = (size + (spot.size - size) * t) / 2;
-        const along = boxAt(left + originX + dx * t, top + originY + dy * t, half);
-        if (touched(along, stack) || (checkPath && (touched(along, pathKeeps) || !inWindow(along)))) return false;
-      }
-      return true;
+      const rest = { x: left + originX, y: top + originY, size };
+      return routeClears(rest, spot, panels) && (!checkPath || routeClears(rest, spot, pathKeeps));
     };
     const xs = new Set<number>();
     const ys = new Set<number>();

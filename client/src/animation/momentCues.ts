@@ -73,6 +73,8 @@ let openDialogs = 0;
 let settleTimer: ReturnType<typeof setTimeout> | null = null;
 let closeAt = 0;
 const cueHeld = () => openDialogs > 0 || settleTimer !== null;
+// A discarded first leg can still define the start of a held chain, but cannot draw.
+const discardedOrigins = new Map<Moment, { holder: PlayerId | null; queued: boolean }>();
 
 export const CueCoverSuppressed = createContext(false);
 const covers = new Map<RefObject<Element | null>, () => void>();
@@ -111,8 +113,8 @@ const cuePace = () => usePreferencesStore.getState().animationSpeedMultiplier;
 const isHidden = () => typeof document !== "undefined" && document.hidden;
 const isGameOver = (state: { type: string } | null | undefined) => state?.type === "GameOver";
 
-/** A cue gets one available pocket, or immediately falls back to its own badge. */
-export function reportCuePocket(id: number, phase: "travel" | "label" | "glow", ready: boolean): void {
+/** Confirm a measured pocket, or fall back to the badge when a pocket or route is blocked. */
+export function reportCuePocket(id: number, phase: CuePhase, ready: boolean): void {
   const { cues } = useMomentCues.getState();
   const cue = cues.find((other) => other.id === id && other.running && other.phase === phase);
   if (!cue) return;
@@ -120,7 +122,7 @@ export function reportCuePocket(id: number, phase: "travel" | "label" | "glow", 
     if (phase === "glow") finishCuePhase(id, phase);
     else useMomentCues.setState({ cues: cues.map((other) => other === cue
       ? { ...cue, phase: "glow", queuedPhase: cue.queuedPhase ?? phase, armed: false } : other) });
-  } else if (phase !== "travel" && !cue.armed) {
+  } else if ((phase === "label" || phase === "glow") && !cue.armed) {
     useMomentCues.setState({ cues: cues.map((other) => other === cue ? { ...cue, armed: true } : other) });
   }
 }
@@ -230,6 +232,7 @@ function startWaiting(added: readonly NewCue[] = []): void {
 
 /** Stop everything at once and leave nothing behind. */
 export function cancelMomentCues(): void {
+  discardedOrigins.clear();
   if (settleTimer !== null) {
     clearTimeout(settleTimer);
     settleTimer = null;
@@ -240,17 +243,22 @@ export function cancelMomentCues(): void {
   }
 }
 
-function mergeHolderCues(group: readonly MomentCue[]): MomentCue | null {
-  const first = group[0];
-  const last = group[group.length - 1];
-  const before = first.from?.seat ?? ((first.queuedPhase ?? first.phase) === "glow" ? first.slot : null);
+function cueOrigin(cue: MomentCue) {
+  return {
+    holder: cue.from?.seat ?? ((cue.queuedPhase ?? cue.phase) === "glow" ? cue.slot : null),
+    queued: cue.queuedPhase !== undefined,
+  };
+}
+
+function mergeHolderCues(first: MomentCue, last: MomentCue, group: readonly MomentCue[]): MomentCue | null {
+  const { holder: before, queued } = discardedOrigins.get(first.moment) ?? cueOrigin(first);
   if (before === last.slot) {
     // A round trip is not itself a retake, but doesn't erase a distinct
     // retake the engine actually reported for the current holder.
     return group.find((cue) => cue.retake && cue.slot === before) ?? null;
   }
   const phase = before === null ? "label" : "travel";
-  return { ...last, phase, retake: undefined, queuedPhase: first.queuedPhase && phase,
+  return { ...last, phase, retake: undefined, queuedPhase: queued ? phase : undefined,
     from: before === null ? undefined : { seat: before, spot: null } };
 }
 
@@ -268,8 +276,11 @@ function releaseHeldCues(): void {
   const coalesced = new Map<number, MomentCue | null>();
   for (const group of groups.values()) {
     for (const cue of group) coalesced.set(cue.id, null);
-    coalesced.set(group[0].id, mergeHolderCues(group));
+    const first = group[0];
+    const last = group.at(-1);
+    if (first && last) coalesced.set(first.id, mergeHolderCues(first, last, group));
   }
+  discardedOrigins.clear();
   const remaining = cues.flatMap((cue) => {
     if (cue.running) return [cue];
     const kept = coalesced.get(cue.id);
@@ -313,6 +324,14 @@ const endsGame = (events: readonly GameEvent[], after: GameState) =>
 
 function clearClosingSeats(events: readonly GameEvent[], after: GameState): Set<PlayerId> {
   const closing = closingSeats(events, after);
+  if (closing.size > 0 && cueHeld()) {
+    const seen = new Set<Moment>();
+    for (const cue of useMomentCues.getState().cues) {
+      if (seen.has(cue.moment) || discardedOrigins.has(cue.moment)) continue;
+      seen.add(cue.moment);
+      if (closing.has(cue.slot)) discardedOrigins.set(cue.moment, cueOrigin(cue));
+    }
+  }
   dropCues((cue) => closing.has(cue.slot));
   return closing;
 }

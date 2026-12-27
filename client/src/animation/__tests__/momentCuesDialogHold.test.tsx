@@ -4,9 +4,11 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
+import { ManaPaymentUI } from "../../components/mana/ManaPaymentUI.tsx";
 import { ChoiceOverlay } from "../../components/modal/ChoiceOverlay.tsx";
 import { DialogHost } from "../../components/modal/DialogHost.tsx";
 import { DialogShell } from "../../components/modal/DialogShell.tsx";
+import { RespondToShortcutWatchOverlay } from "../../components/modal/LoopShortcutModal.tsx";
 import { ConcedeDialog } from "../../components/multiplayer/ConcedeDialog.tsx";
 import { TakebackRequestDialog } from "../../components/multiplayer/TakebackRequestDialog.tsx";
 import { clearPromptOverlayState } from "../../game/sessionCleanup.ts";
@@ -14,10 +16,10 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import {
-  buildGameState, buildLegalActionsResult, buildPlayer, waitingForFactory,
+  buildGameState, buildLegalActionsResult, buildPlayer, gameStateFactory, respondToShortcutWaitingForFactory, waitingForFactory,
 } from "../../test/factories/gameStateFactory.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, startMomentCues, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, momentUpdateStarts, startMomentCues, useMomentCues,
 } from "../momentCues.ts";
 import { finishCueTravel, placeCueGlow, placeCueLabel, startTestCueRenderer } from "./momentCueTestRenderer.ts";
 import { ModalPanelShell } from "../../components/ui/ModalPanelShell.tsx";
@@ -174,6 +176,25 @@ describe("waiting for dialogs", () => {
   });
 });
 
+it.each([
+  {
+    title: "Loop Shortcut Proposed",
+    prompt: respondToShortcutWaitingForFactory.forPlayer(2).build(),
+    panel: <RespondToShortcutWatchOverlay />,
+  },
+  {
+    title: "Pay Mana Cost",
+    prompt: waitingForFactory.manaPayment(0).build(),
+    panel: <DialogHost><ManaPaymentUI /></DialogHost>,
+  },
+])("plays a live cue with the $title panel still open", ({ title, prompt, panel }) => {
+  render(panel);
+  play([monarch(1)], { monarch: 1, waiting_for: prompt });
+
+  expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+  expect(shown()).toEqual([[1, "monarch", "label"]]);
+});
+
 describe("live updates behind multiplayer dialogs", () => {
   it.each(["concede", "takeback"] as const)("holds under %s and plays after Cancel", (dialog) => {
     function Cover() {
@@ -250,6 +271,28 @@ describe("only what still holds after the wait", () => {
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
     expect(shown()).toEqual([[2, other, "label"]]);
     expect(cues()).toHaveLength(1);
+  });
+
+  it("suppresses a held round trip through an eliminated holder without keeping that seat's cue", () => {
+    commit(board({ monarch: 0 }));
+    render(<PromptHarness />);
+    setPrompt(true);
+    play([monarch(1)], { monarch: 1 });
+    expect(cues().map(({ slot, running }) => ({ slot, running }))).toEqual([{ slot: 1, running: false }]);
+
+    const after = gameStateFactory.withPlayers(0, { id: 1, is_eliminated: true }, 2, 3)
+      .waitingFor(DISCARD).build();
+    const events: GameEvent[] = [{ type: "PlayerLost", data: { player_id: 1, reasons: [] } }, monarch(0), initiative(2)];
+    const returned = { ...after, monarch: 0, initiative: 2 };
+    act(() => momentUpdateStarts(events, returned));
+    expect(cues()).toEqual([]);
+    commit(returned, events);
+    expect(shown()).toEqual([]);
+
+    setPrompt(false);
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
+    expect(shown()).toEqual([[2, "initiative", "label"]]);
+    expect(cues().map(({ slot, moment }) => [slot, moment])).toEqual([[2, "initiative"]]);
   });
 
   it("drops a same-holder monarch repeat before playing the next cue", () => {
