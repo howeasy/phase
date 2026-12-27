@@ -437,6 +437,59 @@ describe("the big emblem", () => {
     expect(label()).toBeNull();
     expect(document.querySelector('[data-moment-glow="monarch"]')).toHaveStyle({ left: "220px", top: "8px" });
   });
+
+  function phoneHandoff() {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el(`<div data-opponent-strip>
+      <button data-player-hud="2" data-box="120 107 107 30"></button>
+      <button data-player-hud="1" data-box="233 107 107 30"><span data-designation="monarch" data-box="309 110 24 24"></span></button>
+    </div>`);
+    const exit = el(`<div data-stack-leaving inert>
+      <div data-stack-panel data-testid="stack-panel" data-box="178 192 200 258"></div>
+    </div>`);
+    render(<MomentCueLayer />);
+    show({ phase: "travel", from: departure({ x: 200, y: 615, size: 24 }), queuedAt: performance.now() });
+    expect(document.querySelector("[data-moment-glow]")).toBeNull();
+    expect(momentRestTarget(1)).toBeNull();
+    return exit;
+  }
+
+  it("waits for the last stack panel to leave before placing a phone handoff", () => {
+    phoneHandoff().remove();
+    drawFrame();
+    drawFrame();
+    expect(momentRestTarget(1)).toEqual({ x: 286.5, y: 185, size: 72 });
+    expect(animationOn(document.querySelector("[data-moment-flight]"))?.frames.at(-1)?.transform)
+      .toBe("translate(250.5px, 149px) scale(1)");
+  });
+
+  it.each(["stays", "reopens"] as const)("flashes instead of a late phone handoff when the stack panel %s", (action) => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
+    const exit = phoneHandoff();
+    now.mockReturnValue(CUE_PHASE_MS.travel / 2 - 1);
+    drawFrame();
+    expect(useMomentCues.getState().cues[0]?.phase).toBe("travel");
+    if (action === "stays") {
+      now.mockReturnValue(CUE_PHASE_MS.travel / 2);
+    } else {
+      exit.removeAttribute("data-stack-leaving");
+      exit.removeAttribute("inert");
+      // The new spell leaves room for the old emblem, but its turn has passed.
+      move("[data-stack-panel]", "0 600 100 100");
+    }
+    drawFrame();
+    expect(useMomentCues.getState().cues[0]).toMatchObject({ phase: "glow", badgeOnly: true });
+    exit.remove();
+    drawFrame();
+    drawFrame();
+    expect(document.querySelector('[data-moment-glow="monarch"]')).not.toBeNull();
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+    expect(momentRestTarget(1)).toBeNull();
+    expect(label()).toBeNull();
+  });
+
   it.each([390, 1024])("flashes just the badge on the first placement frame with no stack-free pocket (%s px)", async (width) => {
     vi.stubGlobal("innerWidth", width);
     vi.stubGlobal("innerHeight", 844);

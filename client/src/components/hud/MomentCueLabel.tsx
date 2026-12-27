@@ -3,8 +3,8 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, REDUCED_FADE_MS, finishCuePhase, markCueArrived, reportCuePocket,
-  useMomentCues, type MomentCue,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cuePace, finishCuePhase,
+  markCueArrived, reportCuePocket, useMomentCues, type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
@@ -84,6 +84,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const labelReduced = useRef<boolean | null>(null);
   const [place, setPlace] = useState<BigPlacement | null>(null);
   const held = useRef<(() => boolean) | null>(null);
+  const stackDeadline = useRef<number | null>(null);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
   const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
@@ -112,6 +113,18 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       return;
     }
     const flashBadge = () => flushSync(() => reportCuePocket(id, phase, false));
+    // AnimatePresence retains the resolved spell's panel. Give it one travel beat,
+    // but never resume a stale handoff or place it over a replacement spell.
+    if (phone || stackDeadline.current !== null) {
+      const panel = document.querySelector("[data-stack-panel]");
+      const leaving = panel?.closest("[data-stack-leaving]");
+      if (leaving) stackDeadline.current ??= cue.queuedAt + CUE_PHASE_MS.travel * cuePace();
+      if (stackDeadline.current !== null) {
+        const replaced = (panel && !leaving) || useGameStore.getState().gameState?.stack.length;
+        if (replaced || performance.now() >= stackDeadline.current) return flashBadge();
+        if (leaving) return;
+      }
+    }
     const host = momentRestAnchor(slot, phone);
     const anchor = host?.box;
     const spot = momentSpot(slot, moment);
