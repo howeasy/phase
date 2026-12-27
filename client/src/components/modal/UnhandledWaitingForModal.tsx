@@ -110,7 +110,7 @@ export function UnhandledWaitingForModal({
             </p>
             <div className="mb-4 rounded-lg bg-black/60 p-3">
               <div className="text-[10px] uppercase tracking-wider text-gray-500">{t("unhandledWaitingFor.missingState")}</div>
-              <div className="font-mono text-sm text-amber-200">{waitingFor.type}</div>
+              <div className="font-mono text-sm text-amber-200">{unhandled.type}</div>
             </div>
             <div className="flex flex-wrap justify-end gap-3">
               <button
