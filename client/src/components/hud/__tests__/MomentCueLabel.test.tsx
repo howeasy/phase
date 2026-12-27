@@ -388,6 +388,17 @@ describe("the big emblem", () => {
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
   });
 
+  it.each([390, 1024])("flashes the holder's badge when only the other seat has a clear pocket (%s px)", (width) => {
+    vi.stubGlobal("innerWidth", width);
+    vi.stubGlobal("innerHeight", 844);
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    el('<div data-bottom-player-hud data-player-hud="0" data-box="100 760 300 40"></div>');
+    el(`<div data-moment-obstacle data-box="0 40 ${width} 520"></div>`);
+    show({});
+    expect(label()).toBeNull();
+    expect(document.querySelector('[data-moment-glow="monarch"]')).toHaveStyle({ left: "220px", top: "8px" });
+  });
   it.each([390, 1024])("flashes just the badge on the first placement frame with no stack-free pocket (%s px)", async (width) => {
     vi.stubGlobal("innerWidth", width);
     vi.stubGlobal("innerHeight", 844);

@@ -134,6 +134,15 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       flashBadge();
       return;
     }
+    const x = next.left + next.width / 2;
+    const y = next.top + next.height / 2;
+    const distance = (box: DOMRect) => Math.hypot(x - box.left - box.width / 2, y - box.top - box.height / 2);
+    const ownerDistance = distance(anchor);
+    for (const player of useGameStore.getState().gameState?.players ?? []) {
+      if (player.id === slot) continue;
+      const other = momentRestAnchor(player.id, phone);
+      if (other && distance(other.box) <= ownerDistance) return flashBadge();
+    }
     const valid = () => pocketStillClear(next, name, slot, phone, host);
     held.current = valid;
     restTargets.set(id, {
