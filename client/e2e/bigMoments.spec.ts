@@ -13,6 +13,68 @@ declare global {
   }
 }
 
+test.describe("touch during a transfer", () => {
+  test.use({ viewport: { width: 1280, height: 720 }, hasTouch: true, isMobile: false, deviceScaleFactor: 1 });
+
+  test("a tap through the flying crown opens the ×2 pile", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const before = boardState({ seats: 2, creatures: ["grizzly bears", "grizzly bears"], extra: { monarch: 1 } });
+    const { deliver } = await openOnlineFixture(page, before, {
+      database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
+    });
+    const area = page.getByTestId("player-area-0");
+    const count = area.getByRole("button", { name: "Expand Grizzly Bears group", exact: true });
+    await expect(count).toHaveText("×2");
+    const source = page.locator('[data-player-hud="1"] [data-designation="monarch"]').filter({ visible: true });
+    await expect(source).toBeVisible();
+
+    // Measure where the crown crosses this row, then stage the pile there BEFORE the tested transfer.
+    const flight = page.locator('[data-moment-flight="monarch"]');
+    const transfer = () => deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+    transfer();
+    await expect(flight).toBeVisible();
+    const time = await flight.evaluate((crown, button) => {
+      const animation = crown.getAnimations()[0]!;
+      animation.pause();
+      const box = button.getBoundingClientRect();
+      const y = box.top + box.height / 2;
+      let low = 0;
+      let high = Number(animation.effect!.getComputedTiming().duration);
+      for (let i = 0; i < 12; i++) {
+        const mid = (low + high) / 2;
+        animation.currentTime = mid;
+        const rect = crown.getBoundingClientRect();
+        if (rect.top + rect.height / 2 < y) low = mid;
+        else high = mid;
+      }
+      const rect = crown.getBoundingClientRect();
+      const dx = rect.left + rect.width / 2 - box.left - box.width / 2;
+      const pile = button.closest<HTMLElement>("[data-group-shell], [data-staggered-group]")!;
+      const scale = pile.getBoundingClientRect().width / pile.offsetWidth;
+      pile.style.translate = `${dx / scale}px 0`;
+      return high;
+    }, await count.elementHandle());
+    deliver(before, []);
+    await expect(source).toBeVisible();
+    await expect(flight).toHaveCount(0);
+
+    transfer();
+    await expect(flight).toBeVisible();
+    await flight.evaluate((crown, ms) => {
+      const animation = crown.getAnimations()[0]!;
+      animation.pause();
+      animation.currentTime = ms;
+    }, time);
+    const box = (await count.boundingBox())!;
+    const crown = (await flight.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    expect(Math.hypot(x - crown.x - crown.width / 2, y - crown.y - crown.height / 2)).toBeLessThan(crown.width / 2);
+    await page.touchscreen.tap(x, y);
+    await expect(area.getByRole("button", { name: "Collapse Grizzly Bears group", exact: true })).toBeVisible();
+  });
+});
+
 test.describe("the big moments on a desktop board", () => {
   test.use({ viewport: { width: 1280, height: 720 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 });
 

@@ -89,7 +89,10 @@ function CueFlight({ cue }: { cue: MomentCue }) {
     }
     const middle = flightMiddle(from, to, to.size);
     if (!momentRouteClears(from, to, cue.from.seat, phone, middle)) {
-      flushSync(() => reportCuePocket(cue.id, "travel", false));
+      flushSync(() => {
+        if (canLand()) skipCueTravel(cue.id);
+        else reportCuePocket(cue.id, "travel", false);
+      });
       return;
     }
     flushSync(() => setPath({

@@ -348,8 +348,8 @@ describe("the big emblem", () => {
     expect(momentRouteClears(badge, rest, 1, true)).toBe(false);
   });
 
-  it("blocks a phone route when the growing edge crosses a keyword button between samples", () => {
-    const button = el('<button data-keyword-badge data-box="60 126 20.5 10.9">Flying</button>');
+  it("blocks a phone route when the growing edge crosses an action button between samples", () => {
+    const button = el('<button data-box="60 126 20.5 10.9">Resolve</button>');
     const box = button.getBoundingClientRect();
     hit.mockImplementation((x, y) => x >= box.left && x < box.right && y >= box.top && y < box.bottom ? button : null);
     // At y=140 the emblem extends left to x=78 and covers the button's lower right corner.
@@ -956,6 +956,44 @@ describe("badge visibility", () => {
 });
 
 describe("a travelling cue", () => {
+  function phoneTransfer() {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el(`<div data-bottom-player-hud data-player-hud="1" data-box="65 754 220 40">
+      <span data-designation="monarch" data-box="163 762 24 24"></span>
+    </div>`);
+    render(<MomentCueLayer />);
+    show({ phase: "travel", from: departure({ x: 175, y: 100, size: 24 }), queuedAt: performance.now() });
+    drawFrame();
+  }
+
+  it("flies over a pile count and folds past its markers", () => {
+    el(`<div data-battlefield-row="creatures">
+      <button data-permanent-count="pile" data-box="163 350 24 24">×2</button>
+      <button data-keyword-badge data-box="163 400 24 24">Flying</button>
+    </div>`);
+    phoneTransfer();
+    expect(document.querySelector("[data-moment-flight]")).toBeVisible();
+    expect(momentRouteClears({ x: 175, y: 100, size: 24 }, momentRestTarget(1)!, 1, true)).toBe(true);
+  });
+
+  it("opens in place when the flight would cross a prompt", () => {
+    el('<div data-moment-obstacle data-box="100 350 150 80">Choose an amount</div>');
+    phoneTransfer();
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+    expect(document.querySelector("[data-moment-glow]")).toBeNull();
+    expect(label()).toBeVisible();
+    expect(animationOn(label())?.duration).toBe(BIG_EMBLEM_MS.appear);
+  });
+
+  it("only flashes the badge when a dialog covers the route and the resting spot", () => {
+    el('<div role="dialog" data-box="100 350 150 400">Choose a card</div>');
+    phoneTransfer();
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+    expect(label()).toBeNull();
+    expect(document.querySelector('[data-moment-glow="monarch"]')).toBeVisible();
+  });
+
   it("flies from the vacated badge when the old holder's turn text recentres into its edge", async () => {
     el(`<div data-player-hud="0" data-box="100 640 800 40">
       <span class="two-mains-who" data-box="308 650 90 20">Your turn</span>
@@ -983,7 +1021,7 @@ describe("a travelling cue", () => {
     show({ phase: "travel", from: departure({ x: 300, y: 660, size: 24 }), queuedAt: performance.now() });
     drawFrame();
     expect(document.querySelector("[data-moment-flight]")).toBeNull();
-    expect(document.querySelector("[data-moment-glow='monarch']")).toBeVisible();
+    expect(label()).toBeVisible();
   });
 
   it("replaces an own-plate phone transfer with a flash when its destination becomes blocked", async () => {
@@ -1466,6 +1504,11 @@ describe("big emblem placement", () => {
     } else {
       show({ phase, from: departure({ x: 345, y: 122, size: 24 }), queuedAt: performance.now() });
       drawFrame();
+      expect(document.querySelector("[data-moment-flight]")).toBeNull();
+      expect(document.querySelector("[data-moment-glow]")).toBeNull();
+      expect(label()).toBeVisible();
+      expect(label()).toHaveStyle({ top: "301px" });
+      return;
     }
 
     expect(screen.getByRole("button", { name: "Collapse" })).toBeVisible();
@@ -1577,6 +1620,7 @@ describe("big emblem placement", () => {
     // The word ends at x=240. A half-pixel overlap misses even the outermost sample.
     '<div data-library-pile="1"><button data-library-top-cast="true" data-box="239.5 590 60 84">Play</button></div>',
     '<button data-keyword-badge data-box="195.7 519.265625 22 46"><span>Keywords</span></button>',
+    '<div data-battlefield-row="creatures"><button data-permanent-count="pile" data-box="155 588 24 22">×2</button></div>',
     '<a href="#" data-box="155 588 24 22">Details</a>',
     '<span role="button" data-box="155 588 24 22">Details</span>',
     '<input data-box="155 588 24 22">',

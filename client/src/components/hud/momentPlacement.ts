@@ -59,7 +59,9 @@ const STACK_PANEL = "[data-testid='stack-panel']";
 const STACK_CONTROLS = `${STACK_PANEL} :is(button, [role='button'], [data-testid='stack-next-badge'])`;
 const STACK_KEEPS = `${STACK_PANEL}, ${STACK_CONTROLS}, ${STACK_PANEL} :is([data-stack-count], [data-stack-pile-scroller]), [data-stack-entry]`;
 const OPPONENT_TABS = "[data-opponent-strip] button[data-player-hud]";
-const CUE_OBSTACLES = "[data-moment-obstacle]";
+const CUE_OBSTACLES = "[data-moment-obstacle], [role='dialog'], dialog[open], [data-marker-list], [data-battlefield-drawer], [data-block-prompt]";
+/** Only in transit. At rest even the count on a pile needs to stay clear. */
+const BOARD_MARKS = "[data-permanent-count], [data-keyword-badge], [data-status-badge], [data-attachment-control]";
 
 export const BIG_SCALE = 2.5;
 const BIG_PHONE_SCALE = 3;
@@ -291,7 +293,8 @@ export function momentRouteClears(
     left: badge.x - badge.size / 2, right: badge.x + badge.size / 2,
     top: badge.y - badge.size / 2, bottom: badge.y + badge.size / 2,
   };
-  const backing = (node: Element, box: DOMRect) => {
+  const passThrough = (node: Element, box: DOMRect) => {
+    if (node.matches(BOARD_MARKS) && node.closest("[data-battlefield-row]")) return true;
     if (departure && node.matches(`${NAME}, ${LIFE}`) && node.closest(hud) && !node.matches(CONTROL)
       && hitsKeep(departure, box)) return true;
     if (badge.x < box.left || badge.x > box.right || badge.y < box.top || badge.y > box.bottom) return false;
@@ -300,7 +303,7 @@ export function momentRouteClears(
     return !!node.closest(hud) && (node.matches(`${hud}, ${hud} > [data-hud-target], [data-hud-plate]`)
       || !!node.querySelector("[data-designation]"));
   };
-  const controls = drawnBoxes(phone ? PHONE_CONTROLS : DESKTOP_CONTROLS, backing);
+  const controls = drawnBoxes(phone ? PHONE_CONTROLS : `${DESKTOP_CONTROLS}, [data-action-button-panel]`, passThrough);
   if (!phone) controls.push(...handKeepBoxes());
   const gap = phone ? 0 : BIG_KEEP_PX;
   const clears = (from: MomentSpot, to: MomentSpot) =>
