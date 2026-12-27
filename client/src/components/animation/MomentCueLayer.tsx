@@ -115,6 +115,9 @@ function CueFlight({ cue }: { cue: MomentCue }) {
 const GLOW: Keyframe[] = [
   { opacity: 0, transform: "scale(.8)" }, { opacity: 1, transform: "scale(1.15)", offset: 0.3 }, { opacity: 0, transform: "scale(1.5)" },
 ];
+const BADGE_GLOW: Keyframe[] = [
+  { opacity: 0, transform: "scale(.8)" }, { opacity: 1, transform: "scale(1)", offset: 0.3 }, { opacity: 0, transform: "scale(1)" },
+];
 const STILL_GLOW: Keyframe[] = [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }];
 
 /** A ring of light for a short cue, including one that waited behind another. */
@@ -131,14 +134,15 @@ function CueGlow({ cue }: { cue: MomentCue }) {
     if (!next) flushSync(() => finishCuePhase(cue.id, "glow"));
     else if (!samePlace(next, spot)) flushSync(() => setSpot(next));
   });
-  const playback = useCueAnimation(ref, spot || cue.armed ? GLOW : null, {
+  const glow = badgeOnly ? BADGE_GLOW : GLOW;
+  const playback = useCueAnimation(ref, spot || cue.armed ? glow : null, {
     duration: CUE_PHASE_MS.glow, easing: "ease-out",
     onFinish: () => finishCuePhase(cue.id, "glow"),
   });
   const placed = !!(spot || cue.armed);
   useLayoutEffect(() => {
-    (playback.current?.effect as KeyframeEffect | null)?.setKeyframes(reduced ? STILL_GLOW : GLOW);
-  }, [placed, playback, reduced]);
+    (playback.current?.effect as KeyframeEffect | null)?.setKeyframes(reduced ? STILL_GLOW : glow);
+  }, [placed, playback, reduced, glow]);
   useLayoutEffect(() => {
     if (spot) reportCuePocket(cue.id, "glow", true);
   }, [spot, cue.id]);
@@ -150,7 +154,7 @@ function CueGlow({ cue }: { cue: MomentCue }) {
       style={{
         left: spot ? spot.x - spot.size / 2 : undefined, top: spot ? spot.y - spot.size / 2 : undefined,
         width: spot?.size, height: spot?.size, visibility: spot ? undefined : "hidden",
-        boxShadow: `0 0 0 2px ${glowOf(cue)}, 0 0 14px 4px ${glowOf(cue)}`,
+        boxShadow: badgeOnly ? `inset 0 0 6px 2px ${glowOf(cue)}` : `0 0 0 2px ${glowOf(cue)}, 0 0 14px 4px ${glowOf(cue)}`,
       }}
     />
   );

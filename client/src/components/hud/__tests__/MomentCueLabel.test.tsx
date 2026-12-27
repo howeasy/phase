@@ -221,6 +221,24 @@ describe("the big emblem", () => {
     expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
   });
 
+  it("keeps the flash inside a small badge beside a selectable attacker", () => {
+    useGameStore.setState({ gameMode: "local", waitingFor: {
+      type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [7] },
+    } });
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 24 16 16");
+    el('<div data-permanent-card="7" data-box="220 40 80 110"></div>');
+    show({});
+    const flash = document.querySelector<HTMLElement>("[data-moment-glow]")!;
+    expect(flash).toBeVisible();
+    expect(flash).toHaveStyle({ left: "220px", top: "24px", width: "16px", height: "16px" });
+    expect(flash.style.boxShadow).toContain("inset");
+    for (const { transform } of animationOn(flash)!.frames) {
+      const scale = /^scale\(([\d.]+)\)$/.exec(String(transform));
+      expect(Number(scale?.[1])).toBeLessThanOrEqual(1);
+    }
+  });
+
   it.each(["travel", "label", "fold"] as const)("drops the fading %s below attackers immediately, but not the badge flash", async (phase) => {
     useGameStore.setState({ gameMode: "local" });
     render(<><Plate /><MomentCueLayer /></>);
@@ -702,6 +720,21 @@ describe("the big emblem", () => {
     expect(entrance.duration + entrance.endDelay - entrance.currentTime).toBe(BIG_CUE_MS.label - BIG_EMBLEM_MS.appear / 2);
     expect(animationOn(label())).toBe(afterFlight ? undefined : entrance);
     expect(animationOn(word())).toBe(afterFlight ? entrance : undefined);
+  });
+
+  it("yields to a pile count entering the stationary reduced-motion fold", async () => {
+    reduced = true;
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    show({});
+    await act(async () => { animationOn(label())!.finish(); });
+    expect(label()).toHaveAttribute("data-moment-phase", "fold");
+    const { x, y } = momentRestTarget(1)!;
+    el(`<button data-permanent-count="pile" data-box="${x} ${y} 24 22">×2</button>`);
+    drawFrame();
+    expect(label()).toHaveClass("z-0");
+    await act(async () => { animationOn(label())!.finish(); });
+    expect(document.querySelector("[data-moment-glow]")).toBeVisible();
   });
 
   it("pauses a running glide at its current transform and fades the emblem there", () => {
@@ -1645,6 +1678,12 @@ describe("big emblem placement", () => {
     vi.stubGlobal("innerHeight", 844);
     el(control);
     expect(placePhoneSeatMoment(new DOMRect(65, 754, 240, 40), { width: 116, height: 28 }, "bottom")).toBeNull();
+  });
+
+  it("reserves the native collapse select separately from the row summary", () => {
+    const summary = el('<button data-box="100 40 80 30">Lands</button>');
+    const select = el('<select data-box="200 40 90 30"></select>');
+    expect(momentKeepsOut()).toEqual([summary.getBoundingClientRect(), select.getBoundingClientRect()]);
   });
 
   it("rests just below a top plate when the intervening controls are invisible", () => {

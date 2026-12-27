@@ -106,10 +106,10 @@ function BigMoment({ cue }: { cue: MomentCue }) {
 
   useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
   useEachFrame(() => {
-    if (cue.badgeOnly || (phase !== "travel" && phase !== "label")) return;
+    if (cue.badgeOnly || cue.arrived || (folding && (!place || glide))) return;
     // CueFlight checks the same fixed pocket on arrival. Never chase a moving plate.
     if (place) {
-      if (phase === "label" && !held.current?.()) flushSync(() => interrupt(id));
+      if (phase !== "travel" && !held.current?.()) flushSync(() => interrupt(id));
       return;
     }
     const flashBadge = () => flushSync(() => reportCuePocket(id, phase, false));

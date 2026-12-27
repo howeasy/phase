@@ -46,7 +46,7 @@ const LIFE = "[data-life-total], [data-testid^='horde-clock-']";
 const NAME = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-mains-who";
 /** The docked bar: its own box, so the big emblem rests beside or above it, never on it. */
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
-const CONTROL = "button, a[href], [role='button'], input";
+const CONTROL = "button, a[href], [role='button'], input, select";
 const DESKTOP_CONTROLS = `${NAME}, ${LIFE}, ${CONTROL}, ${DOCKED_BAR}`;
 /** Cards: table space the big emblem must not rest over. */
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card]";
@@ -188,7 +188,8 @@ export function momentSpot(slot: PlayerId, moment: Moment, badgeOnly = false): M
     ?? foldedBadgeChip(slot, selector);
   if (drawn) {
     const { box } = drawn;
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
+    const size = badgeOnly ? Math.min(box.width, box.height) : Math.max(box.height, 20);
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, size };
   }
   if (badgeOnly) return null;
   // Clipping changes the visible area, not the HUD's scale.
