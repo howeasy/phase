@@ -3,8 +3,8 @@ use crate::game::combat::{
     DamageAssignment, DamageTarget, TrampleKind,
 };
 use crate::game::effects::deal_damage::{
-    apply_damage_after_replacement, combat_object_damage_result_chooser, damage_is_not_fixed,
-    delivery_group, owed_toxic_poison, pre_replacement_damage_gate,
+    apply_damage_after_replacement_naming, combat_object_damage_result_chooser,
+    damage_is_not_fixed, delivery_group, owed_toxic_poison, pre_replacement_damage_gate,
     settle_parked_player_damage_results, split_damage_recipient, tally_map_from_record_entries,
     wither_infect_post_counter_core, CombatDamageForecast, DamageContext, DamageGateOutcome,
     DamagePostLossDrainOutcome, DamageResult, PostCounterFlow,
@@ -12,6 +12,7 @@ use crate::game::effects::deal_damage::{
 use crate::game::effects::life::{ReplacementDeferred, StagedLifeGain};
 use crate::game::game_object::GameObject;
 use crate::game::game_object::ObjectIncarnationRefExt;
+use crate::game::game_record::DamageAttribution;
 use crate::game::lethal_damage::{self, AssignedThisStep};
 use crate::game::object_reads::Reader;
 use crate::game::replacement;
@@ -19,23 +20,27 @@ use crate::game::sba;
 use crate::game::triggers;
 use crate::game::turns;
 use crate::types::ability::{
-    DamageAssignmentBasis, DamageBatchOrigin, DamageContextSnapshot, ShieldKind, TargetRef,
+    DamageAssignmentBasis, DamageBatchOrigin, DamageBatchSplit, DamageContextSnapshot, ShieldKind,
+    TargetRef,
 };
 use crate::types::counter::CounterType;
 use crate::types::display_only::DisplayOnly;
 use crate::types::events::{DamageResultSource, GameEvent};
-use crate::types::game_state::{combine_prevented_display, prevented_hits, prevented_shares_less};
+use crate::types::game_state::{
+    combine_prevented_display, prevented_hits, prevented_shares_less, DamageKind,
+};
 use crate::types::game_state::{
     CombatDamageAssignmentMode, CombatDamageSplit, CombatDamageSubStep, CombatPreventionTally,
-    DamageSlot, GameState, PendingCombatDamageEntry, PendingCombatDamageReplacement,
-    PendingCombatLeg, PendingCombatLegProgress, PendingCombatLifelink, PendingCombatPhaseCRemnant,
-    PendingLifelinkGain, PerPlayerCombatDamage, PreventedDamageEntry, WaitingFor,
+    DamagePostLossStage, DamageSlot, GameState, PendingCombatDamageEntry,
+    PendingCombatDamageReplacement, PendingCombatLeg, PendingCombatLegProgress,
+    PendingCombatLifelink, PendingCombatPhaseCRemnant, PendingLifelinkGain, PerPlayerCombatDamage,
+    PreventedDamageEntry, WaitingFor,
 };
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::keywords::Keyword;
 use crate::types::player::PlayerId;
 use crate::types::proposed_event::{AppliedReplacementKey, ProposedEvent, ReplacementId};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 /// CR 510.1a + CR 101.1 + CR 613.11: Returns the amount of combat damage a
 /// creature assigns. Normally equal to power, but `damage_assignment_basis`
@@ -44,7 +49,7 @@ use std::collections::VecDeque;
 /// power's positive magnitude without changing the creature's actual power
 /// (CR 101.1). `apply_damage_assignment_basis` keeps toughness winning when
 /// both apply. If `assigns_no_combat_damage` is set, returns 0.
-fn combat_damage_amount(obj: &GameObject) -> u32 {
+pub fn combat_damage_amount(obj: &GameObject) -> u32 {
     // CR 510.1a: "~ assigns no combat damage" — creature deals 0 combat damage.
     if obj.assigns_no_combat_damage {
         return 0;
@@ -355,6 +360,12 @@ pub fn resolve_combat_damage(
     }
 
     let combat = state.combat.as_ref()?.clone();
+    // CR 510.1: a saved assignment cursor means this sub-step asked for a division.
+    let attribution = if combat.damage_step_index.is_none() {
+        DamageAttribution::Live
+    } else {
+        DamageAttribution::Unnamed
+    };
 
     // Guard: regular damage already applied (re-entry from triggers during regular step).
     if combat.regular_damage_done {
@@ -380,7 +391,12 @@ pub fn resolve_combat_damage(
         }
         // All first-strike assignments collected — apply simultaneously (CR 510.2).
         let pending = take_pending_damage(state);
-        let batch = apply_combat_damage(state, &pending, CombatDamageSubStep::FirstStrike);
+        let batch = apply_combat_damage(
+            state,
+            &pending,
+            CombatDamageSubStep::FirstStrike,
+            attribution,
+        );
         let batch_event_start = events.len();
         events.extend_from_slice(batch.events());
         claim_combat_batch_events_for_ordinary_collection(state, events, batch_event_start);
@@ -425,7 +441,7 @@ pub fn resolve_combat_damage(
     }
     // All regular assignments collected — apply simultaneously (CR 510.2).
     let pending = take_pending_damage(state);
-    let batch = apply_combat_damage(state, &pending, CombatDamageSubStep::Regular);
+    let batch = apply_combat_damage(state, &pending, CombatDamageSubStep::Regular, attribution);
     let batch_event_start = events.len();
     events.extend_from_slice(batch.events());
     claim_combat_batch_events_for_ordinary_collection(state, events, batch_event_start);
@@ -591,6 +607,8 @@ pub(crate) fn resume_pending_combat_lifelink(
     record.awaiting_staged_gain = false;
     take_answer_events_into_batch(state, &mut record, events, action_event_start);
     let owed_from = record.batch_events.len();
+    let damage_batch_id = *record.damage_batch_id.get();
+    stamp_combat_damage_batch(&mut events[action_event_start..], damage_batch_id);
     let sub_step = record.sub_step;
     // CR 510.2 + CR 616.1: a batch parked in Phase C completes its Phase C tail
     // before draining lifelink. The answer has settled the leg's result or the
@@ -604,7 +622,9 @@ pub(crate) fn resume_pending_combat_lifelink(
                 let waiting_for = state.waiting_for.clone();
                 let batch = record.batch_events.clone();
                 state.pending_combat_lifelink = Some(Box::new(record));
+                let start = events.len();
                 events.extend_from_slice(&batch[owed_from..]);
+                stamp_combat_damage_batch(&mut events[start..], damage_batch_id);
                 claim_combat_batch_events_for_ordinary_collection(
                     state,
                     events,
@@ -623,12 +643,16 @@ pub(crate) fn resume_pending_combat_lifelink(
             // substitute, or a second ordering choice on it) needed its own
             // answer. The still-untouched rest was re-parked with the batch so
             // far, so the eventual completion still fires ONE CR 603.3b batch.
+            let start = events.len();
             events.extend_from_slice(&batch[owed_from..]);
+            stamp_combat_damage_batch(&mut events[start..], damage_batch_id);
             claim_combat_batch_events_for_ordinary_collection(state, events, action_event_start);
             Some(*waiting_for)
         }
         CombatDamageBatch::Complete(damage_events) => {
+            let start = events.len();
             events.extend_from_slice(&damage_events[owed_from..]);
+            stamp_combat_damage_batch(&mut events[start..], damage_batch_id);
             let waiting_for =
                 finish_combat_damage_sub_step(state, sub_step, &damage_events, events);
             claim_combat_batch_events_for_ordinary_collection(state, events, action_event_start);
@@ -2232,11 +2256,15 @@ pub fn preview_unblocked_combat_damage(
             ))
         })
         .collect();
-    let damage_events =
-        match apply_combat_damage(&mut preview, &assignments, CombatDamageSubStep::Regular) {
-            CombatDamageBatch::Complete(events) => events,
-            CombatDamageBatch::Paused { .. } => return None,
-        };
+    let damage_events = match apply_combat_damage(
+        &mut preview,
+        &assignments,
+        CombatDamageSubStep::Regular,
+        DamageAttribution::Unnamed,
+    ) {
+        CombatDamageBatch::Complete(events) => events,
+        CombatDamageBatch::Paused { .. } => return None,
+    };
     let waiting_for = preview.waiting_for.clone();
     let mut events = Vec::new();
     for fired in triggers::collect_triggers_for_batch(&mut preview, &damage_events) {
@@ -2328,9 +2356,12 @@ fn preview_first_step(
     let mut preview = state.clone();
     seed_forecast_combat(&mut preview, attacker, blockers);
     let before = CombatParticipation::capture(&preview, attacker.id);
-    if let CombatDamageBatch::Paused { .. } =
-        apply_combat_damage(&mut preview, assignments, CombatDamageSubStep::FirstStrike)
-    {
+    if let CombatDamageBatch::Paused { .. } = apply_combat_damage(
+        &mut preview,
+        assignments,
+        CombatDamageSubStep::FirstStrike,
+        DamageAttribution::Unnamed,
+    ) {
         return Err(());
     }
 
@@ -2704,6 +2735,7 @@ fn fold_combat_leg_amount(
     state: &mut GameState,
     leg: &PendingCombatLeg,
     actual_amount: u32,
+    attribution: DamageAttribution,
     accums: &mut PhaseCAccumulators,
 ) {
     // CR 119.3 + CR 702.15b: accumulate this source's lifelink over the batch
@@ -2774,6 +2806,14 @@ fn fold_combat_leg_amount(
 
         // CR 704.6c: Track commander combat damage for the 21-damage loss condition.
         if leg.source_is_commander && actual_amount > 0 {
+            super::game_record::note_commander_damage(
+                state,
+                *player_id,
+                source_id,
+                leg.survivor
+                    .as_ref()
+                    .and_then(|event| attribution.dealer(event, leg.ctx.controller, actual_amount)),
+            );
             if let Some(entry) = state
                 .commander_damage
                 .iter_mut()
@@ -3114,6 +3154,7 @@ fn run_phase_c_legs(
     state: &mut GameState,
     legs: &mut [PendingCombatLeg],
     accums: &mut PhaseCAccumulators,
+    attribution: DamageAttribution,
     events: &mut Vec<GameEvent>,
 ) -> PhaseCRunOutcome {
     for index in 0..legs.len() {
@@ -3148,19 +3189,27 @@ fn run_phase_c_legs(
                     _ => 0,
                 };
                 let ctx = DamageContext::from(leg.ctx);
-                match apply_damage_after_replacement(state, &ctx, survivor_event, true, events) {
+                match apply_damage_after_replacement_naming(
+                    state,
+                    &ctx,
+                    survivor_event,
+                    true,
+                    attribution,
+                    events,
+                ) {
                     DamageResult::Applied(amt) => amt,
                     DamageResult::NeedsChoice => {
-                        let mut loss_pause_amount = None;
-                        if !had_loss_stash {
-                            if let Some(stashed) = state.pending_damage_post_loss.as_ref() {
-                                if stashed.is_combat {
-                                    loss_pause_amount = Some(stashed.actual_amount);
-                                }
-                            }
-                        }
-                        if let Some(amt) = loss_pause_amount {
-                            fold_combat_leg_amount(state, leg, amt, accums);
+                        if let Some(stashed) = state
+                            .pending_damage_post_loss
+                            .as_ref()
+                            .filter(|stashed| !had_loss_stash && stashed.is_combat)
+                        {
+                            let amount = stashed.actual_amount;
+                            let attribution = match stashed.stage {
+                                DamagePostLossStage::EmitAndRecord => DamageAttribution::Unnamed,
+                                DamagePostLossStage::LifelinkGain => attribution,
+                            };
+                            fold_combat_leg_amount(state, leg, amount, attribution, accums);
                             return PhaseCRunOutcome::PausedOnReplacement { index };
                         }
                         // CR 120.3d + CR 616.1: a `-1/-1` counter placement paused —
@@ -3171,7 +3220,13 @@ fn run_phase_c_legs(
                             if let Some(stashed) = state.pending_damage_post_counter.as_ref() {
                                 if stashed.is_combat {
                                     let amt = stashed.actual_amount;
-                                    fold_combat_leg_amount(state, leg, amt, accums);
+                                    fold_combat_leg_amount(
+                                        state,
+                                        leg,
+                                        amt,
+                                        DamageAttribution::Unnamed,
+                                        accums,
+                                    );
                                     return PhaseCRunOutcome::PausedOnCounter { index };
                                 }
                             }
@@ -3203,7 +3258,7 @@ fn run_phase_c_legs(
                             ),
                             "stashless combat leg pause must be a counter-addition choice"
                         );
-                        fold_combat_leg_amount(state, leg, dealt_amount, accums);
+                        fold_combat_leg_amount(state, leg, dealt_amount, attribution, accums);
                         return PhaseCRunOutcome::PausedOnReplacement { index };
                     }
                 }
@@ -3211,7 +3266,7 @@ fn run_phase_c_legs(
             // Fully prevented or skipped — no damage applied.
             None => 0,
         };
-        fold_combat_leg_amount(state, leg, actual_amount, accums);
+        fold_combat_leg_amount(state, leg, actual_amount, attribution, accums);
     }
     PhaseCRunOutcome::Complete
 }
@@ -3312,7 +3367,13 @@ fn complete_combat_phase_c_remnant(
         source_incarnations,
         staged_gains,
     };
-    match run_phase_c_legs(state, &mut remaining, &mut accums, &mut record.batch_events) {
+    match run_phase_c_legs(
+        state,
+        &mut remaining,
+        &mut accums,
+        DamageAttribution::Unnamed,
+        &mut record.batch_events,
+    ) {
         PhaseCRunOutcome::Complete => {
             record.damage_to_players = build_combat_damage_to_players_aggregate(
                 accums.combat_damage_to_players,
@@ -3419,10 +3480,11 @@ fn order_batch_by_affected_seat(
     }
 }
 
-pub(crate) fn apply_combat_damage(
+pub(super) fn apply_combat_damage(
     state: &mut GameState,
     assignments: &[(ObjectId, DamageAssignment)],
     sub_step: CombatDamageSubStep,
+    attribution: DamageAttribution,
 ) -> CombatDamageBatch {
     let events = Vec::new();
 
@@ -3489,7 +3551,9 @@ pub(crate) fn apply_combat_damage(
     order_batch_by_affected_seat(state, &mut entries, &mut proposed_events);
 
     // --- Phase B: Batch replacement (CR 510.2 + CR 615.7) ---
+    let damage_batch_id = Some(state.allocate_damage_batch_id());
     let record = PendingCombatLifelink {
+        damage_batch_id: DisplayOnly::new(damage_batch_id),
         remaining: VecDeque::new(),
         staged_gains: Vec::new(),
         awaiting_staged_gain: false,
@@ -3504,7 +3568,32 @@ pub(crate) fn apply_combat_damage(
     // CR 608.2f + CR 700.1: the pass reads the printed guards once, as the batch opens.
     let mut pass = replacement::CombatDamageReplacementPass::new(state, proposed_events);
     pass.entries = entries;
-    run_combat_damage_replacements(state, record, pass, None)
+    let mut batch = run_combat_damage_replacements(state, record, pass, None, attribution);
+    let events = match &mut batch {
+        CombatDamageBatch::Complete(events) | CombatDamageBatch::Paused { events, .. } => events,
+    };
+    stamp_combat_damage_batch(events, damage_batch_id);
+    batch
+}
+
+/// Stamp the combat reports as they are published. This buffer can also contain
+/// noncombat damage dealt by a prevention follow-up.
+fn stamp_combat_damage_batch(events: &mut [GameEvent], id: Option<u32>) {
+    for event in events {
+        match event {
+            GameEvent::DamageDealt {
+                is_combat: true,
+                damage_batch_id,
+                ..
+            } => *damage_batch_id = DisplayOnly::new(id),
+            GameEvent::DamagePrevented {
+                is_combat,
+                damage_batch_id,
+                ..
+            } if *is_combat.get() == Some(true) => *damage_batch_id = DisplayOnly::new(id),
+            _ => {}
+        }
+    }
 }
 
 /// CR 510.2 + CR 615.7 + CR 616.1: Phase B of one simultaneous combat-damage
@@ -3522,6 +3611,7 @@ fn run_combat_damage_replacements(
     mut record: PendingCombatLifelink,
     mut pass: replacement::CombatDamageReplacementPass,
     resume: Option<replacement::CombatDamageReplacementResume>,
+    attribution: DamageAttribution,
 ) -> CombatDamageBatch {
     match replacement::replace_combat_damage_batch(
         state,
@@ -3536,7 +3626,7 @@ fn run_combat_damage_replacements(
                 return CombatDamageBatch::Complete(record.batch_events);
             }
             let entries = std::mem::take(&mut pass.entries);
-            apply_combat_damage_survivors(state, record, entries, pass)
+            apply_combat_damage_survivors(state, record, entries, pass, attribution)
         }
         replacement::CombatDamageReplacementOutcome::Paused { waiting_for } => {
             // CR 616.1: nothing of this batch has been dealt; park all of it.
@@ -3591,8 +3681,15 @@ fn resume_combat_damage_replacements(
         unpreventable_damage_riders: std::mem::take(&mut record.unpreventable_damage_riders),
         one_shot_applications: parked.one_shot_applications,
         settled_guards: parked.settled_guards,
+        split: DamageBatchSplit::default(),
     };
-    run_combat_damage_replacements(state, record, pass, Some(resume))
+    run_combat_damage_replacements(
+        state,
+        record,
+        pass,
+        Some(resume),
+        DamageAttribution::Unnamed,
+    )
 }
 
 /// True when the parked combat-damage batch is waiting on the CR 616.1 ordering
@@ -3657,6 +3754,33 @@ fn merge_combat_damage(state: &GameState, legs: &mut [PendingCombatLeg]) {
     }
 }
 
+/// Display only: redirected portions that meet at one recipient are one hit (CR 510.2 +
+/// CR 614.9), so a shield that stopped one of them ended no hit while another is dealt.
+fn settle_ended_hits(legs: &[PendingCombatLeg], prevention_tally: &mut [PreventedDamageEntry]) {
+    let dealt: HashSet<(ObjectId, &TargetRef)> = legs
+        .iter()
+        .filter_map(|leg| match &leg.survivor {
+            Some(ProposedEvent::Damage {
+                source_id,
+                target,
+                amount: 1..,
+                ..
+            }) => Some((*source_id, target)),
+            _ => None,
+        })
+        .collect();
+    for entry in prevention_tally {
+        for hit in entry.hits.get_mut().iter_mut() {
+            if hit.kind == Some(DamageKind::Combat)
+                && hit.ended.is_some()
+                && dealt.contains(&(hit.source_id, &entry.recipient))
+            {
+                hit.ended = Some(0);
+            }
+        }
+    }
+}
+
 /// CR 120.3 + CR 510.2: Phase C of a simultaneous combat-damage batch — apply
 /// each surviving post-replacement event and run the combat bookkeeping, then
 /// hand the tail (lifelink gains, per-player aggregate, Phase D riders) to
@@ -3666,6 +3790,7 @@ fn apply_combat_damage_survivors(
     mut record: PendingCombatLifelink,
     entries: Vec<PendingCombatDamageEntry>,
     pass: replacement::CombatDamageReplacementPass,
+    attribution: DamageAttribution,
 ) -> CombatDamageBatch {
     // Deterministic order: the tally arrives as a `HashMap`, but it is stored in
     // `PendingCombatLifelink` (which is `Serialize`/`Deserialize`, so a parked
@@ -3676,7 +3801,7 @@ fn apply_combat_damage_survivors(
     // their inner integers, exactly as `blocker_ids` is sorted above. Sorted
     // here (rather than after Phase C) so a leg pause parks the same order the
     // drain would have seen; Phase C never touches the tally.
-    let prevention_tally =
+    let mut prevention_tally =
         combat_prevention_entries(pass.tally, std::mem::take(&mut record.prevention_tally));
     record.unpreventable_damage_riders = pass.unpreventable_damage_riders;
 
@@ -3689,6 +3814,12 @@ fn apply_combat_damage_survivors(
         survivors.len(),
         "batch survivor count must align with collected entries"
     );
+    // A split's residual and redirect are not independently attributable.
+    let attribution = if pass.split == DamageBatchSplit::Split {
+        DamageAttribution::Unnamed
+    } else {
+        attribution
+    };
     let mut legs: Vec<PendingCombatLeg> = entries
         .into_iter()
         .zip(survivors)
@@ -3704,6 +3835,7 @@ fn apply_combat_damage_survivors(
         })
         .collect();
     merge_combat_damage(state, &mut legs);
+    settle_ended_hits(&legs, &mut prevention_tally);
     // CR 616.1 + CR 101.4: decisions of different affected players are made
     // in APNAP order. Sorted once here; the remnant keeps the ordered tail, so
     // a resume continues in the same order.
@@ -3714,7 +3846,13 @@ fn apply_combat_damage_survivors(
         source_incarnations: Vec::new(),
         staged_gains: Vec::new(),
     };
-    let park = match run_phase_c_legs(state, &mut legs, &mut accums, &mut record.batch_events) {
+    let park = match run_phase_c_legs(
+        state,
+        &mut legs,
+        &mut accums,
+        attribution,
+        &mut record.batch_events,
+    ) {
         PhaseCRunOutcome::Complete => None,
         PhaseCRunOutcome::PausedOnReplacement { index } => Some((index + 1, false)),
         // CR 120.3d + CR 616.1: a `-1/-1` counter placement paused — park
@@ -3867,6 +4005,7 @@ fn drain_combat_lifelink(
             &mut record.prevention_tally,
             riders.peek().map(|rider| rider.authority),
             DamageBatchOrigin::BatchInstruction,
+            *record.damage_batch_id.get(),
             &mut record.batch_events,
         ) {
             matches!(outcome, BatchRiderDrainOutcome::Paused { .. })
@@ -3972,6 +4111,7 @@ pub(crate) fn drain_prevention_prefix(
     entries: &mut Vec<PreventedDamageEntry>,
     before: Option<PlayerId>,
     origin: DamageBatchOrigin,
+    damage_batch_id: Option<u32>,
     events: &mut Vec<GameEvent>,
 ) -> Option<BatchRiderDrainOutcome> {
     let prefix = before.map_or(entries.len(), |seat| {
@@ -3980,7 +4120,8 @@ pub(crate) fn drain_prevention_prefix(
     if prefix == 0 {
         return None;
     }
-    let outcome = fire_batch_prevention_riders(state, &entries[..prefix], origin, events);
+    let outcome =
+        fire_batch_prevention_riders(state, &entries[..prefix], origin, damage_batch_id, events);
     let published = match outcome {
         BatchRiderDrainOutcome::Completed => prefix,
         BatchRiderDrainOutcome::Paused { published_entries } => published_entries,
@@ -4183,6 +4324,7 @@ pub(crate) fn fire_batch_prevention_riders(
     state: &mut GameState,
     prevention_tally: &[PreventedDamageEntry],
     origin: DamageBatchOrigin,
+    damage_batch_id: Option<u32>,
     events: &mut Vec<GameEvent>,
 ) -> BatchRiderDrainOutcome {
     // CR 615.13 + CR 120.3: the tally arrives sorted with each shield's entries
@@ -4209,7 +4351,7 @@ pub(crate) fn fire_batch_prevention_riders(
         // `ReplacementId`. Publish the aggregate application and resolve the
         // group without dispatch. Sourceless like any floating prevention.
         if matches!(group[0].key, AppliedReplacementKey::Protection { .. }) {
-            push_prevented_events(group, ObjectId(0), origin, events);
+            push_prevented_events(group, ObjectId(0), origin, damage_batch_id, events);
             continue;
         }
         let rid = group[0].key.as_replacement_id();
@@ -4218,7 +4360,7 @@ pub(crate) fn fire_batch_prevention_riders(
         // application prevented zero damage. Only positive amounts are published.
         if replacement::is_shield_counter_damage_replacement(rid) {
             replacement::consume_shield_counter(state, rid.source, events);
-            push_prevented_events(group, rid.source, origin, events);
+            push_prevented_events(group, rid.source, origin, damage_batch_id, events);
             continue;
         }
 
@@ -4235,7 +4377,7 @@ pub(crate) fn fire_batch_prevention_riders(
         // publish here like every other shield (the applier suppresses its
         // per-portion emit inside a batch), so one application covering
         // several simultaneous portions is one trigger, not one per portion.
-        push_prevented_events(group, rid.source, origin, events);
+        push_prevented_events(group, rid.source, origin, damage_batch_id, events);
 
         let Some(runtime) = application.rider.cloned() else {
             continue;
@@ -4295,6 +4437,7 @@ fn push_prevented_events(
     group: &[PreventedDamageEntry],
     shield_host: ObjectId,
     origin: DamageBatchOrigin,
+    damage_batch_id: Option<u32>,
     events: &mut Vec<GameEvent>,
 ) {
     for recipient in group.chunk_by(|a, b| a.recipient == b.recipient) {
@@ -4333,6 +4476,7 @@ fn push_prevented_events(
             "the shares add up to the prevented amount"
         );
         events.push(GameEvent::DamagePrevented {
+            damage_batch_id: DisplayOnly::new(damage_batch_id),
             source_id,
             target: entry.recipient.clone(),
             amount: amount as u32,
@@ -4563,6 +4707,7 @@ mod tests {
             damage_source: Default::default(),
         };
         let record = |awaiting: bool, remnant: bool| PendingCombatLifelink {
+            damage_batch_id: Default::default(),
             remaining: Default::default(),
             staged_gains: Vec::new(),
             awaiting_staged_gain: awaiting,
@@ -5002,7 +5147,13 @@ mod tests {
         let mut legs = legs_at(other);
         let mut accums = empty_accums();
         let mut events = Vec::new();
-        let outcome = run_phase_c_legs(&mut state, &mut legs, &mut accums, &mut events);
+        let outcome = run_phase_c_legs(
+            &mut state,
+            &mut legs,
+            &mut accums,
+            DamageAttribution::Unnamed,
+            &mut events,
+        );
         assert!(
             matches!(outcome, PhaseCRunOutcome::PausedOnGain { index: 0, .. }),
             "(a) staged gain pause before the leg"
@@ -5017,7 +5168,13 @@ mod tests {
         let mut legs = legs_at(0);
         let mut accums = empty_accums();
         let mut events = Vec::new();
-        let outcome = run_phase_c_legs(&mut state, &mut legs, &mut accums, &mut events);
+        let outcome = run_phase_c_legs(
+            &mut state,
+            &mut legs,
+            &mut accums,
+            DamageAttribution::Unnamed,
+            &mut events,
+        );
         assert!(
             matches!(outcome, PhaseCRunOutcome::PausedOnGain { index: 0, .. }),
             "(b) the equal-rank gain is staged before the leg"
@@ -5982,9 +6139,12 @@ mod tests {
             })
             .collect();
 
-        let CombatDamageBatch::Complete(events) =
-            apply_combat_damage(&mut state, &assignments, CombatDamageSubStep::Regular)
-        else {
+        let CombatDamageBatch::Complete(events) = apply_combat_damage(
+            &mut state,
+            &assignments,
+            CombatDamageSubStep::Regular,
+            DamageAttribution::Unnamed,
+        ) else {
             panic!("batch must complete: this scenario has no competing life-gain replacement");
         };
 
@@ -6040,9 +6200,12 @@ mod tests {
                 },
             ),
         ];
-        let CombatDamageBatch::Complete(events) =
-            apply_combat_damage(&mut state, &assignments, CombatDamageSubStep::Regular)
-        else {
+        let CombatDamageBatch::Complete(events) = apply_combat_damage(
+            &mut state,
+            &assignments,
+            CombatDamageSubStep::Regular,
+            DamageAttribution::Unnamed,
+        ) else {
             panic!("batch must complete: this scenario has no competing life-gain replacement");
         };
 
@@ -6531,9 +6694,12 @@ mod tests {
                 },
             ),
         ];
-        let CombatDamageBatch::Complete(events) =
-            apply_combat_damage(&mut state, &assignments, CombatDamageSubStep::Regular)
-        else {
+        let CombatDamageBatch::Complete(events) = apply_combat_damage(
+            &mut state,
+            &assignments,
+            CombatDamageSubStep::Regular,
+            DamageAttribution::Unnamed,
+        ) else {
             panic!("batch must complete: this scenario has no competing life-gain replacement");
         };
 
@@ -8254,6 +8420,7 @@ mod tests {
                 scope: PreventionScope::CombatDamage,
                 damage_source_filter: None,
                 prevention_duration: None,
+                lifetime: crate::types::ability::RedirectionLifetime::Continuous,
             },
             vec![],
             shield_source,
@@ -10281,6 +10448,95 @@ mod tests {
         );
     }
 
+    #[test]
+    fn f1_t4_oneshot_reflector_publishes_once_but_reflects_each_portion() {
+        let mut state = setup();
+        let attacker = create_creature(&mut state, P0, "Attacker", 5, 6);
+        let blocker = create_creature(&mut state, P1, "Reflector", 0, 6);
+        // No printed one-shot uses Comeuppance's per-source rider. Keep that
+        // fixture's rider and target, but use a synthetic one-shot shield.
+        install_comeuppance_reflector(&mut state, blocker);
+        let rid = ReplacementId {
+            source: blocker,
+            index: 0,
+        };
+        let shield = state
+            .objects
+            .get_mut(&blocker)
+            .unwrap()
+            .replacement_definitions
+            .get_mut_by_rid(rid)
+            .unwrap();
+        shield.shield_kind = ShieldKind::PreventionOneShot;
+        shield.consume_on_apply = true;
+        assert!(replacement::shield_rider_reflects_per_event(&state, rid));
+
+        let assignments = [2, 3].map(|amount| {
+            (
+                attacker,
+                DamageAssignment {
+                    target: DamageTarget::Object(blocker),
+                    amount,
+                },
+            )
+        });
+        let CombatDamageBatch::Complete(events) = apply_combat_damage(
+            &mut state,
+            &assignments,
+            CombatDamageSubStep::Regular,
+            DamageAttribution::Unnamed,
+        ) else {
+            panic!("the single shield must not ask for a choice");
+        };
+
+        let reports: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::DamagePrevented {
+                    target,
+                    amount,
+                    hits,
+                    is_combat,
+                    ..
+                } => Some((target.clone(), *amount, hits.get(), *is_combat.get())),
+                _ => None,
+            })
+            .collect();
+        let hits = im::vector![PreventedHit {
+            source_id: attacker,
+            amount: 5,
+            kind: Some(DamageKind::Combat),
+            ended: Some(2),
+        }];
+        assert_eq!(
+            reports,
+            vec![(TargetRef::Object(blocker), 5, &hits, Some(true))],
+            "a per-event rider still owes one aggregate prevention report"
+        );
+
+        let mut reflected: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::DamageDealt {
+                    source_id,
+                    target,
+                    amount,
+                    is_combat,
+                    ..
+                } => Some((*source_id, target.clone(), *amount, *is_combat)),
+                _ => None,
+            })
+            .collect();
+        reflected.sort_unstable_by_key(|hit| hit.2);
+        assert_eq!(
+            reflected,
+            vec![
+                (blocker, TargetRef::Object(attacker), 2, false),
+                (blocker, TargetRef::Object(attacker), 3, false),
+            ]
+        );
+    }
+
     /// Host an Awe-Strike-class shield on `host` (SelfRef: damage TO the
     /// host): `Next(n)` with a gain-life rider paying its controller the
     /// prevented amount. Unlike a reflection rider (whose
@@ -10363,6 +10619,7 @@ mod tests {
                 &mut state,
                 &parked,
                 DamageBatchOrigin::BatchInstruction,
+                None,
                 &mut events
             ),
             BatchRiderDrainOutcome::Completed
@@ -10390,10 +10647,7 @@ mod tests {
         DisplayOnly::new(
             sources
                 .iter()
-                .map(|&source| PreventedHit {
-                    source_id: ObjectId(source),
-                    amount: 1,
-                })
+                .map(|&source| PreventedHit::of(ObjectId(source), 1, 0, true))
                 .collect(),
         )
     }
@@ -10446,6 +10700,7 @@ mod tests {
                 &group,
                 ObjectId(0),
                 DamageBatchOrigin::BatchInstruction,
+                None,
                 &mut events,
             );
             assert!(matches!(
@@ -10503,6 +10758,7 @@ mod tests {
                     &mut state,
                     &group,
                     DamageBatchOrigin::BatchInstruction,
+                    None,
                     &mut events
                 ),
                 BatchRiderDrainOutcome::Completed

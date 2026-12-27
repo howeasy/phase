@@ -137,9 +137,8 @@ fn arm_committed_session(state: &mut GameState) {
 }
 
 /// CR 603.2c + CR 119.3: five tokens enter under Bogwater Lumaret, so five identical
-/// "you gain 1 life" triggers resolve as one batch. Each gain is one occurrence of the same
-/// typed event (the reported totals 21..25 are display-only), so the batch must claim them
-/// as ordinals 0..4 and the caller's checkpoint must consume every one.
+/// "you gain 1 life" triggers resolve as one batch. First and Later are distinct,
+/// while the reported totals of the four later gains are display-only.
 #[test]
 fn bogwater_life_gain_batch_claims_every_gain_at_its_consumer_occurrence() {
     let mut scenario = GameScenario::new();
@@ -219,8 +218,8 @@ fn bogwater_life_gain_batch_claims_every_gain_at_its_consumer_occurrence() {
             .filter(|claim| matches!(claim.event, GameEvent::LifeChanged { .. }))
             .map(|claim| claim.occurrence)
             .collect::<Vec<_>>(),
-        (0..TOKEN_COUNT).collect::<Vec<_>>(),
-        "the five gains are five occurrences of one event"
+        [0, 0, 1, 2, 3],
+        "the first gain and the four later gains have independent ordinals"
     );
 }
 
@@ -342,10 +341,15 @@ fn is_printing_edit_of(edit: &Value, id: ObjectId) -> bool {
         && (path[2] == "printing" || path[2] == "base_printing")
 }
 
-fn without_printing_edits_of(list: &Value, id: ObjectId) -> Vec<Value> {
+/// The note of the paid life, display-only like the printing.
+fn is_loss_note_edit(edit: &Value) -> bool {
+    edit_path(edit) == ["loss_notes", "notes"]
+}
+
+fn without_display_edits_of(list: &Value, id: ObjectId) -> Vec<Value> {
     edits(list)
         .iter()
-        .filter(|edit| !is_printing_edit_of(edit, id))
+        .filter(|edit| !is_printing_edit_of(edit, id) && !is_loss_note_edit(edit))
         .cloned()
         .collect()
 }
@@ -678,7 +682,7 @@ fn a_later_payment_folds_both_lists_and_cancel_restores_the_printing() {
     assert_eq!(sentinels(&ra["comparison_undo"], "SAAA"), 0);
     assert_eq!(ra["comparison_undo"], rb["comparison_undo"]);
     // The fold witness: the folded comparison list is the folded restoration list minus
-    // exactly its two printing edits.
+    // exactly its two printing edits and the note of the paid life.
     assert_eq!(
         edits(&ra["undo"])
             .iter()
@@ -688,8 +692,16 @@ fn a_later_payment_folds_both_lists_and_cancel_restores_the_printing() {
         "the face-down printing is the only one: {ra}"
     );
     assert_eq!(
+        edits(&ra["undo"])
+            .iter()
+            .filter(|edit| is_loss_note_edit(edit))
+            .count(),
+        1,
+        "a cancel takes the note of the paid life back: {ra}"
+    );
+    assert_eq!(
         edits(&ra["comparison_undo"]),
-        &without_printing_edits_of(&ra["undo"], morph),
+        &without_display_edits_of(&ra["undo"], morph),
         "the comparison list was folded with the restoration list"
     );
     assert!(
@@ -734,7 +746,7 @@ fn a_concession_rebases_both_lists_and_cancel_keeps_it() {
     );
 
     // The rebase witness: the comparison list is the rebased restoration list minus exactly
-    // its two printing edits, and it moved with the rebase.
+    // its two printing edits and the note of the paid life, and it moved with the rebase.
     let printing_edits = edits(&after["undo"])
         .iter()
         .filter(|edit| is_printing_edit_of(edit, morph))
@@ -744,8 +756,16 @@ fn a_concession_rebases_both_lists_and_cancel_keeps_it() {
         "the face-down printing is the only one: {after}"
     );
     assert_eq!(
+        edits(&after["undo"])
+            .iter()
+            .filter(|edit| is_loss_note_edit(edit))
+            .count(),
+        1,
+        "a cancel takes the note of the paid life back: {after}"
+    );
+    assert_eq!(
         edits(&after["comparison_undo"]),
-        &without_printing_edits_of(&after["undo"], morph),
+        &without_display_edits_of(&after["undo"], morph),
         "the comparison list was rebased with the restoration list"
     );
     assert_ne!(
@@ -2477,6 +2497,9 @@ fn prompt_identity_canonicalizes_both_combat_maps_and_keeps_requirement_sources(
         state.waiting_for = WaitingFor::DeclareAttackers {
             player: P0,
             valid_attacker_ids: vec![ObjectId(1), ObjectId(2)],
+            declarer_valid_attacker_ids: vec![],
+            valid_attacker_ids_by_owner: Default::default(),
+            reopened_reason: None,
             valid_attack_targets: vec![AttackTarget::Player(P1)],
             valid_attack_targets_by_attacker: Some(targets.into_iter().collect::<HashMap<_, _>>()),
             attacker_constraints: constraints.into_iter().collect(),
