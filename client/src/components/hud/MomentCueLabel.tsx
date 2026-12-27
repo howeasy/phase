@@ -143,7 +143,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       const other = momentRestAnchor(player.id, phone);
       if (other && distance(other.box) <= ownerDistance) return flashBadge();
     }
-    const valid = () => pocketStillClear(next, name, slot, phone, host);
+    const valid = () => pocketStillClear(next, slot, phone, host);
     held.current = valid;
     restTargets.set(id, {
       spot: { x: next.left + next.originX, y: next.top + next.originY, size: next.size },

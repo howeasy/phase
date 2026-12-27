@@ -46,11 +46,12 @@ const LIFE = "[data-life-total], [data-testid^='horde-clock-']";
 const NAME = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-mains-who";
 /** The docked bar: its own box, so the big emblem rests beside or above it, never on it. */
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
-const DESKTOP_CONTROLS = `${NAME}, ${LIFE}, button, ${DOCKED_BAR}`;
+const CONTROL = "button, a[href], [role='button'], input";
+const DESKTOP_CONTROLS = `${NAME}, ${LIFE}, ${CONTROL}, ${DOCKED_BAR}`;
 /** Cards: table space the big emblem must not rest over. */
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card]";
 const PHONE_CONTROLS = [
-  "[data-action-button-panel]", "[data-mobile-action-right] :is(button, [role='button'])",
+  CONTROL, "[data-action-button-panel]",
   "[data-testid='turn-status-line']", "[data-testid='priority-mode-chips']",
   "[data-hand-chip]", "[data-hand-organizer]", "[data-hand-raise-target]", LIFE,
 ].join(", ");
@@ -278,20 +279,6 @@ function routeClears(from: MomentSpot, to: MomentSpot, keeps: readonly DOMRect[]
   });
 }
 
-const CONTROL = "button, a[href], [role='button'], input";
-
-/** Sample inside both edges and at most 16px apart. */
-function boxClears(left: number, top: number, width: number, height: number, clear: (x: number, y: number) => boolean): boolean {
-  const columns = Math.ceil(width / 16);
-  const rows = Math.ceil(height / 16);
-  for (let row = 0; row <= rows; row++) {
-    for (let column = 0; column <= columns; column++) {
-      if (!clear(left + 1 + column * (width - 2) / columns, top + 1 + row * (height - 2) / rows)) return false;
-    }
-  }
-  return true;
-}
-
 /** Read the live keep-outs once before moving; a blocked straight line gets no replacement route. */
 export function momentRouteClears(
   badge: MomentSpot, rest: MomentSpot, seat: PlayerId, phone: boolean, middle?: MomentSpot,
@@ -313,7 +300,7 @@ export function momentRouteClears(
     return !!node.closest(hud) && (node.matches(`${hud}, ${hud} > [data-hud-target], [data-hud-plate]`)
       || !!node.querySelector("[data-designation]"));
   };
-  const controls = drawnBoxes(`${CONTROL}, ${phone ? PHONE_CONTROLS : DESKTOP_CONTROLS}`, backing);
+  const controls = drawnBoxes(phone ? PHONE_CONTROLS : DESKTOP_CONTROLS, backing);
   if (!phone) controls.push(...handKeepBoxes());
   const gap = phone ? 0 : BIG_KEEP_PX;
   const clears = (from: MomentSpot, to: MomentSpot) =>
@@ -336,23 +323,8 @@ export function placePhoneSeatMoment(
   };
   if (side === "opponent") return placePhoneOpponentMoment(place, seat);
   if (!pocketFits(place)) return null;
-  return phoneMomentOverlaps(place, name, drawnBoxes(PHONE_CONTROLS))
+  return phoneBlockOverlaps(place, drawnBoxes(PHONE_CONTROLS, undefined, place))
     || panelEnteredMomentPocket(place) ? null : place;
-}
-
-/** Painted bounds for the fixed own-seat phone cue. */
-function phoneMomentInk(place: BigPlacement, name: BigSize): BigBox[] {
-  const { left, top, height, size, originX } = place;
-  const center = left + originX;
-  const emblem = { left: center - size / 2, right: center + size / 2, top, bottom: top + size };
-  const word = { left: center - name.width / 2, right: center + name.width / 2,
-    top: top + size + BIG_GAP_PX, bottom: top + height };
-  return [emblem, word];
-}
-
-function phoneMomentOverlaps(place: BigPlacement, name: BigSize, keeps: readonly DOMRect[]): boolean {
-  return phoneMomentInk(place, name).some((box) => keeps.some((control) =>
-    box.left < control.right && box.right > control.left && box.top < control.bottom && box.bottom > control.top));
 }
 
 /** Each perpendicular bisector bounds the top-left positions whose block centre is nearer its own tab. */
@@ -612,18 +584,14 @@ function findBigMoment(
   return bestOf(first) ?? bestOf(second);
 }
 
-/** Probe the resting box at placement and landing, never on every frame of the hold. */
-export function onBoard({ left, top, width, height, originX, originY }: BigPlacement): boolean {
-  const clear = (x: number, y: number) => {
-    const hit = document.elementFromPoint(x, y);
-    return !!hit?.closest("[data-board-grid]") && !hit.closest(CONTROL);
-  };
-  return clear(left + originX, top + originY) && boxClears(left, top, width, height, clear);
+/** Placement and landing check control bounds separately. Is the emblem still over the board? */
+export function onBoard({ left, top, originX, originY }: BigPlacement): boolean {
+  return !!document.elementFromPoint(left + originX, top + originY)?.closest("[data-board-grid]");
 }
 
 /** Compare with the original centre, not the last frame: small HUD reflows are harmless. */
 export function pocketStillClear(
-  place: BigPlacement, name: BigSize, slot: PlayerId, phone: boolean, original: RestAnchor,
+  place: BigPlacement, slot: PlayerId, phone: boolean, original: RestAnchor,
 ): boolean {
   const host = momentRestAnchor(slot, phone);
   if (!host || host.element !== original.element || !pocketFits(place)) return false;
@@ -633,8 +601,8 @@ export function pocketStillClear(
   if (Math.hypot(dx, dy) > place.size / 2 || panelEnteredMomentPocket(place)) return false;
   if (phone && host.side === "opponent" && !pocketBelongsToOwner(place, opponentPocketEdges(place, slot))) return false;
   // Ordinary cards can enter beneath a cue. Local board choices interrupt it separately.
-  const controls = drawnBoxes(phone ? `${CONTROL}, ${PHONE_CONTROLS}` : `${CONTROL}, ${DOCKED_BAR}`, undefined, place);
-  return phone ? !phoneMomentOverlaps(place, name, controls) : !phoneBlockOverlaps(place, controls);
+  const controls = drawnBoxes(phone ? PHONE_CONTROLS : `${CONTROL}, ${DOCKED_BAR}`, undefined, place);
+  return !phoneBlockOverlaps(place, controls);
 }
 
 /** A flight takes its target and arrival check together at launch. */

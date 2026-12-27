@@ -1233,17 +1233,17 @@ describe("big emblem placement", () => {
   });
 
   it.each([
-    { scenario: "inside the viewport", control: "", left: 300, top: 192 },
+    { scenario: "inside the viewport", control: "", left: 210, top: 192 },
     {
-      scenario: "above the priority line", left: 300, top: 177,
+      scenario: "above the priority line", left: 210, top: 177,
       control: '<div data-testid="turn-status-line" data-box="0 285 390 15">Your priority</div>',
     },
     {
-      scenario: "above a full-width action panel", left: 300, top: 177,
+      scenario: "above a full-width action panel", left: 210, top: 177,
       control: '<div data-action-button-panel data-box="0 285 390 15"></div>',
     },
     {
-      scenario: "beside a narrower action panel", left: 260, top: 192,
+      scenario: "beside a narrower action panel", left: 210, top: 192,
       control: '<div data-action-button-panel data-box="350 260 40 40"></div>',
     },
   ])("keeps the short-screen opponent cue visible $scenario", ({ control, left, top }) => {
@@ -1521,6 +1521,8 @@ describe("big emblem placement", () => {
 
 
   it.each([
+    // The word ends at x=240. A half-pixel overlap misses even the outermost sample.
+    '<div data-library-pile="1"><button data-library-top-cast="true" data-box="239.5 590 60 84">Play</button></div>',
     '<button data-keyword-badge data-box="195.7 519.265625 22 46"><span>Keywords</span></button>',
     '<a href="#" data-box="155 588 24 22">Details</a>',
     '<span role="button" data-box="155 588 24 22">Details</span>',
@@ -1531,11 +1533,7 @@ describe("big emblem placement", () => {
     el(`<div data-bottom-player-hud data-player-hud="1" data-box="75 625 240 40">
       <span data-designation="monarch" data-box="200 633 24 24"></span>
     </div>`);
-    const board = el(`<div data-board-grid>${html}</div>`);
-    const control = board.firstElementChild!;
-    const box = control.getBoundingClientRect();
-    hit.mockImplementation((x, y) => x >= box.left && x < box.right && y >= box.top && y < box.bottom
-      ? control.firstElementChild ?? control : board);
+    el(`<div data-board-grid>${html}</div>`);
     render(<MomentCueLayer />);
     show({});
     expect(label()).toBeNull();
