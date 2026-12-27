@@ -197,6 +197,45 @@ describe("the big emblem", () => {
     expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
   });
 
+  it.each([
+    { player: 0 }, { player: 0, convoke_mode: "Convoke" }, { player: 0, convoke_mode: "Improvise" },
+  ] as const)("only flashes the badge during manual mana payment (%j)", (data) => {
+    useGameStore.setState({ gameMode: "local", waitingFor: { type: "ManaPayment", data } });
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    show({});
+    expect(label()).toBeNull();
+    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
+  });
+
+  it.each(["travel", "fold"] as const)("freezes an interrupted %s in place until the badge flashes", async (phase) => {
+    useGameStore.setState({ gameMode: "local" });
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    if (phase === "travel") {
+      show({ phase, from: departure({ x: 50, y: 200, size: 24 }), queuedAt: performance.now() });
+      drawFrame();
+    } else {
+      show({});
+      await act(async () => { animationOn(label())!.finish(); });
+    }
+    const flight = phase === "travel" ? document.querySelector("[data-moment-flight]") : emblem();
+    const motion = animationOn(flight)!;
+    motion.currentTime = motion.duration / 2;
+    act(() => useGameStore.setState({ waitingFor: {
+      type: "EquipTarget", data: { player: 0, equipment_id: 9, valid_targets: [7] },
+    } }));
+    const fade = animationOn(phase === "travel" ? flight : label())!;
+    expect(motion.playState).toBe("paused");
+    expect(motion.currentTime).toBe(motion.duration / 2);
+    expect(fade.duration).toBe(REDUCED_FADE_MS);
+    expect(fade.playState).toBe("running");
+    expect(document.querySelector("[data-moment-glow]")).toBeNull();
+    await act(async () => { fade.finish(); });
+    expect(flight).not.toBeInTheDocument();
+    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
+  });
+
   it("fades the emblem and flashes the badge when a board choice passes to the local player", async () => {
     useGameStore.setState({ gameMode: "local", waitingFor: {
       type: "DeclareBlockers", data: { player: 1, valid_blocker_ids: [7], valid_block_targets: { 7: [8] } },
@@ -906,7 +945,7 @@ describe("a travelling cue", () => {
     expect(flight).not.toBeInTheDocument();
   });
 
-  it("keeps a rejected landing badge-only when reduced motion starts during the fade", async () => {
+  it.each(["rejected landing", "mid-flight choice"])("keeps a %s still and badge-only when reduced motion starts during the fade", async (reason) => {
     const changes = new EventTarget();
     vi.stubGlobal("matchMedia", (media: string) => ({
       media, get matches() { return media.includes("reduced-motion") && reduced; },
@@ -919,15 +958,25 @@ describe("a travelling cue", () => {
     drawFrame();
     const target = momentRestTarget(1)!;
     const flight = document.querySelector("[data-moment-flight]");
-    const button = el(`<button data-box="${target.x - 10} ${target.y - 10} 20 20"></button>`);
-    await act(async () => { animationOn(flight)!.finish(); });
-    drawFrame();
-    drawFrame();
+    const motion = animationOn(flight)!;
+    if (reason === "rejected landing") {
+      const button = el(`<button data-box="${target.x - 10} ${target.y - 10} 20 20"></button>`);
+      await act(async () => { motion.finish(); });
+      drawFrame();
+      drawFrame();
+      button.remove();
+    } else {
+      motion.currentTime = motion.duration / 2;
+      act(() => useGameStore.setState({ gameMode: "local", waitingFor: {
+        type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [7] },
+      } }));
+      act(() => useGameStore.setState({ waitingFor: null }));
+    }
     const fade = animationOn(flight)!;
     expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
-    button.remove();
     reduced = true;
     act(() => { changes.dispatchEvent(new Event("change")); });
+    if (reason === "mid-flight choice") expect(motion.playState).toBe("paused");
     expect(label()).toBeNull();
     await act(async () => { fade.finish(); });
     expect(document.querySelector("[data-moment-glow='monarch']")).toBeVisible();

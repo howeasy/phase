@@ -56,7 +56,7 @@ function CueFlight({ cue }: { cue: MomentCue }) {
   const paintedEndpoint = useRef(false);
   const finished = useRef(false);
   const animation = useCueAnimation(ref, path?.frames ?? null, {
-    duration: CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)",
+    duration: CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)", paused: fading,
     onFinish: () => { finished.current = true; },
   });
   useCueAnimation(ref, fading ? FADE_OUT : null, {

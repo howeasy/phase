@@ -16,7 +16,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { isClickThroughWaitingFor } from "../../viewmodel/dialogPrompts.ts";
+import { isClickThroughDialog } from "../../viewmodel/dialogPrompts.ts";
 import {
   BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
   momentRouteClears, onBoard, opponentStillOwns, panelEnteredMomentPocket, placeBigMoment, placePhoneSeatMoment,
@@ -90,8 +90,8 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
 
   const canAct = useCanActForWaitingState();
-  const choosing = useGameStore(({ waitingFor }) => waitingFor?.type === "DeclareAttackers"
-    || waitingFor?.type === "DeclareBlockers" || isClickThroughWaitingFor(waitingFor));
+  const choosing = useGameStore(({ waitingFor, gameState }) => waitingFor?.type === "DeclareAttackers"
+    || waitingFor?.type === "DeclareBlockers" || isClickThroughDialog(waitingFor, gameState?.objects));
   useLayoutEffect(() => {
     if (!canAct || !choosing || cue.badgeOnly || cue.arrived) return;
     if (!place) return reportCuePocket(id, phase, false);
@@ -214,7 +214,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const glideAnimation = useCueAnimation(emblemRef, glide?.frames ?? null, {
     duration: BIG_EMBLEM_MS.glide, easing: EASE_GLIDE,
     // Freeze the current transform while a replacement opacity effect finishes.
-    paused: fade !== null,
+    paused: fade !== null || cue.badgeOnly,
     onFinish: finishFold,
     arrival,
   });
