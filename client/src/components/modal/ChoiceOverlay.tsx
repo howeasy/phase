@@ -1,11 +1,10 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ReactElement, RefObject } from "react";
-import { AnimatePresence, motion, useIsPresent } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import type { MotionProps } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import { menuButtonClass } from "../menu/buttonStyles.ts";
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { useChoiceCardLayout } from "../../hooks/useChoiceCardLayout.ts";
 import { useHorizontalScroll } from "../../hooks/useHorizontalScroll.ts";
 import { useOptionalDialogPeek } from "./dialogPeekContext.ts";
@@ -187,16 +186,12 @@ export function ChoiceOverlay({
   const { t } = useTranslation("game");
   const titleId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
   const peek = useOptionalDialogPeek();
-  const isPresent = useIsPresent();
-  useMomentCueDialog(isPresent && peek?.peeked !== true, rootRef);
   const scrollEdges = useScrollEdges(contentRef, children);
   const { dialogRef, onFocus } = useFocusKeptInDialog();
 
   return (
     <div
-      ref={rootRef}
       className="fixed inset-0 z-50 flex flex-col px-0 py-0 lg:items-center lg:justify-center lg:px-4 lg:py-6"
       data-card-preview-dock="side"
     >

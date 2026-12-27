@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -9,7 +9,6 @@ import type {
   PhyrexianShard,
   ShardChoice,
 } from "../../adapter/types.ts";
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { dispatchActionRun } from "../../game/dispatch.ts";
@@ -730,15 +729,11 @@ export function ManaSourceSelectionUI() {
   const dispatch = useGameDispatch();
   const canAct = useCanActForWaitingState();
 
-  const coverRef = useRef<HTMLDivElement>(null);
-  const peek = useOptionalDialogPeek();
-  useMomentCueDialog(waitingFor?.type === "ManaSourceSelection" && canAct && peek?.peeked !== true, coverRef);
   if (waitingFor?.type !== "ManaSourceSelection" || !canAct) return null;
 
   return (
     <AnimatePresence>
       <motion.div
-        ref={coverRef}
         className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-4 sm:items-center"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}

@@ -14,7 +14,6 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import type { ZoneCollapseMode } from "../../stores/preferencesStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
 import { GameplayTooltip } from "../ui/GameplayTooltip.tsx";
 import { SelectField } from "../ui/SelectField.tsx";
@@ -899,7 +898,6 @@ function BattlefieldZoneDrawer({
   panelRef,
 }: BattlefieldZoneDrawerProps) {
   const { t } = useTranslation("game");
-  useMomentCueDialog(true, panelRef);
   const objectCount = groups.reduce((total, group) => total + group.count, 0);
 
   return (

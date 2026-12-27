@@ -1,4 +1,3 @@
-import { createContext, useContext, useLayoutEffect, type RefObject } from "react";
 import { create } from "zustand";
 
 import type { GameEvent, GameState, PlayerId } from "../adapter/types.ts";
@@ -35,10 +34,8 @@ export interface MomentCue {
   arrived?: boolean;
   /** A reduced-motion fold fades in place and hands off when the fade finishes. */
   reducedFold?: boolean;
-  /** A deferred or space-limited cue can only flash. Remember how it began for dialog coalescing. */
-  queuedPhase?: CuePhase;
-  /** The engine reported a same-holder initiative event, not a net-zero transfer. */
-  retake?: true;
+  /** Deferred cues, blocked pockets and initiative retakes need a real badge to flash. */
+  badgeOnly?: boolean;
 }
 
 /** The short phases' lengths at speed 1, from the approved mock-up. */
@@ -56,58 +53,14 @@ const FRESH_SPOT_MS = 300;
 interface MomentCueState {
   /** Every cue, waiting or running, in the order the game reported them. */
   cues: readonly MomentCue[];
-  held: boolean;
 }
 
-export const useMomentCues = create<MomentCueState>(() => ({ cues: [], held: false }));
+export const useMomentCues = create<MomentCueState>(() => ({ cues: [] }));
 
 /** Events already read, so a batch that comes round again plays nothing. */
 const readEvents = new WeakSet<GameEvent>();
 let lastId = 0;
 let owners = 0;
-
-/** How long after the last dialog closes before held cues play. */
-export const DIALOG_SETTLE_MS = 250;
-
-let openDialogs = 0;
-let settleTimer: ReturnType<typeof setTimeout> | null = null;
-let closeAt = 0;
-const cueHeld = () => openDialogs > 0 || settleTimer !== null;
-// A discarded first leg can still define the start of a held chain, but cannot draw.
-const discardedOrigins = new Map<Moment, { holder: PlayerId | null; queued: boolean }>();
-
-export const CueCoverSuppressed = createContext(false);
-const covers = new Map<RefObject<Element | null>, () => void>();
-let inertObserver: MutationObserver | null = null;
-
-/** Presence and peek come from the surface, and answered state from DialogHost.
- *  One observer also covers inert ancestors outside of that host. */
-export function useMomentCueDialog(open: boolean, ref: RefObject<Element | null>): void {
-  const suppressed = useContext(CueCoverSuppressed);
-  useLayoutEffect(() => {
-    if (!open || suppressed) return;
-    let release: (() => void) | undefined;
-    const sync = () => {
-      if (ref.current?.closest("[inert]")) { release?.(); release = undefined; }
-      else release ??= holdMomentCues();
-    };
-    sync();
-    covers.set(ref, sync);
-    if (!inertObserver) {
-      inertObserver = new MutationObserver((records) => {
-        for (const [surface, update] of covers) {
-          if (records.some(({ target }) => target.contains(surface.current))) update();
-        }
-      });
-      inertObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["inert"], subtree: true });
-    }
-    return () => {
-      covers.delete(ref);
-      release?.();
-      if (!covers.size) { inertObserver?.disconnect(); inertObserver = null; }
-    };
-  }, [open, ref, suppressed]);
-}
 
 const cuePace = () => usePreferencesStore.getState().animationSpeedMultiplier;
 const isHidden = () => typeof document !== "undefined" && document.hidden;
@@ -121,7 +74,7 @@ export function reportCuePocket(id: number, phase: CuePhase, ready: boolean): vo
   if (!ready) {
     if (phase === "glow") finishCuePhase(id, phase);
     else useMomentCues.setState({ cues: cues.map((other) => other === cue
-      ? { ...cue, phase: "glow", queuedPhase: cue.queuedPhase ?? phase, armed: false } : other) });
+      ? { ...cue, phase: "glow", badgeOnly: true, armed: false } : other) });
   } else if ((phase === "label" || phase === "glow") && !cue.armed) {
     useMomentCues.setState({ cues: cues.map((other) => other === cue ? { ...cue, armed: true } : other) });
   }
@@ -133,22 +86,6 @@ export function markCueArrived(id: number): void {
   const cue = cues.find((other) => other.id === id && other.running && other.phase === "fold");
   if (!cue || cue.arrived) return;
   useMomentCues.setState({ cues: cues.map((other) => other === cue ? { ...cue, arrived: true } : other) });
-}
-
-/** Unfinished cues wait again from their first phase. A landed cue ends its tail. */
-function pauseRunningCues(): void {
-  const { cues } = useMomentCues.getState();
-  if (!cues.some((cue) => cue.running)) return;
-  const first = (cue: MomentCue): CuePhase => {
-    if (cue.queuedPhase) return cue.queuedPhase;
-    if (cue.from) return "travel";
-    return cue.phase === "glow" ? "glow" : "label";
-  };
-  useMomentCues.setState({ cues: cues.flatMap((cue) => {
-    if (!cue.running) return [cue];
-    if (cue.arrived) return [];
-    return [{ ...cue, running: false, phase: first(cue), armed: false }];
-  }) });
 }
 
 function dropCues(drop: (cue: MomentCue) => boolean): void {
@@ -193,119 +130,40 @@ export function travelStart(cue: MomentCue): MomentSpot | null {
   return (fresh ? cue.from.spot : null) ?? momentSpot(cue.from.seat, cue.moment);
 }
 
-type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from" | "retake">;
+type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from" | "badgeOnly">;
 
-/**
- * Play only presentation events admitted at commit, while uncovered and still
- * true of the board. Check running cues too: ownership can change mid-label.
- * Held cues retain their transfer chain until the last cover closes.
- */
+/** Recheck running and waiting cues: ownership can change mid-label. */
 function startWaiting(added: readonly NewCue[] = []): void {
   const { cues } = useMomentCues.getState();
   if (cues.length === 0 && added.length === 0) return;
-  const held = cueHeld();
   const state = useGameStore.getState().gameState;
   const isCurrent = (cue: NewCue) => state !== null && MOMENTS[cue.moment].holder(state) === cue.slot;
-  const eligible = held || cues.every(isCurrent) ? cues : cues.filter(isCurrent);
+  const eligible = cues.every(isCurrent) ? cues : cues.filter(isCurrent);
   let next = eligible;
   if (added.length > 0) {
     const queuedAt = performance.now();
-    const queued = added.flatMap((cue, index): MomentCue[] => held || isCurrent(cue) ? [{
+    const queued = added.flatMap((cue, index): MomentCue[] => isCurrent(cue) ? [{
       ...cue, id: ++lastId, running: false, queuedAt,
-      queuedPhase: !held && (eligible.length > 0 || index > 0) ? cue.phase : undefined,
+      badgeOnly: cue.badgeOnly || eligible.length > 0 || index > 0,
     }] : []);
     if (queued.length > 0) next = [...eligible, ...queued];
   }
   const first = next[0];
-  if (held || !first || first.running) {
+  if (!first || first.running) {
     if (next !== cues) useMomentCues.setState({ cues: next });
     return;
   }
   const still = first.phase === "travel" && skipsDrawMotion();
   const started: MomentCue = {
     ...first, running: true,
-    phase: first.queuedPhase ? "glow" : still ? "label" : first.phase, armed: false, arrived: false,
+    phase: first.badgeOnly ? "glow" : still ? "label" : first.phase, armed: false, arrived: false,
   };
-  useMomentCues.setState({ cues: next.map((cue) => cue === first ? started
-    : !cue.queuedPhase ? { ...cue, queuedPhase: cue.phase } : cue) });
+  useMomentCues.setState({ cues: next.map((cue) => cue === first ? started : cue) });
 }
 
 /** Stop everything at once and leave nothing behind. */
 export function cancelMomentCues(): void {
-  discardedOrigins.clear();
-  if (settleTimer !== null) {
-    clearTimeout(settleTimer);
-    settleTimer = null;
-  }
-  const { cues, held } = useMomentCues.getState();
-  if (cues.length > 0 || held !== cueHeld()) {
-    useMomentCues.setState({ cues: [], held: cueHeld() });
-  }
-}
-
-function cueOrigin(cue: MomentCue) {
-  return {
-    holder: cue.from?.seat ?? ((cue.queuedPhase ?? cue.phase) === "glow" ? cue.slot : null),
-    queued: cue.queuedPhase !== undefined,
-  };
-}
-
-function mergeHolderCues(first: MomentCue, last: MomentCue, group: readonly MomentCue[]): MomentCue | null {
-  const { holder: before, queued } = discardedOrigins.get(first.moment) ?? cueOrigin(first);
-  if (before === last.slot) {
-    // A round trip is not itself a retake, but doesn't erase a distinct
-    // retake the engine actually reported for the current holder.
-    return group.find((cue) => cue.retake && cue.slot === before) ?? null;
-  }
-  const phase = before === null ? "label" : "travel";
-  return { ...last, phase, retake: undefined, queuedPhase: queued ? phase : undefined,
-    from: before === null ? undefined : { seat: before, spot: null } };
-}
-
-function releaseHeldCues(): void {
-  settleTimer = null;
-  useMomentCues.setState({ held: false });
-  const { cues } = useMomentCues.getState();
-  const groups = new Map<Moment, MomentCue[]>();
-  for (const cue of cues) {
-    if (cue.running) continue;
-    const group = groups.get(cue.moment) ?? [];
-    group.push(cue);
-    groups.set(cue.moment, group);
-  }
-  const coalesced = new Map<number, MomentCue | null>();
-  for (const group of groups.values()) {
-    for (const cue of group) coalesced.set(cue.id, null);
-    const first = group[0];
-    const last = group.at(-1);
-    if (first && last) coalesced.set(first.id, mergeHolderCues(first, last, group));
-  }
-  discardedOrigins.clear();
-  const remaining = cues.flatMap((cue) => {
-    if (cue.running) return [cue];
-    const kept = coalesced.get(cue.id);
-    if (!kept) return [];
-    return [{ ...kept, queuedAt: closeAt, armed: false }];
-  });
-  useMomentCues.setState({ cues: remaining });
-  startWaiting();
-}
-
-/** Acquire one open-dialog hold. Release it once; safe to call twice. */
-export function holdMomentCues(): () => void {
-  if (++openDialogs === 1) {
-    if (settleTimer !== null) { clearTimeout(settleTimer); settleTimer = null; }
-    pauseRunningCues();
-    if (!useMomentCues.getState().held) useMomentCues.setState({ held: true });
-  }
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    if (--openDialogs > 0) return;
-    closeAt = performance.now();
-    settleTimer = setTimeout(releaseHeldCues, DIALOG_SETTLE_MS);
-  };
+  if (useMomentCues.getState().cues.length) useMomentCues.setState({ cues: [] });
 }
 
 /**
@@ -324,14 +182,6 @@ const endsGame = (events: readonly GameEvent[], after: GameState) =>
 
 function clearClosingSeats(events: readonly GameEvent[], after: GameState): Set<PlayerId> {
   const closing = closingSeats(events, after);
-  if (closing.size > 0 && cueHeld()) {
-    const seen = new Set<Moment>();
-    for (const cue of useMomentCues.getState().cues) {
-      if (seen.has(cue.moment) || discardedOrigins.has(cue.moment)) continue;
-      seen.add(cue.moment);
-      if (closing.has(cue.slot)) discardedOrigins.set(cue.moment, cueOrigin(cue));
-    }
-  }
   dropCues((cue) => closing.has(cue.slot));
   return closing;
 }
@@ -405,8 +255,7 @@ function handleCommit(next: GameStore, previous: GameStore): void {
   }
   const closing = clearClosingSeats(events, after);
 
-  // Read all events above for continuity, but only admit presented events to
-  // the queue. A later commit cannot revoke that receipt while a dialog holds it.
+  // Read all events for continuity, but only admit presented events to the queue.
   const { announcedEvents, presentedEvents } = next;
   const live = next.eventsPresented && presentedEvents && announcedEvents && !isHidden() && cuePace() > 0
     ? unread.filter(({ event }) => presentedEvents.has(event) && announcedEvents.includes(event))
@@ -425,9 +274,7 @@ function handleCommit(next: GameStore, previous: GameStore): void {
     }
     passedOver.delete(moment);
     const base = { slot, moment };
-    if (again || source === slot) return [{
-      ...base, phase: "glow", retake: again && moment === "initiative" ? true : undefined,
-    }];
+    if (again || source === slot) return [{ ...base, phase: "glow", badgeOnly: again && moment === "initiative" }];
     if (source === null) return [{ ...base, phase: "label" }];
     // React has not drawn the new board yet, so a plate that closes with it can still be measured.
     return [{ ...base, phase: "travel", from: { seat: source, spot: momentSpot(source, moment) } }];

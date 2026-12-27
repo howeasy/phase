@@ -297,6 +297,16 @@ describe("no cue", () => {
     expect(cues()).toHaveLength(1);
   });
 
+  it("retires a waiting holder even when the new holder's event is history only", () => {
+    play([initiative(1), monarch(2)], { initiative: 1, monarch: 2 });
+    placeLabels();
+    play([monarch(3)], { monarch: 3 }, { presentedEvents: [] });
+    expect(shown()).toEqual([[1, "initiative", "label"]]);
+    expect(cues()).toHaveLength(1);
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    expect(cues()).toEqual([]);
+  });
+
   it("for events that arrive after the board they led to, and what shows goes on", () => {
     commit(board({ monarch: 0 }), []);
     // Seat 2's change is already in the board that another reply brought.
@@ -329,7 +339,7 @@ describe("stopping", () => {
     expect(cues()).toHaveLength(2);
   };
   const expectNothingLeft = () => {
-    expect(useMomentCues.getState()).toEqual({ cues: [], held: false });
+    expect(useMomentCues.getState()).toEqual({ cues: [] });
     expect(vi.getTimerCount()).toBe(0);
   };
 

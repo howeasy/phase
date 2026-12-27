@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState } from "../../../adapter/types.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, REDUCED_FADE_MS, cancelMomentCues, holdMomentCues, reportCuePocket, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cancelMomentCues, reportCuePocket, useMomentCues,
   type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
@@ -18,7 +18,7 @@ import { InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import {
   HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut,
-  momentRestAnchor, momentRestTarget, momentSpot, placeBigMoment, placePhoneSeatMoment, seatPlate,
+  momentRestAnchor, momentSpot, placeBigMoment, placePhoneSeatMoment, restTargets, seatPlate,
 } from "../momentPlacement.ts";
 
 vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({
@@ -31,6 +31,7 @@ const original = {
   rect: Object.getOwnPropertyDescriptor(Element.prototype, "getBoundingClientRect")!,
   offsetWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!,
   animate: HTMLElement.prototype.animate,
+  hit: Object.getOwnPropertyDescriptor(document, "elementFromPoint"),
 };
 interface FakeAnimation {
   target: Element;
@@ -62,8 +63,14 @@ const drawFrame = () => act(() => {
   }
 });
 const settle = drawFrame;
+const hit = vi.fn<(x: number, y: number) => Element | null>();
 
 beforeEach(() => {
+  const grid = document.createElement("div");
+  grid.dataset.boardGrid = "";
+  const surface = grid.appendChild(document.createElement("div"));
+  hit.mockReset().mockReturnValue(surface);
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: hit });
   const box = (element: Element) => {
     const drawn = element.getAttribute("data-box");
     if (drawn) return drawn.split(" ").map(Number);
@@ -127,6 +134,8 @@ afterEach(() => {
   Object.defineProperty(Element.prototype, "getBoundingClientRect", original.rect);
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", original.offsetWidth);
   HTMLElement.prototype.animate = original.animate;
+  if (original.hit) Object.defineProperty(document, "elementFromPoint", original.hit);
+  else Reflect.deleteProperty(document, "elementFromPoint");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -140,6 +149,7 @@ const show = (cue: Partial<MomentCue>) => {
   settle();
 };
 const move = (selector: string, box: string) => document.querySelector(selector)!.setAttribute("data-box", box);
+const momentRestTarget = (id: number) => restTargets.get(id)?.spot ?? null;
 const label = () => document.querySelector<HTMLElement>("[data-moment-cue]");
 const emblem = () => document.querySelector<HTMLElement>("[data-moment-emblem]");
 const word = () => document.querySelector<HTMLElement>("[data-moment-word]");
@@ -196,6 +206,41 @@ describe("the big emblem", () => {
     expect(animations.filter((animation) => animation.target === big)).toHaveLength(1);
     expect(animations.filter((animation) => animation.target === emblem())).toHaveLength(1);
     expect(animations.filter((animation) => animation.target === word())).toHaveLength(1);
+  });
+
+  it("keeps the desktop word and emblem even when the only route to the badge is blocked", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    const panel = el('<div data-moment-obstacle data-box="0 40 1024 20"></div>');
+    show({});
+    expect(label()).toBeVisible();
+    expect(word()).toBeVisible();
+    expect(word()).toHaveTextContent("Monarch");
+    expect(parseFloat(label()!.style.top)).toBeGreaterThan(60);
+    await act(async () => { animationOn(label())!.finish(); });
+    const fade = animationOn(emblem())!;
+    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    panel.remove();
+    drawFrame();
+    expect(animationOn(emblem())).toBe(fade);
+    await act(async () => { fade.finish(); });
+    expect(label()).toBeNull();
+    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
+  });
+
+  it("keeps the word directly below the phone emblem without probing again during the hold", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 220 40"></div>');
+    render(<MomentCueLayer />);
+    show({});
+    drawFrame();
+    expect(hit).toHaveBeenCalledExactlyOnceWith(175, 670);
+    expect(label()).toHaveStyle({ flexDirection: "column", gap: "8px", top: "634px" });
+    expect(emblem()?.nextElementSibling).toBe(word());
+    expect(word()).toBeVisible();
+    expect(word()).toHaveTextContent("Monarch");
   });
 
   it("uses the first drawn pocket, then freezes the placement", () => {
@@ -534,22 +579,13 @@ describe("badge visibility", () => {
     expect(badge).toBeVisible();
   });
 
-  it("flashes the existing initiative badge after a held same-holder event", () => {
-    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  it("flashes the existing initiative badge immediately on a same-holder event", () => {
     const before = { ...gameStateFactory.withPlayers(0, 1).build(), initiative: 1 };
     commit(before, 1);
     render(<><CommittedBadges /><MomentCueLayer /></>);
     const badge = screen.getByRole("img", { name: "Initiative" });
     badge.setAttribute("data-box", "220 8 24 24");
-    let release = () => {};
-    act(() => { release = holdMomentCues(); });
     commit(before, 2, [{ type: "InitiativeTaken", data: { player_id: 1 } }]);
-    drawFrame();
-    expect(document.querySelector("[data-moment-glow]")).toBeNull();
-    expect(badge).toBeVisible();
-
-    act(() => release());
-    act(() => vi.advanceTimersByTime(DIALOG_SETTLE_MS));
     const flash = document.querySelector('[data-moment-glow="initiative"]');
     expect(flash).toBeVisible();
     expect(flash).toHaveStyle({ left: "220px", top: "8px" });
@@ -557,22 +593,26 @@ describe("badge visibility", () => {
     expect(badge).toBeVisible();
   });
 
-  it("keeps a newly committed badge visible through a dialog hold and its release", () => {
-    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
-    const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1] });
+  it.each([null, 0])("flashes once instead of deferring a covered cue from holder %s", async (monarch) => {
+    const before = { ...gameStateFactory.withPlayers(0, 1).build(), monarch };
     commit(before, 1);
     render(<><CommittedBadges /><MomentCueLayer /></>);
-    let release = () => {};
-    act(() => { release = holdMomentCues(); });
+    const cover = el('<div role="dialog"></div>');
+    hit.mockReturnValueOnce(cover);
     commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
     const badge = screen.getByRole("img", { name: "Monarch" });
-    expect(badge).toBeVisible();
+    badge.setAttribute("data-box", "220 8 24 24");
+    drawFrame();
+    expect(hit).toHaveBeenCalledOnce();
     expect(label()).toBeNull();
-
-    act(() => release());
-    act(() => vi.advanceTimersByTime(DIALOG_SETTLE_MS));
-    settle();
-    expect(label()).toHaveAttribute("data-moment-cue", "monarch");
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+    const flash = document.querySelector("[data-moment-glow]");
+    expect(flash).toHaveStyle({ left: "220px", top: "8px" });
+    expect(badge).toBeVisible();
+    cover.remove();
+    await act(async () => { animationOn(flash)!.finish(); });
+    drawFrame();
+    expect(useMomentCues.getState().cues).toEqual([]);
     expect(badge).toBeVisible();
   });
 });
@@ -593,6 +633,11 @@ describe("a travelling cue", () => {
     const control = el(`<button data-hand-chip data-box="${target.x - 20} ${target.y - 10} 40 20">View full hand</button>`);
     await act(async () => { animation.finish(); });
     drawFrame();
+    drawFrame();
+    const fade = animationOn(flight)!;
+    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    expect(animation.cancel).not.toHaveBeenCalled();
+    await act(async () => { fade.finish(); });
     expect(momentRestTarget(1)).toBeNull();
     expect(flight.isConnected).toBe(false);
     expect(document.querySelector("[data-moment-glow='monarch']")).toBeVisible();
@@ -662,7 +707,7 @@ describe("a travelling cue", () => {
     expect(fadeIn.frames).toEqual([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "scale(1)" }]);
   });
 
-  it("keeps the desktop initiative flight and label at the original rest spot when the plate moves", () => {
+  it.each(["moved", "covered"])("fades at the fixed desktop endpoint when it is %s on arrival", async (change) => {
     render(<><Plate /><MomentCueLayer /></>);
     const from = { seat: 0, spot: { x: 50, y: 200, size: 24 } };
     const queuedAt = performance.now();
@@ -674,30 +719,24 @@ describe("a travelling cue", () => {
     const endpoint = `translate(${target.x - target.size / 2}px, ${target.y - target.size / 2}px) scale(1)`;
     expect(animation.frames.at(-1)?.transform).toBe(endpoint);
 
-    move("[data-player-hud='1']", "400 0 300 40");
+    if (change === "moved") move("[data-player-hud='1']", "400 0 300 40");
+    else hit.mockReturnValueOnce(el("<div></div>"));
     drawFrame();
     expect(momentRestTarget(1)).toEqual(target);
     expect(animationOn(flight)).toBe(animation);
     expect(animation.frames.at(-1)?.transform).toBe(endpoint);
-    mount({ phase: "label", moment: "initiative", from, queuedAt });
-    expect(momentRestTarget(1)).toEqual(target);
-    expect(label()).toHaveAttribute("data-moment-cue", "initiative");
-  });
-
-  it("clears a paused flight's rest target before the cue can replay", () => {
-    render(<><Plate /><MomentCueLayer /></>);
-    const cue = { phase: "travel", from: { seat: 0, spot: { x: 50, y: 200, size: 24 } }, queuedAt: performance.now() } as const;
-    show(cue);
-    const rest = momentRestTarget(1);
-    expect(rest).not.toBeNull();
-    let release = () => {};
-    act(() => { release = holdMomentCues(); });
+    expect(hit).toHaveBeenCalledOnce();
+    await act(async () => { animation.finish(); });
+    drawFrame();
+    drawFrame();
+    expect(hit.mock.calls).toEqual([[target.x, target.y], [target.x, target.y]]);
+    expect(label()).toBeNull();
+    const fade = animationOn(flight)!;
+    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    expect(animation.cancel).not.toHaveBeenCalled();
+    await act(async () => { fade.finish(); });
     expect(momentRestTarget(1)).toBeNull();
-    act(() => release());
-    cancelMomentCues();
-    move("[data-player-hud='1']", "400 0 300 40");
-    show({ ...cue, queuedAt: performance.now() });
-    expect(momentRestTarget(1)).not.toEqual(rest);
+    expect(flight).not.toBeInTheDocument();
   });
 
   it("opens the label in place when the old plate is missing", () => {
@@ -734,7 +773,7 @@ describe("big emblem placement", () => {
     expect(seatPlate(1)).toBe(tab);
   });
 
-  it("moves the phone initiative flight destination and its held label with the plate", () => {
+  it("never replaces phone flight frames when the plate moves and fades at the original target", async () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 240 40"><div data-hud-plate data-box="65 754 220 40"></div></div>');
@@ -747,16 +786,29 @@ describe("big emblem placement", () => {
     const target = momentRestTarget(1);
     expect(target).toEqual({ x: 175, y: 670, size: 72 });
     const flight = document.querySelector<HTMLElement>("[data-moment-flight='initiative']")!;
-    const animation = animationOn(flight);
-    expect(animation?.frames.at(-1)?.transform).toBe("translate(139px, 634px) scale(1)");
+    const animation = animationOn(flight)!;
+    const replace = vi.spyOn(animation.effect, "setKeyframes");
+    expect(animation.frames.at(-1)?.transform).toBe("translate(139px, 634px) scale(1)");
     move("[data-hud-plate]", "75 744 220 40");
     drawFrame();
     drawFrame();
-    expect(momentRestTarget(1)).toEqual({ x: 185, y: 660, size: 72 });
+    expect(momentRestTarget(1)).toEqual(target);
     expect(animationOn(flight)).toBe(animation);
-    expect(animation?.frames.at(-1)?.transform).toBe("translate(149px, 624px) scale(1)");
+    await act(async () => { animation.finish(); });
+    drawFrame();
+    drawFrame();
+    expect(replace).not.toHaveBeenCalled();
+    expect(animation.frames.at(-1)?.transform).toBe("translate(139px, 634px) scale(1)");
+    expect(animationOn(flight)?.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    expect(label()).toBeNull();
+  });
 
-    mount({ phase: "label", moment: "initiative", from });
+  it("moves an already resting phone label with the plate without restarting the word", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 240 40"><div data-hud-plate data-box="75 744 220 40"></div></div>');
+    render(<MomentCueLayer />);
+    mount({ phase: "label", moment: "initiative", from: { seat: 0, spot: null } });
     drawFrame();
     expect(label()).toHaveStyle({ top: "624px" });
     const appearance = animationOn(word());

@@ -1,6 +1,5 @@
 import type { TFunction } from "i18next";
 import { useEffect, useRef, useState } from "react";
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { AnimatePresence, motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
@@ -83,9 +82,6 @@ export function NativeEngineProgressOverlay() {
     previousProvisioning.current = provisioning;
   }, [provisioning]);
 
-  const coverRef = useRef<HTMLDivElement>(null);
-  useMomentCueDialog(visible, coverRef);
-
   // Announce provisioning only once the shell has been working long enough to
   // be worth interrupting for. Reusing an already-running engine answers in
   // milliseconds, and a full-screen blink on every game start reads as a bug.
@@ -114,7 +110,6 @@ export function NativeEngineProgressOverlay() {
     <AnimatePresence>
       {visible && (
         <motion.div
-          ref={coverRef}
           className="pointer-events-none fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}

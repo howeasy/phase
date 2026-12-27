@@ -17,7 +17,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  momentRouteClears, panelEnteredMomentPocket, placeBigMoment, placePhoneSeatMoment,
+  momentRouteClears, onBoard, panelEnteredMomentPocket, placeBigMoment, placePhoneSeatMoment, pocketCovered,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -86,14 +86,15 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
   useEachFrame(() => {
     if (phase !== "travel" && phase !== "label") return;
+    // Once launched, check the original pocket only on arrival.
+    if (phase === "travel" && place) return;
     const flashBadge = () => flushSync(() => reportCuePocket(id, phase, false));
     if (place && (fixedOpponentRest.current || (!phone && !followsPlate.current))) {
-      // Keep the flight and label at one endpoint only while it stays clear.
       if (panelEnteredMomentPocket(place)) {
         flashBadge();
         return;
       }
-      if (fixedOpponentRest.current || phase !== "label" || travelled || !handEnteredMomentPocket(place)) return;
+      if (fixedOpponentRest.current || travelled || !handEnteredMomentPocket(place)) return;
     }
     const host = momentRestAnchor(slot, phone);
     const anchor = host?.element.getBoundingClientRect();
@@ -118,13 +119,23 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       flashBadge();
       return;
     }
+    if (samePlace(place, next)) return;
+    const target = { x: next.left + next.originX, y: next.top + next.originY, size: next.size };
+    if (!place && !onBoard(target)) {
+      flashBadge();
+      return;
+    }
     nameSize.current = name;
-    // This also fixes the incoming flight's endpoint before it launches.
     fixedOpponentRest.current = phoneOpponent;
     followsPlate.current = phone;
-    const settled = place && samePlace(place, next) ? place : next;
-    restTargets.set(id, { x: settled.left + settled.originX, y: settled.top + settled.originY, size: settled.size });
-    if (settled !== place) flushSync(() => setPlace(settled));
+    restTargets.set(id, {
+      spot: target,
+      canLand: () => onBoard(target)
+        && samePlace(anchor, momentRestAnchor(slot, phone)?.element.getBoundingClientRect() ?? null)
+        && (phone || momentSpot(slot, moment)?.size === spot.size)
+        && !pocketCovered(next, name, phone),
+    });
+    flushSync(() => setPlace(next));
   });
 
   useLayoutEffect(() => {

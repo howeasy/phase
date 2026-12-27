@@ -13,7 +13,6 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { ObjectId } from "../../adapter/types.ts";
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { isAnswerPending } from "../../game/answerPending.ts";
 import { useInspectHoverProps } from "../../hooks/useInspectHoverProps.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -160,7 +159,6 @@ export function DialogShell({
   // `dragX`/`dragY` below).
   const dragControls = useDragControls();
   const constraintsRef = useRef<HTMLDivElement>(null);
-  useMomentCueDialog(isPresent && peek?.peeked !== true, constraintsRef);
   const startHeaderDrag = (event: ReactPointerEvent) => dragControls.start(event);
   // Explicit motion values (not Motion's internal drag x/y) so a reopen that
   // interrupts the prior exit can snap to centre before the first paint,

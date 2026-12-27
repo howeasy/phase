@@ -2,7 +2,6 @@ import type { TFunction } from "i18next";
 import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { createPortal } from "react-dom";
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { Trans, useTranslation } from "react-i18next";
 
 import type { AttackTarget, GameObject, ObjectId } from "../../adapter/types.ts";
@@ -142,7 +141,6 @@ export function AttackTargetPicker({
   }, [host]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
-  useMomentCueDialog(!peeked, dialogRef);
   const cancelRequested = useRef(false);
   // Opening moves focus into the dialog itself, never a button, so Enter cannot
   // act by accident. Cancel returns focus to the opener ref captured at mount,

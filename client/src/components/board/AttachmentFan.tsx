@@ -1,12 +1,11 @@
 import { useObjectBack } from "../../hooks/useObjectBack.ts";
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { InteractionSubmission } from "../../adapter/generated/interaction/index.ts";
 import type { ObjectId } from "../../adapter/types.ts";
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { dispatchAction, dispatchInteraction } from "../../game/dispatch.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { cardImageLookup, tokenFiltersForObject } from "../../services/cardImageLookup.ts";
@@ -204,10 +203,7 @@ export function AttachmentFan() {
 
   // A fan of just the host is not a fan. With no published membership there is
   // nothing to spread, and this display does not go looking for members itself.
-  const coverRef = useRef<HTMLDivElement>(null);
-  const open = hostId != null && !!host && (attachmentView?.cards.length ?? 0) > 0;
-  useMomentCueDialog(open, coverRef);
-  if (!open) return null;
+  if (hostId == null || !host || (attachmentView?.cards.length ?? 0) === 0) return null;
 
   // Shared compact whole-row fan — sized by the total card count so the host +
   // its attachments stay within the overlay's viewport budget.
@@ -219,7 +215,6 @@ export function AttachmentFan() {
     // Portaled above the card preview (`z-[100]`) so the fan and its cyan
     // affordances are never veiled. Backdrop click / Esc dismiss.
     <div
-      ref={coverRef}
       className="fixed inset-0 z-[120] flex flex-col items-center justify-center bg-black/60 backdrop-blur-[2px]"
       onClick={close}
       data-attachment-fan

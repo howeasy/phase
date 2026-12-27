@@ -3,7 +3,6 @@ import { useId, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { FocusScope } from "./FocusScope";
 
 interface ConfirmDialogProps {
@@ -53,7 +52,6 @@ export function ConfirmDialog({
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  useMomentCueDialog(open, overlayRef);
   return (
     <FocusScope
       active={open}

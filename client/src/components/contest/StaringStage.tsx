@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 
 import type { ContestState } from "../../adapter/types.ts";
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
@@ -235,14 +234,11 @@ export function StaringStage({ contest }: { contest: ContestState | null }) {
       : finale;
   const inFinale = !contest && pose != null;
   useHoldActivationKeys(inFinale);
-  const coverRef = useRef<HTMLDivElement>(null);
-  useMomentCueDialog(inFinale, coverRef);
   if (pose == null) return null;
 
   const viewerBlinks = pose === "ViewerBlinks" || pose === "BothBlink";
   return (
     <div
-      ref={coverRef}
       data-testid="staring-stage"
       data-pose={pose}
       data-paused={staring?.paused_since_ms != null ? "" : undefined}

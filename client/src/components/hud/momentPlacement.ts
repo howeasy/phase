@@ -442,7 +442,7 @@ function nearestPhonePocket(
   return best;
 }
 
-/** Search for a clear label and glide for a desktop seat cue. */
+/** Search for a clear desktop label. Only the fold needs a route to the badge. */
 export function placeBigMoment(
   spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], table: readonly DOMRect[],
   side: "bottom" | "opponent" = "opponent",
@@ -451,42 +451,35 @@ export function placeBigMoment(
   const handTop = side === "bottom" ? handKeepBoxes().reduce((top, keep) =>
     keep.right > plate.left && keep.left < plate.right && keep.top < plate.top ? Math.min(top, keep.top) : top,
   Infinity) : Infinity;
-  const panels = panelKeepBoxes();
-  const pathKeeps = badgeRouteKeeps(spot, plate, keeps);
-  const obstacles = [...keeps, ...table, ...panels];
-  return (handTop < Infinity ? findBigMoment(spot, plate, name, pathKeeps, obstacles, panels, "named", handTop) : null)
-    ?? findBigMoment(spot, plate, name, pathKeeps, obstacles, panels, "named")
-    ?? findBigMoment(spot, plate, name, pathKeeps, obstacles, panels, "clear-emblem");
+  const obstacles = [...keeps, ...table, ...panelKeepBoxes()];
+  return (handTop < Infinity ? findBigMoment(spot, plate, name, obstacles, "named", handTop) : null)
+    ?? findBigMoment(spot, plate, name, obstacles, "named")
+    ?? findBigMoment(spot, plate, name, obstacles, "clear-emblem");
 }
 
 function findBigMoment(
-  spot: MomentSpot, plate: DOMRect, name: BigSize, pathKeeps: readonly DOMRect[], obstacles: readonly DOMRect[],
-  panels: readonly DOMRect[], form: "named" | "clear-emblem", bottomLimit = Infinity,
+  spot: MomentSpot, plate: DOMRect, name: BigSize, obstacles: readonly DOMRect[],
+  form: "named" | "clear-emblem", bottomLimit = Infinity,
 ): BigPlacement | null {
   const viewW = window.innerWidth;
   const viewH = window.innerHeight;
   const viewBottom = Math.min(viewH - BIG_EDGE_PX, bottomLimit);
   const size = spot.size * BIG_SCALE;
-  const endHalf = spot.size / 2;
-  const badgeInWindow = spot.x - endHalf >= 0 && spot.y - endHalf >= 0
-    && spot.x + endHalf <= viewW && spot.y + endHalf <= viewH;
   const touched = (box: BigBox, list: readonly DOMRect[]) => list.some((keep) => hitsKeep(box, keep));
   const overPlate = (box: BigBox) => box.left < plate.right && box.right > plate.left && box.top < plate.bottom && box.bottom > plate.top;
   const centerX = plate.left + plate.width / 2;
   const centerY = plate.top + plate.height / 2;
   const fits = (layout: BigLayout) => layout.width <= viewW - 2 * BIG_EDGE_PX && layout.height <= viewH - 2 * BIG_EDGE_PX;
 
-  const search = (layout: BigLayout, checkPath: boolean): { place: BigPlacement; cost: number } | null => {
-    if (!fits(layout) || (checkPath && !badgeInWindow)) return null;
+  const search = (layout: BigLayout): { place: BigPlacement; cost: number } | null => {
+    if (!fits(layout)) return null;
     const { width, height, originX, originY } = layout;
     const fit = (left: number, top: number): boolean => {
       const right = left + width;
       const bottom = top + height;
       if (left < BIG_EDGE_PX || top < BIG_EDGE_PX || right > viewW - BIG_EDGE_PX || bottom > viewBottom) return false;
       const box = { left, top, right, bottom };
-      if (overPlate(box) || touched(box, obstacles)) return false;
-      const rest = { x: left + originX, y: top + originY, size };
-      return routeClears(rest, spot, panels) && (!checkPath || routeClears(rest, spot, pathKeeps));
+      return !overPlate(box) && !touched(box, obstacles);
     };
     const xs = new Set<number>();
     const ys = new Set<number>();
@@ -533,10 +526,10 @@ function findBigMoment(
     }
     return best;
   };
-  const bestOf = (layouts: readonly BigLayout[], checkPath: boolean): BigPlacement | null => {
+  const bestOf = (layouts: readonly BigLayout[]): BigPlacement | null => {
     let best: ReturnType<typeof search> = null;
     for (const layout of layouts) {
-      const candidate = search(layout, checkPath);
+      const candidate = search(layout);
       if (candidate && (!best || candidate.cost < best.cost - 0.5)) best = candidate;
     }
     return best?.place ?? null;
@@ -546,7 +539,7 @@ function findBigMoment(
     width: size, height: size, originX: size / 2, originY: size / 2,
     nameOnLeft: false, stacked: false, showName: false,
   };
-  if (form === "clear-emblem") return bestOf([emblem], true) ?? bestOf([emblem], false);
+  if (form === "clear-emblem") return bestOf([emblem]);
 
   const besideW = size + BIG_GAP_PX + name.width;
   const besideH = Math.max(size, name.height);
@@ -564,13 +557,20 @@ function findBigMoment(
     : [];
   const narrow = window.matchMedia?.("(max-width: 640px)")?.matches ?? false;
   const [first, second] = narrow ? [stacked, beside] : [beside, stacked];
-  return bestOf(first, true) ?? bestOf(second, true);
+  return bestOf(first) ?? bestOf(second);
 }
 
-/** The rest centre and size of a travelling cue's big emblem, published by its plate's label. */
-export const restTargets = new Map<number, MomentSpot>();
-
-/** Where the travelling art of cue `id` should land: the big emblem's rest spot, or null until placed. */
-export function momentRestTarget(id: number): MomentSpot | null {
-  return restTargets.get(id) ?? null;
+/** Both cue portals are pointer-events:none, so the hit is the surface under the emblem. */
+export function onBoard({ x, y }: MomentSpot): boolean {
+  return !!document.elementFromPoint(x, y)?.closest("[data-board-grid]");
 }
+
+/** Check the original pocket, not whether a different one is now preferable. */
+export function pocketCovered(place: BigPlacement, name: BigSize, phone: boolean): boolean {
+  if (panelEnteredMomentPocket(place)) return true;
+  if (phone) return phoneMomentOverlaps(place, name, drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect));
+  return phoneBlockOverlaps(place, momentKeepsOut()) || phoneBlockOverlaps(place, momentTableKeepsOut());
+}
+
+/** A flight takes its target and arrival check together at launch. */
+export const restTargets = new Map<number, { spot: MomentSpot; canLand: () => boolean }>();

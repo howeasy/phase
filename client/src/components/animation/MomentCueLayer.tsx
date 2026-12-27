@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
+  CUE_PHASE_MS, REDUCED_FADE_MS, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENT_KINDS, MOMENTS } from "../../animation/momentTable.ts";
@@ -13,7 +13,7 @@ import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
-import { momentRestTarget, momentRouteClears, momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
+import { momentRouteClears, momentSpot, restTargets, type MomentSpot } from "../hud/momentPlacement.ts";
 
 const glowOf = (cue: MomentCue) => `${MOMENTS[cue.moment].color}b3`;
 
@@ -46,45 +46,40 @@ export function MomentCueLayer() {
   );
 }
 
+const FADE_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
+
 /** The badge's art on its way from the old holder's plate to the new holder's big emblem rest spot. */
 function CueFlight({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
   const phone = useIsPhoneScreen();
-  const [path, setPath] = useState<{ size: number; frames: Keyframe[] } | null>(null);
-  const origin = useRef<MomentSpot | null>(null);
-  const destination = useRef<MomentSpot | null>(null);
+  const [path, setPath] = useState<{ size: number; frames: Keyframe[]; canLand: () => boolean } | null>(null);
+  const [fading, setFading] = useState(false);
   const paintedEndpoint = useRef(false);
   const finished = useRef(false);
   const animation = useCueAnimation(ref, path?.frames ?? null, {
     duration: CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)",
     onFinish: () => { finished.current = true; },
   });
+  useCueAnimation(ref, fading ? FADE_OUT : null, {
+    duration: REDUCED_FADE_MS, easing: "ease-out",
+    onFinish: () => reportCuePocket(cue.id, "travel", false),
+  });
   useEachFrame(() => {
-    const to = momentRestTarget(cue.id);
-    if (!to) return;
+    if (fading) return;
     if (path) {
-      const flight = animation.current;
-      if (!flight) {
-        skipCueTravel(cue.id);
-        return;
-      }
-      if (phone && origin.current && flight.effect && !samePlace(to, destination.current)) {
-        (flight.effect as KeyframeEffect).setKeyframes(flightFrames(
-          origin.current, flightMiddle(origin.current, to, path.size), to, path.size,
-        ));
-        destination.current = to;
-        paintedEndpoint.current = false;
-      }
-      if (finished.current) {
-        // Keep the filled final frame through a paint before replacing it with the label.
-        if (paintedEndpoint.current) finishCuePhase(cue.id, "travel");
-        else paintedEndpoint.current = true;
+      if (!animation.current) skipCueTravel(cue.id);
+      else if (finished.current) {
+        // Keep the filled endpoint through one paint before handing off.
+        if (!paintedEndpoint.current) paintedEndpoint.current = true;
+        else if (path.canLand()) finishCuePhase(cue.id, "travel");
+        else flushSync(() => setFading(true));
       }
       return;
     }
-    const from = origin.current ?? travelStart(cue);
-    // Keep the departure point fixed even if the plate moves during the flight.
-    origin.current = from;
+    const target = restTargets.get(cue.id);
+    if (!target) return;
+    const { spot: to, canLand } = target;
+    const from = travelStart(cue);
     if (!from || !cue.from) {
       skipCueTravel(cue.id);
       return;
@@ -94,9 +89,8 @@ function CueFlight({ cue }: { cue: MomentCue }) {
       flushSync(() => reportCuePocket(cue.id, "travel", false));
       return;
     }
-    destination.current = to;
     flushSync(() => setPath({
-      size: to.size,
+      size: to.size, canLand,
       frames: flightFrames(from, middle, to, to.size),
     }));
   });
@@ -122,7 +116,7 @@ function CueGlow({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [spot, setSpot] = useState<MomentSpot | null>(null);
-  const badgeOnly = cue.queuedPhase !== undefined || cue.retake === true;
+  const badgeOnly = cue.badgeOnly;
   useLayoutEffect(() => {
     setSpot(momentSpot(cue.slot, cue.moment, badgeOnly));
   }, [cue.slot, cue.moment, badgeOnly]);

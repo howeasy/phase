@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Trans, useTranslation } from "react-i18next";
 
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { FocusScope } from "../ui/FocusScope";
 
 interface DisconnectChoiceDialogProps {
@@ -53,7 +52,6 @@ export function DisconnectChoiceDialog({
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const pauseRef = useRef<HTMLButtonElement>(null);
-  useMomentCueDialog(isOpen, overlayRef);
   const title = t("disconnectDialog.title", { name: playerLabel });
   const [secondsRemaining, setSecondsRemaining] = useState(
     Math.ceil(gracePeriodMs / 1000),

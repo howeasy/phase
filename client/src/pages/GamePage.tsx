@@ -245,7 +245,6 @@ import { useAnimationStore } from "../stores/animationStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 import { skipsDrawMotion } from "../animation/cardFlightTiming.ts";
-import { useMomentCueDialog } from "../animation/momentCues.ts";
 import { applyAwaitedSeats, useClearEndedAbsences } from "../game/seatAbsence.ts";
 import { MULLIGAN_REVIEW_OVERLAP } from "../components/hand/handFanPresentation.ts";
 import {
@@ -2072,13 +2071,6 @@ function GamePageContent({
     effectiveMultiplayerBoardLayout,
   );
 
-  const showOpponentWait = !watching && !startingContestActive && (
-    (waitingFor?.type === "MulliganDecision" && !waitingFor.data.pending.some((e) => e.player === playerId))
-    || (waitingFor?.type === "ChooseStartingPlayer" && !canActForWaitingState)
-  );
-  useMomentCueDialog((opponentDisconnected && !pauseReason) || lobbyProgress !== null
-    || !!bracketViolationError || showOpponentWait, overlayRootRef);
-
   return (
     <div
       // The desktop hand fan and docked preview both need the log column's width (lg:w-80).
@@ -3039,7 +3031,9 @@ function GamePageContent({
               );
             })()}
 
-          {showOpponentWait && waitingFor?.type === "MulliganDecision" && (
+          {!watching && waitingFor?.type === "MulliganDecision" &&
+            !startingContestActive &&
+            !waitingFor.data.pending.some((e) => e.player === playerId) && (
               <div className="fixed inset-0 z-50 flex items-center justify-center">
                 <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(31,41,55,0.55),rgba(2,6,23,0.92)_58%,rgba(2,6,23,0.98))]" />
                 <div className="relative text-center">
@@ -3134,7 +3128,9 @@ function GamePageContent({
               />
             )}
 
-          {showOpponentWait && waitingFor?.type === "ChooseStartingPlayer" && (
+          {!watching && waitingFor?.type === "ChooseStartingPlayer" &&
+            !startingContestActive &&
+            !canActForWaitingState && (
               <div className="fixed inset-0 z-50 flex items-center justify-center">
                 <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(31,41,55,0.55),rgba(2,6,23,0.92)_58%,rgba(2,6,23,0.98))]" />
                 <div className="relative text-center">
@@ -3300,13 +3296,10 @@ function MulliganPanel({
   // muscle-memory to engine dialogs, via the shared slide math + tab components.
   const { peeked, togglePeek, setPeeked, isNarrow, slideTransform } = useModalPeek();
   const titleId = useId();
-  const coverRef = useRef<HTMLDivElement>(null);
-  useMomentCueDialog(!peeked, coverRef);
 
   return (
     <>
     <div
-      ref={coverRef}
       className="fixed inset-0 z-50 overflow-x-hidden overflow-y-auto pl-[calc(0.5rem_+_env(safe-area-inset-left,0px))] pr-[calc(0.5rem_+_env(safe-area-inset-right,0px))] py-2 lg:pl-[calc(1rem*var(--mulligan-panel-scale)_+_env(safe-area-inset-left,0px))] lg:pr-[calc(1rem*var(--mulligan-panel-scale)_+_env(safe-area-inset-right,0px))] lg:py-[calc(1.5rem*var(--mulligan-panel-scale))]"
       data-mulligan-panel={peeked ? "peeked" : "open"}
       style={{

@@ -2,7 +2,6 @@ import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { useGameStore } from "../../stores/gameStore";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId";
 import { isWaitingForHandled } from "../../game/waitingForRegistry";
@@ -56,11 +55,10 @@ export function UnhandledWaitingForModal({
 
   // Only surface when the local player is the actor — otherwise the prompt
   // is in flight to another seat and the wait is legitimate.
-  const unhandled = waitingFor && canAct && !isWaitingForHandled(waitingFor) ? waitingFor : null;
-  useMomentCueDialog(unhandled !== null, overlayRef);
-  if (!unhandled) return null;
+  if (!waitingFor || !canAct) return null;
+  if (isWaitingForHandled(waitingFor)) return null;
 
-  const diagnostic = buildDiagnostic(unhandled);
+  const diagnostic = buildDiagnostic(waitingFor);
 
   const handleCopy = async () => {
     if (!(await copyText(diagnostic))) {
@@ -71,7 +69,7 @@ export function UnhandledWaitingForModal({
     window.setTimeout(() => setCopied(false), 2000);
   };
 
-  const reportUrl = buildReportUrl(unhandled.type, diagnostic, t);
+  const reportUrl = buildReportUrl(waitingFor.type, diagnostic, t);
 
   return (
     <FocusScope
@@ -86,7 +84,7 @@ export function UnhandledWaitingForModal({
         <div
           ref={overlayRef}
           className="fixed inset-0 z-[100] flex items-center justify-center"
-          data-unhandled-waiting-for={unhandled.type}
+          data-unhandled-waiting-for={waitingFor.type}
           onKeyDown={onKeyDown}
         >
           {/* The backdrop has no action. Keep a press on it from moving focus
@@ -110,7 +108,7 @@ export function UnhandledWaitingForModal({
             </p>
             <div className="mb-4 rounded-lg bg-black/60 p-3">
               <div className="text-[10px] uppercase tracking-wider text-gray-500">{t("unhandledWaitingFor.missingState")}</div>
-              <div className="font-mono text-sm text-amber-200">{unhandled.type}</div>
+              <div className="font-mono text-sm text-amber-200">{waitingFor.type}</div>
             </div>
             <div className="flex flex-wrap justify-end gap-3">
               <button

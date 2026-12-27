@@ -13,7 +13,6 @@ import { useOwnSeat } from "../../hooks/useOwnSeat.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { canExportAuthoritativeState, useGameStore } from "../../stores/gameStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { useMomentCueDialog } from "../../animation/momentCues.ts";
 
 import { TroubleshootingDialog } from "./TroubleshootingDialog";
 import { pressesOverHelp } from "./helpPresses.ts";
@@ -161,7 +160,6 @@ export function HelpSheet() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  useMomentCueDialog(open, panelRef);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
