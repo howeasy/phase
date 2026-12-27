@@ -22,7 +22,7 @@ import {
 } from "../momentPlacement.ts";
 
 vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({
-  useDesignationTokenArt: () => null, preloadDesignationArt: () => undefined, isArtLoaded: () => false,
+  useDesignationTokenArt: () => null, preloadDesignationArt: () => undefined, loadedDesignationArt: () => null,
 }));
 
 // The test DOM lays nothing out: an element with `data-box="left top width height"` is drawn
@@ -295,6 +295,31 @@ describe("the big emblem", () => {
     await act(async () => { animationOn(flash)!.finish(); });
     expect(flash).not.toBeInTheDocument();
     expect(badge).toBeVisible();
+  });
+
+  it("flashes a visible copy, then the seat's +N chip, never the clipped badge", () => {
+    el(`<div data-player-hud="1" data-box="100 0 260 40">
+      <div style="overflow-x:hidden" data-box="100 8 80 24">
+        <span data-designation="monarch" data-box="180 8 24 24"></span>
+      </div>
+      <button data-testid="bar-more-badges" data-box="260 8 28 24">+1</button>
+    </div>`);
+    const tab = el(`<button data-player-hud="1" data-box="0 0 80 40">
+      <span data-designation="monarch" data-box="20 8 24 24"></span>
+    </button>`);
+    el(`<div data-player-hud="2" data-box="0 50 200 40">
+      <span data-designation="monarch" data-box="20 58 24 24"></span>
+    </div>`);
+    render(<MomentCueLayer />);
+    show({ phase: "glow", badgeOnly: true });
+    const flash = () => document.querySelector('[data-moment-glow="monarch"]');
+    expect(flash()).toHaveStyle({ left: "20px", top: "8px" });
+    tab.remove();
+    drawFrame();
+    expect(flash()).toHaveStyle({ left: "262px", top: "8px" });
+    move('[data-testid="bar-more-badges"]', `${window.innerWidth} 8 28 24`);
+    drawFrame();
+    expect(flash()).toBeNull();
   });
 
   it("flashes the overflow chip when a full stack leaves no pocket and the badge is folded away", () => {
@@ -763,6 +788,29 @@ describe("a travelling cue", () => {
 });
 
 describe("big emblem placement", () => {
+  it("uses only the visible plate for rest and proxy when the life total is clipped", () => {
+    el(`<div style="overflow-x:hidden" data-box="100 0 100 40">
+      <div data-player-hud="1" data-box="50 0 200 40">
+        <span data-life-total="1" data-box="210 8 30 24">20</span>
+      </div>
+    </div>`);
+    expect(momentRestAnchor(1, false)?.box).toMatchObject({ left: 100, width: 100 });
+    expect(momentSpot(1, "monarch")).toEqual({ x: 150, y: 20, size: 24 });
+    move('[data-player-hud="1"]', "200 0 200 40");
+    expect(momentRestAnchor(1, false)).toBeNull();
+    expect(momentSpot(1, "monarch")).toBeNull();
+  });
+
+  it("reserves only visible controls and cards, clipping before the hand hover allowance", () => {
+    el(`<div style="overflow-y:hidden" data-box="0 100 300 80">
+      <button data-box="0 80 40 20"></button>
+      <div data-permanent-card data-box="50 160 60 90"></div>
+      <div data-hand-card data-box="120 180 60 90"></div>
+    </div>`);
+    expect(momentKeepsOut()).toEqual([]);
+    expect(momentTableKeepsOut()).toEqual([new DOMRect(50, 160, 60, 20)]);
+  });
+
   it("prefers the rendered header on desktop and the tab for a phone's opponent rest pocket", () => {
     const tab = el('<div data-opponent-strip><button data-player-hud="1" data-box="0 0 40 40"></button></div>').firstElementChild;
     const header = el('<div data-player-hud="1" data-box="75 40 200 60"></div>');

@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DungeonRoomView } from "../../../adapter/types.ts";
+import { preloadDesignationArt } from "../../../hooks/useDesignationTokenArt.ts";
+import { MomentArt } from "../MomentCueLabel.tsx";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { buildGameState } from "../../../test/factories/gameStateFactory.ts";
 import {
@@ -119,6 +121,27 @@ describe("HudBadges designation art", () => {
     // Load confirmed: art revealed, glyph gone.
     expect(img).not.toHaveClass("hidden");
     expect(badge).not.toHaveTextContent("👑");
+  });
+
+  it("keeps the badge glyph on image error even when the moment has its picture", async () => {
+    vi.stubGlobal("Image", class {
+      complete = true;
+      naturalWidth = 24;
+      src = "";
+    });
+    try {
+      await act(async () => { preloadDesignationArt(["monarch"]); });
+      const moment = render(<MomentArt moment="monarch" />);
+      expect(moment.container.querySelector("img")).toHaveAttribute("src", "https://img.example/token/The Monarch.jpg");
+      moment.unmount();
+      render(<MonarchBadge />);
+      const img = await screen.findByRole("presentation", { hidden: true });
+      fireEvent.error(img);
+      expect(screen.getByLabelText("Monarch")).toHaveTextContent("\u{1F451}");
+      expect(img).toHaveClass("hidden");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("falls back to the glyph while the day/night art switches", async () => {

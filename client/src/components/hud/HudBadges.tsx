@@ -24,7 +24,6 @@ import type {
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useBoundedLoopRepetitions } from "../../hooks/usePlayerDesignations.ts";
 import {
-  isArtLoaded,
   useDesignationTokenArt,
   type DesignationArtKind,
 } from "../../hooks/useDesignationTokenArt.ts";
@@ -89,7 +88,7 @@ export function DesignationArt({
   // instead of an empty shell. No `onError` handler: the fallback simply
   // stays when a load never succeeds.
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const artReady = src !== null && (loadedSrc === src || isArtLoaded(src));
+  const artReady = src !== null && loadedSrc === src;
   return (
     <>
       {artReady ? null : fallback}

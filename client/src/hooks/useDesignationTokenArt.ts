@@ -90,32 +90,28 @@ async function resolveDesignationArt(kind: DesignationArtKind): Promise<string |
   }
 }
 
-/** The last URL found per designation, so art shown for a moment does not start without its picture each time. */
-const knownArt = new Map<DesignationArtKind, string>();
-
-/** Kept so the pictures stay decoded for the rest of the page's life. */
-const warmed = new Map<string, HTMLImageElement>();
+/** Keep the moment pictures warm independently of mounted HUD badges. */
+const warmed = new Map<DesignationArtKind, HTMLImageElement>();
 
 /** Fetch these pictures before anything wants them, so a moment does not open on its glyph. */
 export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): void {
   for (const kind of kinds) {
+    if (warmed.has(kind)) continue;
     void resolveDesignationArt(kind)
       .then((url) => {
-        if (!url) return;
-        knownArt.set(kind, url);
-        if (warmed.has(url)) return;
+        if (!url || warmed.has(kind)) return;
         const image = new Image();
         image.src = url;
-        warmed.set(url, image);
+        warmed.set(kind, image);
       })
       .catch(() => undefined);
   }
 }
 
-/** Whether the preloaded picture for `url` has arrived. */
-export function isArtLoaded(url: string): boolean {
-  const image = warmed.get(url);
-  return !!image && image.complete && image.naturalWidth > 0;
+/** A moment takes its picture once, at entrance, or keeps its glyph. */
+export function loadedDesignationArt(kind: DesignationArtKind): string | null {
+  const image = warmed.get(kind);
+  return image?.complete && image.naturalWidth > 0 ? image.src : null;
 }
 
 /**
@@ -125,14 +121,16 @@ export function isArtLoaded(url: string): boolean {
  * accessible name never depends on it.
  */
 export function useDesignationTokenArt(kind: DesignationArtKind): string | null {
-  const [src, setSrc] = useState<string | null>(() => knownArt.get(kind) ?? null);
+  const [src, setSrc] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setSrc(knownArt.get(kind) ?? null);
+    setSrc(null);
     void resolveDesignationArt(kind)
       .catch(() => null)
-      .then((resolved) => { if (!cancelled) setSrc(resolved); });
+      .then((resolved) => {
+        if (!cancelled) setSrc(resolved);
+      });
     return () => {
       cancelled = true;
     };

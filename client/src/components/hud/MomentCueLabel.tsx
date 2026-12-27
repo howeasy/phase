@@ -9,7 +9,7 @@ import {
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
-import { isArtLoaded, useDesignationTokenArt } from "../../hooks/useDesignationTokenArt.ts";
+import { loadedDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
@@ -25,8 +25,7 @@ import {
  *  picture that is not loaded by then leaves the glyph, never a swap in the middle of the moment. */
 export function MomentArt({ moment }: { moment: Moment }) {
   const { art } = MOMENTS[moment];
-  const src = useDesignationTokenArt(art.token);
-  const [picture] = useState(() => (src && isArtLoaded(src) ? src : null));
+  const [picture] = useState(() => loadedDesignationArt(art.token));
   return picture
     ? <img src={picture} alt="" aria-hidden draggable={false} className="absolute inset-0 h-full w-full rounded-full object-cover" />
     : <span>{art.glyph}</span>;
@@ -97,7 +96,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       if (fixedOpponentRest.current || travelled || !handEnteredMomentPocket(place)) return;
     }
     const host = momentRestAnchor(slot, phone);
-    const anchor = host?.element.getBoundingClientRect();
+    const anchor = host?.box;
     const spot = momentSpot(slot, moment);
     const word = wordRef.current;
     if (!host || !anchor || anchor.width <= 0 || anchor.height <= 0 || !spot || !word) {
@@ -131,7 +130,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     restTargets.set(id, {
       spot: target,
       canLand: () => onBoard(target)
-        && samePlace(anchor, momentRestAnchor(slot, phone)?.element.getBoundingClientRect() ?? null)
+        && samePlace(anchor, momentRestAnchor(slot, phone)?.box ?? null)
         && (phone || momentSpot(slot, moment)?.size === spot.size)
         && !pocketCovered(next, name, phone),
     });
