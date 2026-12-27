@@ -86,10 +86,14 @@ function firstVisible(root: ParentNode, selector: string, mode: "surface" | "anc
   return null;
 }
 
-function drawnBoxes(selector: string, exclude?: (node: Element, box: DOMRect) => boolean): DOMRect[] {
+function drawnBoxes(selector: string, exclude?: (node: Element, box: DOMRect) => boolean, pocket?: BigPlacement): DOMRect[] {
   const boxes: DOMRect[] = [];
   for (const node of document.querySelectorAll(selector)) {
-    const box = clippedSurfaceRect(node);
+    const rect = node.getBoundingClientRect();
+    // During a hold, skip style and ancestor reads for controls outside the fixed box.
+    if (pocket && (rect.right <= pocket.left || rect.left >= pocket.left + pocket.width
+      || rect.bottom <= pocket.top || rect.top >= pocket.top + pocket.height)) continue;
+    const box = clippedSurfaceRect(node, "surface", rect);
     if (box && !exclude?.(node, box)) boxes.push(node.matches("[data-hand-card]") ? liftedHandBox(box) : box);
   }
   return boxes;
@@ -137,7 +141,6 @@ export function seatPlate(seat: PlayerId): HTMLElement | null {
 interface RestAnchor {
   element: HTMLElement;
   box: DOMRect;
-  tab: boolean;
   side: "bottom" | "opponent";
 }
 
@@ -149,7 +152,7 @@ export function momentRestAnchor(slot: PlayerId, phone: boolean): RestAnchor | n
   if (!seat) return null;
   const anchor = phone ? firstVisible(seat.element, "[data-hud-plate]") ?? seat : seat;
   return {
-    ...anchor, tab: seat.element.matches(OPPONENT_TABS),
+    ...anchor,
     side: seat.element.hasAttribute("data-bottom-player-hud") ? "bottom" : "opponent",
   };
 }
@@ -197,16 +200,11 @@ const hitsKeep = (box: BigBox, keep: DOMRect) =>
   box.left < keep.right + BIG_KEEP_PX && box.right > keep.left - BIG_KEEP_PX
   && box.top < keep.bottom + BIG_KEEP_PX && box.bottom > keep.top - BIG_KEEP_PX;
 
-/** Includes a hand slot that is about to be revealed by a draw. */
-export function handEnteredMomentPocket({ left, top, width, height }: BigPlacement): boolean {
-  const pocket = { left, top, right: left + width, bottom: top + height };
-  return handKeepBoxes().some((box) => hitsKeep(pocket, box));
-}
-
 /** Intersect with the viewport and each clipping ancestor before using a box as an anchor or obstacle. */
-function clippedSurfaceRect(node: Element, mode: "surface" | "anchor" | "veiled" = "surface"): DOMRect | null {
+function clippedSurfaceRect(
+  node: Element, mode: "surface" | "anchor" | "veiled" = "surface", rect = node.getBoundingClientRect(),
+): DOMRect | null {
   const includeVeiled = mode === "veiled";
-  const rect = node.getBoundingClientRect();
   let left = Math.max(0, rect.left);
   let right = Math.min(window.innerWidth, rect.right);
   let top = Math.max(0, rect.top);
@@ -248,7 +246,7 @@ function panelKeepBoxes(): DOMRect[] {
   return drawnBoxes(`${STACK_KEEPS}, ${CUE_OBSTACLES}`);
 }
 
-export function panelEnteredMomentPocket(place: BigPlacement): boolean {
+function panelEnteredMomentPocket(place: BigPlacement): boolean {
   return phoneBlockOverlaps(place, panelKeepBoxes());
 }
 
@@ -395,21 +393,12 @@ function opponentOrigin(plate: DOMRect, width: number): PocketPoint {
   return { left: Math.max(0, Math.min(left, window.innerWidth - width)), top: plate.bottom + BIG_CLEAR_PX };
 }
 
-export function pocketFits({ left, top, width, height }: BigPlacement): boolean {
+function pocketFits({ left, top, width, height }: BigPlacement): boolean {
   return left >= 0 && top >= 0 && left + width <= window.innerWidth && top + height <= window.innerHeight;
 }
 
 function withinOwnerReach(origin: PocketPoint, place: BigPlacement, edges: readonly PocketEdge[]): boolean {
   return edges.length === 0 || phoneShiftSquared(origin, place) <= (2 * place.size) ** 2;
-}
-
-/** Recheck the held pocket against the current tabs, without searching for a new one. */
-export function opponentStillOwns(place: BigPlacement, seat: PlayerId, wasTab: boolean): boolean {
-  const host = momentRestAnchor(seat, true);
-  if (!host || host.side !== "opponent" || (wasTab && !host.tab)) return false;
-  const edges = opponentPocketEdges(place, seat);
-  return pocketBelongsToOwner(place, edges) && withinOwnerReach(opponentOrigin(host.box, place.width), place, edges)
-    && !phoneBlockOverlaps(place, drawnBoxes(PHONE_CONTROLS));
 }
 
 function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefined): BigPlacement | null {
@@ -642,11 +631,20 @@ export function onBoard({ left, top, width, height, originX, originY }: BigPlace
   return clear(left + originX, top + originY) && boxClears(left, top, width, height, clear);
 }
 
-/** Check the original pocket, not whether a different one is now preferable. */
-export function pocketCovered(place: BigPlacement, name: BigSize, phone: boolean): boolean {
-  if (panelEnteredMomentPocket(place)) return true;
-  if (phone) return phoneMomentOverlaps(place, name, drawnBoxes(PHONE_CONTROLS));
-  return phoneBlockOverlaps(place, momentKeepsOut()) || phoneBlockOverlaps(place, momentTableKeepsOut());
+/** Compare with the original centre, not the last frame: small HUD reflows are harmless. */
+export function pocketStillClear(
+  place: BigPlacement, name: BigSize, slot: PlayerId, phone: boolean, original: RestAnchor,
+): boolean {
+  const host = momentRestAnchor(slot, phone);
+  if (!host || host.element !== original.element || !pocketFits(place)) return false;
+  const { box } = host;
+  const dx = box.left - original.box.left + (box.width - original.box.width) / 2;
+  const dy = box.top - original.box.top + (box.height - original.box.height) / 2;
+  if (Math.hypot(dx, dy) > place.size / 2 || panelEnteredMomentPocket(place)) return false;
+  if (phone && host.side === "opponent" && !pocketBelongsToOwner(place, opponentPocketEdges(place, slot))) return false;
+  // Ordinary cards can enter beneath a cue. Local board choices interrupt it separately.
+  const controls = drawnBoxes(phone ? `${CONTROL}, ${PHONE_CONTROLS}` : `${CONTROL}, ${DOCKED_BAR}`, undefined, place);
+  return phone ? !phoneMomentOverlaps(place, name, controls) : !phoneBlockOverlaps(place, controls);
 }
 
 /** A flight takes its target and arrival check together at launch. */

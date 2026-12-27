@@ -160,6 +160,18 @@ const label = () => document.querySelector<HTMLElement>("[data-moment-cue]");
 const emblem = () => document.querySelector<HTMLElement>("[data-moment-emblem]");
 const word = () => document.querySelector<HTMLElement>("[data-moment-word]");
 const animationOn = (target: Element | null) => animations.filter((animation) => animation.target === target).at(-1);
+async function expectInterruptedLabel() {
+  const big = label()!;
+  const style = big.getAttribute("style");
+  drawFrame();
+  expect(label()).toBe(big);
+  expect(big.getAttribute("style")).toBe(style);
+  const fade = animationOn(big)!;
+  expect(fade.duration).toBe(REDUCED_FADE_MS);
+  expect(fade.frames).toEqual([{ opacity: 0 }]);
+  await act(async () => { fade.finish(); });
+  expect(label()).toBeNull();
+}
 const commit = (state: GameState, seq: number, events: GameEvent[] = []) => act(() => {
   useGameStore.getState().commitEngineSnapshot(
     { state, seq, legalResult: buildLegalActionsResult() }, { events, presentedEvents: events },
@@ -354,16 +366,14 @@ describe("the big emblem", () => {
     expect(word()).toHaveTextContent("Monarch");
   });
 
-  it("uses the first drawn pocket, then freezes the placement", () => {
+  it("fades in the original desktop pocket when the plate moves over half an emblem without a resize", async () => {
     render(<><Plate /><MomentCueLayer /></>);
-    mount({ phase: "label" });
-    move("[data-player-hud='1']", "100 0 340 40");
-    drawFrame();
-    expect(label()).not.toBeNull();
-    const placed = label()!.getAttribute("style");
-    move("[data-player-hud='1']", "400 0 340 40");
-    drawFrame();
-    expect(label()!.getAttribute("style")).toBe(placed);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    show({});
+    move('[data-player-hud="1"]', "131 0 300 40");
+    move('[data-designation="monarch"]', "251 8 24 24");
+    await expectInterruptedLabel();
+    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "251px", top: "8px" });
   });
 
   it("does not wait for a missing badge or revive the cue when the seat appears", () => {
@@ -496,21 +506,16 @@ describe("the big emblem", () => {
       .toHaveStyle({ left: "262px", top: "8px", width: "24px" });
   });
 
-  it("clears a desktop pocket when a new hand card enters it during the label", () => {
+  it("keeps the original pocket when an ordinary hand card enters beneath it", () => {
     render(<><Plate /><MomentCueLayer /></>);
-    show({ moment: "monarch" });
+    show({});
     const rest = label()!;
-    const left = parseFloat(rest.style.left);
-    const top = parseFloat(rest.style.top);
-    const width = parseFloat(rest.style.width);
-    const height = parseFloat(rest.style.height);
-    el(`<div data-hand-card data-box="${left} ${top} ${width} ${height}"></div>`);
+    const style = rest.getAttribute("style");
+    const entrance = animationOn(rest);
+    el(`<div data-hand-card data-box="${parseFloat(rest.style.left)} ${parseFloat(rest.style.top)} 80 110"></div>`);
     drawFrame();
-    expect(word()?.style.display).not.toBe("none");
-    const newLeft = parseFloat(rest.style.left);
-    const newTop = parseFloat(rest.style.top);
-    expect(newLeft >= left + width || newLeft + parseFloat(rest.style.width) <= left
-      || newTop >= top + height || newTop + parseFloat(rest.style.height) <= top).toBe(true);
+    expect(label()?.getAttribute("style")).toBe(style);
+    expect(animationOn(rest)).toBe(entrance);
   });
 
   it("takes no taps and no focus: the badge and the target button below keep theirs", () => {
@@ -524,21 +529,13 @@ describe("the big emblem", () => {
     expect(onTarget).toHaveBeenCalledOnce();
   });
 
-  it("keeps one emblem in place as the seat switches between its tab and header", () => {
-    const board = (split: boolean) => <><Plate key="tab" as="button" />{split && <Plate key="header" />}<MomentCueLayer key="layer" /></>;
-    const view = render(board(false));
-    show({ phase: "label" });
-    const big = label()!;
-    const rest = big.getAttribute("style");
-    view.rerender(board(true));
-    settle();
-    expect(label()).toBe(big);
-    expect(label()!.getAttribute("style")).toBe(rest);
-    expect(document.querySelectorAll("[data-moment-cue]")).toHaveLength(1);
-    view.rerender(board(false));
-    settle();
-    expect(label()).toBe(big);
-    expect(animations).toHaveLength(1);
+  it("fades when a desktop header replaces the tab at the same coordinates", async () => {
+    const view = render(<><Plate as="button" /><MomentCueLayer /></>);
+    show({});
+    view.rerender(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    await expectInterruptedLabel();
+    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
   });
 
   it.each(["monarch", "initiative"] as const)("keeps the approved seat colour on the %s word border", (moment) => {
@@ -1072,7 +1069,7 @@ describe("big emblem placement", () => {
     const animation = animationOn(flight)!;
     const replace = vi.spyOn(animation.effect, "setKeyframes");
     expect(animation.frames.at(-1)?.transform).toBe("translate(139px, 634px) scale(1)");
-    move("[data-hud-plate]", "75 744 220 40");
+    move("[data-hud-plate]", "102 754 220 40");
     drawFrame();
     drawFrame();
     expect(momentRestTarget(1)).toEqual(target);
@@ -1086,20 +1083,33 @@ describe("big emblem placement", () => {
     expect(label()).toBeNull();
   });
 
-  it("moves an already resting phone label with the plate without restarting the word", () => {
+  it("ignores a small phone shift and a new adjacent badge, up to half the emblem from the original centre", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
-    el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 240 40"><div data-hud-plate data-box="75 744 220 40"></div></div>');
+    const plate = el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 220 40"></div>');
     render(<MomentCueLayer />);
-    mount({ phase: "label", moment: "initiative", from: departure(null) });
-    drawFrame();
-    expect(label()).toHaveStyle({ top: "624px" });
-    const appearance = animationOn(word());
-    expect(appearance).toBeDefined();
-    move("[data-hud-plate]", "75 734 220 40");
-    drawFrame();
-    expect(label()).toHaveStyle({ top: "614px" });
-    expect(animationOn(word())).toBe(appearance);
+    show({});
+    const entrance = animationOn(label());
+    plate.insertAdjacentHTML("beforeend", '<span data-designation="monarch" data-box="285 762 24 24"></span>');
+    for (const left of [75, 101]) {
+      plate.dataset.box = `${left} 754 220 40`;
+      drawFrame();
+      expect(label()).toHaveStyle({ left: "130px", top: "634px" });
+      expect(animationOn(label())).toBe(entrance);
+    }
+  });
+
+  it("fades in place and flashes when a battlefield button enters the held phone pocket", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    el(`<div data-bottom-player-hud data-player-hud="1" data-box="65 754 220 40">
+      <span data-designation="monarch" data-box="200 762 24 24"></span>
+    </div>`);
+    render(<MomentCueLayer />);
+    show({});
+    el('<button data-box="165 660 20 20">Attachments</button>');
+    await expectInterruptedLabel();
+    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "200px", top: "762px" });
   });
 
   it("uses the full phone size and the same offset above a plate with creatures", () => {
@@ -1317,7 +1327,7 @@ describe("big emblem placement", () => {
     expect(flash).toHaveStyle({ left: "333px", top: "110px" });
   });
 
-  it("keeps a held pocket through opponent tab reflow only while it belongs to the same seat", () => {
+  it("keeps a held pocket through opponent tab reflow only while it belongs to the same seat", async () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     el(`<div data-opponent-strip>
@@ -1336,13 +1346,12 @@ describe("big emblem placement", () => {
     move('[data-player-hud="1"]', "0 20 50 40");
     move('[data-designation="monarch"]', "13 28 24 24");
     move('[data-player-hud="2"]', "50 20 50 40");
-    drawFrame();
-    expect(label()).toBeNull();
+    await expectInterruptedLabel();
     expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "13px", top: "28px" });
     expect(hit).not.toHaveBeenCalled();
   });
 
-  it("flashes the remaining header badge when the owning phone tab disappears", () => {
+  it("flashes the remaining header badge when the owning phone tab disappears", async () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     const strip = el('<div data-opponent-strip><button data-player-hud="1" data-box="0 20 120 40"></button></div>');
@@ -1353,8 +1362,7 @@ describe("big emblem placement", () => {
     show({});
     expect(label()).toHaveStyle({ left: "15px" });
     strip.firstElementChild!.remove();
-    drawFrame();
-    expect(label()).toBeNull();
+    await expectInterruptedLabel();
     expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "28px" });
   });
 
@@ -1374,20 +1382,7 @@ describe("big emblem placement", () => {
     expect(target.canLand()).toBe(false);
   });
 
-  it("drops a desktop pocket left behind by its plate on resize", () => {
-    vi.stubGlobal("innerWidth", 1024);
-    render(<><Plate /><MomentCueLayer /></>);
-    show({});
-    expect(label()).toBeVisible();
-    vi.stubGlobal("innerWidth", 1440);
-    move('[data-player-hud="1"]', "800 0 300 40");
-    move('[data-designation="monarch"]', "900 8 24 24");
-    drawFrame();
-    expect(label()).toBeNull();
-    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "900px", top: "8px" });
-  });
-
-  it("drops a desktop label whose word would be cut off after resize", () => {
+  it("drops a desktop label whose word would be cut off after resize", async () => {
     vi.stubGlobal("innerWidth", 1200);
     el(`<div data-player-hud="1" data-box="900 0 300 40">
       <span data-designation="monarch" data-box="940 8 24 24"></span>
@@ -1396,12 +1391,11 @@ describe("big emblem placement", () => {
     show({});
     const big = label()!;
     vi.stubGlobal("innerWidth", Math.floor(parseFloat(big.style.left) + parseFloat(big.style.width)) - 1);
-    drawFrame();
-    expect(label()).toBeNull();
+    await expectInterruptedLabel();
     expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "940px", top: "8px" });
   });
 
-  it("replaces a locked opponent label with its badge flash if the stack moves over it", () => {
+  it("replaces a locked opponent label with its badge flash if the stack moves over it", async () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     el('<div data-player-hud="1" data-box="300 104 90 40"><span data-designation="monarch" data-box="333 110 24 24"></span></div>');
@@ -1410,9 +1404,7 @@ describe("big emblem placement", () => {
     expect(label()).toBeVisible();
 
     el('<div data-testid="stack-panel" data-box="0 150 390 650"><button data-box="320 160 40 30">Collapse</button></div>');
-    drawFrame();
-
-    expect(label()).toBeNull();
+    await expectInterruptedLabel();
     expect(momentRestTarget(1)).toBeNull();
     expect(document.querySelector("[data-moment-glow='monarch']")).toBeVisible();
   });

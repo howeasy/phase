@@ -101,7 +101,7 @@ function expectPhoneRest(rest: FrameSample, opponent: boolean, viewportWidth: nu
     ? Math.max(halfWidth, Math.min(centerOf(plate).x, viewportWidth - halfWidth))
     : centerOf(plate).x;
   if (!relocated) {
-    expect(centerOf(emblem).x, "the emblem follows the plate's center, clamped at the edge for an opponent").toBeCloseTo(center, 0);
+    expect(centerOf(emblem).x, "the emblem starts at the plate's center, clamped at the edge for an opponent").toBeCloseTo(center, 0);
     const gap = opponent ? emblem.top - (plate.top + plate.height) : plate.top - (word.top + word.height);
     expect(gap, "the same 12px from the plate toward the table").toBeCloseTo(12, 0);
   }
@@ -121,14 +121,12 @@ function expectPhoneHold(frames: FrameSample[], rest: FrameSample, scene: Moment
     expect(frame.emblem?.onScreen && frame.word?.onScreen, "the full cue stays visible through the hold").toBe(true);
     expect(frame.emblem!.opacity).toBeGreaterThanOrEqual(0.99);
     expect(frame.word!.opacity).toBeGreaterThanOrEqual(0.9);
-    expectPhoneRest(frame, scene.slot !== 0, viewportWidth, relocated);
-    if (scene.slot !== 0) {
-      expect(frame.emblem!.box, "the opponent emblem holds its original box").toEqual(rest.emblem!.box);
-      expect(frame.word!.box, "the opponent word holds its original box").toEqual(rest.word!.box);
-      if (scene.board.seats > 2) {
-        expect(frame.opponentTabs, "all opposing tabs are sampled").toHaveLength(scene.board.seats - 1);
-        expect(nearestOpponentTab(frame, cueBlock(frame)), "the whole cue block is closest to its owner's tab").toBe(scene.slot);
-      }
+    expectPhoneRest(frame, scene.slot !== 0, viewportWidth, relocated || frame !== rest);
+    expect(frame.emblem!.box, "the emblem holds its original box").toEqual(rest.emblem!.box);
+    expect(frame.word!.box, "the word holds its original box").toEqual(rest.word!.box);
+    if (scene.slot !== 0 && scene.board.seats > 2) {
+      expect(frame.opponentTabs, "all opposing tabs are sampled").toHaveLength(scene.board.seats - 1);
+      expect(nearestOpponentTab(frame, cueBlock(frame)), "the whole cue block is closest to its owner's tab").toBe(scene.slot);
     }
     // A label may keep its original pocket only while the stack leaves it clear.
     expectRestClear(frame, true, scene.slot !== 0);
@@ -306,10 +304,6 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
-  const arrivals = frames.flatMap(({ arrivalLayers }) => arrivalLayers);
-  for (const { cue, card, surface } of arrivals) {
-    expect(cue, `the ${surface} root layer paints below the card flight root layer`).toBeLessThan(card);
-  }
   const rest = frames[firstSteady(frames, labelledFrame(frames, expected), touch)]!;
   try {
     if (touch) {
@@ -677,6 +671,38 @@ test("a dialog opened mid-cue paints above the label and fold", async ({ page })
   expect(await cue.evaluate(layer)).toBeLessThan(await host.evaluate(layer));
 });
 
+test("a resolving permanent paints above the overlapping board emblem", async ({ page }) => {
+  // The trigger can resolve after its own card has landed. Resolve a second real spell
+  // during the hold, staging only the collision geometry, not either stacking context.
+  const scene = withWaitingSpell(MOMENT_SCENES.monarch!);
+  await openSave(page, JSON.stringify(scene.state), "auto", {
+    cardAnimationStyle: "classic", animationSpeedMultiplier: ANIMATION_SPEED,
+  }, bigMomentCards, MOMENT_ART);
+  await withHeldLabelCompletion(page, scene.kind, async () => {
+    await resolveMomentScene(page, scene);
+    const cue = page.locator('[data-moment-cue="monarch"]');
+    await expect(cue).toHaveCSS("opacity", "1");
+    const flight = '[data-board-card-flight="resolve-permanent"]:not([data-board-card-still])';
+    await expect(page.locator(flight)).toHaveCount(0);
+    const center = await cue.locator("[data-moment-emblem]").evaluate((node) => {
+      const rect = node.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    await page.addStyleTag({ content: `${flight} {
+      left: ${center.x}px !important; top: ${center.y}px !important; transform: translate(-50%, -50%) !important;
+    }` });
+    await startRecording(page, { moment: scene.kind, word: "Monarch", slot: 0, designation: "monarch", phone: false });
+    await resolveMomentScene(page, { ...scene, followUp: undefined });
+    await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some(({ arrivalLayers }) =>
+      arrivalLayers.some(({ overlaps, surface }) => overlaps && surface === "emblem")))).toBe(true);
+    const arrivals = (await stopRecording(page)).flatMap(({ arrivalLayers }) => arrivalLayers).filter(({ overlaps }) => overlaps);
+    expect(arrivals.length, "a visible card overlaps the cue").toBeGreaterThan(0);
+    for (const { cue, card, surface } of arrivals) {
+      expect(cue, `the ${surface} stacking context paints below the card portal`).toBeLessThan(card);
+    }
+  });
+});
+
 test("arrival sampling checks the visible transfer portal with and without overlap", async ({ page }) => {
   await page.setContent(`
     <div style="position:fixed; inset:0; z-index:46">
@@ -704,9 +730,13 @@ test("arrival sampling records the visible emblem and word independently", async
     <div style="position:fixed; inset:0; z-index:46">
       <div data-board-card-flight="resolve-permanent" style="position:absolute; left:60px; top:20px; width:40px; height:40px; background:blue"></div>
     </div>
-    <div data-moment-cue="monarch" style="position:fixed; inset:0; z-index:39">
-      <span data-moment-emblem style="position:absolute; left:40px; top:20px; width:40px; height:40px; background:gold"></span>
-      <span data-moment-word style="position:absolute; left:80px; top:20px; opacity:0">Monarch</span>
+    <div id="root">
+      <div data-game-board-column style="position:relative; contain:paint; height:120px; z-index:39">
+        <div data-moment-cue="monarch" style="position:fixed; inset:0; z-index:99">
+          <span data-moment-emblem style="position:absolute; left:40px; top:20px; width:40px; height:40px; background:gold"></span>
+          <span data-moment-word style="position:absolute; left:80px; top:20px; opacity:0">Monarch</span>
+        </div>
+      </div>
     </div>
   `);
   const spec = { moment: "monarch", word: "Monarch", slot: 0, designation: "monarch", phone: false };

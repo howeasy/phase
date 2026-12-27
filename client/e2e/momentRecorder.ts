@@ -134,9 +134,17 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
     const overlaps = (a: Box, b: Box) => a.left < b.left + b.width && a.left + a.width > b.left
       && a.top < b.top + b.height && a.top + a.height > b.top;
     const rootLayer = (node: Element): number => {
-      while (node.parentElement && node.parentElement !== document.body) node = node.parentElement;
-      const z = getComputedStyle(node).zIndex;
-      return z === "auto" ? 0 : Number(z);
+      // The card portal and board are separate root contexts. #root is just a wrapper;
+      // the paint-contained board column, not the cue's local z-index, competes with the portal.
+      let level = 0;
+      for (let current: Element | null = node; current && current !== document.body; current = current.parentElement) {
+        const { position, zIndex, contain } = getComputedStyle(current);
+        if (position === "fixed" || position === "sticky" || (position !== "static" && zIndex !== "auto")
+          || /\b(paint|layout|strict|content)\b/.test(contain)) {
+          level = zIndex === "auto" ? 0 : Number(zIndex);
+        }
+      }
+      return level;
     };
     const sampleDrawn = (node: HTMLElement): Drawn => {
       const box = boxOf(node);

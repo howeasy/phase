@@ -18,9 +18,8 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { isClickThroughDialog } from "../../viewmodel/dialogPrompts.ts";
 import {
-  BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  momentRouteClears, onBoard, opponentStillOwns, panelEnteredMomentPocket, placeBigMoment, placePhoneSeatMoment,
-  pocketCovered, pocketFits,
+  BIG_GAP_PX, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
+  momentRouteClears, onBoard, placeBigMoment, placePhoneSeatMoment, pocketStillClear,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -56,6 +55,12 @@ const REDUCED_IN: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
 const REDUCED_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
 const INTERRUPT: Keyframe[] = [{ opacity: 0 }];
 
+function interrupt(id: number) {
+  useMomentCues.setState(({ cues }) => ({
+    cues: cues.map((item) => item.id === id ? { ...item, badgeOnly: true } : item),
+  }));
+}
+
 /**
  * The big emblem at a player's plate: grows in, stands
  * still, then glides in one straight line into the badge's spot while its words
@@ -78,8 +83,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const wordRef = useRef<HTMLSpanElement>(null);
   const labelReduced = useRef<boolean | null>(null);
   const [place, setPlace] = useState<BigPlacement | null>(null);
-  const nameSize = useRef<{ width: number; height: number } | null>(null);
-  const held = useRef<{ phone: boolean; opponent: boolean; valid: () => boolean } | null>(null);
+  const held = useRef<(() => boolean) | null>(null);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
   const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
@@ -96,25 +100,18 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     if (!canAct || !choosing || cue.badgeOnly || cue.arrived) return;
     if (!place) return reportCuePocket(id, phase, false);
     // Latch the handoff even if the player answers before the fade ends. CueFlight owns travel.
-    useMomentCues.setState(({ cues }) => ({
-      cues: cues.map((item) => item.id === id ? { ...item, badgeOnly: true } : item),
-    }));
+    interrupt(id);
   }, [canAct, choosing, cue.badgeOnly, cue.arrived, place, id, phase]);
 
   useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
   useEachFrame(() => {
     if (cue.badgeOnly || (phase !== "travel" && phase !== "label")) return;
-    // Once launched, check the original pocket only on arrival.
-    if (phase === "travel" && place) return;
-    const flashBadge = () => flushSync(() => reportCuePocket(id, phase, false));
-    if (place && held.current) {
-      const rest = held.current;
-      if (phone !== rest.phone || !rest.valid()) {
-        flashBadge();
-        return;
-      }
-      if (rest.opponent || (!phone && (travelled || !handEnteredMomentPocket(place)))) return;
+    // CueFlight checks the same fixed pocket on arrival. Never chase a moving plate.
+    if (place) {
+      if (phase === "label" && !held.current?.()) flushSync(() => interrupt(id));
+      return;
     }
+    const flashBadge = () => flushSync(() => reportCuePocket(id, phase, false));
     const host = momentRestAnchor(slot, phone);
     const anchor = host?.box;
     const spot = momentSpot(slot, moment);
@@ -125,45 +122,23 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     }
     // Measure the intrinsic word once, before animation. Placement adds the emblem and gap
     // to these dimensions and positions their shared flex box.
-    const wordBox = nameSize.current ?? word.getBoundingClientRect();
+    const wordBox = word.getBoundingClientRect();
     if (wordBox.width <= 0 || wordBox.height <= 0) {
       flashBadge();
       return;
     }
     const name = { width: wordBox.width, height: wordBox.height };
-    const phoneOpponent = phone && host.side === "opponent";
     const next = phone ? placePhoneSeatMoment(anchor, name, host.side, slot)
       : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut(), host.side);
-    if (!next) {
+    if (!next || !onBoard(next)) {
       flashBadge();
       return;
     }
-    if (samePlace(place, next)) return;
-    const target = { x: next.left + next.originX, y: next.top + next.originY, size: next.size };
-    if (!place && !onBoard(next)) {
-      flashBadge();
-      return;
-    }
-    nameSize.current = name;
-    const viewWidth = window.innerWidth;
-    const viewHeight = window.innerHeight;
-    held.current = {
-      phone, opponent: phoneOpponent,
-      valid: () => {
-        if (phone && !phoneOpponent) return true; // The bottom label follows its plate below.
-        if (!pocketFits(next) || panelEnteredMomentPocket(next)) return false;
-        if (phoneOpponent) return opponentStillOwns(next, slot, host.tab);
-        return (viewWidth === window.innerWidth && viewHeight === window.innerHeight)
-          || (samePlace(anchor, momentRestAnchor(slot, false)?.box ?? null) && !pocketCovered(next, name, false));
-      },
-    };
+    const valid = () => pocketStillClear(next, name, slot, phone, host);
+    held.current = valid;
     restTargets.set(id, {
-      spot: target,
-      canLand: () => onBoard(next) && pocketFits(next)
-        && (!phoneOpponent || opponentStillOwns(next, slot, host.tab))
-        && samePlace(anchor, momentRestAnchor(slot, phone)?.box ?? null)
-        && (phone || momentSpot(slot, moment)?.size === spot.size)
-        && !pocketCovered(next, name, phone),
+      spot: { x: next.left + next.originX, y: next.top + next.originY, size: next.size },
+      canLand: () => onBoard(next) && valid(),
     });
     flushSync(() => setPlace(next));
   });
