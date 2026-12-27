@@ -57,7 +57,7 @@ const REDUCED_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
  * The big emblem at a player's plate: grows in, stands
  * still, then glides in one straight line into the badge's spot while its words
  * fade. A moment whose holder loses the designation fades out in place. It
- * is drawn once, on the page's top layer.
+ * is drawn once, below prompts and dialogs.
  */
 function BigMoment({ cue }: { cue: MomentCue }) {
   const { t } = useTranslation("game");
@@ -125,7 +125,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     }
     if (samePlace(place, next)) return;
     const target = { x: next.left + next.originX, y: next.top + next.originY, size: next.size };
-    if (!place && !onBoard(target)) {
+    if (!place && !onBoard(next)) {
       flashBadge();
       return;
     }
@@ -144,7 +144,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     };
     restTargets.set(id, {
       spot: target,
-      canLand: () => onBoard(target) && pocketFits(next)
+      canLand: () => onBoard(next) && pocketFits(next)
         && (!phoneOpponent || opponentStillOwns(next, slot, host.tab))
         && samePlace(anchor, momentRestAnchor(slot, phone)?.box ?? null)
         && (phone || momentSpot(slot, moment)?.size === spot.size)
@@ -171,7 +171,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const finishFold = () => finishCuePhase(id, "fold");
   const arrival = { tail: BIG_EMBLEM_MS.tail, notify: () => markCueArrived(id) };
   const appearMs = reducedAppearance ? REDUCED_FADE_MS : BIG_EMBLEM_MS.appear;
-  useCueAnimation(outerRef, visible ? (fadeWholeEmblem ? REDUCED_OUT
+  const outerAnimation = useCueAnimation(outerRef, visible ? (fadeWholeEmblem ? REDUCED_OUT
     : labelling && !travelled ? (reducedAppearance ? REDUCED_IN : GROW_FRAMES) : null) : null, {
     duration: fadeWholeEmblem ? REDUCED_FADE_MS : appearMs,
     easing: fadeWholeEmblem ? "ease-in" : EASE_APPEAR,
@@ -179,12 +179,18 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     onFinish: fadeWholeEmblem ? finishFold : labelling && !travelled ? finishLabel : undefined,
     arrival: fadeWholeEmblem ? arrival : undefined,
   });
-  useCueAnimation(wordRef, visible && !fadeWholeEmblem ? (folding ? REDUCED_OUT : travelled ? GROW_FRAMES : null) : null, {
+  const wordAnimation = useCueAnimation(wordRef, visible && !fadeWholeEmblem ? (folding ? REDUCED_OUT : travelled ? GROW_FRAMES : null) : null, {
     duration: folding ? BIG_EMBLEM_MS.wordFade : BIG_EMBLEM_MS.appear,
     easing: folding ? "linear" : EASE_APPEAR,
     endDelay: labelling ? BIG_EMBLEM_MS.hold : 0,
     onFinish: labelling && travelled ? finishLabel : undefined,
   });
+  useLayoutEffect(() => {
+    if (!labelling || !reduced || reducedAppearance) return;
+    // Drop scale in place: the existing animation still owns elapsed time and the hold.
+    const entrance = travelled ? wordAnimation : outerAnimation;
+    (entrance.current?.effect as KeyframeEffect | null)?.setKeyframes(REDUCED_IN);
+  }, [labelling, reduced, reducedAppearance, travelled, wordAnimation, outerAnimation]);
   const glideAnimation = useCueAnimation(emblemRef, glide?.frames ?? null, {
     duration: BIG_EMBLEM_MS.glide, easing: EASE_GLIDE,
     // Freeze the current transform while a replacement opacity effect finishes.

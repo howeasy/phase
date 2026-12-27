@@ -241,8 +241,10 @@ describe("the big emblem", () => {
     el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 220 40"></div>');
     render(<MomentCueLayer />);
     show({});
+    expect(hit).toHaveBeenCalledWith(175, 670);
+    hit.mockClear();
     drawFrame();
-    expect(hit).toHaveBeenCalledExactlyOnceWith(175, 670);
+    expect(hit).not.toHaveBeenCalled();
     expect(label()).toHaveStyle({ flexDirection: "column", gap: "8px", top: "634px" });
     expect(emblem()?.nextElementSibling).toBe(word());
     expect(word()).toBeVisible();
@@ -460,6 +462,27 @@ describe("the big emblem", () => {
     mount({ phase: "fold", arrived: true });
     expect(big.style.visibility).toBe("hidden");
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+  });
+
+  it.each([false, true])("drops scale without replaying the entrance or hold (after flight: %s)", (afterFlight) => {
+    const changes = new EventTarget();
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media, matches: media.includes("reduced-motion") && reduced,
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }));
+    render(<><Plate /><MomentCueLayer /></>);
+    show(afterFlight ? { from: departure({ x: 50, y: 200, size: 24 }) } : {});
+    const entrance = animationOn(afterFlight ? word() : label())!;
+    expect(entrance.frames[0]?.transform).toBe("scale(0.86)");
+    entrance.currentTime = BIG_EMBLEM_MS.appear / 2;
+    reduced = true;
+    act(() => { changes.dispatchEvent(new Event("change")); });
+    expect(entrance.frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+    expect(entrance.cancel).not.toHaveBeenCalled();
+    expect(entrance.duration + entrance.endDelay - entrance.currentTime).toBe(BIG_CUE_MS.label - BIG_EMBLEM_MS.appear / 2);
+    expect(animationOn(label())).toBe(afterFlight ? undefined : entrance);
+    expect(animationOn(word())).toBe(afterFlight ? entrance : undefined);
   });
 
   it("pauses a running glide at its current transform and fades the emblem there", () => {
@@ -815,17 +838,18 @@ describe("a travelling cue", () => {
     const endpoint = `translate(${target.x - target.size / 2}px, ${target.y - target.size / 2}px) scale(1)`;
     expect(animation.frames.at(-1)?.transform).toBe(endpoint);
 
+    hit.mockClear();
     if (change === "moved") move("[data-player-hud='1']", "400 0 300 40");
     else hit.mockReturnValueOnce(el("<div></div>"));
     drawFrame();
     expect(momentRestTarget(1)).toEqual(target);
     expect(animationOn(flight)).toBe(animation);
     expect(animation.frames.at(-1)?.transform).toBe(endpoint);
-    expect(hit).toHaveBeenCalledOnce();
+    expect(hit).not.toHaveBeenCalled();
     await act(async () => { animation.finish(); });
     drawFrame();
     drawFrame();
-    expect(hit.mock.calls).toEqual([[target.x, target.y], [target.x, target.y]]);
+    expect(hit).toHaveBeenCalledWith(target.x, target.y);
     expect(label()).toBeNull();
     const fade = animationOn(flight)!;
     expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
@@ -1165,6 +1189,7 @@ describe("big emblem placement", () => {
     render(<MomentCueLayer />);
     show({});
     expect(label()).toHaveStyle({ left: "15px" });
+    hit.mockClear();
     move('[data-player-hud="1"]', "0 20 100 40");
     drawFrame();
     expect(label()).toHaveStyle({ left: "15px" });
@@ -1174,7 +1199,7 @@ describe("big emblem placement", () => {
     drawFrame();
     expect(label()).toBeNull();
     expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "13px", top: "28px" });
-    expect(hit).toHaveBeenCalledOnce();
+    expect(hit).not.toHaveBeenCalled();
   });
 
   it("flashes the remaining header badge when the owning phone tab disappears", () => {
@@ -1267,13 +1292,26 @@ describe("big emblem placement", () => {
   });
 
 
-  it("keeps the centered spot when a card's keyword button sits beneath the phone emblem", () => {
+  it.each([
+    '<button data-keyword-badge data-box="195.7 519.265625 22 46"><span>Keywords</span></button>',
+    '<a href="#" data-box="155 588 24 22">Details</a>',
+    '<span role="button" data-box="155 588 24 22">Details</span>',
+    '<input data-box="155 588 24 22">',
+  ])("flashes only the badge for a control under the phone emblem or word: %s", (html) => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
-    el('<button data-keyword-badge data-box="195.7 519.265625 22 46" aria-label="Keywords of Twilight Prophet"></button>');
-    const plate = new DOMRect(75, 625, 240, 40);
-    const place = placePhoneSeatMoment(plate, { width: 116, height: 28 }, "bottom");
-    expect(place).toMatchObject({ left: 137, top: 505, size: 72, height: 108 });
+    el(`<div data-bottom-player-hud data-player-hud="1" data-box="75 625 240 40">
+      <span data-designation="monarch" data-box="200 633 24 24"></span>
+    </div>`);
+    const board = el(`<div data-board-grid>${html}</div>`);
+    const control = board.firstElementChild!;
+    const box = control.getBoundingClientRect();
+    hit.mockImplementation((x, y) => x >= box.left && x < box.right && y >= box.top && y < box.bottom
+      ? control.firstElementChild ?? control : board);
+    render(<MomentCueLayer />);
+    show({});
+    expect(label()).toBeNull();
+    expect(document.querySelector("[data-moment-glow='monarch']")).toBeVisible();
   });
 
   it.each([

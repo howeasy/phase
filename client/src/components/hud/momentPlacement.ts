@@ -48,7 +48,6 @@ const NAME = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
 /** Cards: table space the big emblem must not rest over. */
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card]";
-// Card markers belong to the card surface. The cue's portal takes no pointer input.
 const PHONE_CONTROLS = [
   "[data-action-button-panel]", "[data-mobile-action-right] :is(button, [role='button'])",
   "[data-testid='turn-status-line']", "[data-testid='priority-mode-chips']",
@@ -605,9 +604,22 @@ function findBigMoment(
   return bestOf(first) ?? bestOf(second);
 }
 
-/** Both cue portals are pointer-events:none, so the hit is the surface under the emblem. */
-export function onBoard({ x, y }: MomentSpot): boolean {
-  return !!document.elementFromPoint(x, y)?.closest("[data-board-grid]");
+/** Probe the resting box at placement and landing, never on every frame of the hold. */
+export function onBoard({ left, top, width, height, originX, originY }: BigPlacement): boolean {
+  const clear = (x: number, y: number) => {
+    const hit = document.elementFromPoint(left + x, top + y);
+    return !!hit?.closest("[data-board-grid]") && !hit.closest("button, a[href], [role='button'], input");
+  };
+  if (!clear(originX, originY)) return false;
+  // Sample inside both edges and at most 16px apart, including the word.
+  const columns = Math.ceil(width / 16);
+  const rows = Math.ceil(height / 16);
+  for (let row = 0; row <= rows; row++) {
+    for (let column = 0; column <= columns; column++) {
+      if (!clear(1 + column * (width - 2) / columns, 1 + row * (height - 2) / rows)) return false;
+    }
+  }
+  return true;
 }
 
 /** Check the original pocket, not whether a different one is now preferable. */

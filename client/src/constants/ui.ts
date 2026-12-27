@@ -64,11 +64,11 @@ export const GAME_Z_LAYER = {
   /** Over the stack panel, whose cards the arrows start on. */
   spellArrow: "z-[35]",
   boardOverlay: "z-[38]",
+  /** Above the board and stack, below even click-through prompts. */
+  momentCue: "z-[39]",
   dialogHost: "z-40",
   handDrag: "z-[45]",
   preventionShield: "z-[46]",
-  /** Above card flights (46) on the board; yield to a blocking DialogHost (40) even mid-cue. */
-  momentCue: "z-[47] [body:has([data-blocking-dialog])_&]:z-[39]",
   modal: "z-50",
   floatingOverlay: "z-[60]",
   mobileHeldCard: "z-[180]",

@@ -308,7 +308,7 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
   const arrivals = frames.flatMap(({ arrivalLayers }) => arrivalLayers);
   for (const { cue, card, surface } of arrivals) {
-    expect(cue, `the ${surface} root layer paints above the card flight root layer`).toBeGreaterThan(card);
+    expect(cue, `the ${surface} root layer paints below the card flight root layer`).toBeLessThan(card);
   }
   const rest = frames[firstSteady(frames, labelledFrame(frames, expected), touch)]!;
   try {
@@ -667,7 +667,8 @@ test("a dialog opened mid-cue paints above the label and fold", async ({ page })
   await withHeldLabelCompletion(page, scene.kind, async () => {
     await resolveMomentScene(page, scene);
     await expect(cue).toHaveCSS("opacity", "1");
-    expect(await cue.evaluate(layer)).toBeGreaterThan(46);
+    // Click-through prompts share the dialog layer without blocking the board.
+    expect(await cue.evaluate(layer)).toBe(39);
     await page.getByRole("button", { name: "1 enchantment on this player", exact: true }).click();
     await expect(dialog).toBeVisible();
     expect(await cue.evaluate(layer)).toBeLessThan(await host.evaluate(layer));
@@ -681,7 +682,7 @@ test("arrival sampling checks the visible transfer portal with and without overl
     <div style="position:fixed; inset:0; z-index:46">
       <div data-board-card-flight="resolve-permanent" style="position:absolute; left:60px; top:20px; width:40px; height:40px; background:blue"></div>
     </div>
-    <div style="position:fixed; inset:0; z-index:47">
+    <div style="position:fixed; inset:0; z-index:39">
       <div data-moment-flight="monarch" style="position:absolute; left:20px; top:20px; width:40px; height:40px; background:gold"></div>
     </div>
   `);
@@ -690,10 +691,10 @@ test("arrival sampling checks the visible transfer portal with and without overl
     await startRecording(page, spec);
     return (await stopRecording(page))[0]?.arrivalLayers;
   };
-  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "transfer", overlaps: false }]);
+  expect(await sampleArrival()).toEqual([{ cue: 39, card: 46, surface: "transfer", overlaps: false }]);
   const flight = page.locator("[data-moment-flight]");
   await flight.evaluate((node) => { node.style.left = "40px"; });
-  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "transfer", overlaps: true }]);
+  expect(await sampleArrival()).toEqual([{ cue: 39, card: 46, surface: "transfer", overlaps: true }]);
   await flight.evaluate((node) => { node.style.visibility = "hidden"; });
   expect(await sampleArrival()).toEqual([]);
 });
@@ -703,7 +704,7 @@ test("arrival sampling records the visible emblem and word independently", async
     <div style="position:fixed; inset:0; z-index:46">
       <div data-board-card-flight="resolve-permanent" style="position:absolute; left:60px; top:20px; width:40px; height:40px; background:blue"></div>
     </div>
-    <div data-moment-cue="monarch" style="position:fixed; inset:0; z-index:47">
+    <div data-moment-cue="monarch" style="position:fixed; inset:0; z-index:39">
       <span data-moment-emblem style="position:absolute; left:40px; top:20px; width:40px; height:40px; background:gold"></span>
       <span data-moment-word style="position:absolute; left:80px; top:20px; opacity:0">Monarch</span>
     </div>
@@ -713,11 +714,11 @@ test("arrival sampling records the visible emblem and word independently", async
     await startRecording(page, spec);
     return (await stopRecording(page))[0]?.arrivalLayers;
   };
-  expect(await sampleArrival()).toEqual([{ cue: 47, card: 46, surface: "emblem", overlaps: true }]);
+  expect(await sampleArrival()).toEqual([{ cue: 39, card: 46, surface: "emblem", overlaps: true }]);
   await page.locator("[data-moment-word]").evaluate((node) => { node.style.opacity = "1"; });
   expect(await sampleArrival()).toEqual([
-    { cue: 47, card: 46, surface: "emblem", overlaps: true },
-    { cue: 47, card: 46, surface: "word", overlaps: true },
+    { cue: 39, card: 46, surface: "emblem", overlaps: true },
+    { cue: 39, card: 46, surface: "word", overlaps: true },
   ]);
 });
 
