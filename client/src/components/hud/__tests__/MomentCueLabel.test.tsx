@@ -987,14 +987,39 @@ describe("a travelling cue", () => {
     expect(momentRouteClears({ x: 175, y: 100, size: 24 }, momentRestTarget(1)!, 1, true)).toBe(true);
   });
 
-  it.each(["data-keyword-badge", "data-status-badge", "data-attachment-control"])(
-    "opens in place rather than crossing a battlefield %s button", (mark) => {
-      el(`<div data-battlefield-row="creatures"><button ${mark} data-box="163 400 24 24">Details</button></div>`);
+  function permanentWithButton(mark: string) {
+    el(`<div data-battlefield-row="creatures">
+      <div data-permanent-card="7" data-box="155 390 80 110">
+        <button ${mark} data-box="163 400 24 24">Details</button>
+      </div>
+    </div>`);
+  }
+
+  it.each(["data-keyword-badge", "data-status-badge", "data-attachment-control", ""])(
+    "flies over a button on a permanent (%s)", (mark) => {
+      permanentWithButton(mark);
       phoneTransfer();
-      expect(document.querySelector("[data-moment-flight]")).toBeNull();
-      expect(label()).toBeVisible();
+      expect(document.querySelector("[data-moment-flight]")).toBeVisible();
     },
   );
+
+  it("only flashes the badge when the marked permanent can be chosen as an attacker", () => {
+    permanentWithButton("data-keyword-badge");
+    useGameStore.setState({ gameMode: "local", waitingFor: {
+      type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [7] },
+    } });
+    phoneTransfer();
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+    expect(label()).toBeNull();
+    expect(document.querySelector("[data-moment-glow='monarch']")).toBeVisible();
+  });
+
+  it("opens in place rather than crossing a row button outside a permanent", () => {
+    el('<div data-battlefield-row="creatures"><button data-box="163 400 24 24">Choose</button></div>');
+    phoneTransfer();
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+    expect(label()).toBeVisible();
+  });
 
   it.each([PlanechasePanel, ArchenemyPanel])("keeps the flight and resting emblem off %s content", (Panel) => {
     useGameStore.setState({ gameState: buildGameState({ derived: {
@@ -1445,7 +1470,9 @@ describe("big emblem placement", () => {
   it.each([
     // The word ends at x=240. A half-pixel overlap misses even the outermost sample.
     '<div data-library-pile="1"><button data-library-top-cast="true" data-box="239.5 590 60 84">Play</button></div>',
-    '<button data-keyword-badge data-box="195.7 519.265625 22 46"><span>Keywords</span></button>',
+    `<div data-battlefield-row="creatures"><div data-permanent-card="7">
+      <button data-keyword-badge data-box="195.7 519.265625 22 46"><span>Keywords</span></button>
+    </div></div>`,
     '<div data-battlefield-row="creatures"><button data-permanent-count="pile" data-box="155 588 24 22">×2</button></div>',
     '<a href="#" data-box="155 588 24 22">Details</a>',
     '<span role="button" data-box="155 588 24 22">Details</span>',

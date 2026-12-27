@@ -280,8 +280,8 @@ export function momentRouteClears(
     top: badge.y - badge.size / 2, bottom: badge.y + badge.size / 2,
   };
   const passThrough = (node: Element, box: DOMRect) => {
-    // Only in transit. At rest even the count on a pile needs to stay clear.
-    if (node.matches("[data-battlefield-row] button[data-permanent-count]")) return true;
+    // Only in transit. Pile counts can be siblings of the permanent rather than children.
+    if (node.matches("[data-battlefield-row] button[data-permanent-count], [data-battlefield-row] [data-permanent-card] button")) return true;
     if (departure && node.matches(`${NAME}, ${LIFE}`) && node.closest(hud) && !node.matches(CONTROL)
       && hitsKeep(departure, box)) {
       departureOnly.push(box);
