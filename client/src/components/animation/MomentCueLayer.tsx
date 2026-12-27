@@ -12,7 +12,7 @@ import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
 import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
-import { MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
+import { emblemStyle, MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
 import { momentRouteClears, momentSpot, restTargets, type MomentSpot } from "../hud/momentPlacement.ts";
 
 const glowOf = (cue: MomentCue) => `${MOMENTS[cue.moment].color}b3`;
@@ -99,7 +99,7 @@ function CueFlight({ cue }: { cue: MomentCue }) {
       ref={ref}
       data-moment-flight={cue.moment}
       className="absolute left-0 top-0 flex items-center justify-center overflow-hidden rounded-full bg-[#0b1120]"
-      style={{ width: path?.size, height: path?.size, visibility: path ? undefined : "hidden", boxShadow: `0 0 12px ${glowOf(cue)}` }}
+      style={{ ...emblemStyle(path?.size), visibility: path ? undefined : "hidden", boxShadow: `0 0 12px ${glowOf(cue)}` }}
     >
       <MomentArt moment={cue.moment} />
     </div>

@@ -22,6 +22,10 @@ import {
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
+export function emblemStyle(size: number | undefined) {
+  return { width: size, height: size, fontSize: size === undefined ? 24 : Math.round(size / 2), lineHeight: 1 };
+}
+
 /** A moment's art as a plain circle, filling its positioned parent. What it opens with stays: a
  *  picture that is not loaded by then leaves the glyph, never a swap in the middle of the moment. */
 export function MomentArt({ moment }: { moment: Moment }) {
@@ -248,9 +252,9 @@ function BigMoment({ cue }: { cue: MomentCue }) {
           <span
             ref={emblemRef}
             data-moment-emblem=""
-            className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0b1120] leading-none"
+            className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0b1120]"
             style={{
-              width: place?.size, height: place?.size, fontSize: place ? Math.round(place.size * 0.5) : 24,
+              ...emblemStyle(place?.size),
               visibility: badgeMovedDuringGlide || (fade && cue.arrived && holds) ? "hidden" : undefined,
             }}
           >
