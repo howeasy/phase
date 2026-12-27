@@ -4,17 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GameEvent, GameState } from "../../../adapter/types.ts";
 import {
   BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, REDUCED_FADE_MS, cancelMomentCues, holdMomentCues, reportCuePocket, useMomentCues,
-  type CueSlot, type Moment, type MomentCue,
+  type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
-import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildLegalActionsResult, buildPlayer, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
 import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
 import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
-import { DayNightBadge, InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
+import { InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import { BIG_STABLE_FRAMES } from "../MomentCueLabel.tsx";
 import {
@@ -123,7 +123,6 @@ afterEach(() => {
   cleanup();
   cancelMomentCues();
   document.body.replaceChildren();
-  useMomentCues.setState({ cues: [], nightFade: null });
   useGameStore.setState(useGameStore.getInitialState(), true);
   usePreferencesStore.setState(usePreferencesStore.getInitialState(), true);
   Object.defineProperty(Element.prototype, "getBoundingClientRect", original.rect);
@@ -234,23 +233,8 @@ describe("the big emblem", () => {
     expect(label()).toHaveAttribute("data-moment-cue", "monarch");
   });
 
-  it("waits for a desktop Ring pocket when every candidate covers a card", () => {
-    vi.stubGlobal("innerWidth", 1024);
-    vi.stubGlobal("innerHeight", 768);
-    render(<><Plate /><MomentCueLayer /></>);
-    const card = el('<div data-permanent-card data-box="0 40 1024 728"></div>');
-    show({ moment: "ringTemptsYou" });
-    expect(label()).toBeNull();
-    expect(useMomentCues.getState().cues).toHaveLength(1);
-    card.remove();
-    drawFrame();
-    expect(label()).toHaveAttribute("data-moment-cue", "ringTemptsYou");
-    expect(word()!.style.display).not.toBe("none");
-  });
-
-  it.each(["cityBlessing", "speedStarted"] as const)("drops %s if its pocket stays unavailable", (moment) => {
+  it.each([false, true])("drops a monarch cue if its pocket stays unavailable (phone: %s)", (phone) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    const phone = moment === "speedStarted";
     if (phone) {
       vi.stubGlobal("innerWidth", 390);
       vi.stubGlobal("innerHeight", 844);
@@ -260,13 +244,8 @@ describe("the big emblem", () => {
     const plate = el('<div data-player-hud="1" data-bottom-player-hud data-box="65 754 220 40"></div>');
     const control = phone ? el('<button data-hand-chip data-box="120 660 100 40">View full hand</button>') : null;
     render(<MomentCueLayer />);
-    if (phone) {
-      commit({ ...before, players: [before.players[0]!, buildPlayer({ id: 1, speed: 1 })] }, 2,
-        [{ type: "SpeedChanged", data: { player: 1, old_speed: null, new_speed: 1 } }]);
-    } else {
-      commit({ ...before, city_blessing: [1] }, 2, [{ type: "CityBlessingGained", data: { player_id: 1 } }]);
-    }
-    expect(useMomentCues.getState().cues[0]).toMatchObject({ moment, running: true });
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    expect(useMomentCues.getState().cues[0]).toMatchObject({ moment: "monarch", running: true });
     if (phone) settle();
     else drawFrame();
     expect(label()).toBeNull();
@@ -290,7 +269,7 @@ describe("the big emblem", () => {
 
   it("clears a desktop pocket when a new hand card enters it during the label", () => {
     render(<><Plate /><MomentCueLayer /></>);
-    show({ moment: "ringTemptsYou" });
+    show({ moment: "monarch" });
     const rest = label()!;
     const left = parseFloat(rest.style.left);
     const top = parseFloat(rest.style.top);
@@ -333,22 +312,11 @@ describe("the big emblem", () => {
     expect(animations).toHaveLength(1);
   });
 
-  it.each(["monarch", "initiative", "cityBlessing"] as const)("keeps the approved seat colour on the %s word border", (moment) => {
+  it.each(["monarch", "initiative"] as const)("keeps the approved seat colour on the %s word border", (moment) => {
     render(<><Plate /><MomentCueLayer /></>);
     show({ moment, phase: "label" });
     // seat 1 in the fixture's [0, 1] seat order
     expect(word()!.style.borderColor).toBe(SEAT_COLORS[1]);
-  });
-
-  it("fades out in place when the moment has no home badge", () => {
-    render(<><Plate /><MomentCueLayer /></>);
-    show({ moment: "dungeonCompleted", phase: "label" });
-    expect(label()).toHaveTextContent("Dungeon Completed");
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-    mount({ moment: "dungeonCompleted", phase: "fold" });
-    const fade = animationOn(emblem())!;
-    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
-    expect(fade.frames.some((frame) => "transform" in frame)).toBe(false);
   });
 
   it("fades in and out at its rest spot under reduced motion, with no movement", () => {
@@ -552,24 +520,6 @@ describe("badge visibility", () => {
     act(() => vi.advanceTimersByTime(DIALOG_SETTLE_MS));
     settle();
     expect(label()).toHaveAttribute("data-moment-cue", "monarch");
-    expect(badge).toBeVisible();
-  });
-
-  it("does not hide the badge for a day/night cue", () => {
-    render(<MomentCueLayer />);
-    mount({ slot: "table", moment: "night", running: false, phase: "flip" });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-  });
-
-  it("leaves the live day/night badge visible throughout its first emblem and handoff", () => {
-    useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
-    render(<><DayNightBadge /><MomentCueLayer /></>);
-    mount({ slot: "table", moment: "night", phase: "label" });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-    const badge = screen.getByRole("img", { name: "Night" });
-    expect(badge).toBeVisible();
-    mount({ slot: "table", moment: "night", phase: "fold", arrived: true });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
     expect(badge).toBeVisible();
   });
 });
@@ -1030,121 +980,13 @@ describe("big emblem placement", () => {
   });
 });
 
-describe("the day/night big emblem", () => {
-  it("keeps the phone hand-strip cue off a stack control that enters its pocket", () => {
-    vi.stubGlobal("innerWidth", 390);
-    vi.stubGlobal("innerHeight", 844);
-    useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
-    render(<><DayNightBadge /><MomentCueLayer /></>);
-    screen.getByRole("img", { name: "Night" }).setAttribute("data-box", "300 720 24 24");
-    el('<div data-player-hand data-box="65 754 240 40"></div>');
-    show({ slot: "table", moment: "night" });
-    const target = momentRestTarget(1)!;
-    expect(label()).toBeVisible();
-
-    el(`<div data-testid="stack-panel"><span data-stack-count data-box="${target.x - 10} ${target.y - 10} 20 20">2</span></div>`);
-    drawFrame();
-    expect(momentRestTarget(1)).toBeNull();
-    expect(label()).not.toBeVisible();
-  });
-
-  it.each([
-    { width: 390, height: 844, left: "150px", top: "634px" },
-    { width: 1280, height: 800, left: "116px", top: "682px" },
-  ])("shows the large cue above the spectator's bottom plate without a rendered hand at $width px", ({ width, height, left, top }) => {
-    vi.stubGlobal("innerWidth", width);
-    vi.stubGlobal("innerHeight", height);
-    useGameStore.setState({ gameMode: "spectate", gameState: buildGameState({ day_night: "Night" }) });
-    render(<>
-      <div data-player-hand />
-      <div data-player-hud="1" data-box="0 60 240 40" />
-      <div data-bottom-player-hud data-player-hud="0" data-box="0 744 390 50">
-        <div data-hud-plate data-box="95 754 200 40" />
-      </div>
-      <DayNightBadge />
-      <MomentCueLayer />
-    </>);
-    screen.getByRole("img", { name: "Night" }).setAttribute("data-box", "300 720 24 24");
-    show({ slot: "table", moment: "night" });
-    expect(label()).toHaveTextContent("Night");
-    expect(label()).toHaveStyle({ left, top });
-  });
-
-  it("shows the committed face while nightfall queues, then confines the old face to the decorative flip", () => {
-    useGameStore.setState({ gameState: buildGameState({ day_night: "Day" }) });
-    render(<><DayNightBadge /><MomentCueLayer /></>);
-    act(() => {
-      const night: MomentCue = {
-        id: 2, slot: "table", moment: "night", phase: "flip", previous: "Day", running: false, queuedAt: 0,
-      };
-      useMomentCues.setState({
-        cues: [{ id: 1, slot: 1, moment: "monarch", phase: "glow", running: true, queuedAt: 0 }, night],
-      });
-      useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
-    });
-    expect(screen.queryByRole("img", { name: "Day" })).toBeNull();
-    expect(screen.getByRole("img", { name: "Night" })).toHaveTextContent(/^🌙$/);
-
-    mount({ slot: "table", moment: "night", phase: "flip", previous: "Day" });
-    const badge = screen.getByRole("img", { name: "Night" });
-    expect(badge.children).toHaveLength(2);
-    expect(badge.lastElementChild).toHaveAttribute("aria-hidden", "true");
-    expect(badge.lastElementChild).toHaveTextContent("☀");
-  });
-
-  it("lays out the first Day badge as soon as the game commits it", () => {
-    useGameStore.setState({ gameState: buildGameState({ day_night: "Day" }) });
-    render(<><DayNightBadge /><MomentCueLayer /></>);
-    const firstDay = { slot: "table", moment: "day", previous: null } as const;
-    mount({ ...firstDay, phase: "flip", running: false });
-    expect(screen.getByRole("img", { name: "Day" })).toBeVisible();
-
-    mount({ ...firstDay, phase: "flip" });
-    const badge = screen.getByRole("img", { name: "Day" });
-    expect(badge).toBeVisible();
-    mount({ ...firstDay, phase: "label" });
-    expect(badge).toBeVisible();
-    mount({ ...firstDay, phase: "fold", arrived: true });
-    expect(getComputedStyle(badge).opacity).not.toBe("0");
-  });
-
-  it("takes the rendered badge when a hidden copy mounts first", () => {
-    useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
-    render(<>
-      <div className="hidden"><DayNightBadge /></div>
-      <DayNightBadge />
-    </>);
-    const badges = screen.getAllByRole("img", { name: "Night" });
-    expect(badges).toHaveLength(2);
-    badges[1].setAttribute("data-box", "800 100 24 24");
-    expect(badges[1]).toHaveClass("w-fit");
-    expect(momentSpot("table", "night")).toMatchObject({ x: 812, y: 112, size: 24 });
-  });
-
-  it("turns the badge's face while it flips, then shows the emblem above the hand strip", () => {
-    useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
-    render(<><DayNightBadge /><MomentCueLayer /></>);
-    el('<div data-player-hand data-box="260 600 400 80"></div>');
-    show({ slot: "table", moment: "night", phase: "flip", previous: "Day" });
-    const badge = screen.getByRole("img", { name: "Night" });
-    badge.setAttribute("data-box", "800 100 24 24");
-    expect(badge).toHaveTextContent("🌙☀");
-    show({ slot: "table", moment: "night", phase: "label" });
-    settle();
-    expect(screen.getByRole("img", { name: "Night" })).toHaveTextContent(/^🌙$/);
-    expect(label()).toHaveTextContent("Night");
-    expect(label()).toHaveStyle({ left: "381px", top: "474px" });
-    expect(label()).toHaveAttribute("data-form", "big");
-  });
-});
-
-describe("a label in every host that draws a seat or the table", () => {
+describe("a label in every host that draws a seat", () => {
   const seatsState = (seats: number, overrides: Partial<GameState> = {}) => buildGameState({
     players: Array.from({ length: seats }, (_, id) => buildPlayer({ id })),
     seat_order: Array.from({ length: seats }, (_, id) => id),
     ...overrides,
   });
-  const hosts: { name: string; slot: CueSlot; moment: Moment; mount: () => void }[] = [
+  const hosts: { name: string; slot: MomentCue["slot"]; moment: Moment; mount: () => void }[] = [
     {
       name: "the two-player opponent plate", slot: 1, moment: "monarch",
       mount: () => {
@@ -1166,13 +1008,6 @@ describe("a label in every host that draws a seat or the table", () => {
         render(<OpponentSeatHeader playerId={1} />);
       },
     },
-    {
-      name: "the hand strip", slot: "table", moment: "night",
-      mount: () => {
-        useGameStore.setState({ gameState: seatsState(2, { day_night: "Night" }) });
-        render(<><DayNightBadge /><div data-player-hand data-box="260 600 400 80" /></>);
-      },
-    },
   ];
 
   beforeEach(() => {
@@ -1181,25 +1016,44 @@ describe("a label in every host that draws a seat or the table", () => {
     useGameStore.setState({ gameMode: null, waitingFor: null });
   });
 
+  afterEach(() => useMultiplayerStore.setState(useMultiplayerStore.getInitialState(), true));
+
   it.each(hosts)("$name places a visible label for its slot", ({ slot, moment, mount: renderHost }) => {
     act(() => useMomentCues.setState({
       cues: [{ id: 1, slot, moment, phase: "label", running: true, queuedAt: 0 }],
     }));
     renderHost();
-    if (slot === "table") {
-      const badge = document.querySelector('[role="img"]');
-      expect(badge?.parentElement, "day/night badge host").not.toBeNull();
-      badge!.setAttribute("data-box", "800 100 24 24");
-    } else {
-      const plate = document.querySelector(`[data-player-hud="${slot}"]`);
-      expect(plate, "seat plate").not.toBeNull();
-      plate!.setAttribute("data-box", "100 20 300 40");
-    }
+    const plate = document.querySelector(`[data-player-hud="${slot}"]`);
+    expect(plate, "seat plate").not.toBeNull();
+    plate!.setAttribute("data-box", "100 20 260 40");
     render(<MomentCueLayer />);
     settle();
     const placed = document.querySelector<HTMLElement>(`[data-moment-cue="${moment}"]`);
     expect(placed, `${slot} placed its label`).not.toBeNull();
     expect(placed).toHaveAttribute("data-form", "big");
     expect(placed!.style.visibility, "visible once placed").not.toBe("hidden");
+  });
+
+  it("shows a live initiative change on the spectator's three-seat opponent strip", () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    useMultiplayerStore.setState({ activePlayerId: null, isSpectator: true });
+    useGameStore.setState({ gameMode: "spectate" });
+    const before = gameStateFactory.withPlayers(0, 1, 2).build();
+    commit(before, 1);
+    render(<><OpponentHud /><MomentCueLayer /></>);
+    const tabs = document.querySelectorAll("[data-opponent-strip] button[data-player-hud]");
+    expect(tabs).toHaveLength(2);
+    move('[data-opponent-strip] button[data-player-hud="1"]', "10 20 120 40");
+    move('[data-opponent-strip] button[data-player-hud="2"]', "160 20 120 40");
+    expect(label()).toBeNull();
+
+    commit({ ...before, initiative: 2 }, 2, [{ type: "InitiativeTaken", data: { player_id: 2 } }]);
+    settle();
+    expect(label()).toBeVisible();
+    expect(label()).toHaveTextContent("Initiative");
+    expect(label()).toHaveStyle({ left: "175px", top: "72px" });
+    expect(screen.getByRole("img", { name: "Initiative", exact: true }).closest("[data-player-hud]"))
+      .toHaveAttribute("data-player-hud", "2");
   });
 });

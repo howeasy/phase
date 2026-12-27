@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { confirmDiscardNone, discardNoneButton, dragFromHandToBoard, payIfOffered, resolveUntilLabel } from "./bigMomentActions";
-import { bigMomentCards, bigMomentState, boardState, HAND_ID } from "./bigMomentsState";
+import { resolveUntilLabel } from "./bigMomentActions";
+import { bigMomentCards, boardState } from "./bigMomentsState";
+import { MOMENT_SCENES, type MomentScene } from "./momentScenes";
 import { openOnlineFixture } from "./onlineGameFixture";
 import { openSave } from "./phoneLayoutState";
 
@@ -15,13 +16,13 @@ declare global {
 test.describe("the big moments on a desktop board", () => {
   test.use({ viewport: { width: 1280, height: 720 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 });
 
-  async function load(page: Page, scene: "initiative" | "blessing" | "blessingStack" | "night", speed = 2): Promise<void> {
-    await openSave(page, JSON.stringify(bigMomentState(scene)), "auto", { animationSpeedMultiplier: speed, spellPaymentMode: "auto" }, bigMomentCards);
+  async function load(page: Page, scene: MomentScene, speed = 2): Promise<void> {
+    await openSave(page, JSON.stringify(scene.state), "auto", { animationSpeedMultiplier: speed, spellPaymentMode: "auto" }, bigMomentCards);
     await expect(page.locator("[data-moment-cue]")).toHaveCount(0);
   }
 
   test("taking the initiative shows its label, then the label goes", async ({ page }) => {
-    await load(page, "initiative");
+    await load(page, MOMENT_SCENES.initiative!);
     // Seat 0 resolves Seasoned Dungeoneer, then its enters trigger.
     const label = await resolveUntilLabel(page, "initiative");
     await expect(label).toHaveCount(0, { timeout: 15_000 });
@@ -80,81 +81,12 @@ test.describe("the big moments on a desktop board", () => {
     await expect(atSeat(0, "initiative")).toHaveCSS("opacity", "1");
   });
 
-  test("gaining the city's blessing shows its label, then the label goes", async ({ page }) => {
-    await load(page, "blessing");
-    // Arch of Orazca is the tenth permanent; Ascend gives the city's blessing at once.
-    await dragFromHandToBoard(page, HAND_ID);
-    const label = page.locator('[data-moment-cue="cityBlessing"][data-form]');
-    await expect(label).toBeVisible({ timeout: 15_000 });
-    await expect(label).toHaveCount(0, { timeout: 15_000 });
-  });
-
-  test("nightfall shows its label and the night tint, then the label goes", async ({ page }) => {
-    await load(page, "night");
-    await expect(page.getByTestId("night-tint")).toHaveCount(0);
-    await dragFromHandToBoard(page, HAND_ID);
-    await payIfOffered(page);
-    // Into the Night holds the night cue behind its "Discard up to 2 cards" prompt.
-    const discardNone = discardNoneButton(page);
-    const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).first();
-    await expect(async () => {
-      if (await discardNone.count() === 0) await resolve.click({ timeout: 500 }).catch(() => undefined);
-      await expect(discardNone).toBeVisible({ timeout: 1_000 });
-    }).toPass({ timeout: 30_000 });
-    await confirmDiscardNone(page);
-    const label = page.locator('[data-moment-cue="night"][data-form]');
-    await expect(label).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId("night-tint")).toHaveCSS("opacity", "0.5");
-    await expect(label).toHaveCount(0, { timeout: 15_000 });
-  });
-
-  test("nightfall under Preferences waits and plays once after they close", async ({ page }) => {
-    await load(page, "night");
-    await dragFromHandToBoard(page, HAND_ID);
-    await payIfOffered(page);
-    const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).first();
-    await expect(resolve).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: "Game menu", exact: true }).click();
-    await page.getByRole("button", { name: "Settings", exact: true }).filter({ visible: true }).first().click();
-    const panel = page.locator("[data-peek-yields]");
-    await expect(panel).toBeVisible();
-    // The panel covers the button, so the press is dispatched on it directly.
-    await expect(async () => {
-      if (await resolve.count() > 0) await resolve.dispatchEvent("click");
-      await expect(resolve).toHaveCount(0, { timeout: 1_000 });
-    }).toPass({ timeout: 30_000 });
-    const discardNone = discardNoneButton(page);
-    await expect(discardNone).toBeVisible({ timeout: 15_000 });
-    const badge = page.locator('[data-designation="dayNight"][aria-label="Night"]').filter({ visible: true }).first();
-    await expect(badge).toBeVisible();
-    await expect(badge).toHaveCSS("opacity", "1");
-    const label = page.locator('[data-moment-cue="night"][data-form]');
-    await page.waitForTimeout(1_000);
-    await expect(label).toHaveCount(0);
-
-    // Answer the prompt with zero cards while Preferences are still open; the
-    // panel covers it, so the press is dispatched directly. The cue stays held.
-    await expect(discardNone).toBeEnabled({ timeout: 15_000 });
-    await discardNone.dispatchEvent("click");
-    await expect(discardNone).toHaveCount(0, { timeout: 15_000 });
-    await expect(panel).toBeVisible();
-    await page.waitForTimeout(1_000);
-    await expect(label).toHaveCount(0);
-
-    await page.keyboard.press("Escape");
-    await expect(panel).toHaveCount(0);
-    await expect(label).toBeVisible({ timeout: 15_000 });
-    await expect(label).toHaveCount(0, { timeout: 15_000 });
-    await page.waitForTimeout(1_500);
-    await expect(label).toHaveCount(0);
-  });
-
-  test("the big emblem moves in one calm movement, frame by frame", async ({ page }) => {
+  test("the monarch emblem moves in one calm movement, frame by frame", async ({ page }) => {
     test.setTimeout(120_000);
     // The engine answers in real time after the click; the stepped clock films only the cue.
     await page.clock.install();
     await page.clock.resume();
-    await load(page, "blessingStack", 1);
+    await load(page, MOMENT_SCENES.monarch!, 1);
     await page.evaluate(() => {
       const state = { on: false, time: 0 };
       const born = new WeakMap<Animation, number>();
@@ -249,10 +181,10 @@ test.describe("the big moments on a desktop board", () => {
           return value;
         };
         const plate = document.querySelector<HTMLElement>('div[data-player-hud="0"]') ?? document.querySelector<HTMLElement>('[data-player-hud="0"]');
-        const cue = document.querySelector<HTMLElement>('[data-moment-cue="cityBlessing"][data-form="big"]');
+        const cue = document.querySelector<HTMLElement>('[data-moment-cue="monarch"][data-form="big"]');
         const emblem = cue?.querySelector<HTMLElement>("[data-moment-emblem]");
         const word = cue?.querySelector<HTMLElement>("[data-moment-word]");
-        const badge = plate?.querySelector<HTMLElement>('[data-designation="cityBlessing"]');
+        const badge = plate?.querySelector<HTMLElement>('[data-designation="monarch"]');
         return {
           cue: !!cue,
           emblem: emblem ? { ...boxOf(emblem)!, opacity: round(effectiveOpacity(emblem)) } : null,
@@ -281,7 +213,7 @@ test.describe("the big moments on a desktop board", () => {
         if (!sawCue) {
           // No WAAPI progress: even an entire label+fold of JS time cannot hand off.
           await page.clock.runFor(2_000);
-          await expect(page.locator('[data-moment-cue="cityBlessing"]')).toHaveAttribute("data-moment-phase", "label");
+          await expect(page.locator('[data-moment-cue="monarch"]')).toHaveAttribute("data-moment-phase", "label");
         }
         sawCue = true;
         lastCueTime = time;
@@ -290,7 +222,7 @@ test.describe("the big moments on a desktop board", () => {
       if (!sawCue) await page.waitForTimeout(12);
       else if (frame % 3 === 0) await page.waitForTimeout(4);
     }
-    expect(sawCue, "the blessing cue showed").toBe(true);
+    expect(sawCue, "the monarch cue showed").toBe(true);
     expect(samples.at(-1)!.cue, "the cue ended").toBe(false);
 
     const center = (box: Box) => ({ x: box.left + box.width / 2, y: box.top + box.height / 2 });

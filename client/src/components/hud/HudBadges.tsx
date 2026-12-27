@@ -6,7 +6,6 @@ import { HordeRulesPopover } from "./HordeRulesPopover.tsx";
 import { DungeonMapPopover } from "./DungeonMapPopover.tsx";
 import { RingBenefitsPopover } from "./RingBenefitsPopover.tsx";
 import { ManaFontIcon } from "../icons/ManaFontIcon.tsx";
-import { useTableMomentCue } from "../../animation/momentCues.ts";
 import { GameplayTooltip, type TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import type {
   DungeonRoomView,
@@ -25,6 +24,7 @@ import type {
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useBoundedLoopRepetitions } from "../../hooks/usePlayerDesignations.ts";
 import {
+  isArtLoaded,
   useDesignationTokenArt,
   type DesignationArtKind,
 } from "../../hooks/useDesignationTokenArt.ts";
@@ -89,7 +89,7 @@ export function DesignationArt({
   // instead of an empty shell. No `onError` handler: the fallback simply
   // stays when a load never succeeds.
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const artReady = src !== null && loadedSrc === src;
+  const artReady = src !== null && (loadedSrc === src || isArtLoaded(src));
   return (
     <>
       {artReady ? null : fallback}
@@ -100,10 +100,6 @@ export function DesignationArt({
           aria-hidden
           draggable={false}
           className={artReady ? className : "hidden"}
-          // An image the browser already holds shows at once, without a flash of the glyph.
-          ref={(img) => {
-            if (img?.complete && img.naturalWidth > 0) setLoadedSrc(src);
-          }}
           onLoad={() => setLoadedSrc(src)}
         />
       )}
@@ -175,7 +171,6 @@ export function CityBlessingBadge({ touch }: BadgeTouchProps) {
     <BadgeTip text={t("badges.cityBlessingTooltip")} touch={touch}>
       <span
         role="img"
-        data-designation="cityBlessing"
         aria-label={t("badges.cityBlessing")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-yellow-400 ring-yellow-200/80 shadow-[0_0_14px_rgba(250,204,21,0.6)]"
       >
@@ -195,69 +190,48 @@ export function CityBlessingBadge({ touch }: BadgeTouchProps) {
 }
 
 /**
- * Game-global day/night indicator (CR 731). The badge self-hides
+ * Game-global day/night indicator (CR 731). Unlike the per-player badges
+ * above, this reads `gameState.day_night` directly — day/night is a shared
+ * designation, so it mounts once in the action rail, not per HUD. Self-hides
  * when neither is in effect. Art is the matching face of the MID Day //
  * Night token; the sun/moon glyph covers loading and offline.
  */
 export function DayNightBadge() {
   const { t } = useTranslation("game");
   const dayNight = useGameStore((s) => s.gameState?.day_night ?? null);
-  const cue = useTableMomentCue();
   if (dayNight == null) return null;
   const isDay = dayNight === "Day";
-  const flip = cue?.running && cue.phase === "flip" && cue.previous ? cue : null;
-  const flippingToLive = flip && (flip.moment === "day") === isDay;
   return (
     <BadgeTip text={isDay ? t("badges.dayTooltip") : t("badges.nightTooltip")} touch="toggle">
-      <span role="img" data-designation="dayNight" aria-label={isDay ? t("badges.day") : t("badges.night")} className="relative inline-flex w-fit shrink-0">
-        <DayNightFace isDay={isDay} turn={flippingToLive ? "in" : undefined} hidden={!!flip && !flippingToLive} />
-        {flip && (
-          <span aria-hidden className="pointer-events-none absolute inset-0">
-            {!flippingToLive && <DayNightFace isDay={flip.moment === "day"} turn="in" />}
-            <span className="absolute inset-0"><DayNightFace isDay={flip.previous === "Day"} turn="out" /></span>
-          </span>
-        )}
+      <span
+        role="img"
+        aria-label={isDay ? t("badges.day") : t("badges.night")}
+        className={`relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 ${
+          isDay
+            ? "bg-amber-300 ring-amber-100 shadow-[0_0_14px_rgba(252,211,77,0.6)]"
+            : "bg-slate-800 ring-slate-400/60 shadow-[0_0_14px_rgba(148,163,184,0.45)]"
+        }`}
+      >
+        <span
+          aria-hidden
+          className={`absolute inset-0 rounded-full ${
+            isDay
+              ? "bg-[radial-gradient(circle_at_50%_40%,rgba(255,255,255,0.95)_0_18%,transparent_22%),linear-gradient(135deg,#fefce8_0%,#fbbf24_42%,#92400e_100%)]"
+              : "bg-[radial-gradient(circle_at_68%_28%,rgba(226,232,240,0.9)_0_8%,transparent_10%),radial-gradient(circle_at_30%_70%,rgba(148,163,184,0.5)_0_6%,transparent_8%),linear-gradient(135deg,#1e293b_0%,#020617_100%)]"
+          }`}
+        />
+        <DesignationArt
+          art={isDay ? "day" : "night"}
+          fallback={
+            <span
+              className={`relative drop-shadow-[0_1px_1px_rgba(0,0,0,${isDay ? "0.4" : "0.6"})]`}
+            >
+              {isDay ? "☀" : "🌙"}
+            </span>
+          }
+        />
       </span>
     </BadgeTip>
-  );
-}
-
-/** Each face turns for half of the flip, one after the other. */
-const FACE_TURN = {
-  in: "scaleX(max(0, calc(2 * var(--moment-flip, 0) - 1)))",
-  out: "scaleX(max(0, calc(1 - 2 * var(--moment-flip, 0))))",
-};
-
-/** One side of the day/night badge, turning into or out of view while the badge flips. */
-function DayNightFace({ isDay, turn, hidden }: { isDay: boolean; turn?: "in" | "out"; hidden?: boolean }) {
-  return (
-    <span
-      style={{ transform: turn && FACE_TURN[turn], visibility: hidden ? "hidden" : undefined }}
-      className={`relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 ${
-        isDay
-          ? "bg-amber-300 ring-amber-100 shadow-[0_0_14px_rgba(252,211,77,0.6)]"
-          : "bg-slate-800 ring-slate-400/60 shadow-[0_0_14px_rgba(148,163,184,0.45)]"
-      }`}
-    >
-      <span
-        aria-hidden
-        className={`absolute inset-0 rounded-full ${
-          isDay
-            ? "bg-[radial-gradient(circle_at_50%_40%,rgba(255,255,255,0.95)_0_18%,transparent_22%),linear-gradient(135deg,#fefce8_0%,#fbbf24_42%,#92400e_100%)]"
-            : "bg-[radial-gradient(circle_at_68%_28%,rgba(226,232,240,0.9)_0_8%,transparent_10%),radial-gradient(circle_at_30%_70%,rgba(148,163,184,0.5)_0_6%,transparent_8%),linear-gradient(135deg,#1e293b_0%,#020617_100%)]"
-        }`}
-      />
-      <DesignationArt
-        art={isDay ? "day" : "night"}
-        fallback={
-          <span
-            className={`relative drop-shadow-[0_1px_1px_rgba(0,0,0,${isDay ? "0.4" : "0.6"})]`}
-          >
-            {isDay ? "☀" : "🌙"}
-          </span>
-        }
-      />
-    </span>
   );
 }
 
@@ -267,7 +241,6 @@ export function EnduringStoryBadge({ touch }: BadgeTouchProps) {
     <BadgeTip text={t("badges.enduringStoryTooltip")} touch={touch}>
       <span
         role="img"
-        data-designation="enduringStory"
         aria-label={t("badges.enduringStory")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-indigo-500 ring-indigo-200/80 shadow-[0_0_14px_rgba(99,102,241,0.55)]"
       >
@@ -549,7 +522,6 @@ export function CounterBadge({ kind, value, ringBearerName, touch }: CounterBadg
     <BadgeTip text={t("badges.speedTooltip", { value })} touch={touch}>
       <span
         role="img"
-        data-designation="speed"
         aria-label={t("badges.speedAriaLabel", { value })}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px] px-1 text-[11px] font-black leading-none tabular-nums text-white ring-1 ring-slate-100/60 shadow-[0_0_10px_rgba(226,232,240,0.22)]"
       >
@@ -836,7 +808,6 @@ function RingChip({
     <span
       ref={chipRef}
       role="img"
-      data-designation="ring"
       aria-label={ariaLabel}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}

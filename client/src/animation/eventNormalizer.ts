@@ -93,14 +93,12 @@ const NON_VISUAL_EVENTS = new Set([
   // Shown by the moment cues (`momentCues.ts`), which the game never waits for.
   "MonarchChanged",
   "InitiativeTaken",
-  "CityBlessingGained",
-  "DayNightChanged",
 ]);
 
 /** Skipped events that nevertheless keep what follows out of the beats before them. */
 const BEAT_ENDING_SILENT_EVENTS = new Set([
   "PhaseChanged", "PhaseChangedFor", "ManaAbilityProduced", "TappedForMana",
-  "MonarchChanged", "InitiativeTaken", "CityBlessingGained", "DayNightChanged",
+  "MonarchChanged", "InitiativeTaken",
 ]);
 
 /** Whether an event produces no visual output. CR 605.3b: a mana ability's

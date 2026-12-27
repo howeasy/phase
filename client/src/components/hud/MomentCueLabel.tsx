@@ -16,8 +16,8 @@ import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
-  BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentPocketOverlaps, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  phoneTableMomentBlocked, placeBigMoment, placeClearBigMoment, placePhoneSeatMoment, placeTableMoment, placeTableMomentAtPlate,
+  BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
+  placeBigMoment, placePhoneSeatMoment,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -25,7 +25,7 @@ import {
  *  picture that is not loaded by then leaves the glyph, never a swap in the middle of the moment. */
 export function MomentArt({ moment }: { moment: Moment }) {
   const { art } = MOMENTS[moment];
-  const src = useDesignationTokenArt(art.token ?? null);
+  const src = useDesignationTokenArt(art.token);
   const [picture] = useState(() => (src && isArtLoaded(src) ? src : null));
   return picture
     ? <img src={picture} alt="" aria-hidden draggable={false} className="absolute inset-0 h-full w-full rounded-full object-cover" />
@@ -38,8 +38,6 @@ export function SeatMomentLabel({ cue }: { cue: MomentCue }) {
   return <BigMoment key={cue.id} cue={cue} />;
 }
 
-/** Day and night belong to no seat, so their word has the night badge's colour. */
-const TABLE_COLOR = "#94a3b8";
 const EASE_SOFT = "cubic-bezier(.22,1,.36,1)";
 const EASE_APPEAR = "cubic-bezier(.42,0,.58,1)";
 const EASE_GLIDE = "cubic-bezier(.4,0,.2,1)";
@@ -57,10 +55,10 @@ const sameRect = (a: DOMRect, b: DOMRect) =>
   && Math.abs(a.width - b.width) <= 0.5 && Math.abs(a.height - b.height) <= 0.5;
 
 /**
- * The big emblem at a player's plate or the hand strip: grows in, stands
+ * The big emblem at a player's plate: grows in, stands
  * still, then glides in one straight line into the badge's spot while its words
- * fade. A moment with no home badge fades out where it stands instead. It is
- * drawn once, on the page's top layer.
+ * fade. A moment whose holder loses the designation fades out in place. It
+ * is drawn once, on the page's top layer.
  */
 function BigMoment({ cue }: { cue: MomentCue }) {
   const { t } = useTranslation("game");
@@ -68,10 +66,10 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const { id, slot, moment, phase } = cue;
   const phone = useIsPhoneScreen();
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const seatColor = useSeatColor(slot === "table" ? null : slot);
+  const seatColor = useSeatColor(slot);
   const holds = useGameStore((state) => {
     const game = state.gameState;
-    return game ? slot === "table" || spec.holds(game, slot, moment) : false;
+    return game !== null && spec.holder(game) === slot;
   });
   const outerRef = useRef<HTMLDivElement>(null);
   const emblemRef = useRef<HTMLSpanElement>(null);
@@ -83,7 +81,6 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const fixedOpponentRest = useRef(false);
   const followsPlate = useRef(false);
   const stable = useRef<{ anchor: HTMLElement; rect: DOMRect; count: number } | null>(null);
-  const blockedRingGeometry = useRef<string | null>(null);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
   const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
@@ -98,10 +95,9 @@ function BigMoment({ cue }: { cue: MomentCue }) {
 
   useEachFrame(() => {
     if (folding || fixedOpponentRest.current) return;
-    const clearRing = !phone && moment === "ringTemptsYou";
-    if (place && !blocked && !phone && !followsPlate.current && !clearRing) {
+    if (place && !blocked && !phone && !followsPlate.current) {
       // Keep the desktop flight and its handoff on one endpoint.
-      if (slot === "table" || phase !== "label" || travelled || !handEnteredMomentPocket(place)) return;
+      if (phase !== "label" || travelled || !handEnteredMomentPocket(place)) return;
     }
     const blockPocket = () => {
       stable.current = null;
@@ -120,8 +116,6 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       stable.current = { anchor: host.element, rect: anchor, count };
       if (count < BIG_STABLE_FRAMES) return;
     }
-    const ring = clearRing ? { keeps: momentKeepsOut(), table: momentTableKeepsOut(true) } : null;
-    if (ring && place && !blocked && !momentPocketOverlaps(place, [anchor, ...ring.keeps, ...ring.table])) return;
     const spot = momentSpot(slot, moment);
     const word = wordRef.current;
     if (!spot || !word) {
@@ -133,20 +127,9 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const wordBox = nameSize.current ?? word.getBoundingClientRect();
     if (wordBox.width <= 0 || wordBox.height <= 0) return;
     const name = { width: wordBox.width, height: wordBox.height };
-    // The search is only needed again when the available space has changed.
-    const ringGeometry = ring && JSON.stringify([window.innerWidth, window.innerHeight, spot, name,
-      ...[anchor, ...ring.keeps, ...ring.table].map(({ left, top, width, height }) => [left, top, width, height])]);
-    if (ringGeometry && ringGeometry === blockedRingGeometry.current) return;
     const phoneOpponent = phone && host.side === "opponent";
-    const candidate = host.side === "hand"
-      ? (place && !followsPlate.current ? place : placeTableMoment(spot, anchor, name, phone))
-      : slot === "table" ? placeTableMomentAtPlate(spot, anchor, name, phone)
-      : phone ? placePhoneSeatMoment(anchor, name, host.side, slot)
-      : ring ? placeClearBigMoment(spot, anchor, name, ring.keeps, ring.table)
+    const next = phone ? placePhoneSeatMoment(anchor, name, host.side, slot)
       : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut(), host.side);
-    const stackBlocked = phone && host.side === "hand" && candidate !== null && phoneTableMomentBlocked(candidate, name);
-    const next = stackBlocked ? null : candidate;
-    blockedRingGeometry.current = next ? null : ringGeometry;
     if (!next) {
       restTargets.delete(id);
       if (place && !blocked) flushSync(() => setBlocked(true));
@@ -155,7 +138,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     nameSize.current = name;
     // This also fixes the incoming flight's endpoint before it launches.
     fixedOpponentRest.current = phoneOpponent;
-    followsPlate.current = host.side !== "hand" && (phone || slot === "table");
+    followsPlate.current = phone;
     const settled = place && samePlace(place, next) ? place : next;
     restTargets.set(id, { x: settled.left + settled.originX, y: settled.top + settled.originY, size: settled.size });
     if (settled !== place || blocked) flushSync(() => {
@@ -218,7 +201,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       return;
     }
     if (holds && glide) return;
-    const spot = spec.home && holds ? momentSpot(slot, moment) : null;
+    const spot = holds ? momentSpot(slot, moment) : null;
     if (!spot) {
       const left = Math.max(0, BIG_EMBLEM_MS.glide - Number(glideAnimation.current?.currentTime ?? 0));
       const duration = Math.min(REDUCED_FADE_MS, left);
@@ -234,7 +217,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
         { transform: `translate(${dx}px, ${dy}px) scale(${spot.size / place.size})` },
       ],
     });
-  }, [folding, reducedFold, place, fade, cue.arrived, holds, glide, glideAnimation, slot, moment, spec]);
+  }, [folding, reducedFold, place, fade, cue.arrived, holds, glide, glideAnimation, slot, moment]);
 
   return createPortal(
         <div
@@ -271,9 +254,9 @@ function BigMoment({ cue }: { cue: MomentCue }) {
             ref={wordRef}
             data-moment-word=""
             className="w-max shrink-0 rounded-[10px] border bg-[#0b1120] px-2.5 py-1.5 text-[14px] font-bold leading-none whitespace-nowrap text-slate-50"
-            style={{ borderColor: slot === "table" ? TABLE_COLOR : seatColor, display: place && !place.showName ? "none" : undefined }}
+            style={{ borderColor: seatColor, display: place && !place.showName ? "none" : undefined }}
           >
-            {t(spec.word, { level: cue.level })}
+            {t(spec.word)}
           </span>
         </div>,
         document.body,

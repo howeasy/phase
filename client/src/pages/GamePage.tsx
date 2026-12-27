@@ -2783,7 +2783,7 @@ function GamePageContent({
           <AnimationOverlay containerRef={containerRef} />
           {/* Committed triggered-ability tags on their battlefield sources */}
           <TriggerTagLayer />
-          {/* Monarch, initiative, city's blessing and day/night changes */}
+          {/* Monarch and initiative changes */}
           <MomentCueLayer />
           {/* Transformed and turned-face-up cards turning over on the board */}
           <CardTurnLayer />

@@ -4,7 +4,6 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
-import { BattlefieldBackground } from "../../components/board/BattlefieldBackground.tsx";
 import { ChoiceOverlay } from "../../components/modal/ChoiceOverlay.tsx";
 import { DialogHost } from "../../components/modal/DialogHost.tsx";
 import { DialogShell } from "../../components/modal/DialogShell.tsx";
@@ -16,33 +15,24 @@ import {
   buildGameState, buildLegalActionsResult, buildPlayer, waitingForFactory,
 } from "../../test/factories/gameStateFactory.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, startMomentCues, useMomentCueHeld, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, startMomentCues, useMomentCues,
 } from "../momentCues.ts";
 import { finishCueTravel, placeCueGlow, placeCueLabel, startTestCueRenderer } from "./momentCueTestRenderer.ts";
 import { ModalPanelShell } from "../../components/ui/ModalPanelShell.tsx";
 
 const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
 const initiative = (player_id: PlayerId): GameEvent => ({ type: "InitiativeTaken", data: { player_id } });
-const blessing = (player_id: PlayerId): GameEvent => ({ type: "CityBlessingGained", data: { player_id } });
-const dayNight = (new_state: "Day" | "Night"): GameEvent => ({ type: "DayNightChanged", data: { new_state } });
 
 const SEATS = [0, 1, 2, 3];
 const board = (overrides: Partial<GameState> = {}) => buildGameState({
   players: SEATS.map((id) => buildPlayer({ id })),
   seat_order: SEATS,
-  day_night: "Day",
   ...overrides,
 });
 const DISCARD = waitingForFactory.discardChoice().build();
-/** The table's flip, then an unplaced label's placement window, which drops the cue. */
-function playTableCue() {
-  vi.advanceTimersByTime(CUE_PHASE_MS.flip);
-  placeCueLabel(cues()[0].id);
-  vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
-}
 const seatLabel = () => {
   for (const cue of useMomentCues.getState().cues) {
-    if (cue.running && cue.slot !== "table" && cue.phase === "label" && !cue.armed) placeCueLabel(cue.id);
+    if (cue.running && cue.phase === "label" && !cue.armed) placeCueLabel(cue.id);
   }
 };
 
@@ -113,7 +103,7 @@ beforeEach(() => {
     removeEventListener: () => {},
   }));
   usePreferencesStore.setState(preferences, true);
-  usePreferencesStore.setState({ animationSpeedMultiplier: 1, boardBackground: "plain_slate" });
+  usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
   useGameStore.setState(useGameStore.getInitialState(), true);
   useUiStore.setState(useUiStore.getInitialState(), true);
   seq = 0;
@@ -137,66 +127,23 @@ afterEach(() => {
 });
 
 describe("waiting for dialogs", () => {
-  it("holds cues and the night look while a DialogShell is open, then plays after 250 ms", () => {
-    render(<BattlefieldBackground />);
+  it("holds a monarch cue from the update that opens the dialog, then plays after 250 ms", () => {
     const dialog = render(<PromptHarness />);
-    setPrompt(true);
-    play([dayNight("Night")], { day_night: "Night" });
-
+    play([monarch(1)], { monarch: 1, waiting_for: DISCARD });
+    vi.advanceTimersByTime(500);
     expect(shown()).toEqual([]);
-    expect(useMomentCues.getState().nightFade).toBeNull();
-    expect(screen.queryByTestId("night-tint")).toBeNull();
 
     dialog.unmount();
     vi.advanceTimersByTime(DIALOG_SETTLE_MS - 1);
     expect(shown()).toEqual([]);
-    expect(screen.queryByTestId("night-tint")).toBeNull();
-
-    act(() => { vi.advanceTimersByTime(1); });
-    expect(shown()).toEqual([["table", "night", "flip"]]);
-    expect(useMomentCues.getState().nightFade).not.toBeNull();
-    expect(screen.queryByTestId("night-tint")).not.toBeNull();
-  });
-
-  it("shows no night tint when night falls from no day/night behind a dialog", () => {
-    commit(board({ day_night: null }), []);
-    render(<BattlefieldBackground />);
-    render(<PromptHarness />);
-    setPrompt(true);
-    play([dayNight("Night")], { day_night: "Night" });
-
-    expect(shown()).toEqual([]);
-    expect(useMomentCues.getState().nightFade).toBeNull();
-    expect(screen.queryByTestId("night-tint")).toBeNull();
-
-    setPrompt(false);
-    act(() => { vi.advanceTimersByTime(DIALOG_SETTLE_MS); });
-    expect(shown()).toEqual([["table", "night", "flip"]]);
-    expect(screen.queryByTestId("night-tint")).not.toBeNull();
-  });
-
-  it("holds a nightfall from the same update that opens the dialog", () => {
-    render(<BattlefieldBackground />);
-    render(<PromptHarness />);
-    play([dayNight("Night")], { day_night: "Night", waiting_for: DISCARD });
-
-    expect(shown()).toEqual([]);
-    expect(useMomentCues.getState().nightFade).toBeNull();
-    expect(screen.queryByTestId("night-tint")).toBeNull();
-    vi.advanceTimersByTime(500);
-    expect(shown()).toEqual([]);
-    expect(screen.queryByTestId("night-tint")).toBeNull();
-
-    setPrompt(false);
-    act(() => { vi.advanceTimersByTime(DIALOG_SETTLE_MS); });
-    expect(shown()).toEqual([["table", "night", "flip"]]);
-    expect(screen.queryByTestId("night-tint")).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
   });
 
   it("waits again when another dialog opens inside the 250 ms gap", () => {
     render(<PromptHarness />);
     setPrompt(true);
-    play([dayNight("Night")], { day_night: "Night" });
+    play([monarch(1)], { monarch: 1 });
     setPrompt(false);
     vi.advanceTimersByTime(200);
     expect(shown()).toEqual([]);
@@ -204,26 +151,24 @@ describe("waiting for dialogs", () => {
     setPrompt(true);
     vi.advanceTimersByTime(300);
     expect(shown()).toEqual([]);
-    expect(useMomentCues.getState().nightFade).toBeNull();
 
     setPrompt(false);
     vi.advanceTimersByTime(DIALOG_SETTLE_MS - 1);
     expect(shown()).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(shown()).toEqual([["table", "night", "flip"]]);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
   });
 
   it("counts a peeked-away ChoiceOverlay as closed", () => {
     render(<PromptHarness shell="choice" />);
     setPrompt(true);
-    play([dayNight("Night")], { day_night: "Night" });
+    play([monarch(1)], { monarch: 1 });
     expect(shown()).toEqual([]);
 
     fireEvent.click(screen.getByLabelText("Move dialog out of the way"));
     expect(screen.getByLabelText("Restore dialog")).toBeInTheDocument();
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    expect(shown()).toEqual([["table", "night", "flip"]]);
-    expect(useMomentCues.getState().nightFade).not.toBeNull();
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
   });
 });
 
@@ -238,7 +183,7 @@ describe("only what still holds after the wait", () => {
 
     render(<PromptHarness />);
     setPrompt(true);
-    play([monarch(1), blessing(2), initiative(1)], { monarch: 1, initiative: 1, city_blessing: [2] });
+    play([monarch(1), initiative(1)], { monarch: 1, initiative: 1 });
     play([monarch(2), initiative(2)], { monarch: 2, initiative: 2 });
     expect(shown()).toEqual([]);
 
@@ -253,84 +198,40 @@ describe("only what still holds after the wait", () => {
     vi.advanceTimersByTime(BIG_CUE_MS.label);
     expect(shown()).toEqual([[2, "monarch", "fold"]]);
     vi.advanceTimersByTime(BIG_CUE_MS.fold);
-    expect(shown()).toEqual([[2, "cityBlessing", "glow"]]);
-    placeCueGlow(cues()[0].id);
-    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
     expect(shown()).toEqual([[2, "initiative", "glow"]]);
     placeCueGlow(cues()[0].id);
     vi.advanceTimersByTime(CUE_PHASE_MS.glow);
     expect(cues()).toEqual([]);
   });
 
-  it("plays both table transitions and suppresses a designation that returns to its original holder", () => {
-    commit(board({ monarch: 0 }), [monarch(0)]);
-    seatLabel();
-    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
-
+  it("suppresses a designation that returns to its original holder while a dialog is open", () => {
+    commit(board({ monarch: 0 }));
     render(<PromptHarness />);
     setPrompt(true);
-    play([dayNight("Night"), monarch(1)], { day_night: "Night", monarch: 1 });
-    play([dayNight("Day"), monarch(0)], { day_night: "Day", monarch: 0 });
+    play([monarch(1), initiative(2)], { monarch: 1, initiative: 2 });
+    play([monarch(0)], { monarch: 0 });
     expect(shown()).toEqual([]);
 
     setPrompt(false);
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    expect(shown()).toEqual([["table", "night", "flip"]]);
-    playTableCue();
-    expect(shown()).toEqual([["table", "day", "glow"]]);
-    placeCueGlow(cues()[0].id);
-    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
-    expect(cues()).toEqual([]);
+    expect(shown()).toEqual([[2, "initiative", "label"]]);
+    expect(cues()).toHaveLength(1);
   });
 
-  it.each([["monarch", monarch], ["initiative", initiative]] as const)("drops a same-holder %s repeat before playing the next cue", (moment, event) => {
+  it.each([
+    ["monarch", monarch, "initiative", initiative],
+    ["initiative", initiative, "monarch", monarch],
+  ] as const)("drops a same-holder %s repeat before playing the next cue", (moment, event, other, next) => {
     commit(board({ [moment]: 1 }));
     render(<PromptHarness />);
     setPrompt(true);
-    play([event(1), dayNight("Night")], { day_night: "Night" });
+    play([event(1), next(2)], { [other]: 2 });
     expect(shown()).toEqual([]);
 
     setPrompt(false);
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    expect(shown()).toEqual([["table", "night", "flip"]]);
-    expect(cues().map((cue) => cue.moment)).toEqual(["night"]);
-  });
-
-  it("plays each Ring, dungeon and speed event in order after a dialog", () => {
-    commit(board({ players: SEATS.map((id) => buildPlayer({ id, speed: id === 1 ? 1 : undefined })) }));
-    render(<PromptHarness />);
-    setPrompt(true);
-    play([
-      { type: "RingTemptsYou", data: { player_id: 1 } },
-      { type: "DungeonCompleted", data: { player_id: 1, dungeon: "LostMineOfPhandelver" } },
-      { type: "SpeedChanged", data: { player: 1, old_speed: 1, new_speed: 2 } },
-      { type: "RingTemptsYou", data: { player_id: 1 } },
-      { type: "DungeonCompleted", data: { player_id: 1, dungeon: "Undercity" } },
-      { type: "SpeedChanged", data: { player: 1, old_speed: 2, new_speed: 3 } },
-    ], {
-      ring_level: { "1": 2 },
-      dungeon_progress: { "1": { current_dungeon: null, current_room: 0, completed: ["LostMineOfPhandelver", "Undercity"] } },
-      players: SEATS.map((id) => buildPlayer({ id, speed: id === 1 ? 3 : undefined })),
-    });
-    expect(shown()).toEqual([]);
-
-    setPrompt(false);
-    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    for (const [moment, phase, level] of [
-      ["ringTemptsYou", "label", 1],
-      ["dungeonCompleted", "label", undefined],
-      ["speed", "glow", undefined],
-      ["ringTemptsYou", "glow", 2],
-      ["dungeonCompleted", "label", undefined],
-      ["speed", "glow", undefined],
-    ] as const) {
-      expect(shown()).toEqual([[1, moment, phase]]);
-      expect(cues()[0].level).toBe(level);
-      if (phase === "glow") placeCueGlow(cues()[0].id);
-      else seatLabel();
-      vi.advanceTimersByTime(phase === "glow" ? CUE_PHASE_MS.glow : BIG_CUE_MS.label + BIG_CUE_MS.fold);
-    }
-    expect(cues()).toEqual([]);
+    expect(shown()).toEqual([[2, other, "label"]]);
+    expect(cues()).toHaveLength(1);
   });
 
   it("discards a landed cue's tail when a dialog opens and never replays it", () => {
@@ -347,10 +248,10 @@ describe("only what still holds after the wait", () => {
     expect(shown()).toEqual([[1, "initiative", "glow"]]);
   });
 
-  it("keeps the table cue through a long dialog hold", () => {
+  it("keeps the monarch cue through a long dialog hold", () => {
     render(<PromptHarness />);
     setPrompt(true);
-    play([dayNight("Night")], { day_night: "Night" });
+    play([monarch(1)], { monarch: 1 });
 
     vi.advanceTimersByTime(10_000);
     expect(shown()).toEqual([]);
@@ -358,7 +259,7 @@ describe("only what still holds after the wait", () => {
     const closeAt = performance.now();
     setPrompt(false);
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    expect(shown()).toEqual([["table", "night", "flip"]]);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
     expect(cues()[0].queuedAt).toBe(closeAt);
   });
 });
@@ -367,13 +268,13 @@ describe("a shell that is answered, exiting, or inert", () => {
   it("settles from DialogHost's answered commit without waiting for an inert mutation delivery", () => {
     render(<PromptHarness shell="choice" />);
     setPrompt(true);
-    play([dayNight("Night")], { day_night: "Night" });
+    play([monarch(1)], { monarch: 1 });
 
     act(() => useUiStore.getState().setAnsweredPrompt(useGameStore.getState().waitingFor));
     vi.advanceTimersByTime(DIALOG_SETTLE_MS - 1);
     expect(shown()).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(shown()).toEqual([["table", "night", "flip"]]);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
   });
 
   it("counts an exiting DialogShell as closed while its fade is still running", () => {
@@ -381,7 +282,7 @@ describe("a shell that is answered, exiting, or inert", () => {
       pacingMultipliers: { ...preferences.pacingMultipliers, effects: 10 },
     });
     render(<ExitingHarness />);
-    play([dayNight("Night")], { day_night: "Night" });
+    play([monarch(1)], { monarch: 1 });
     expect(shown()).toEqual([]);
 
     const dialog = screen.getByRole("dialog", { name: "Discard a card" });
@@ -390,14 +291,14 @@ describe("a shell that is answered, exiting, or inert", () => {
     expect(shown()).toEqual([]);
 
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    expect(shown()).toEqual([["table", "night", "flip"]]);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
   });
 
   it("counts a shell inside an inert ancestor as closed and notices the attribute changing", async () => {
     const view = render(<div data-testid="host"><PromptHarness /></div>);
     setPrompt(true);
     const host = view.getByTestId("host");
-    play([dayNight("Night")], { day_night: "Night" });
+    play([monarch(1)], { monarch: 1 });
     expect(shown()).toEqual([]);
 
     await act(async () => {
@@ -407,15 +308,16 @@ describe("a shell that is answered, exiting, or inert", () => {
     vi.advanceTimersByTime(DIALOG_SETTLE_MS - 1);
     expect(shown()).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(shown()).toEqual([["table", "night", "flip"]]);
-    playTableCue();
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    seatLabel();
+    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
     expect(cues()).toEqual([]);
 
     await act(async () => {
       host.removeAttribute("inert");
       await Promise.resolve();
     });
-    play([dayNight("Day")], { day_night: "Day" });
+    play([initiative(2)], { initiative: 2 });
     vi.advanceTimersByTime(DIALOG_SETTLE_MS + 50);
     expect(shown()).toEqual([]);
 
@@ -424,7 +326,7 @@ describe("a shell that is answered, exiting, or inert", () => {
       await Promise.resolve();
     });
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    expect(shown()).toEqual([["table", "day", "flip"]]);
+    expect(shown()).toEqual([[2, "initiative", "label"]]);
   });
 });
 
@@ -484,9 +386,9 @@ describe("every way a dialog vanishes releases the hold", () => {
 });
 
 describe("what an exit leaves behind", () => {
-  /** `useMomentCueHeld` is a hook; read it through a mounted probe that outlives the cover. */
   function HeldProbe() {
-    return <span data-testid="cue-held">{String(useMomentCueHeld())}</span>;
+    const held = useMomentCues((state) => state.held);
+    return <span data-testid="cue-held">{String(held)}</span>;
   }
   const held = () => screen.getByTestId("cue-held").textContent === "true";
 
@@ -496,13 +398,13 @@ describe("what an exit leaves behind", () => {
     const second = render(<ModalPanelShell title="Second" onClose={() => {}}>body</ModalPanelShell>);
     expect(observe.mock.calls.filter(([, options]) => options?.attributeFilter?.includes("inert"))).toHaveLength(1);
 
-    play([dayNight("Night")], { day_night: "Night" });
+    play([monarch(1)], { monarch: 1 });
     first.unmount();
     vi.advanceTimersByTime(DIALOG_SETTLE_MS * 2);
     expect(shown()).toEqual([]);
     second.unmount();
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    expect(shown()).toEqual([["table", "night", "flip"]]);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
   });
 
   it("disconnects the inert observer when the cover unmounts", () => {
@@ -513,11 +415,11 @@ describe("what an exit leaves behind", () => {
     expect(disconnect).toHaveBeenCalled();
   });
 
-  it("drops a held nightfall when the game ends while the cover is up", () => {
+  it("drops a held monarch cue when the game ends while the cover is up", () => {
     render(<HeldProbe />);
     render(<PromptHarness />);
     setPrompt(true);
-    play([dayNight("Night")], { day_night: "Night" });
+    play([monarch(1)], { monarch: 1 });
     expect(cues()).toHaveLength(1);
     expect(held()).toBe(true);
 
@@ -525,9 +427,8 @@ describe("what an exit leaves behind", () => {
     commit({ ...state, waiting_for: waitingForFactory.gameOver(0).build() });
 
     expect(cues()).toEqual([]);
-    expect(useMomentCues.getState().nightFade).toBeNull();
     // The dialog's own unmount releases the hold it took; the settle it arms
-    // must run out without bringing the dropped nightfall back.
+    // must run out without bringing the dropped cue back.
     act(() => { vi.advanceTimersByTime(DIALOG_SETTLE_MS * 2); });
     expect(held()).toBe(false);
     expect(shown()).toEqual([]);
@@ -560,7 +461,7 @@ describe("what an exit leaves behind", () => {
     render(<HeldProbe />);
     const cover = render(<PromptHarness />);
     setPrompt(true);
-    play([dayNight("Night")], { day_night: "Night" });
+    play([monarch(1)], { monarch: 1 });
     cover.unmount();
     act(() => { vi.advanceTimersByTime(100); });
     expect(held()).toBe(true);
@@ -569,7 +470,6 @@ describe("what an exit leaves behind", () => {
 
     expect(held()).toBe(false);
     expect(cues()).toEqual([]);
-    expect(useMomentCues.getState().nightFade).toBeNull();
     act(() => { vi.advanceTimersByTime(DIALOG_SETTLE_MS * 2); });
     expect(shown()).toEqual([]);
   });
@@ -578,7 +478,7 @@ describe("what an exit leaves behind", () => {
     render(<HeldProbe />);
     const cover = render(<PromptHarness />);
     setPrompt(true);
-    play([dayNight("Night")], { day_night: "Night" });
+    play([initiative(2)], { initiative: 2 });
     cover.unmount();
     act(() => { vi.advanceTimersByTime(100); });
 
@@ -591,7 +491,8 @@ describe("what an exit leaves behind", () => {
 
 describe("a panel covers the board too", () => {
   function HeldProbe() {
-    return <span data-testid="panel-held">{String(useMomentCueHeld())}</span>;
+    const held = useMomentCues((state) => state.held);
+    return <span data-testid="panel-held">{String(held)}</span>;
   }
   const held = () => screen.getByTestId("panel-held").textContent;
 

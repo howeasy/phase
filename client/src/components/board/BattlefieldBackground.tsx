@@ -1,8 +1,6 @@
-import { type CSSProperties, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useMemo, useRef } from "react";
 
 import type { ManaColor } from "../../adapter/types.ts";
-import { finishNightFade, useMomentCueHeld, useMomentCues, useTableMomentCue } from "../../animation/momentCues.ts";
-import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -75,40 +73,6 @@ function cssUrl(src: string): string {
   return `url("${src.replace(/["\\]/g, (c) => `\\${c}`)}")`;
 }
 
-/** How strongly night darkens the board background, from 0 (not at all) to 1. */
-const NIGHT_STRENGTH = 0.5;
-const NIGHT_COLOR = "#060a24";
-const NIGHTFALL: Keyframe[] = [{ opacity: 0 }, { opacity: NIGHT_STRENGTH }];
-const DAYBREAK: Keyframe[] = [{ opacity: NIGHT_STRENGTH }, { opacity: 0 }];
-
-/** Night over the board picture, below every card. It is there whenever it is night, and only a live change fades. */
-function NightTint() {
-  const held = useMomentCueHeld();
-  const cue = useTableMomentCue();
-  const committed = useGameStore((s) => s.gameState?.day_night ?? null);
-  // The tint is decoration, so unlike the badge it can wait with the cue.
-  const isNight = cue ? (cue.running ? cue.moment === "night" : cue.previous === "Night") : committed === "Night";
-  const fade = useMomentCues((s) => s.nightFade);
-  // A background mounted later (another picture, another seat) does not repeat an old nightfall.
-  const [fadeAtMount] = useState(fade);
-  const ref = useRef<HTMLDivElement>(null);
-  const liveFade = !held && fade !== fadeAtMount ? fade : null;
-  useCueAnimation(ref, liveFade && (isNight ? NIGHTFALL : DAYBREAK), {
-    duration: liveFade?.ms ?? 0, easing: "ease-in-out",
-    onFinish: liveFade ? () => finishNightFade(liveFade) : undefined,
-  });
-  if (!isNight && !liveFade) return null;
-  return (
-    <div
-      ref={ref}
-      aria-hidden
-      data-testid="night-tint"
-      className="absolute inset-0"
-      style={{ backgroundColor: NIGHT_COLOR, opacity: isNight ? NIGHT_STRENGTH : 0 }}
-    />
-  );
-}
-
 /** Full-screen background: animated arena, custom image, or plain color. */
 export function BattlefieldBackground() {
   const boardBackground = usePreferencesStore((s) => s.boardBackground);
@@ -167,7 +131,6 @@ export function BattlefieldBackground() {
   return (
     <div className={className} style={style}>
       {bg?.kind === "arena" && <ArenaBackground color={bg.color} quality={quality} />}
-      <NightTint />
     </div>
   );
 }

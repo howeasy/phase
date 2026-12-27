@@ -5,7 +5,7 @@ import {
   CUE_PHASE_MS, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
-import { MOMENTS } from "../../animation/momentTable.ts";
+import { MOMENT_KINDS, MOMENTS } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
@@ -28,11 +28,10 @@ function flightFrames(from: MomentSpot, to: MomentSpot, size: number): Keyframe[
 export function MomentCueLayer() {
   useLayoutEffect(() => startMomentCues(), []);
   useEffect(() => preloadDesignationArt(
-    [...new Set(Object.values(MOMENTS).flatMap((spec) => (spec.art.token ? [spec.art.token] : [])))],
+    MOMENT_KINDS.map((kind) => MOMENTS[kind].art.token),
   ), []);
   const cue = useMomentCues((state) => state.cues.find((item) => item.running));
   if (!cue) return null;
-  if (cue.phase === "flip") return <CueFlip key={cue.id} id={cue.id} />;
   return (
     <>
       <SeatMomentLabel key={cue.id} cue={cue} />
@@ -44,19 +43,6 @@ export function MomentCueLayer() {
       )}
     </>
   );
-}
-
-const FLIP_FRAMES: Keyframe[] = [
-  { "--moment-flip": "0", easing: "ease-in" },
-  { "--moment-flip": "0.5", easing: "ease-out" },
-  { "--moment-flip": "1" },
-];
-
-/** Both faces (and responsive copies of the badge) share a single flip effect. */
-function CueFlip({ id }: { id: number }) {
-  const root = useRef(document.documentElement);
-  useCueAnimation(root, FLIP_FRAMES, { duration: CUE_PHASE_MS.flip, onFinish: () => finishCuePhase(id, "flip") });
-  return null;
 }
 
 /** The badge's art on its way from the old holder's plate to the new holder's big emblem rest spot. */

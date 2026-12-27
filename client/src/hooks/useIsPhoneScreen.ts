@@ -1,12 +1,8 @@
-import { isCompactHeightViewport, useIsCompactHeight } from "./useIsCompactHeight.ts";
+import { useIsCompactHeight } from "./useIsCompactHeight.ts";
 import { useIsMobile } from "./useIsMobile.ts";
 
 /** Narrower than the smallest tablet held upright (744px), with room to spare. */
 const PHONE_WIDTH = 600;
-
-export function isPhoneViewport(): boolean {
-  return typeof window !== "undefined" && (window.innerWidth < PHONE_WIDTH || isCompactHeightViewport());
-}
 
 /** True on a phone, either way up: too narrow, or too short, to lay a board out as a tablet or desktop does. */
 export function useIsPhoneScreen(): boolean {

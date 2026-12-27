@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectReach44 } from "./hitTargetReach";
-import { BOLT_SAVE, courtState, openSave, openScene, PLANAR_SAVE, savedGame, sceneState, withCurseOn, withPlatinumAngel } from "./phoneLayoutState";
+import { BOLT_SAVE, courtState, openSave, openScene, PLANAR_SAVE, savedGame, sceneState } from "./phoneLayoutState";
 
 // Phone layout at the four phone gate sizes, touch, real WASM engine and real layout. Two things are checked:
 // - what a phone player must reach is on screen and is at least 44x44 to a finger (a control's hit area may reach past
@@ -265,8 +265,6 @@ for (const { width, height } of PHONES) {
       const state = courtState(4);
       expect(state.objects).toMatchObject({ 960: { color: ["Blue"], base_color: ["Blue"] } });
       await openSave(page, JSON.stringify(state), "auto", { animationSpeedMultiplier: 2 });
-      // It was night when the game was loaded: the board is dark, and nothing announces it.
-      await expect(page.getByTestId("night-tint")).toHaveCSS("opacity", "0.5");
       await expect(page.locator("[data-moment-cue]")).toHaveCount(0);
 
       await page.getByRole("button", { name: /^View full hand/ }).filter({ visible: true }).first().tap();
@@ -327,41 +325,6 @@ for (const { width, height } of PHONES) {
         await expectOnScreen(page, page.locator(host).getByRole("img", { name: "Monarch", exact: true }), "Monarch badge");
       });
     }
-
-    test("a cursed opponent's tab shows its Aura, and an out player's tab is disabled", async ({ page }) => {
-      const state = withCurseOn(sceneState("board", 8), 2);
-      const players = (state.players as Array<{ id: number }>).map((player) =>
-        player.id === 3 ? { ...player, is_eliminated: true } : player);
-      // A player who has left the game takes their permanents with them.
-      const objects = state.objects as Record<string, { owner: number }>;
-      const battlefield = (state.battlefield as number[]).filter((id) => objects[id].owner !== 3);
-      const remaining = Object.fromEntries(Object.entries(objects).filter(([, object]) => object.owner !== 3));
-      await openSave(page, JSON.stringify({ ...state, players, objects: remaining, battlefield, eliminated_players: [3] }));
-      await expect(page.getByTestId("opponent-aura-badge-2")).toBeVisible();
-      const outTab = page.locator('[data-opponent-strip] button[data-player-hud="3"]');
-      await expect(outTab).toBeVisible();
-      await expect(outTab).toBeDisabled();
-    });
-
-    if (width === 375) for (const { seats, count } of [{ seats: 4, count: 2 }, { seats: 8, count: 1 }]) test(`${seats}-player tabs show ${count} Aura and two-digit poison`, async ({ page }) => {
-      const board = sceneState("board", seats);
-      const players = (board.players as Array<{ id: number }>).map((player) =>
-        player.id === 2 ? { ...player, poison_counters: 10 } : player);
-      const state = withPlatinumAngel(withCurseOn({ ...board, players }, 2, count), 2);
-      await openSave(page, JSON.stringify(state));
-      await settled(page);
-      const tabs = page.locator("[data-opponent-strip] > button[data-player-hud]");
-      await expect(tabs).toHaveCount(seats - 1);
-      if (seats === 4) {
-        for (const opponent of await tabs.all()) await expectOnScreen(page, opponent, "opponent tab");
-        await expectOnScreen(page, page.locator("[data-opponent-strip] > button").last(), "last strip control");
-      }
-      const tab = tabs.and(page.locator('[data-player-hud="2"]'));
-      const aura = tab.getByTestId("opponent-aura-badge-2");
-      await expect(aura).toBeVisible();
-      await expect(aura).toHaveAccessibleName(`${count} enchantment${count === 1 ? "" : "s"} on this player`);
-      await expect(tab.getByRole("img", { name: /^10 poison counters/ })).toBeVisible();
-    });
 
     // At 568x320 the prompt can cover this header. Exercise the header hit at the other gate sizes.
     if (height > 320) test("a tap on the inline Monarch badge picks the seat while it is a target", async ({ page }) => {

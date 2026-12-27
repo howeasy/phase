@@ -1,6 +1,6 @@
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, finishCuePhase, finishNightFade,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, finishCuePhase,
   markCueArrived, reportCuePocket, useMomentCues,
 } from "../momentCues.ts";
 
@@ -12,7 +12,7 @@ export const finishCueTravel = (id: number) => finishCuePhase(id, "travel");
 /** Fake renderer for the queue-only suites. The component suite drives actual WAAPI completions. */
 export function startTestCueRenderer() {
   interface Track {
-    key: string | object;
+    key: string;
     left: number;
     done: () => void;
     timer?: number;
@@ -20,7 +20,6 @@ export function startTestCueRenderer() {
     pace: number;
   }
   let phaseTrack: Track | undefined;
-  let tintTrack: Track | undefined;
   const track = (prior: Track | undefined, key: Track["key"] | undefined, duration: number, done: () => void, paused = false) => {
     const now = performance.now();
     if (prior?.timer !== undefined) {
@@ -41,7 +40,7 @@ export function startTestCueRenderer() {
     return next;
   };
   const update = () => {
-    const { cues, nightFade } = useMomentCues.getState();
+    const { cues } = useMomentCues.getState();
     const cue = cues.find((other) => other.running);
     if (!cue || cue.phase === "travel") phaseTrack = track(phaseTrack, undefined, 0, () => {});
     else {
@@ -52,9 +51,6 @@ export function startTestCueRenderer() {
         () => phase === "fold" && !arrived ? markCueArrived(id) : finishCuePhase(id, phase),
         (phase === "label" || phase === "glow") && !cue.armed);
     }
-    tintTrack = track(tintTrack, nightFade ?? undefined, nightFade?.ms ?? 0, () => {
-      if (nightFade) finishNightFade(nightFade);
-    });
   };
   const stopQueue = useMomentCues.subscribe(update);
   const stopPace = usePreferencesStore.subscribe(update);
@@ -62,6 +58,5 @@ export function startTestCueRenderer() {
     stopQueue();
     stopPace();
     window.clearTimeout(phaseTrack?.timer);
-    window.clearTimeout(tintTrack?.timer);
   };
 }

@@ -98,8 +98,6 @@ describe("normalizeEvents", () => {
       // Their cues (`momentCues.ts`) play beside the game, so the game never waits for them.
       { type: "MonarchChanged", data: { player_id: 0 } },
       { type: "InitiativeTaken", data: { player_id: 0 } },
-      { type: "CityBlessingGained", data: { player_id: 0 } },
-      { type: "DayNightChanged", data: { new_state: "Night" } },
     ];
 
     expect(normalizeEvents(events)).toEqual([]);
@@ -334,8 +332,6 @@ describe("normalizeEvents", () => {
   it.each([
     { type: "MonarchChanged", data: { player_id: 0 } },
     { type: "InitiativeTaken", data: { player_id: 0 } },
-    { type: "CityBlessingGained", data: { player_id: 0 } },
-    { type: "DayNightChanged", data: { new_state: "Night" } },
   ])("keeps what follows $type out of the beat before it", (between) => {
     const life = (total: number) => ({ type: "LifeChanged", data: { player_id: 0, amount: -1, new_total: { total } } });
 

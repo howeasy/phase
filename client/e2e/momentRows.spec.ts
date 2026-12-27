@@ -1,28 +1,26 @@
 /// <reference lib="dom" />
 /// <reference lib="es2024.promise" />
-// One test per row of client/src/animation/momentTable.ts, on a desktop and a phone: the row's real card is cast,
-// resolved or activated through the UI in the real engine; the big emblem opens with the row's picture and English
-// word; then it lands in its home badge (a row with no badge fades in place; the plain speed step only glows the
-// existing badge); and afterwards the home badge is drawn exactly once. A row added to the table with no scene fails.
+// One test per moment-table row and layout: resolve the real card and trigger through the shipped UI,
+// then check the picture, translated word, glide and single visible home badge.
 import { expect, test, type Page } from "@playwright/test";
 
-import { prepareScene, resolveMomentScene } from "./bigMomentActions";
+import { resolveMomentScene } from "./bigMomentActions";
 import { bigMomentCards, boardState, type Json } from "./bigMomentsState";
 import { drawnBadges, startRecording, stopRecording, type Box, type EmblemSample, type FrameSample } from "./momentRecorder";
 import {
-  expectationOf, MOMENT_ART, MOMENT_ART_URLS, MOMENT_SCENES, PHONE_OPPONENT_SCENES, readMomentTable,
+  expectationOf, MOMENT_ART, MOMENT_ART_URLS, MOMENT_ROWS as ROWS, MOMENT_SCENES, PHONE_OPPONENT_SCENES,
   type MomentExpectation, type MomentScene, type TableRow,
 } from "./momentScenes";
 import { openSave, savedGame } from "./phoneLayoutState";
 
 // The slowest pace the app offers: the label, fold and glow last twice as long, so frames land on every part.
 const ANIMATION_SPEED = 2;
-const ROWS = readMomentTable();
 const CUE = "[data-moment-cue], [data-moment-glow], [data-moment-flight]";
 
 const LAYOUTS = [
   { name: "desktop", viewport: { width: 1280, height: 720 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
   { name: "phone", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
+  { name: "phone landscape", viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
 ] as const;
 
 interface Point { x: number; y: number }
@@ -35,45 +33,38 @@ function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-async function loadScene(page: Page, scene: MomentScene, { checkArt = true, classicFlights = false } = {}): Promise<void> {
+async function loadScene(page: Page, scene: MomentScene): Promise<void> {
   // The designation pictures preload as the board opens: wait for both sidecars and for the bytes themselves.
-  const sidecars = checkArt ? Promise.all([
+  const sidecars = Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/scryfall-data.json"), { timeout: 60_000 }),
     page.waitForResponse((response) => response.url().endsWith("/scryfall-token-images.json"), { timeout: 60_000 }),
-  ]) : null;
+  ]);
   await openSave(page, JSON.stringify(scene.state), "auto",
     {
-      animationSpeedMultiplier: checkArt ? ANIMATION_SPEED : 1, spellPaymentMode: "auto",
-      ...(classicFlights ? { cardAnimationStyle: "classic" } : {}),
-      ...(scene.slot !== "table" && scene.slot !== 0 ? { followActiveOpponent: false } : {}),
+      animationSpeedMultiplier: ANIMATION_SPEED, spellPaymentMode: "auto",
+      ...(scene.slot !== 0 ? { followActiveOpponent: false } : {}),
     }, bigMomentCards, MOMENT_ART);
-  if (sidecars) {
-    await sidecars;
-    await expect.poll(() => page.evaluate(async (urls) => {
-      const loaded = await Promise.all(urls.map((url) => {
-        const { promise, resolve } = Promise.withResolvers<boolean>();
-        const image = new Image();
-        image.onload = () => resolve(image.naturalWidth > 0);
-        image.onerror = () => resolve(false);
-        image.src = url;
-        return promise;
-      }));
-      return loaded.every(Boolean);
-    }, Object.values(MOMENT_ART_URLS)), { timeout: 15_000 }).toBe(true);
-  }
+  await sidecars;
+  await expect.poll(() => page.evaluate(async (urls) => {
+    const loaded = await Promise.all(urls.map((url) => {
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const image = new Image();
+      image.onload = () => resolve(image.naturalWidth > 0);
+      image.onerror = () => resolve(false);
+      image.src = url;
+      return promise;
+    }));
+    return loaded.every(Boolean);
+  }, Object.values(MOMENT_ART_URLS)), { timeout: 15_000 }).toBe(true);
   await expect(page.locator(CUE)).toHaveCount(0);
 }
 
 function expectPicture(expected: MomentExpectation["picture"], actual: EmblemSample["picture"]): void {
-  if (expected.kind === "image") {
-    expect(actual.kind, "the emblem opens on the row's token picture").toBe("image");
-    if (actual.kind !== "image") return;
-    expect(actual.src).toBe(expected.src);
-    expect(actual.complete, "the token picture is decoded").toBe(true);
-    expect(actual.naturalWidth).toBeGreaterThan(0);
-  } else {
-    expect(actual, "the emblem opens on the row's glyph").toEqual({ kind: "glyph", glyph: expected.glyph });
-  }
+  expect(actual.kind, "the emblem opens on the row's token picture").toBe("image");
+  if (actual.kind !== "image") return;
+  expect(actual.src).toBe(expected);
+  expect(actual.complete, "the token picture is decoded").toBe(true);
+  expect(actual.naturalWidth).toBeGreaterThan(0);
 }
 
 /** The frame that holds the grown-in label: big emblem and translated word both visible on screen together. */
@@ -144,19 +135,6 @@ function expectPhoneHold(frames: FrameSample[], rest: FrameSample, scene: Moment
   return hold;
 }
 
-function expectTableRest(rest: FrameSample, phone: boolean): void {
-  const { handStrip } = rest;
-  expect(handStrip, "the hand strip is drawn at rest").not.toBeNull();
-  if (!handStrip) return;
-  const emblem = rest.emblem!.box;
-  const word = rest.word!.box;
-  const left = Math.min(emblem.left, word.left);
-  const right = Math.max(emblem.left + emblem.width, word.left + word.width);
-  const bottom = Math.max(emblem.top + emblem.height, word.top + word.height);
-  expect((left + right) / 2, "the label is centered on the hand strip").toBeCloseTo(centerOf(handStrip).x, 0);
-  expect(handStrip.top - bottom, "the label stands above the hand strip").toBeCloseTo(phone ? 16 : 66, 0);
-}
-
 function expectRestClear(rest: FrameSample, phone: boolean, allowStack = false): void {
   expect(rest.pocketSurfaces, "painted surfaces were measured at rest").toBeDefined();
   const cueBoxes = allowStack ? [cueBlock(rest)] : [rest.emblem!.box, rest.word!.box];
@@ -193,7 +171,7 @@ function normalOpponentPocket(frame: FrameSample, block: Box, width: number): Bo
 }
 
 /** A stack overlap is legal when no clear pocket is near enough to the normal spot. */
-function expectOpponentStackPocket(frames: FrameSample[], rest: FrameSample, width: number, height: number, seat: number | "table"): void {
+function expectOpponentStackPocket(frames: FrameSample[], rest: FrameSample, width: number, height: number, seat: number): void {
   const block = cueBlock(rest);
   expect(block.top).toBeGreaterThanOrEqual(-0.5);
   expect(block.left).toBeGreaterThanOrEqual(-0.5);
@@ -214,7 +192,7 @@ function expectOpponentStackPocket(frames: FrameSample[], rest: FrameSample, wid
 }
 
 function hasOpponentStackPocket(
-  frame: FrameSample, block: Box, width: number, height: number, seat: number | "table", reach: number,
+  frame: FrameSample, block: Box, width: number, height: number, seat: number, reach: number,
 ): boolean {
   const surfaces = frame.pocketSurfaces!;
   const panel = frame.stackPanel!;
@@ -248,54 +226,6 @@ function hasOpponentStackPocket(
       && distance(centerOf(block), centerOf(pocket)) <= reach
       && !surfaces.some(({ box }) => overlapsBox(box, pocket));
   });
-}
-
-function expectDesktopRingHold(frames: FrameSample[], rest: FrameSample): void {
-  const start = frames.indexOf(rest);
-  const fold = frames.findIndex((frame, index) => index > start && frame.phase === "fold");
-  expect(fold, "the Ring has a sampled hold before its fold").toBeGreaterThan(start + 1);
-  for (const frame of frames.slice(start, fold)) {
-    expect(frame.phase, "the Ring stays in the label phase throughout its hold").toBe("label");
-    expect(frame.plate, "the Ring has a plate beside its pocket").not.toBeNull();
-    expect(frame.emblem?.onScreen && frame.word?.onScreen, "the Ring and its word stay on screen").toBe(true);
-    for (const { box } of [frame.emblem!, frame.word!]) {
-      const plate = frame.plate!;
-      expect(box.left >= plate.left + plate.width || box.left + box.width <= plate.left
-        || box.top >= plate.top + plate.height || box.top + box.height <= plate.top,
-      "the resting Ring stays beside the plate").toBe(true);
-    }
-    expectRestClear(frame, false);
-  }
-}
-
-async function tapThroughCityBlessing(page: Page): Promise<void> {
-  const name = "Keywords of Twilight Prophet";
-  const marker = page.getByRole("button", { name, exact: true });
-  const cue = page.locator('[data-moment-cue="cityBlessing"][data-moment-phase="label"]');
-  await expect(cue).toBeVisible();
-  const overlap = () => marker.evaluate((button) => {
-    const label = document.querySelector('[data-moment-cue="cityBlessing"][data-moment-phase="label"]');
-    if (!label || Number(getComputedStyle(label).opacity) < 0.9) return null;
-    const trigger = button.getBoundingClientRect();
-    for (const ink of Array.from(label.querySelectorAll("[data-moment-emblem], [data-moment-word]"))) {
-      const bounds = ink.getBoundingClientRect();
-      const left = Math.max(trigger.left, bounds.left);
-      const right = Math.min(trigger.right, bounds.right);
-      const top = Math.max(trigger.top, bounds.top);
-      const bottom = Math.min(trigger.bottom, bounds.bottom);
-      if (left < right && top < bottom) return { x: (left + right) / 2, y: (top + bottom) / 2 };
-    }
-    return null;
-  });
-  const tap: { point: Point | null } = { point: null };
-  await expect.poll(async () => {
-    tap.point = await overlap();
-    return tap.point;
-  }, { message: "the visible cue lies over the keyword button at the tap point", timeout: 1_500 }).not.toBeNull();
-  if (tap.point === null) throw new Error("No tap point in the cue and keyword button overlap");
-  await page.touchscreen.tap(tap.point.x, tap.point.y);
-  await expect(page.getByRole("dialog", { name, exact: true })).toBeVisible();
-  await expect(cue, "the keyword details opened during the label hold").toBeVisible();
 }
 
 function expectIncomingFlight(frames: FrameSample[], rest: FrameSample): void {
@@ -363,40 +293,6 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   expect(distance(centerOf(last.badge!.box), target), "the badge does not move").toBeLessThanOrEqual(2);
 }
 
-/** A row with no home badge: the emblem fades out where it stands and no designation appears. */
-function expectFade(frames: FrameSample[], expected: MomentExpectation): void {
-  const label = labelledFrame(frames, expected);
-  const from = firstSteady(frames, label);
-  const restCenter = centerOf(frames[from]!.emblem!.box);
-  const fading = frames.slice(from).filter((frame) => frame.cue && frame.emblem !== null);
-  for (const frame of fading) {
-    expect(distance(centerOf(frame.emblem!.box), restCenter), `fades in place at ${frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(1.5);
-  }
-  expect(Math.min(...fading.map((frame) => frame.emblem!.opacity)), "the emblem fades out").toBeLessThanOrEqual(0.1);
-  const words = frames.slice(from).filter((frame) => frame.cue).map((frame) => frame.word?.opacity ?? 0);
-  expect(Math.min(...words), "the word fades out").toBeLessThanOrEqual(0.1);
-  expect(frames.every((frame) => frame.designations === frames[0]!.designations), "a row with no home badge adds no designation badge").toBe(true);
-}
-
-/** The plain speed step: no big emblem or word, only a ring of light on the badge the seat already has. */
-function expectGlow(frames: FrameSample[], expected: MomentExpectation): void {
-  expect(expected.landing, "the plain speed step is the glow row").toBe("glow");
-  expect(frames.every((frame) => !frame.cue), "the plain speed step shows no big emblem").toBe(true);
-  expect(frames.every((frame) => frame.emblem === null && frame.word === null), "the plain speed step shows no emblem or word").toBe(true);
-  const last = frames.at(-1)!;
-  const badge = last.badge;
-  expect(badge, "the speed badge is laid out").not.toBeNull();
-  if (!badge) return;
-  const target = centerOf(badge.box);
-  const glowing = frames.filter((frame) => frame.glow !== null && frame.glow.opacity > 0.2);
-  expect(glowing.length, "the badge glows").toBeGreaterThan(0);
-  for (const frame of glowing) {
-    expect(distance(centerOf(frame.glow!.box), target), `the glow sits on the badge at ${frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(3);
-    expect(frame.badges, `the badge stays visible while it glows at ${frame.time.toFixed(0)}ms`).toBe(1);
-  }
-  expect(Math.max(...glowing.map((frame) => frame.glow!.opacity)), "the glow lights up").toBeGreaterThan(0.5);
-}
-
 /** Afterwards: no cue is left, and the row's home badge is drawn exactly once with the right accessible name. */
 async function expectAfterwards(page: Page, frames: FrameSample[], scene: MomentScene, expected: MomentExpectation): Promise<void> {
   await expect(page.locator(CUE)).toHaveCount(0);
@@ -406,18 +302,10 @@ async function expectAfterwards(page: Page, frames: FrameSample[], scene: Moment
   expect(last.word, "no word is left").toBeNull();
   expect(last.glow, "no glow is left").toBeNull();
   expect(last.flight, "no incoming flight is left").toBeNull();
-  const designation = expected.designation;
-  const ariaLabel = expected.badgeAriaLabel;
-  if (designation === null || ariaLabel === null) {
-    expect(last.designations, "a row with no home badge leaves the original badge count").toBe(frames[0]!.designations);
-    return;
-  }
+  const { designation, word: ariaLabel } = expected;
   expect(last.badges, `the home badge is drawn once in ${scene.slot}'s HUD`).toBe(1);
   expect(last.unrelatedDesignations, "existing unrelated designations stay drawn").toBe(frames[0]!.unrelatedDesignations);
-  const scope = scene.slot === "table"
-    ? `[data-designation="${designation}"]`
-    : `[data-player-hud="${scene.slot}"] [data-designation="${designation}"]`;
-  const scoped = await drawnBadges(page, scope);
+  const scoped = await drawnBadges(page, `[data-player-hud="${scene.slot}"] [data-designation="${designation}"]`);
   expect(scoped, `${scene.slot}'s home badge after the cue`).toHaveLength(1);
   expect(scoped[0]!.ariaLabel, "the badge's accessible name").toBe(ariaLabel);
   const everywhere = await drawnBadges(page, `[data-designation="${designation}"]`);
@@ -428,11 +316,9 @@ async function expectAfterwards(page: Page, frames: FrameSample[], scene: Moment
 async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentScene | undefined = MOMENT_SCENES[row.kind]): Promise<void> {
   expect(scene, `a scene that reaches ${row.kind}`).toBeDefined();
   if (!scene) return;
-  const stageOverlap = row.kind === "dungeonCompleted" && !touch;
-  if (stageOverlap) scene = withWaitingSpell(scene);
-  const expected = expectationOf(scene, row);
-  await loadScene(page, scene, { classicFlights: stageOverlap });
-  const inactiveTab = touch && scene.slot !== "table" && scene.slot !== 0 && scene.board.seats === 4;
+  const expected = expectationOf(row);
+  await loadScene(page, scene);
+  const inactiveTab = touch && scene.slot > 1 && scene.board.seats > 2;
   if (inactiveTab) {
     await page.locator("[data-opponent-strip] button[data-player-hud='1']").tap();
     await expect(page.getByTestId("player-area-1")).toBeVisible();
@@ -440,24 +326,15 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   }
   await startRecording(page, { moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: touch });
   try {
-    await prepareScene(page, scene.board, touch);
-    if (stageOverlap) {
-      const staged = scene;
-      await withHeldLabelCompletion(page, row.kind, async () => {
-        await resolveMomentScene(page, staged);
-        await resolveBearThroughDungeonCue(page);
-      });
-    } else {
-      await resolveMomentScene(page, scene);
-    }
-    await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some(({ cue, emblem, glow }) =>
-      (cue && emblem?.onScreen && emblem.opacity > 0) || (glow?.onScreen && glow.opacity > 0))),
-      { message: `${row.kind} draws its label or glow after the scene resolves`, timeout: 15_000 }).toBe(true);
+    await page.mouse.move(1, 1);
+    await resolveMomentScene(page, scene);
+    await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some(({ cue, emblem }) =>
+      cue && emblem?.onScreen && emblem.opacity > 0)),
+      { message: `${row.kind} draws its label after the scene resolves`, timeout: 15_000 }).toBe(true);
   } catch (error) {
     const frames = await stopRecording(page);
     await test.info().attach("rest anchor when cue did not open", {
-      body: JSON.stringify({ board: scene.name, viewport: page.viewportSize(), plate: frames.at(-1)?.plate,
-        handStrip: frames.at(-1)?.handStrip, frames: frames.length,
+      body: JSON.stringify({ board: scene.name, viewport: page.viewportSize(), plate: frames.at(-1)?.plate, frames: frames.length,
         placement: frames.filter((frame) => frame.placementPhase !== null).map(({ time, placementPhase, plate }) => ({ time, placementPhase, plate })),
       }, null, 2),
       contentType: "application/json",
@@ -466,16 +343,13 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     if (state) {
       await test.info().attach("engine progress when cue did not open", {
         body: JSON.stringify({
-          waitingFor: state.waiting_for.type, dayNight: state.day_night, enduringStory: state.enduring_story,
-          monarch: state.monarch, initiative: state.initiative, ringLevels: state.ring_level,
-          players: state.players.map(({ id, life, speed }) => ({ id, life, speed })),
+          waitingFor: state.waiting_for.type, monarch: state.monarch, initiative: state.initiative,
         }, null, 2),
         contentType: "application/json",
       });
     }
     throw error;
   }
-  if (touch && row.kind === "cityBlessing") await tapThroughCityBlessing(page);
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
@@ -484,51 +358,27 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   for (const { cue, card, surface } of arrivals) {
     expect(cue, `the ${surface} root layer paints above the card flight root layer`).toBeGreaterThan(card);
   }
-  if (expected.landing !== "glow") {
-    const rest = frames[firstSteady(frames, labelledFrame(frames, expected), touch && scene.slot !== "table")]!;
-    try {
-      if (scene.slot === "table") expectTableRest(rest, touch);
-      else {
-        if (touch) {
-          const { width, height } = page.viewportSize()!;
-          expectPhoneHold(frames, rest, scene, width, scene.slot !== 0);
-          if (scene.slot !== 0) expectOpponentStackPocket(frames, rest, width, height, scene.slot);
-        }
-        else if (row.kind === "ringTemptsYou") expectDesktopRingHold(frames, rest);
-        else expectRestClear(rest, false);
-      }
-      if (scene.incomingFlight) expectIncomingFlight(frames, rest);
-    } catch (error) {
-      await test.info().attach("cue pocket at rest", { body: JSON.stringify(rest, null, 2), contentType: "application/json" });
-      if (scene.incomingFlight) {
-        const flight = frames.filter((frame) => frame.flight !== null).map(({ time, flight }) => ({ time, flight }));
-        await test.info().attach("incoming flight frames", { body: JSON.stringify(flight, null, 2), contentType: "application/json" });
-      }
-      throw error;
+  const rest = frames[firstSteady(frames, labelledFrame(frames, expected), touch)]!;
+  try {
+    if (touch) {
+      const { width, height } = page.viewportSize()!;
+      expectPhoneHold(frames, rest, scene, width, scene.slot !== 0);
+      if (scene.slot !== 0) expectOpponentStackPocket(frames, rest, width, height, scene.slot);
+    } else {
+      expectRestClear(rest, false);
     }
+    if (scene.incomingFlight) expectIncomingFlight(frames, rest);
+  } catch (error) {
+    await test.info().attach("cue pocket at rest", { body: JSON.stringify(rest, null, 2), contentType: "application/json" });
+    if (scene.incomingFlight) {
+      const flight = frames.filter((frame) => frame.flight !== null).map(({ time, flight }) => ({ time, flight }));
+      await test.info().attach("incoming flight frames", { body: JSON.stringify(flight, null, 2), contentType: "application/json" });
+    }
+    throw error;
   }
-  if (expected.landing === "glow") expectGlow(frames, expected);
-  else if (expected.landing === "fade") expectFade(frames, expected);
-  else expectGlide(frames, expected);
+  expectGlide(frames, expected);
   await expectAfterwards(page, frames, scene, expected);
   if (inactiveTab) await expect(page.getByTestId(`player-area-${scene.slot}`)).toHaveCount(0);
-
-  if (row.kind === "ringTemptsYou") {
-    await expect.poll(async () => {
-      const state = await savedGame(page);
-      return { library: state.players.find((player) => player.id === 0)?.library.length, ring: state.ring_level?.["0"] };
-    }, { message: "Birthday Escape drew one card and the Ring really tempted seat 0" }).toEqual({ library: 5, ring: 1 });
-  }
-  if (scene.badgeValue !== undefined) {
-    const opponentLife = scene.board.play === "lightning bolt" ? 17 : 20;
-    await expect.poll(async () => {
-      const state = await savedGame(page);
-      const opponent = state.players.find((player) => player.id === 1);
-      const speed = state.players.find((player) => player.id === 0)?.speed;
-      return { life: opponent?.life, eliminated: opponent?.is_eliminated, speed };
-    }, { message: "seat 1 survived and seat 0 reached the expected speed" })
-      .toEqual({ life: opponentLife, eliminated: false, speed: scene.badgeValue });
-  }
 }
 
 for (const layout of LAYOUTS) {
@@ -542,33 +392,7 @@ for (const layout of LAYOUTS) {
         await runRow(page, row, layout.hasTouch);
       });
     }
-    const stressMoment = layout.hasTouch ? "speedStarted" : "cityBlessing";
-    test.describe(`placement stress: ${stressMoment}`, () => {
-      test.describe.configure({ retries: 0 });
-      for (let attempt = 1; attempt <= 20; attempt += 1) {
-        test(`draws the emblem and word after resolving the spell (${attempt}/20)`, async ({ page }) => {
-          const scene = MOMENT_SCENES[stressMoment]!;
-          await loadScene(page, scene, { checkArt: false });
-          await Promise.all([
-            page.waitForFunction((moment) => {
-              const cue = document.querySelector(`[data-moment-cue="${moment}"][data-moment-phase="label"]`);
-              if (!cue || !cue.getClientRects().length) return false;
-              const style = getComputedStyle(cue);
-              if (style.visibility !== "visible" || Number(style.opacity) <= 0) return false;
-              return ["[data-moment-emblem]", "[data-moment-word]"].every((selector) => {
-                const part = cue.querySelector(selector);
-                if (!part) return false;
-                const box = part.getBoundingClientRect();
-                return box.width > 0 && box.height > 0 && box.left >= 0 && box.top >= 0
-                  && box.right <= innerWidth && box.bottom <= innerHeight;
-              });
-            }, stressMoment, { timeout: 15_000 }),
-            resolveMomentScene(page, scene),
-          ]);
-        });
-      }
-    });
-    if (layout.hasTouch) {
+    if (layout.name === "phone") {
       for (const scene of PHONE_OPPONENT_SCENES) {
         test(`${scene.name}: opponent emblem and clearance throughout the hold`, async ({ page }) => {
           const row = ROWS.find(({ kind }) => kind === scene.kind);
@@ -630,39 +454,6 @@ async function withHeldLabelCompletion(page: Page, moment: string, action: () =>
   expect(captured, "the label's animation completion was held").toBe(true);
 }
 
-/** Resolve the waiting bear and record its real flight crossing the held cue. */
-async function resolveBearThroughDungeonCue(page: Page): Promise<void> {
-  const staged = await page.waitForFunction(() => {
-    const frame = window.__momentFrames?.frames.at(-1);
-    const resolve = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-testid=action-column] button"))
-      .find((button) => !button.disabled && button.textContent?.trim() === "Resolve" && button.getBoundingClientRect().width > 0);
-    // Let the first bear land before routing the second one through the cue.
-    if (!frame?.settled || !frame.emblem?.onScreen || !resolve
-      || document.querySelector('[data-board-card-flight="resolve-permanent"]')) return null;
-    const { left, top, width, height } = frame.emblem.box;
-    const style = document.createElement("style");
-    style.textContent = `
-      @keyframes bear-through-dungeon { from { translate: -16px; } to { translate: 16px; } }
-      [data-board-card-flight="resolve-permanent"]:not([data-board-card-still]) {
-        left: ${left + width / 2 - 32}px !important;
-        top: ${top + height / 2 - 32}px !important;
-        transform: none !important;
-        animation: bear-through-dungeon 240ms linear both;
-      }
-    `;
-    document.head.append(style);
-    const time = performance.now();
-    resolve.click();
-    return time;
-  }, undefined, { timeout: 3_000 });
-  const since = await staged.jsonValue();
-  if (since === null) throw new Error("the waiting bear was not resolved during the dungeon cue");
-  await expect.poll(() => page.evaluate((time) => window.__momentFrames?.frames.some((frame) => frame.time >= time
-    && frame.arrivalLayers.some(({ surface, overlaps }) => surface === "emblem" && overlaps)), since), {
-    message: "the staged Grizzly Bears flight crosses the visible Dungeon Completed emblem", timeout: 5_000,
-  }).toBe(true);
-}
-
 function overlapsBox(a: Box, b: Box): boolean {
   return a.left < b.left + b.width && a.left + a.width > b.left
     && a.top < b.top + b.height && a.top + a.height > b.top;
@@ -672,7 +463,7 @@ async function recordOpponentStackHold(
   page: Page, scene: MomentScene, mode: "blocked" | "clear" | "closed" | "owner-rule" | "owner-range",
 ): Promise<void> {
   const row = ROWS.find(({ kind }) => kind === scene.kind)!;
-  const expected = expectationOf(scene, row);
+  const expected = expectationOf(row);
   const { width, height } = page.viewportSize()!;
   const forceFallback = mode === "owner-rule" && scene.board.seats === 4
     && scene.slot === 3 && width === 390 && height === 844;
@@ -882,17 +673,6 @@ for (const viewport of [
   });
 }
 
-test.describe("daybreak beside The Celestus's trigger on a 1920×1080 desktop", () => {
-  test.use({ viewport: { width: 1920, height: 1080 }, hasTouch: false, isMobile: false, deviceScaleFactor: 2 });
-
-  test("day breaks at the hand strip", async ({ page }) => {
-    const day = ROWS.find((row) => row.kind === "day");
-    if (!day) throw new Error("missing day row");
-    await runRow(page, day, false);
-    await expect(page.getByTestId("stack-panel").getByRole("group", { name: /^The Celestus, Triggered ability$/i })).toBeVisible();
-  });
-});
-
 test("arrival sampling checks the visible transfer portal with and without overlap", async ({ page }) => {
   await page.setContent(`
     <div style="position:fixed; inset:0; z-index:46">
@@ -920,12 +700,12 @@ test("arrival sampling records the visible emblem and word independently", async
     <div style="position:fixed; inset:0; z-index:46">
       <div data-board-card-flight="resolve-permanent" style="position:absolute; left:60px; top:20px; width:40px; height:40px; background:blue"></div>
     </div>
-    <div data-moment-cue="dungeonCompleted" style="position:fixed; inset:0; z-index:47">
+    <div data-moment-cue="monarch" style="position:fixed; inset:0; z-index:47">
       <span data-moment-emblem style="position:absolute; left:40px; top:20px; width:40px; height:40px; background:gold"></span>
-      <span data-moment-word style="position:absolute; left:80px; top:20px; opacity:0">Dungeon Completed</span>
+      <span data-moment-word style="position:absolute; left:80px; top:20px; opacity:0">Monarch</span>
     </div>
   `);
-  const spec = { moment: "dungeonCompleted", word: "Dungeon Completed", slot: 0, designation: null, phone: false };
+  const spec = { moment: "monarch", word: "Monarch", slot: 0, designation: "monarch", phone: false };
   const sampleArrival = async () => {
     await startRecording(page, spec);
     return (await stopRecording(page))[0]?.arrivalLayers;
@@ -947,12 +727,6 @@ test("every row of the moment table has a scene", () => {
     const scene = scenes[row.kind];
     if (!scene) continue;
     expect(scene.kind, `${row.kind}'s scene reaches its own row`).toBe(row.kind);
-    if (row.token) expect(typeof MOMENT_ART_URLS[row.token], `token art mock for ${row.kind}`).toBe("string");
-    if (row.kind === "ringTemptsYou") expect(scene.level, "the Ring's level").toBeGreaterThan(0);
-    if (row.designation === "speed") expect(scene.badgeValue, "the speed the badge shows").toBeGreaterThan(0);
-    expect(expectationOf(scene, row).word.length, `${row.kind}'s word and picture resolve`).toBeGreaterThan(0);
-    // Day and night belong to the table; every other row's cue is a seat's.
-    expect(scene.slot === "table", `${row.kind} lands on ${row.designation === "dayNight" ? "the table" : "a seat"}`)
-      .toBe(row.designation === "dayNight");
+    expect(expectationOf(row).word.length, `${row.kind}'s word and picture resolve`).toBeGreaterThan(0);
   }
 });

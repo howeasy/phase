@@ -1,5 +1,5 @@
 import type { PlayerId } from "../../adapter/types.ts";
-import { MOMENTS, type CueSlot, type Moment } from "../../animation/momentTable.ts";
+import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { playerAnchorSelectors } from "../../utils/objectAnchorSelector.ts";
 import { scrollportRect } from "../../utils/visibleRect.ts";
 import { firstRendered, firstRenderedOf } from "../animation/cardVfx/cardAnchors.ts";
@@ -51,7 +51,6 @@ const NAME = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
 /** Cards and the stack panel: table space the big emblem must not rest over. */
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-testid='stack-panel'], [data-stack-entry]";
-const TABLE_CARD_OVERLAYS = "[data-command-card], [data-zone-fan-card], [data-held-hand-card]";
 // Card markers belong to the card surface. The cue's portal takes no pointer input.
 const PHONE_CONTROLS = [
   "[data-action-button-panel]", "[data-mobile-action-right] :is(button, [role='button'])",
@@ -132,9 +131,9 @@ export function momentKeepsOut(): DOMRect[] {
 }
 
 /** The table's occupied boxes: battlefield cards, hand cards and the stack panel. Hand cards carry their extra clearance. */
-export function momentTableKeepsOut(wholePocket = false): DOMRect[] {
-  return drawnBoxes(wholePocket ? `${TABLE_OBSTACLES}, ${TABLE_CARD_OVERLAYS}` : TABLE_OBSTACLES, (node) => {
-    const box = wholePocket ? clippedSurfaceRect(node) : node.getBoundingClientRect();
+export function momentTableKeepsOut(): DOMRect[] {
+  return drawnBoxes(TABLE_OBSTACLES, (node) => {
+    const box = node.getBoundingClientRect();
     return box.height > 0 && node.matches("[data-hand-card]") ? liftedHandBox(box) : box;
   });
 }
@@ -144,12 +143,9 @@ export function seatPlate(seat: PlayerId): HTMLElement | null {
   return firstRenderedOf(playerAnchorSelectors(seat));
 }
 
-/** The table's badge when its host draws it twice: GamePage mounts a hidden copy on the phone's left dock. */
-const tableBadge = (designation: string): HTMLElement | null => firstRendered(`[data-designation="${designation}"]`);
-
 interface RestAnchor {
   element: HTMLElement;
-  side: "bottom" | "opponent" | "hand";
+  side: "bottom" | "opponent";
 }
 
 function innerPlate(seat: HTMLElement | null): HTMLElement | null {
@@ -158,13 +154,7 @@ function innerPlate(seat: HTMLElement | null): HTMLElement | null {
 }
 
 /** The rendered surface the large cue stands beside. The badge still owns the glide destination. */
-export function momentRestAnchor(slot: CueSlot, phone: boolean): RestAnchor | null {
-  if (slot === "table") {
-    const hand = firstRendered("[data-player-hand]");
-    if (hand) return { element: hand, side: "hand" };
-    const bottom = innerPlate(firstRendered("[data-bottom-player-hud]"));
-    return bottom && { element: bottom, side: "bottom" };
-  }
+export function momentRestAnchor(slot: PlayerId, phone: boolean): RestAnchor | null {
   const seat = phone
     ? firstRendered(`[data-opponent-strip] button[data-player-hud="${slot}"]`) ?? seatPlate(slot)
     : seatPlate(slot);
@@ -173,19 +163,11 @@ export function momentRestAnchor(slot: CueSlot, phone: boolean): RestAnchor | nu
 }
 
 /** The home badge, or when permitted, the player's bar "+N" or the spot beside the life total. */
-export function momentSpot(slot: CueSlot, moment: Moment, badgeOnly = false): MomentSpot | null {
-  const home = MOMENTS[moment].home;
-  if (slot === "table") {
-    if (!home) return null;
-    const badge = tableBadge(home.designation);
-    if (!isShown(badge)) return null;
-    const box = badge.getBoundingClientRect();
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
-  }
+export function momentSpot(slot: PlayerId, moment: Moment, badgeOnly = false): MomentSpot | null {
   const plate = seatPlate(slot);
   if (!plate) return null;
-  const badge = home ? plate.querySelector(`[data-designation="${home.designation}"]`) : null;
-  const drawn = isShown(badge) ? badge : home && !badgeOnly ? shownIn(plate, "[data-testid='bar-more-badges']")[0] : null;
+  const badge = plate.querySelector(`[data-designation="${MOMENTS[moment].home.designation}"]`);
+  const drawn = isShown(badge) ? badge : !badgeOnly ? shownIn(plate, "[data-testid='bar-more-badges']")[0] : null;
   if (drawn) {
     const box = drawn.getBoundingClientRect();
     return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
@@ -204,28 +186,10 @@ const hitsKeep = (box: BigBox, keep: DOMRect) =>
   box.left < keep.right + BIG_KEEP_PX && box.right > keep.left - BIG_KEEP_PX
   && box.top < keep.bottom + BIG_KEEP_PX && box.bottom > keep.top - BIG_KEEP_PX;
 
-/** A hand can grow or refan after a label has already found its pocket. */
-export function momentPocketOverlaps(place: BigPlacement, obstacles: readonly DOMRect[]): boolean {
-  const { left, top, width, height } = place;
-  const pocket = { left, top, right: left + width, bottom: top + height };
-  return obstacles.some((box) => hitsKeep(pocket, box));
-}
-
 /** Includes a hand slot that is about to be revealed by a draw. */
-export function handEnteredMomentPocket(place: BigPlacement): boolean {
-  return momentPocketOverlaps(place, handKeepBoxes());
-}
-
-function aboveAnchor(
-  anchor: DOMRect, name: BigSize, size: number, gap: number, stacked: boolean,
-): BigPlacement {
-  const width = stacked ? Math.max(size, name.width) : size + BIG_GAP_PX + name.width;
-  const height = stacked ? size + BIG_GAP_PX + name.height : Math.max(size, name.height);
-  return {
-    left: anchor.left + (anchor.width - width) / 2, top: anchor.top - gap - height,
-    size, width, height, originX: stacked ? width / 2 : size / 2, originY: stacked ? size / 2 : height / 2,
-    nameOnLeft: false, stacked, showName: true,
-  };
+export function handEnteredMomentPocket({ left, top, width, height }: BigPlacement): boolean {
+  const pocket = { left, top, right: left + width, bottom: top + height };
+  return handKeepBoxes().some((box) => hitsKeep(pocket, box));
 }
 
 /** Controls and cards are clipped by their actual CSS scrollports. */
@@ -252,19 +216,26 @@ function clippedSurfaceRect(node: Element): DOMRect {
 export function placePhoneSeatMoment(
   plate: DOMRect, name: BigSize, side: "bottom" | "opponent", seat?: PlayerId,
 ): BigPlacement | null {
-  const place = aboveAnchor(plate, name, PHONE_SEAT_SIZE_PX, BIG_CLEAR_PX, true);
+  const size = PHONE_SEAT_SIZE_PX;
+  const width = Math.max(size, name.width);
+  const height = size + BIG_GAP_PX + name.height;
+  const place: BigPlacement = {
+    left: plate.left + (plate.width - width) / 2, top: plate.top - BIG_CLEAR_PX - height,
+    size, width, height, originX: width / 2, originY: size / 2,
+    nameOnLeft: false, stacked: true, showName: true,
+  };
   if (side === "opponent") {
     place.top = plate.bottom + BIG_CLEAR_PX;
     // A tab can be narrower than the word. Shift only the overflow at the window edge.
     place.left = Math.max(0, Math.min(place.left, window.innerWidth - place.width));
     return placePhoneOpponentMoment(place, seat);
   }
-  const { left, top, width, height } = place;
+  const { left, top } = place;
   if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
   return phoneMomentOverlaps(place, name, drawnBoxes(`${PHONE_CONTROLS}, ${PHONE_STACK_KEEPS}`, clippedSurfaceRect)) ? null : place;
 }
 
-/** Painted bounds for the fixed own-seat and table phone cues. */
+/** Painted bounds for the fixed own-seat phone cue. */
 function phoneMomentInk(place: BigPlacement, name: BigSize): BigBox[] {
   const { left, top, height, size, originX } = place;
   const center = left + originX;
@@ -422,25 +393,6 @@ function nearestPhonePocket(
   return best;
 }
 
-/** The table cue pins to the hand strip once placed, but the stack may move into that pocket. */
-export function phoneTableMomentBlocked(place: BigPlacement, name: BigSize): boolean {
-  return phoneMomentOverlaps(place, name, drawnBoxes(PHONE_STACK_KEEPS, clippedSurfaceRect));
-}
-
-/** The spectator's bottom plate stands in for an absent hand strip. */
-export function placeTableMomentAtPlate(spot: MomentSpot, plate: DOMRect, name: BigSize, phone: boolean): BigPlacement | null {
-  if (phone) return placePhoneSeatMoment(plate, name, "bottom");
-  const stacked = window.matchMedia?.("(max-width: 640px)")?.matches ?? false;
-  return aboveAnchor(plate, name, spot.size * BIG_SCALE, BIG_CLEAR_PX, stacked);
-}
-
-/** Day and night share the hand strip's spot; their badge only anchors the glide. */
-export function placeTableMoment(spot: MomentSpot, hand: DOMRect, name: BigSize, phone: boolean): BigPlacement {
-  const stacked = phone || (window.matchMedia?.("(max-width: 640px)")?.matches ?? false);
-  return aboveAnchor(hand, name, spot.size * (phone ? BIG_PHONE_SCALE : BIG_SCALE),
-    phone ? HAND_GAP_PX : HAND_LIFT_PX, stacked);
-}
-
 /** Search for a clear label and glide for a desktop seat cue. */
 export function placeBigMoment(
   spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], table: readonly DOMRect[],
@@ -456,17 +408,9 @@ export function placeBigMoment(
     ?? findBigMoment(spot, plate, name, keeps, table, "fallback");
 }
 
-/** Keep the Ring's full cue in a clear pocket even if its glide has to cross an obstacle. */
-export function placeClearBigMoment(
-  spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], table: readonly DOMRect[],
-): BigPlacement | null {
-  return findBigMoment(spot, plate, name, keeps, table, "named")
-    ?? findBigMoment(spot, plate, name, keeps, table, "clear-label");
-}
-
 function findBigMoment(
   spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], table: readonly DOMRect[],
-  form: "named" | "clear-label" | "clear-emblem" | "fallback", bottomLimit = Infinity,
+  form: "named" | "clear-emblem" | "fallback", bottomLimit = Infinity,
 ): BigPlacement | null {
   const viewW = window.innerWidth;
   const viewH = window.innerHeight;
@@ -514,8 +458,8 @@ function findBigMoment(
     };
     const xs = new Set<number>();
     const ys = new Set<number>();
-    const addX = (value: number) => xs.add(form === "clear-label" ? value : Math.round(value));
-    const addY = (value: number) => ys.add(form === "clear-label" ? value : Math.round(value));
+    const addX = (value: number) => xs.add(Math.round(value));
+    const addY = (value: number) => ys.add(Math.round(value));
     addX(BIG_EDGE_PX);
     addX(viewW - BIG_EDGE_PX - width);
     addX(plate.left);
@@ -523,13 +467,7 @@ function findBigMoment(
     addX(centerX - width / 2);
     addX(plate.right + BIG_CLEAR_PX);
     addX(plate.left - BIG_CLEAR_PX - width);
-    const obstacleGap = form === "clear-label" ? BIG_KEEP_PX : form === "clear-emblem" ? BIG_KEEP_PX + 1 : BIG_CLEAR_PX;
-    if (form === "clear-label") {
-      addX(plate.left - width);
-      addX(plate.right);
-      addY(plate.top - height);
-      addY(plate.bottom);
-    }
+    const obstacleGap = form === "clear-emblem" ? BIG_KEEP_PX + 1 : BIG_CLEAR_PX;
     for (const keep of obstacles) {
       addX(keep.left - obstacleGap - width);
       addX(keep.right + obstacleGap);
@@ -604,8 +542,7 @@ function findBigMoment(
     : [];
   const narrow = window.matchMedia?.("(max-width: 640px)")?.matches ?? false;
   const [first, second] = narrow ? [stacked, beside] : [beside, stacked];
-  const checkPath = form !== "clear-label";
-  return bestOf(first, checkPath) ?? bestOf(second, checkPath);
+  return bestOf(first, true) ?? bestOf(second, true);
 }
 
 /** The rest centre and size of a travelling cue's big emblem, published by its plate's label. */

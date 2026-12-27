@@ -41,14 +41,6 @@ const court = (JSON.parse(exported.find((line) => line.startsWith('{"key":"court
   card: { name: string; mana_cost: object; card_type: { core_types: string[] }; oracle_text: string; triggers: object[] };
 }).card;
 
-const curse = (JSON.parse(exported.find((line) => line.startsWith('{"key":"curse of bloodletting",'))!) as {
-  card: { name: string; mana_cost: object; card_type: { core_types: string[] }; oracle_text: string; keywords: object[]; replacements: object[] };
-}).card;
-
-const platinumAngel = (JSON.parse(exportedCards("p").find((line) => line.startsWith('{"key":"platinum angel",'))!) as {
-  card: typeof courser & { keywords: object[] };
-}).card;
-
 const noAbilities = { abilities: [], triggers: [], static_abilities: [], replacements: [], keywords: [] };
 const land = (name: string, subtypes: string[], oracle_text: string) => ({
   name, mana_cost: { type: "NoCost" }, card_type: { supertypes: ["Basic"], core_types: ["Land"], subtypes },
@@ -79,8 +71,6 @@ export const database = {
   "sol ring": spell("Sol Ring", "Artifact", 1, [], "{T}: Add {C}{C}."),
   "courser of kruphix": courser,
   "court of cunning": court,
-  "curse of bloodletting": curse,
-  "platinum angel": platinumAngel,
 };
 type Key = keyof typeof database;
 const BOARD_CREATURES: Key[] = ["serra angel", "grizzly bears", "llanowar elves", "savannah lions", "mother of runes", "birds of paradise"];
@@ -222,33 +212,7 @@ export function sceneState(scene: PhoneScene, seats: number): Record<string, unk
   }
 }
 
-const FIRST_CURSE_AURA_ID = 946;
-
-/** Seat 0's copies of Curse of Bloodletting on `player`: the engine lists a player's Auras from their attachments. */
-export function withCurseOn(state: Record<string, unknown>, player: number, count = 1): Record<string, unknown> {
-  const auras = Array.from({ length: count }, (_, index) => objectFor("curse of bloodletting", FIRST_CURSE_AURA_ID + 1000 * player + index, 0, "Battlefield", {
-    attached_to: { type: "Player", data: player }, keywords: curse.keywords, base_keywords: curse.keywords,
-    replacement_definitions: curse.replacements, base_replacement_definitions: curse.replacements,
-  }));
-  return {
-    ...state, objects: { ...(state.objects as object), ...Object.fromEntries(auras.map((aura) => [aura.id, aura])) },
-    battlefield: [...(state.battlefield as number[]), ...auras.map((aura) => aura.id)],
-  };
-}
-
-/** CR 101.2 and 704.5c: Platinum Angel keeps its controller in play even at ten poison. */
-export function withPlatinumAngel(state: Record<string, unknown>, player: number): Record<string, unknown> {
-  const angel = objectFor("platinum angel", 944, player, "Battlefield", {
-    keywords: platinumAngel.keywords, base_keywords: platinumAngel.keywords,
-    static_definitions: platinumAngel.static_abilities, base_static_definitions: platinumAngel.static_abilities,
-  });
-  return {
-    ...state, objects: { ...(state.objects as object), [angel.id]: angel },
-    battlefield: [...(state.battlefield as number[]), angel.id],
-  };
-}
-
-/** Seat 0 can cast Court of Cunning and take the crown from seat 1. It is already night. */
+/** Seat 0 can cast Court of Cunning and take the crown from seat 1. */
 export function courtState(seats: number): Record<string, unknown> {
   const { state } = buildState(seats);
   const objects = state.objects as Record<number, ReturnType<typeof objectFor>>;
@@ -260,7 +224,7 @@ export function courtState(seats: number): Record<string, unknown> {
   for (const id of islands) objects[id] = objectFor("island", id, 0, "Battlefield", { abilities: island.abilities, base_abilities: island.abilities });
   const players = (state.players as Array<{ id: number; hand: number[] }>)
     .map((player) => (player.id === 0 ? { ...player, hand: [...player.hand, 960] } : player));
-  return { ...state, objects, players, battlefield: [...(state.battlefield as number[]), ...islands], monarch: 1, day_night: "Night" };
+  return { ...state, objects, players, battlefield: [...(state.battlefield as number[]), ...islands], monarch: 1 };
 }
 
 type Preferences = { animationSpeedMultiplier?: number; [key: string]: unknown };
