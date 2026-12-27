@@ -2,11 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, finishCuePhase, hidesNewBadge, reportCuePocket, skipCueTravel, startMomentCues,
-  travelStart, useMomentCueHeld, useMomentCues,
+  CUE_PHASE_MS, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
-import { MOMENTS, sameHomeBadge } from "../../animation/momentTable.ts";
+import { MOMENTS } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
@@ -17,7 +16,6 @@ import { MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
 import { momentRestTarget, momentSpot, type MomentSpot } from "../hud/momentPlacement.ts";
 
 const glowOf = (cue: MomentCue) => `${MOMENTS[cue.moment].color}b3`;
-const spotOf = (cue: MomentCue) => momentSpot(cue.slot, cue.moment);
 
 function flightFrames(from: MomentSpot, to: MomentSpot, size: number): Keyframe[] {
   const at = ({ x, y }: Pick<MomentSpot, "x" | "y">, scale: number) =>
@@ -26,37 +24,21 @@ function flightFrames(from: MomentSpot, to: MomentSpot, size: number): Keyframe[
   return [at(from, from.size / size), at(middle, 1.25), at(to, to.size / size)];
 }
 
-/** Runs the moment cues while the game is on screen, and draws what moves
- *  between the plates. Owns the seat emblem and hides its badge until it lands. */
+/** Draws the running cue without changing the board's badges. */
 export function MomentCueLayer() {
   useLayoutEffect(() => startMomentCues(), []);
   useEffect(() => preloadDesignationArt(
     [...new Set(Object.values(MOMENTS).flatMap((spec) => (spec.art.token ? [spec.art.token] : [])))],
   ), []);
-  const all = useMomentCues((state) => state.cues);
-  const held = useMomentCueHeld();
-  const cues = all.filter((cue) => cue.running);
-  const travelling = cues.filter((cue) => cue.phase === "travel");
-  const glowing = cues.filter((cue) => cue.phase === "glow");
-  // Dialogs reveal seat badges. The live day/night badge always belongs to the board.
-  // A cue queued for the same home badge leaves it revealed once its predecessor lands.
-  const hidden = held ? [] : all.filter((cue) => hidesNewBadge(cue) && !cue.arrived && !cue.keepBadgeWhileQueued
-    && !cues.some((running) => running.arrived && sameHomeBadge(running, cue)));
-  const hasLayer = hidden.length + travelling.length + glowing.length > 0;
+  const cue = useMomentCues((state) => state.cues.find((item) => item.running));
+  if (!cue) return null;
+  if (cue.phase === "flip") return <CueFlip key={cue.id} id={cue.id} />;
   return (
     <>
-      {cues.map((cue) => cue.phase === "flip"
-        ? <CueFlip key={cue.id} id={cue.id} />
-        : <SeatMomentLabel key={cue.id} cue={cue} />)}
-      {hasLayer && createPortal(
+      <SeatMomentLabel key={cue.id} cue={cue} />
+      {(cue.phase === "travel" || cue.phase === "glow") && createPortal(
         <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.momentCue}`}>
-          {hidden.map((cue) => {
-            const home = MOMENTS[cue.moment].home!;
-            const scope = `[data-player-hud="${cue.slot}"] `;
-            return <style key={cue.id}>{`${scope}[data-designation="${home.designation}"]{opacity:0}`}</style>;
-          })}
-          {travelling.map((cue) => <CueFlight key={cue.id} cue={cue} />)}
-          {glowing.map((cue) => <CueGlow key={cue.id} cue={cue} />)}
+          {cue.phase === "travel" ? <CueFlight key={cue.id} cue={cue} /> : <CueGlow key={cue.id} cue={cue} />}
         </div>,
         document.body,
       )}
@@ -149,13 +131,13 @@ const GLOW: Keyframe[] = [
 ];
 const STILL_GLOW: Keyframe[] = [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }];
 
-/** A ring of light on a badge whose player got the same designation again. */
+/** A ring of light for a short cue, including one that waited behind another. */
 function CueGlow({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [spot, setSpot] = useState<MomentSpot | null>(null);
   useEachFrame(() => {
-    const next = spotOf(cue);
+    const next = momentSpot(cue.slot, cue.moment, cue.queuedPhase !== undefined);
     if (!samePlace(next, spot)) flushSync(() => setSpot(next));
   });
   const playback = useCueAnimation(ref, spot || cue.armed ? GLOW : null, {

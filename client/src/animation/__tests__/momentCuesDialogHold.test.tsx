@@ -232,8 +232,8 @@ describe("only what still holds after the wait", () => {
     commit(board({ monarch: 0, initiative: 0 }), [monarch(0), initiative(0)]);
     seatLabel();
     vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
-    seatLabel();
-    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
+    placeCueGlow(cues()[0].id);
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
     expect(cues()).toEqual([]);
 
     render(<PromptHarness />);
@@ -253,14 +253,12 @@ describe("only what still holds after the wait", () => {
     vi.advanceTimersByTime(BIG_CUE_MS.label);
     expect(shown()).toEqual([[2, "monarch", "fold"]]);
     vi.advanceTimersByTime(BIG_CUE_MS.fold);
-    expect(shown()).toEqual([[2, "cityBlessing", "label"]]);
-    seatLabel();
-    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
-    expect(shown()).toEqual([[2, "initiative", "travel"]]);
-    finishCueTravel(cues()[0].id);
-    expect(shown()).toEqual([[2, "initiative", "label"]]);
-    seatLabel();
-    vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_CUE_MS.fold);
+    expect(shown()).toEqual([[2, "cityBlessing", "glow"]]);
+    placeCueGlow(cues()[0].id);
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    expect(shown()).toEqual([[2, "initiative", "glow"]]);
+    placeCueGlow(cues()[0].id);
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
     expect(cues()).toEqual([]);
   });
 
@@ -279,8 +277,9 @@ describe("only what still holds after the wait", () => {
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
     expect(shown()).toEqual([["table", "night", "flip"]]);
     playTableCue();
-    expect(shown()).toEqual([["table", "day", "flip"]]);
-    playTableCue();
+    expect(shown()).toEqual([["table", "day", "glow"]]);
+    placeCueGlow(cues()[0].id);
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
     expect(cues()).toEqual([]);
   });
 
@@ -321,7 +320,7 @@ describe("only what still holds after the wait", () => {
       ["ringTemptsYou", "label", 1],
       ["dungeonCompleted", "label", undefined],
       ["speed", "glow", undefined],
-      ["ringTemptsYou", "label", 2],
+      ["ringTemptsYou", "glow", 2],
       ["dungeonCompleted", "label", undefined],
       ["speed", "glow", undefined],
     ] as const) {
@@ -345,7 +344,7 @@ describe("only what still holds after the wait", () => {
     expect(cues().map((cue) => cue.moment)).toEqual(["initiative"]);
     setPrompt(false);
     vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    expect(shown()).toEqual([[1, "initiative", "label"]]);
+    expect(shown()).toEqual([[1, "initiative", "glow"]]);
   });
 
   it("keeps the table cue through a long dialog hold", () => {

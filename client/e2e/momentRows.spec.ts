@@ -334,9 +334,7 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const restDistance = distance(restCenter, target);
   expect(rest.emblem!.box.width, "the resting emblem is the big one").toBeGreaterThan(badgeSize * 1.5);
   expect(restDistance, "the emblem rests off the badge").toBeGreaterThan(5);
-  const waitsForLanding = expected.badgeNew && expected.designation !== "dayNight";
-  if (waitsForLanding) expect(restBadge.opacity, "a new seat badge waits hidden while the emblem rests").toBeLessThanOrEqual(0.1);
-  else expect(restBadge.opacity, "a live badge stays visible while the emblem rests").toBeGreaterThan(0.9);
+  expect(restBadge.opacity, "the live badge stays visible while the emblem rests").toBeGreaterThan(0.9);
   expect(distance(arrival.center, target), "the emblem lands on the badge's centre").toBeLessThanOrEqual(3);
   expect(Math.abs(arrival.frame.emblem!.box.height - badgeSize), "the emblem lands at the badge's height").toBeLessThanOrEqual(3.5);
 
@@ -357,13 +355,8 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
     return gap > 3 && gap < restDistance - 3;
   }).length, "the emblem glides through the space between its rest spot and the badge").toBeGreaterThan(0);
 
-  // A new seat badge is only revealed under the landed emblem, never apart from it.
-  if (waitsForLanding) {
-    for (const frame of frames.slice(restIndex)) {
-      if (!frame.cue || !frame.emblem || !frame.badge) continue;
-      if (frame.emblem.opacity <= 0.5 || frame.badge.opacity <= 0.5) continue;
-      expect(distance(centerOf(frame.emblem.box), centerOf(frame.badge.box)), `one symbol at ${frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(3);
-    }
+  for (const frame of frames.slice(restIndex)) {
+    expect(frame.badge?.opacity, `the badge never blinks at ${frame.time.toFixed(0)}ms`).toBeGreaterThan(0.9);
   }
   const last = frames.at(-1)!;
   expect(last.badge, "the badge stays after the cue").not.toBeNull();

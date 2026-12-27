@@ -24,8 +24,6 @@ export interface MomentScene {
   level?: number;
   /** The speed the badge shows after the cue; only the speed rows have one. */
   badgeValue?: number;
-  /** The row's home badge is new to its seat, so the cue keeps it hidden until the emblem lands. */
-  badgeNew: boolean;
   /** The scene transfers a designation from another seat. */
   incomingFlight?: boolean;
   /** Accessible name of the trigger to resolve after the spell. */
@@ -33,7 +31,7 @@ export interface MomentScene {
 }
 
 function staged(kind: string, name: string, slot: number | "table", board: BoardScene, extra: Partial<MomentScene> = {}): MomentScene {
-  return { kind, name, slot, board, state: boardState(board), badgeNew: false, ...extra };
+  return { kind, name, slot, board, state: boardState(board), ...extra };
 }
 
 // The film's scenes the row tests reuse: each reaches its row's event on a Resolve press or an activation.
@@ -62,27 +60,27 @@ const DUNGEON_COMPLETED: BoardScene = {
 /** One scene per row of the moment table, keyed by the row's name. */
 export const MOMENT_SCENES: Record<string, MomentScene> = {
   // monarch-you: seat 0 resolves Court of Cunning and becomes the monarch.
-  monarch: staged("monarch", "monarch-you", 0, MONARCH_YOU, { badgeNew: true, followUp: /^Court of Cunning,/ }),
+  monarch: staged("monarch", "monarch-you", 0, MONARCH_YOU, { followUp: /^Court of Cunning,/ }),
   // initiative-you: seat 3 holds the initiative; seat 0 resolves Seasoned Dungeoneer and takes it.
   initiative: staged("initiative", "initiative-you", 0, BIG_MOMENT_BOARDS.initiative, {
-    badgeNew: true, incomingFlight: true, followUp: /^Seasoned Dungeoneer,/,
+    incomingFlight: true, followUp: /^Seasoned Dungeoneer,/,
   }),
   // city-blessing: Twilight Prophet enters as seat 0's tenth permanent with Ascend.
-  cityBlessing: staged("cityBlessing", "city-blessing", 0, BIG_MOMENT_BOARDS.blessingStack, { badgeNew: true }),
+  cityBlessing: staged("cityBlessing", "city-blessing", 0, BIG_MOMENT_BOARDS.blessingStack),
   // day-breaks: seat 0 activates The Celestus's ability while it is night.
   day: staged("day", "day-breaks", "table", { seats: 2, celestus: true, extra: { day_night: "Night" } }),
   // nightfall: seat 0 casts Into the Night while it is day.
   night: staged("night", "nightfall", "table", BIG_MOMENT_BOARDS.night),
   // ring: Birthday Escape resolves with no creature on the board, so no Ring-bearer is chosen.
-  ringTemptsYou: staged("ringTemptsYou", "ring", 0, RING_TEMPTED, { level: 1, badgeNew: true }),
+  ringTemptsYou: staged("ringTemptsYou", "ring", 0, RING_TEMPTED, { level: 1 }),
   // speed: a speed step below max only glows the badge the player already has.
   speed: staged("speed", "speed-step", 0, SPEED_STEP, { badgeValue: 2, followUp: /Start your engines!/i }),
   // speed-started: Endrider Catalyzer enters with Start your engines!, setting seat 0's speed to 1.
-  speedStarted: staged("speedStarted", "speed-started", 0, SPEED_STARTED, { badgeValue: 1, badgeNew: true }),
+  speedStarted: staged("speedStarted", "speed-started", 0, SPEED_STARTED, { badgeValue: 1 }),
   // speed-max: seat 0 starts at speed 3 and a Bolt's life loss raises it to max speed 4.
   speedMax: staged("speedMax", "speed-max", 0, SPEED_MAX, { badgeValue: 4, followUp: /Start your engines!/i }),
   // enduring-story: The Celestus enters as the third historic permanent beside two Storied legendaries.
-  enduringStory: staged("enduringStory", "enduring-story", 0, ENDURING_STORY, { badgeNew: true }),
+  enduringStory: staged("enduringStory", "enduring-story", 0, ENDURING_STORY),
   // dungeon-completed: Grizzly Bears resolves while the venture marker rests on Undercity's last room.
   dungeonCompleted: staged("dungeonCompleted", "dungeon-completed", 0, DUNGEON_COMPLETED),
 };
@@ -91,12 +89,12 @@ export const MOMENT_SCENES: Record<string, MomentScene> = {
 export const PHONE_OPPONENT_SCENES = [
   staged("initiative", "two-seat initiative", 1, {
     seats: 2, stack: [1, "seasoned dungeoneer"], extra: { initiative: 0 },
-  }, { badgeNew: true, incomingFlight: true, followUp: /^Seasoned Dungeoneer,/ }),
+  }, { incomingFlight: true, followUp: /^Seasoned Dungeoneer,/ }),
   staged("initiative", "four-seat initiative", 3, {
     seats: 4, stack: [3, "seasoned dungeoneer"], extra: { initiative: 0 },
-  }, { badgeNew: true, incomingFlight: true, followUp: /^Seasoned Dungeoneer,/ }),
+  }, { incomingFlight: true, followUp: /^Seasoned Dungeoneer,/ }),
   staged("monarch", "four-seat monarch", 3, { seats: 4, stack: [3, "court of cunning"] }, {
-    badgeNew: true, followUp: /^Court of Cunning,/,
+    followUp: /^Court of Cunning,/,
   }),
 ];
 
@@ -203,7 +201,6 @@ export interface MomentExpectation {
   designation: string | null;
   badgeAriaLabel: string | null;
   landing: MomentLanding;
-  badgeNew: boolean;
 }
 
 function tokenUrl(token: string): string {
@@ -231,6 +228,5 @@ export function expectationOf(scene: MomentScene, row: TableRow): MomentExpectat
   const landing: MomentLanding = row.kind === "speed" ? "glow" : row.designation === null ? "fade" : "glide";
   return {
     word, picture, designation: row.designation, badgeAriaLabel: badgeLabel(row, scene, word), landing,
-    badgeNew: scene.badgeNew,
   };
 }

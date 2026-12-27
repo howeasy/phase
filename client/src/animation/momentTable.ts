@@ -47,8 +47,6 @@ export interface MomentRead {
   start?: "glow" | "flip";
   /** A value the emblem shows with its word (the Ring's level). */
   level?: number;
-  /** The moment's home badge is new to its seat, so the cue hides it until the emblem lands. */
-  badgeNew?: boolean;
 }
 
 /** The part of the board `read` advances through a batch, before the final state. */
@@ -126,7 +124,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     read: (event, view) => {
       const slot = event.data.player_id;
       const again = view.monarch === slot;
-      return { slot, from: again ? null : view.monarch, again, previous: null, badgeNew: !again };
+      return { slot, from: again ? null : view.monarch, again, previous: null };
     },
   }),
   initiative: defineMoment<"InitiativeTaken">({
@@ -140,7 +138,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     read: (event, view) => {
       const slot = event.data.player_id;
       const again = view.initiative === slot;
-      return { slot, from: again ? null : view.initiative, again, previous: null, badgeNew: !again };
+      return { slot, from: again ? null : view.initiative, again, previous: null };
     },
   }),
   cityBlessing: defineMoment<"CityBlessingGained">({
@@ -153,7 +151,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     read: (event, view) => {
       const slot = event.data.player_id;
       if (view.blessed.has(slot)) return null;
-      return { slot, from: null, again: false, previous: null, badgeNew: true };
+      return { slot, from: null, again: false, previous: null };
     },
   }),
   day: defineMoment<"DayNightChanged">({
@@ -193,7 +191,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
       const reached = (view.ringLevel.get(slot) ?? 0) + 1;
       // The committed state caps a level the Ring keeps at 4 or a batch whose events are partial.
       const level = Math.min(reached, after.ring_level?.[String(slot)] ?? reached);
-      return { slot, from: null, again: false, previous: null, level, badgeNew: level === 1 };
+      return { slot, from: null, again: false, previous: null, level };
     },
   }),
   speed: defineMoment<"SpeedChanged">({
@@ -208,7 +206,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
       const started = old <= 0 && next > 0;
       const max = next >= MAX_SPEED && old < MAX_SPEED;
       if (next <= 0 || started || max) return null;
-      return { slot: event.data.player, from: null, again: false, previous: null, start: "glow", badgeNew: false };
+      return { slot: event.data.player, from: null, again: false, previous: null, start: "glow" };
     },
   }),
   speedStarted: defineMoment<"SpeedChanged">({
@@ -221,7 +219,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     read: (event) => {
       const { old, next } = speedFrom(event);
       if (!(old <= 0 && next > 0)) return null;
-      return { slot: event.data.player, from: null, again: false, previous: null, badgeNew: true };
+      return { slot: event.data.player, from: null, again: false, previous: null };
     },
   }),
   speedMax: defineMoment<"SpeedChanged">({
@@ -234,8 +232,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     read: (event) => {
       const { old, next } = speedFrom(event);
       if (!(next >= MAX_SPEED && old < MAX_SPEED)) return null;
-      // A jump straight to max also starts the speed, and that cue introduces the shared badge.
-      return { slot: event.data.player, from: null, again: false, previous: null, badgeNew: false };
+      return { slot: event.data.player, from: null, again: false, previous: null };
     },
   }),
   enduringStory: defineMoment<"EnduringStoryGained">({
@@ -245,7 +242,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     color: "#818cf8",
     home: { designation: "enduringStory" },
     holds: (state, slot) => seatHolds(state, slot, (seat) => (state.enduring_story ?? []).includes(seat)),
-    read: (event) => ({ slot: event.data.player_id, from: null, again: false, previous: null, badgeNew: true }),
+    read: (event) => ({ slot: event.data.player_id, from: null, again: false, previous: null }),
   }),
   dungeonCompleted: defineMoment<"DungeonCompleted">({
     event: "DungeonCompleted",
@@ -254,12 +251,6 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     color: "#a78bfa",
     home: null,
     holds: () => true,
-    read: (event) => ({ slot: event.data.player_id, from: null, again: false, previous: null, badgeNew: false }),
+    read: (event) => ({ slot: event.data.player_id, from: null, again: false, previous: null }),
   }),
 };
-
-/** Whether two cues land in the same home badge of the same slot, whatever their moment kinds. */
-export function sameHomeBadge(a: { slot: CueSlot; moment: Moment }, b: { slot: CueSlot; moment: Moment }): boolean {
-  const designation = MOMENTS[a.moment].home?.designation ?? null;
-  return designation !== null && a.slot === b.slot && designation === MOMENTS[b.moment].home?.designation;
-}

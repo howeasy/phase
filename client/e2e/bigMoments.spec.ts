@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { confirmDiscardNone, discardNoneButton, dragFromHandToBoard, payIfOffered, resolveUntilLabel } from "./bigMomentActions";
-import { bigMomentCards, bigMomentState, HAND_ID } from "./bigMomentsState";
+import { bigMomentCards, bigMomentState, boardState, HAND_ID } from "./bigMomentsState";
+import { openOnlineFixture } from "./onlineGameFixture";
 import { openSave } from "./phoneLayoutState";
 
 declare global {
@@ -24,6 +25,59 @@ test.describe("the big moments on a desktop board", () => {
     // Seat 0 resolves Seasoned Dungeoneer, then its enters trigger.
     const label = await resolveUntilLabel(page, "initiative");
     await expect(label).toHaveCount(0, { timeout: 15_000 });
+  });
+
+  test("simultaneous transfers paint both badges from commit, then fly the crown and flash the initiative", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const before = boardState({ seats: 2, creatures: [], extra: { monarch: 1, initiative: 1 } });
+    const { deliver } = await openOnlineFixture(page, before, {
+      database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
+    });
+    const atSeat = (seat: number, kind: string) =>
+      page.locator(`[data-player-hud="${seat}"] [data-designation="${kind}"]`).filter({ visible: true });
+    await expect(atSeat(1, "monarch")).toHaveCount(1);
+    await expect(atSeat(1, "initiative")).toHaveCount(1);
+
+    const recording = await page.evaluateHandle(() => {
+      const result = { flight: false, initiativeMotion: false, flash: false, misordered: false, misplaced: false, blink: false, done: false };
+      let committed = false;
+      const badge = (kind: string) => Array.from(document.querySelectorAll(`[data-player-hud="0"] [data-designation="${kind}"]`))
+        .find((node) => node.checkVisibility({ visibilityProperty: true }));
+      const drawn = (node: Element | undefined | null) =>
+        node?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ?? false;
+      const frame = () => {
+        const crown = badge("monarch");
+        const initiative = badge("initiative");
+        committed ||= !!crown && !!initiative;
+        if (committed && (!drawn(crown) || !drawn(initiative))) result.blink = true;
+        result.flight ||= drawn(document.querySelector('[data-moment-flight="monarch"]'));
+        result.initiativeMotion ||= !!document.querySelector(
+          '[data-moment-flight="initiative"], [data-moment-cue="initiative"]',
+        );
+        const glow = document.querySelector('[data-moment-glow="initiative"]');
+        if (glow && drawn(glow) && initiative) {
+          result.flash = true;
+          result.misordered ||= !result.flight || !!document.querySelector('[data-moment-cue="monarch"], [data-moment-flight="monarch"]');
+          const a = glow.getBoundingClientRect();
+          const b = initiative.getBoundingClientRect();
+          result.misplaced ||= Math.hypot(a.left + a.width / 2 - b.left - b.width / 2,
+            a.top + a.height / 2 - b.top - b.height / 2) > 3;
+        }
+        result.done = result.flash && !glow;
+        if (!result.done) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+      return result;
+    });
+    deliver({ ...before, monarch: 0, initiative: 0 }, [
+      { type: "MonarchChanged", data: { player_id: 0 } },
+      { type: "InitiativeTaken", data: { player_id: 0 } },
+    ]);
+    await expect.poll(() => recording.jsonValue()).toEqual({
+      flight: true, initiativeMotion: false, flash: true, misordered: false, misplaced: false, blink: false, done: true,
+    });
+    await expect(atSeat(0, "monarch")).toHaveCSS("opacity", "1");
+    await expect(atSeat(0, "initiative")).toHaveCSS("opacity", "1");
   });
 
   test("gaining the city's blessing shows its label, then the label goes", async ({ page }) => {
@@ -255,8 +309,9 @@ test.describe("the big moments on a desktop board", () => {
       .find((item) => item.emblem !== null && distance(center(item.emblem), startCenter) > 1.5)!;
     expect(glideStart, "the emblem started gliding").toBeDefined();
     const arrived = samples.slice(samples.indexOf(fadeStart) + 1)
-      .find((item) => item.badge !== null && item.badge.opacity > 0.5)!;
-    expect(arrived, "the badge showed at arrival").toBeDefined();
+      .find(({ badge, emblem }) => badge && emblem && distance(center(badge), center(emblem)) <= 2
+        && Math.abs(badge.width - emblem.width) <= 2 && Math.abs(badge.height - emblem.height) <= 2)!;
+    expect(arrived, "the emblem reached the already visible badge").toBeDefined();
     const wordGone = samples.slice(samples.indexOf(fadeStart) + 1)
       .find((item) => item.word === null || item.word.opacity < 0.05)!;
     expect(wordGone, "the word faded out").toBeDefined();
@@ -321,22 +376,16 @@ test.describe("the big moments on a desktop board", () => {
       previousCenter = at;
       expect(emblem.opacity, `emblem opaque in glide at ${item.time}`).toBeGreaterThanOrEqual(0.9);
     }
-    // At arrival the emblem sits on the badge while the badge is revealed beneath it.
+    // At arrival the emblem sits on the already visible badge.
     expect(distance(center(arrived.emblem!), badgeCenter)).toBeLessThanOrEqual(2);
     expect(Math.abs(arrived.emblem!.width - arrived.badge!.width)).toBeLessThanOrEqual(2);
     expect(Math.abs(arrived.emblem!.height - arrived.badge!.height)).toBeLessThanOrEqual(2);
 
-    // Exactly one visible symbol once grown in: the badge stays hidden until the emblem covers it, never two apart.
-    for (const item of samples.slice(first)) {
-      if (item.time < growStart.time + 240 || !item.cue) continue;
-      const emblemVisible = item.emblem !== null && item.emblem.opacity > 0.5;
-      const badgeVisible = item.badge !== null && item.badge.opacity > 0.5;
-      if (emblemVisible && badgeVisible) {
-        expect(distance(center(item.emblem!), center(item.badge!)), `one symbol at ${item.time}`).toBeLessThanOrEqual(2);
-        expect(Math.abs(item.emblem!.width - item.badge!.width), `one size at ${item.time}`).toBeLessThanOrEqual(2);
-      } else {
-        expect(Number(emblemVisible) + Number(badgeVisible), `one symbol at ${item.time}`).toBe(1);
-      }
+    const committed = samples.findIndex(({ badge }) => badge !== null);
+    expect(committed, "the badge commits before the emblem grows").toBeLessThanOrEqual(first);
+    expect(committed).toBeGreaterThanOrEqual(0);
+    for (const item of samples.slice(committed)) {
+      expect(item.badge?.opacity, `the badge stays visible at ${item.time}`).toBeGreaterThan(0.9);
     }
     const last = samples.at(-1)!;
     expect(last.emblem).toBeNull();

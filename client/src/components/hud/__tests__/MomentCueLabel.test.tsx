@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState } from "../../../adapter/types.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cancelMomentCues, holdMomentCues, reportCuePocket, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, REDUCED_FADE_MS, cancelMomentCues, holdMomentCues, reportCuePocket, useMomentCues,
   type CueSlot, type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
@@ -14,7 +14,7 @@ import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../../test/factories/gameStateFactory.ts";
 import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
 import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
-import { DayNightBadge, MonarchBadge } from "../HudBadges.tsx";
+import { DayNightBadge, InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import { BIG_STABLE_FRAMES } from "../MomentCueLabel.tsx";
 import {
@@ -266,7 +266,7 @@ describe("the big emblem", () => {
     } else {
       commit({ ...before, city_blessing: [1] }, 2, [{ type: "CityBlessingGained", data: { player_id: 1 } }]);
     }
-    expect(screen.getByTestId("moment-cue-layer").querySelector("style")).toBeInTheDocument();
+    expect(useMomentCues.getState().cues[0]).toMatchObject({ moment, running: true });
     if (phone) settle();
     else drawFrame();
     expect(label()).toBeNull();
@@ -445,7 +445,7 @@ describe("the big emblem", () => {
     expect(animationOn(label())).toBe(appearance);
   });
 
-  it("reveals the badge on the retimed glide's actual completion and ends on that effect's tail", async () => {
+  it("keeps the badge visible during a retimed glide and finishes on that effect's tail", async () => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
     const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1] });
     commit(before, 1);
@@ -460,11 +460,14 @@ describe("the big emblem", () => {
     act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 2 }));
     expect(animationOn(emblem())).toBe(glide);
     expect(glide.playbackRate).toBe(0.5);
+    const badge = screen.getByRole("img", { name: "Monarch" });
     act(() => vi.advanceTimersByTime(BIG_CUE_MS.fold * 2));
-    expect(screen.getByTestId("moment-cue-layer").querySelector("style")).not.toBeNull();
+    expect(badge).toBeVisible();
+    expect(useMomentCues.getState().cues[0].arrived).toBeFalsy();
 
     await act(async () => { glide.finish(); });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    expect(badge).toBeVisible();
+    expect(useMomentCues.getState().cues[0].arrived).toBe(true);
     expect(label()).toHaveAttribute("data-moment-phase", "fold");
     expect(glide.endDelay).toBe(BIG_EMBLEM_MS.tail);
     expect(animationOn(emblem())).toBe(glide);
@@ -473,71 +476,83 @@ describe("the big emblem", () => {
   });
 });
 
-describe("the badge handoff", () => {
-  it("hides only this seat's badge from the moment the cue is queued until the emblem arrives", () => {
-    render(<>
-      <Plate />
-      <div data-player-hud="2"><span data-designation="monarch" /></div>
-      <MomentCueLayer />
-    </>);
-    mount({ running: false, phase: "label" });
-    const layer = screen.getByTestId("moment-cue-layer");
-    expect(layer.querySelector("style")?.textContent).toBe('[data-player-hud="1"] [data-designation="monarch"]{opacity:0}');
-    expect(layer.querySelector("style")?.textContent).not.toContain('data-player-hud="2"');
-
-    mount({ running: true, phase: "fold", arrived: true }, { running: false, phase: "travel" });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-
-    mount({ slot: 2, phase: "label" }, { running: false, phase: "travel", keepBadgeWhileQueued: true });
-    expect(screen.getByTestId("moment-cue-layer").querySelector("style")?.textContent)
-      .toBe('[data-player-hud="2"] [data-designation="monarch"]{opacity:0}');
-  });
-
-  it("hides only a badge that is new, never one the player already had", () => {
-    render(<>
-      <div data-player-hud="1">
-        <span data-designation="ring" />
-        <span data-designation="speed" />
+describe("badge visibility", () => {
+  function CommittedBadges() {
+    const game = useGameStore((state) => state.gameState);
+    return (
+      <div data-player-hud="1" data-box="100 0 300 40">
+        {game?.monarch === 1 && <MonarchBadge />}
+        {game?.initiative === 1 && <InitiativeBadge />}
       </div>
-      <MomentCueLayer />
-    </>);
-    mount({ slot: 1, moment: "ringTemptsYou", level: 2, phase: "label", badgeNew: false, running: false });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-    mount({ slot: 1, moment: "ringTemptsYou", level: 3, phase: "label", badgeNew: false, running: true });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-    mount({ slot: 1, moment: "speed", phase: "label", badgeNew: false, running: true });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-    mount({ slot: 1, moment: "speedMax", phase: "label", badgeNew: false, running: false });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-    // A new badge is still hidden while its cue waits or plays.
-    mount({ slot: 1, moment: "ringTemptsYou", level: 1, phase: "label", badgeNew: true, running: false });
-    expect(screen.getByTestId("moment-cue-layer").querySelector("style")?.textContent)
-      .toBe('[data-player-hud="1"] [data-designation="ring"]{opacity:0}');
-  });
-
-  it("keeps a shared speed badge revealed for the cue behind a landed emblem", () => {
-    render(<><div data-player-hud="1"><span data-designation="speed" /></div><MomentCueLayer /></>);
-    // The landed speedStart emblem matches the waiting speedMax cue by home badge, not by moment kind.
-    mount(
-      { slot: 1, moment: "speedStarted", phase: "fold", arrived: true, badgeNew: true },
-      { slot: 1, moment: "speedMax", phase: "label", badgeNew: true, running: false },
     );
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+  }
+
+  it.each([false, true])("paints both badges on commit, then flies the first cue and flashes the second (reduced at flash: %s)", async (reduceFlash) => {
+    const before = buildGameState({
+      players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1], monarch: 0, initiative: 0,
+    });
+    commit(before, 1);
+    el('<div data-player-hud="0" data-box="600 400 200 40"></div>');
+    render(<><CommittedBadges /><MomentCueLayer /></>);
+    const flight = (kind: string) => document.querySelector(`[data-moment-flight="${kind}"]`);
+
+    commit({ ...before, monarch: 1, initiative: 1 }, 2, [
+      { type: "MonarchChanged", data: { player_id: 1 } },
+      { type: "InitiativeTaken", data: { player_id: 1 } },
+    ]);
+    const badge = document.querySelector<HTMLElement>('[data-designation="initiative"]')!;
+    expect(badge).toBeVisible();
+    expect(screen.getByRole("img", { name: "Monarch" })).toBeVisible();
+    expect(flight("initiative")).toBeNull();
+    move('[data-designation="initiative"]', "250 8 24 24");
+
+    settle();
+    drawFrame();
+    expect(flight("monarch")).toBeVisible();
+    expect(badge).toBeVisible();
+    await act(async () => { animationOn(flight("monarch"))!.finish(); });
+    drawFrame();
+    drawFrame();
+    expect(label()).toHaveAttribute("data-moment-cue", "monarch");
+    await act(async () => { animationOn(word())!.finish(); });
+    const glide = animationOn(emblem())!;
+    await act(async () => { glide.finish(); });
+    expect(badge).toBeVisible();
+    reduced = reduceFlash;
+    await act(async () => { glide.finish(); });
+
+    drawFrame();
+    const glow = document.querySelector<HTMLElement>('[data-moment-glow="initiative"]')!;
+    expect(glow).toBeVisible();
+    expect(glow.style.left).toBe("250px");
+    expect(glow.style.top).toBe("8px");
+    expect(label()).toBeNull();
+    expect(flight("initiative")).toBeNull();
+    expect(badge).toBeVisible();
+    const flash = animationOn(glow)!;
+    expect(flash.frames.some(({ transform }) => transform !== undefined)).toBe(!reduceFlash);
+    await act(async () => { flash.finish(); });
+    expect(glow.isConnected).toBe(false);
+    expect(badge).toBeVisible();
   });
 
-  it("shows the badge while a dialog holds the cues, and leaves a glow's badge visible", () => {
-    render(<><Plate /><MomentCueLayer /></>);
-    mount({ running: false, phase: "label" });
-    expect(screen.getByTestId("moment-cue-layer")).toBeInTheDocument();
+  it("keeps a newly committed badge visible through a dialog hold and its release", () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1] });
+    commit(before, 1);
+    render(<><CommittedBadges /><MomentCueLayer /></>);
     let release = () => {};
     act(() => { release = holdMomentCues(); });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-    act(() => release());
-    cancelMomentCues();
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(badge).toBeVisible();
+    expect(label()).toBeNull();
 
-    mount({ running: true, phase: "glow" });
-    const layer = screen.getByTestId("moment-cue-layer");
-    expect(layer.querySelector("style")).toBeNull();
+    act(() => release());
+    act(() => vi.advanceTimersByTime(DIALOG_SETTLE_MS));
+    settle();
+    expect(label()).toHaveAttribute("data-moment-cue", "monarch");
+    expect(badge).toBeVisible();
   });
 
   it("does not hide the badge for a day/night cue", () => {
@@ -549,13 +564,13 @@ describe("the badge handoff", () => {
   it("leaves the live day/night badge visible throughout its first emblem and handoff", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
     render(<><DayNightBadge /><MomentCueLayer /></>);
-    mount({ slot: "table", moment: "night", phase: "label", badgeNew: true });
+    mount({ slot: "table", moment: "night", phase: "label" });
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-    expect(screen.getByRole("img", { name: "Night" })).toBeVisible();
-    mount({ slot: "table", moment: "night", phase: "label", badgeNew: false });
+    const badge = screen.getByRole("img", { name: "Night" });
+    expect(badge).toBeVisible();
+    mount({ slot: "table", moment: "night", phase: "fold", arrived: true });
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
-    mount({ slot: "table", moment: "night", phase: "fold", arrived: true, badgeNew: true });
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    expect(badge).toBeVisible();
   });
 });
 
@@ -1080,7 +1095,7 @@ describe("the day/night big emblem", () => {
   it("lays out the first Day badge as soon as the game commits it", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Day" }) });
     render(<><DayNightBadge /><MomentCueLayer /></>);
-    const firstDay = { slot: "table", moment: "day", previous: null, badgeNew: true } as const;
+    const firstDay = { slot: "table", moment: "day", previous: null } as const;
     mount({ ...firstDay, phase: "flip", running: false });
     expect(screen.getByRole("img", { name: "Day" })).toBeVisible();
 

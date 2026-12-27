@@ -8,7 +8,7 @@ import { type GameStore, useGameStore } from "../stores/gameStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 import { skipsDrawMotion, subscribeDrawMotion } from "./cardFlightTiming.ts";
 import {
-  advanceMomentView, MOMENT_KINDS, MOMENTS, sameHomeBadge, type CueSlot, type Moment, type MomentRead, type MomentView,
+  advanceMomentView, MOMENT_KINDS, MOMENTS, type CueSlot, type Moment, type MomentRead, type MomentView,
 } from "./momentTable.ts";
 
 export type { CueSlot, Moment, SeatMoment } from "./momentTable.ts";
@@ -44,12 +44,10 @@ export interface MomentCue {
   arrived?: boolean;
   /** A reduced-motion fold fades in place and hands off when the fade finishes. */
   reducedFold?: boolean;
-  /** This badge was already revealed, by an earlier handoff or the wait limit. */
-  keepBadgeWhileQueued?: boolean;
+  /** A badge cue that waited behind another plays a glow. Keep its original phase for dialog coalescing. */
+  queuedPhase?: CuePhase;
   /** The Ring's level this cue reached in the update's event order. */
   level?: number;
-  /** The home badge is new to its seat, so it is hidden until this cue lands. */
-  badgeNew?: boolean;
 }
 
 /** The short phases' lengths at speed 1, from the approved mock-up. */
@@ -66,7 +64,7 @@ export const REDUCED_FADE_MS = 200;
 
 /** How long after the change the crown may still leave from where its old holder's plate was. */
 const FRESH_SPOT_MS = 300;
-/** Badge visibility and the playback slot each have a wall-clock wait limit. */
+/** How long the running cue can wait for a place to play. */
 const CUE_WAIT_LIMIT_MS = 2_000;
 
 interface MomentCueState {
@@ -87,7 +85,6 @@ export function finishNightFade(fade: NonNullable<MomentCueState["nightFade"]>):
   if (useMomentCues.getState().nightFade === fade) useMomentCues.setState({ nightFade: null });
 }
 
-const badgeTimers = new Map<number, ReturnType<typeof setTimeout>>();
 let pocketWait: { id: number; timer: ReturnType<typeof setTimeout> } | null = null;
 /** Events already read, so a batch that comes round again plays nothing. */
 const readEvents = new WeakSet<GameEvent>();
@@ -150,25 +147,6 @@ function clearPocketWait(id: number): void {
   pocketWait = null;
 }
 
-function stopBadgeTimer(id: number): void {
-  clearTimeout(badgeTimers.get(id));
-  badgeTimers.delete(id);
-}
-
-function watchBadge(cue: MomentCue): void {
-  if (!hidesNewBadge(cue) || cue.keepBadgeWhileQueued || badgeTimers.has(cue.id)) return;
-  badgeTimers.set(cue.id, setTimeout(() => {
-    badgeTimers.delete(cue.id);
-    const { cues } = useMomentCues.getState();
-    // A running cue with a clear pocket owns its badge until handoff.
-    const waiting = (other: MomentCue) => !other.arrived && !other.keepBadgeWhileQueued
-      && (!other.running || pocketWait?.id === other.id);
-    if (!cues.some((other) => other.id === cue.id && waiting(other))) return;
-    useMomentCues.setState({ cues: cues.map((other) => sameHomeBadge(other, cue) && hidesNewBadge(other) && waiting(other)
-      ? { ...other, keepBadgeWhileQueued: true } : other) });
-  }, CUE_WAIT_LIMIT_MS));
-}
-
 function watchPocket(id: number): void {
   if (pocketWait?.id === id) return;
   pocketWait = { id, timer: setTimeout(() => {
@@ -189,19 +167,12 @@ export function reportCuePocket(id: number, phase: "travel" | "label" | "glow", 
   }
 }
 
-/** The glide or fade has finished: reveal the badge for the fold tail. */
+/** The glide or fade has finished; only the fold tail remains. */
 export function markCueArrived(id: number): void {
   const { cues } = useMomentCues.getState();
   const cue = cues.find((other) => other.id === id && other.running && other.phase === "fold");
   if (!cue || cue.arrived) return;
-  stopBadgeTimer(id);
-  useMomentCues.setState({ cues: cues.map((other) => {
-    if (other.id === id) return { ...other, arrived: true };
-    if (!other.running && sameHomeBadge(other, cue)) {
-      return { ...other, keepBadgeWhileQueued: true };
-    }
-    return other;
-  }) });
+  useMomentCues.setState({ cues: cues.map((other) => other === cue ? { ...cue, arrived: true } : other) });
 }
 
 function awaitPlacement(cue: MomentCue): void {
@@ -217,6 +188,7 @@ function pauseRunningCues(): void {
   for (const cue of running) clearPocketWait(cue.id);
   if (running.some((cue) => cue.slot === "table" && !cue.arrived)) useMomentCues.setState({ nightFade: null });
   const first = (cue: MomentCue): CuePhase => {
+    if (cue.queuedPhase) return cue.queuedPhase;
     if (cue.slot === "table") return "flip";
     if (cue.from) return "travel";
     return cue.phase === "glow" ? "glow" : "label";
@@ -224,31 +196,19 @@ function pauseRunningCues(): void {
   useMomentCues.setState({ cues: cues.flatMap((cue) => {
     if (!cue.running) return [cue];
     if (cue.arrived) return [];
-    const waiting = { ...cue, running: false, phase: first(cue), armed: false };
-    watchBadge(waiting);
-    return [waiting];
+    return [{ ...cue, running: false, phase: first(cue), armed: false }];
   }) });
-}
-
-/** Whether this cue hides a newly gained badge while it waits and plays. */
-export function hidesNewBadge(cue: Pick<MomentCue, "slot" | "moment" | "phase" | "badgeNew">): boolean {
-  return cue.slot !== "table" && cue.badgeNew !== false && cue.phase !== "glow" && MOMENTS[cue.moment].home !== null;
 }
 
 function dropCues(drop: (cue: MomentCue) => boolean): void {
   const { cues } = useMomentCues.getState();
-  const kept = cues.filter((cue) => !drop(cue));
-  if (kept.length === cues.length) return;
-  const dropped = cues.filter((cue) => !kept.includes(cue));
-  for (const cue of dropped) {
+  const kept = cues.filter((cue) => {
+    if (!drop(cue)) return true;
     clearPocketWait(cue.id);
-    stopBadgeTimer(cue.id);
-  }
-  // Dropping a hiding cue shows its badge; the cues queued behind it for that badge must not hide it again.
-  const revealed = dropped.filter((cue) => !cue.arrived && hidesNewBadge(cue));
-  const next = revealed.length === 0 ? kept : kept.map((cue) => !cue.running && !cue.keepBadgeWhileQueued
-    && revealed.some((other) => sameHomeBadge(other, cue)) ? { ...cue, keepBadgeWhileQueued: true } : cue);
-  useMomentCues.setState({ cues: next });
+    return false;
+  });
+  if (kept.length === cues.length) return;
+  useMomentCues.setState({ cues: kept });
   startWaiting();
 }
 
@@ -302,16 +262,17 @@ export function startWaiting(): void {
   const still = reduced && (first.phase === "travel" || first.phase === "flip");
   const started: MomentCue = {
     ...first, running: true,
-    phase: still ? "label" : first.phase, armed: false, arrived: false,
+    phase: first.queuedPhase ? "glow" : still ? "label" : first.phase, armed: false, arrived: false,
   };
-  const next = cues.map((cue) => cue === first ? started : cue);
+  const next = cues.map((cue) => cue === first ? started
+    : !cue.queuedPhase && MOMENTS[cue.moment].home ? { ...cue, queuedPhase: cue.phase } : cue);
   const table = started.slot === "table";
   const ms = reduced ? REDUCED_FADE_MS : NIGHT_FADE_MS;
   awaitPlacement(started);
   useMomentCues.setState(table ? { cues: next, nightFade: { ms } } : { cues: next });
 }
 
-type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from" | "previous" | "level" | "badgeNew">;
+type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from" | "previous" | "level">;
 
 function queueCues(added: NewCue[]): void {
   if (added.length === 0) return;
@@ -319,9 +280,8 @@ function queueCues(added: NewCue[]): void {
   const { cues } = useMomentCues.getState();
   const queued = added.map((cue): MomentCue => ({
     ...cue, id: ++lastId, running: false, queuedAt,
-    keepBadgeWhileQueued: cues.some((other) => (other.arrived || other.keepBadgeWhileQueued) && sameHomeBadge(other, cue)),
+    queuedPhase: cues[0]?.running && MOMENTS[cue.moment].home ? cue.phase : undefined,
   }));
-  for (const cue of queued) watchBadge(cue);
   useMomentCues.setState({ cues: [...cues, ...queued] });
   startWaiting();
 }
@@ -333,7 +293,6 @@ export function cancelMomentCues(): void {
     settleTimer = null;
   }
   if (pocketWait) clearPocketWait(pocketWait.id);
-  for (const id of badgeTimers.keys()) stopBadgeTimer(id);
   const { cues, nightFade, held } = useMomentCues.getState();
   if (cues.length > 0 || nightFade || held !== cueHeld()) {
     useMomentCues.setState({ cues: [], nightFade: null, held: cueHeld() });
@@ -345,7 +304,8 @@ function mergeHolderCues(first: MomentCue, last: MomentCue, state: GameState): M
   const holder = spec.holder?.(state) ?? null;
   const before = first.from?.seat ?? (first.phase === "glow" ? first.slot as PlayerId : null);
   if (holder !== last.slot || before === holder) return null;
-  return { ...last, phase: before === null ? "label" : "travel", from: before === null ? undefined : { seat: before, spot: null } };
+  const phase = before === null ? "label" : "travel";
+  return { ...last, phase, queuedPhase: first.queuedPhase && phase, from: before === null ? undefined : { seat: before, spot: null } };
 }
 
 function releaseHeldCues(): void {
@@ -374,8 +334,6 @@ function releaseHeldCues(): void {
     if (!kept || (spec.holder && !spec.holds(state, kept.slot, kept.moment))) return [];
     return [{ ...kept, queuedAt: closeAt, armed: false }];
   });
-  const ids = new Set(remaining.map((cue) => cue.id));
-  for (const cue of cues) if (!ids.has(cue.id)) stopBadgeTimer(cue.id);
   useMomentCues.setState({ cues: remaining });
   startWaiting();
 }
@@ -462,8 +420,6 @@ export interface MomentMove {
   start?: "glow" | "flip";
   /** The Ring's level this move reached in the update's event order. */
   level?: number;
-  /** The moment's home badge is new to its seat. */
-  badgeNew?: boolean;
 }
 
 /**
@@ -538,14 +494,14 @@ function handleCommit(next: GameStore, previous: GameStore): void {
     : [];
   // A move to a player who goes out in the same update is not shown: the next one starts where the last shown holder was.
   const passedOver = new Map<Moment, PlayerId | null>();
-  queueCues(live.flatMap(({ slot, moment, from, again, previous: was, start, level, badgeNew }): NewCue[] => {
+  queueCues(live.flatMap(({ slot, moment, from, again, previous: was, start, level }): NewCue[] => {
     const source = passedOver.has(moment) ? passedOver.get(moment)! : from;
     if (slot !== "table" && closing.has(slot)) {
       passedOver.set(moment, again && !passedOver.has(moment) ? slot : source);
       return [];
     }
     passedOver.delete(moment);
-    const base = { slot, moment, level, badgeNew };
+    const base = { slot, moment, level };
     if (start === "flip") return [{ ...base, phase: "flip", previous: was }];
     if (start === "glow" || again || source === slot) return [{ ...base, phase: "glow" }];
     if (source === null) return [{ ...base, phase: "label" }];

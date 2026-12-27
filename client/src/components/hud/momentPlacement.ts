@@ -172,8 +172,8 @@ export function momentRestAnchor(slot: CueSlot, phone: boolean): RestAnchor | nu
   return element && { element, side: seat?.hasAttribute("data-bottom-player-hud") ? "bottom" : "opponent" };
 }
 
-/** Where `slot`'s badge for `moment` is: its home badge, the player's bar "+N", or its place beside the life total. */
-export function momentSpot(slot: CueSlot, moment: Moment): MomentSpot | null {
+/** The home badge, or when permitted, the player's bar "+N" or the spot beside the life total. */
+export function momentSpot(slot: CueSlot, moment: Moment, badgeOnly = false): MomentSpot | null {
   const home = MOMENTS[moment].home;
   if (slot === "table") {
     if (!home) return null;
@@ -185,11 +185,12 @@ export function momentSpot(slot: CueSlot, moment: Moment): MomentSpot | null {
   const plate = seatPlate(slot);
   if (!plate) return null;
   const badge = home ? plate.querySelector(`[data-designation="${home.designation}"]`) : null;
-  const drawn = isShown(badge) ? badge : home ? shownIn(plate, "[data-testid='bar-more-badges']")[0] : null;
+  const drawn = isShown(badge) ? badge : home && !badgeOnly ? shownIn(plate, "[data-testid='bar-more-badges']")[0] : null;
   if (drawn) {
     const box = drawn.getBoundingClientRect();
     return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
   }
+  if (badgeOnly) return null;
   const plateBox = plate.getBoundingClientRect();
   if (plateBox.width <= 0 || plateBox.height <= 0) return null;
   const scale = plateBox.width / (plate.offsetWidth || 1);
