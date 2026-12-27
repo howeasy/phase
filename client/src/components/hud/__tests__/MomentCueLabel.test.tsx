@@ -705,26 +705,8 @@ describe("big emblem placement", () => {
       .toMatchObject({ left: 274, top: 156, size: 72, originX: 58, originY: 36 });
   });
 
-  it("rests below the owner's hanging badge row even when the stack blocks that spot", () => {
-    vi.stubGlobal("innerWidth", 390);
-    vi.stubGlobal("innerHeight", 844);
-    el(`<div data-opponent-strip>
-      <button data-player-hud="1" data-box="0 104 90 40">Left</button>
-      <button data-player-hud="2" data-box="300 104 90 40">
-        <div class="hud-tab-badges-hanging" data-box="310 145 70 24"></div>
-      </button>
-    </div>`);
-    const place = () => placePhoneSeatMoment(new DOMRect(300, 104, 90, 40), { width: 116, height: 28 }, "opponent", 2);
-    expect(place()).toMatchObject({ left: 274, top: 181 });
-
-    el(`<div data-testid="stack-panel" data-box="190 175 200 125">
-      <button data-box="320 185 40 30">Collapse</button>
-    </div>`);
-    expect(place()).toMatchObject({ left: 274, top: 301 });
-  });
-
   it.each([
-    { scenario: "overlapping the badges", control: "", left: 300, top: 192 },
+    { scenario: "inside the viewport", control: "", left: 300, top: 192 },
     {
       scenario: "above the priority line", left: 300, top: 177,
       control: '<div data-testid="turn-status-line" data-box="0 285 390 15">Your priority</div>',
@@ -735,16 +717,16 @@ describe("big emblem placement", () => {
     },
     {
       scenario: "beside a narrower action panel", left: 260, top: 192,
-      control: '<div data-action-button-panel data-box="350 295 40 5"></div>',
+      control: '<div data-action-button-panel data-box="350 260 40 40"></div>',
     },
-  ])("keeps the short-screen hanging-row cue visible $scenario", ({ control, left, top }) => {
+  ])("keeps the short-screen opponent cue visible $scenario", ({ control, left, top }) => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 300);
     el(`<div data-opponent-strip>
-      <button data-player-hud="1" data-box="300 140 90 40">
-        <span class="hud-tab-badges-hanging" data-box="310 181 70 24"></span>
+      <button data-player-hud="1" data-box="300 165 90 40">
+        <span data-designation="monarch" data-box="350 175 16 16"></span>
       </button>
-      <button data-player-hud="2" data-box="0 140 90 40">Left</button>
+      <button data-player-hud="2" data-box="0 165 90 40">Left</button>
     </div>${control}`);
     render(<MomentCueLayer />);
     show({});
@@ -754,27 +736,23 @@ describe("big emblem placement", () => {
     expect(label()).toHaveClass("pointer-events-none");
   });
 
-  it.each([
-    { rowClass: "hud-tab-badges-hanging", glideSize: 15.5 },
-    { rowClass: "", glideSize: 20 },
-  ])("glides to $glideSize px for a 15.5 px badge in a row with class '$rowClass'", ({ rowClass, glideSize }) => {
+  it("rests below the tab and glides to its inline badge with a 20px size floor", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     el(`<div data-opponent-strip>
       <button data-player-hud="1" data-box="300 104 90 40">
-        <span class="${rowClass}" data-box="310 145 70 24">
-          <span data-designation="monarch" data-box="337.25 146.25 15.5 15.5"></span>
-        </span>
+        <span data-designation="monarch" data-box="337.25 116.25 15.5 15.5"></span>
       </button>
     </div>`);
     render(<MomentCueLayer />);
     show({});
     const rest = momentRestTarget(1)!;
-    expect(momentSpot(1, "monarch")).toEqual({ x: 345, y: 154, size: 20 });
+    expect(rest.y).toBe(192);
+    expect(momentSpot(1, "monarch")).toEqual({ x: 345, y: 124, size: 20 });
     mount({ phase: "fold" });
 
     expect(animationOn(emblem())?.frames.at(-1)?.transform)
-      .toBe(`translate(${345 - rest.x}px, ${154 - rest.y}px) scale(${glideSize / rest.size})`);
+      .toBe(`translate(${345 - rest.x}px, ${124 - rest.y}px) scale(${20 / rest.size})`);
     mount({ phase: "fold", arrived: true });
     expect(emblem()!.style.visibility).toBe("");
   });

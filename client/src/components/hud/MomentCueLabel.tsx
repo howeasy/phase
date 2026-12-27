@@ -182,7 +182,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       return;
     }
     if (holds && glide) return;
-    const spot = spec.home && holds ? momentSpot(slot, moment, "glide") : null;
+    const spot = spec.home && holds ? momentSpot(slot, moment) : null;
     if (spot === null) {
       setFadeMs(Math.min(REDUCED_FADE_MS, cuePhaseLeftMs(id) ?? REDUCED_FADE_MS));
       return;
@@ -201,7 +201,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
 
   useLayoutEffect(() => {
     // If the plate moved during the glide, hand off without leaving a second symbol at the old endpoint.
-    if (cue.arrived && holds && glide && !samePlace(glide.target, momentSpot(slot, moment, "glide"))) setBadgeMovedDuringGlide(true);
+    if (cue.arrived && holds && glide && !samePlace(glide.target, momentSpot(slot, moment))) setBadgeMovedDuringGlide(true);
   }, [cue.arrived, holds, glide, slot, moment]);
 
   const visible = cue.running && place !== null && phase !== "travel";

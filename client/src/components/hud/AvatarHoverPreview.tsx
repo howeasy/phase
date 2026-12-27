@@ -20,8 +20,6 @@ interface Props {
    *  accent line so the hover preview is visually tied to the player it
    *  represents. Falls back to a neutral platinum when absent. */
   seatColor?: string;
-  /** Marks an opponent tab's portrait tile for the layout tests. */
-  "data-opponent-tab-tile"?: string;
 }
 
 const DEFAULT_ACCENT = "rgba(226, 232, 240, 0.9)";
@@ -35,7 +33,6 @@ export function AvatarHoverPreview({
   title,
   seatColor,
   onAvatarError,
-  "data-opponent-tab-tile": tabTile,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
@@ -61,7 +58,6 @@ export function AvatarHoverPreview({
   return (
     <div
       ref={ref}
-      data-opponent-tab-tile={tabTile}
       className={className}
       style={style}
       title={title}

@@ -6,7 +6,6 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { type GameState, type PersistedGameState, persistedGameStateView } from "../src/adapter/types";
-import { FORMAT_REGISTRY } from "../src/data/formatRegistry";
 
 function readJson(path: string): Record<string, unknown> {
   const value: unknown = JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -17,12 +16,7 @@ const envelope = readJson("../../fixtures/adapter-contract/state_update.json");
 const nativeDefaults = Object.fromEntries(Object.entries((envelope.data as { state: object }).state));
 const nativeObjectDefaults = readJson("../../fixtures/adapter-contract/game_object.json");
 const nativePlayerDefaults = Object.fromEntries(Object.entries((nativeDefaults.players as object[])[0]));
-const targetSave = readJson("./fixtures/gameChromeTargetSave.json") as {
-  state: {
-    objects: Record<number, object>; stack: object[];
-    waiting_for: { data: { pending_cast: { object_id: number } } };
-  };
-};
+const targetSave = readJson("./fixtures/gameChromeTargetSave.json") as { state: { waiting_for: { data: { pending_cast: object } } } };
 // Two saves the engine wrote (see each .provenance), loaded as they are where a case checks what the engine does with
 // a tap: a four-seat Free-for-All choosing Lightning Bolt's target, and a Planechase game paused on Susan Foreman's
 // planar-deck choice.
@@ -49,10 +43,6 @@ const court = (JSON.parse(exported.find((line) => line.startsWith('{"key":"court
 
 const curse = (JSON.parse(exported.find((line) => line.startsWith('{"key":"curse of bloodletting",'))!) as {
   card: { name: string; mana_cost: object; card_type: { core_types: string[] }; oracle_text: string; keywords: object[]; replacements: object[] };
-}).card;
-
-const copyEnchantment = (JSON.parse(exported.find((line) => line.startsWith('{"key":"copy enchantment",'))!) as {
-  card: { name: string; mana_cost: object; card_type: { supertypes: string[]; core_types: string[]; subtypes: string[] }; oracle_text: string; keywords: object[]; replacements: object[] };
 }).card;
 
 const platinumAngel = (JSON.parse(exportedCards("p").find((line) => line.startsWith('{"key":"platinum angel",'))!) as {
@@ -89,7 +79,6 @@ export const database = {
   "sol ring": spell("Sol Ring", "Artifact", 1, [], "{T}: Add {C}{C}."),
   "courser of kruphix": courser,
   "court of cunning": court,
-  "copy enchantment": copyEnchantment,
   "curse of bloodletting": curse,
   "platinum angel": platinumAngel,
 };
@@ -97,7 +86,6 @@ type Key = keyof typeof database;
 const BOARD_CREATURES: Key[] = ["serra angel", "grizzly bears", "llanowar elves", "savannah lions", "mother of runes", "birds of paradise"];
 const BOARD_LANDS: Key[] = ["island", "forest", "mountain"];
 const HAND: Key[] = ["lightning bolt", "giant growth", "counterspell", "cryptic command", "island", "forest", "serra angel"];
-const FIRST_HAND_ID = 900;
 const LIBRARY: Key[] = ["forest", "island", "mountain"];
 
 function objectFor(key: Key, id: number, owner: number, zone: string, overrides: Record<string, unknown> = {}) {
@@ -123,19 +111,13 @@ function buildState(seats: number) {
     objects.push(objectFor("sol ring", nextId++, seat, "Battlefield"));
     BOARD_CREATURES.forEach((key, index) => objects.push(objectFor(key, nextId++, seat, "Battlefield", { tapped: index === 3 })));
   }
-  const handIds = HAND.map((key, index) => {
-    const id = FIRST_HAND_ID + index;
-    objects.push(objectFor(key, id, 0, "Hand"));
-    return id;
-  });
+  const handIds = HAND.map((key, index) => { objects.push(objectFor(key, 900 + index, 0, "Hand")); return 900 + index; });
   const libraryIds = LIBRARY.map((key, index) => { objects.push(objectFor(key, 950 + index, 0, "Library")); return 950 + index; });
   return {
     handIds, libraryIds,
     state: {
       ...nativeDefaults,
-      // Free-for-All seats six at most; a bigger table is a Commander Draft pod, which the engine seats to eight.
-      format_config: seats > 6 ? FORMAT_REGISTRY.find((entry) => entry.format === "CommanderDraft")!.default_config
-        : seats > 2 ? { ...(nativeDefaults.format_config as object), format: "FreeForAll", starting_life: 40, min_players: 2, max_players: seats, team_based: false } : nativeDefaults.format_config,
+      format_config: seats > 2 ? { ...(nativeDefaults.format_config as object), format: "FreeForAll", starting_life: 40, min_players: 2, max_players: seats, team_based: false } : nativeDefaults.format_config,
       rng_seed: 1, turn_number: 3, active_player: 0, phase: "PreCombatMain",
       players: Array.from({ length: seats }, (_, id) => ({
         ...nativePlayerDefaults, id, life: seats > 2 ? 40 : 20, library: id === 0 ? libraryIds : [], hand: id === 0 ? handIds : [], graveyard: [],
@@ -241,7 +223,6 @@ export function sceneState(scene: PhoneScene, seats: number): Record<string, unk
 }
 
 const FIRST_CURSE_AURA_ID = 946;
-const COPY_ENCHANTMENT_ID = 945;
 
 /** Seat 0's copies of Curse of Bloodletting on `player`: the engine lists a player's Auras from their attachments. */
 export function withCurseOn(state: Record<string, unknown>, player: number, count = 1): Record<string, unknown> {
@@ -255,14 +236,6 @@ export function withCurseOn(state: Record<string, unknown>, player: number, coun
   };
 }
 
-export function withLifeTotal(state: Record<string, unknown>, playerId: number, life: number): Record<string, unknown> {
-  return {
-    ...state,
-    players: (state.players as Array<{ id: number }>).map((player) =>
-      player.id === playerId ? { ...player, life } : player),
-  };
-}
-
 /** CR 101.2 and 704.5c: Platinum Angel keeps its controller in play even at ten poison. */
 export function withPlatinumAngel(state: Record<string, unknown>, player: number): Record<string, unknown> {
   const angel = objectFor("platinum angel", 944, player, "Battlefield", {
@@ -272,47 +245,6 @@ export function withPlatinumAngel(state: Record<string, unknown>, player: number
   return {
     ...state, objects: { ...(state.objects as object), [angel.id]: angel },
     battlefield: [...(state.battlefield as number[]), angel.id],
-  };
-}
-
-/** Seat 0's Copy Enchantment asking which enchantment to copy as it enters (CR 707.5): `count` Curse of Bloodletting Auras
- *  on `player` are the engine's legal copy sources, and the Copy Enchantment itself is on the battlefield. */
-export function withCopyEnchantmentChoice(state: Record<string, unknown>, player: number, count = 2): Record<string, unknown> {
-  const withAuras = withCurseOn(state, player, count);
-  const copy = objectFor("copy enchantment", COPY_ENCHANTMENT_ID, 0, "Battlefield", {
-    replacement_definitions: copyEnchantment.replacements, base_replacement_definitions: copyEnchantment.replacements,
-  });
-  return waiting({
-    ...withAuras,
-    objects: { ...(withAuras.objects as object), [COPY_ENCHANTMENT_ID]: copy },
-    battlefield: [...(withAuras.battlefield as number[]), COPY_ENCHANTMENT_ID],
-    active_player: 0, priority_player: 0, turn_decision_controller: 0,
-  }, "CopyTargetChoice", {
-    player: 0, source_id: COPY_ENCHANTMENT_ID,
-    valid_targets: Array.from({ length: count }, (_, index) => FIRST_CURSE_AURA_ID + 1000 * player + index),
-    purpose: { type: "BecomeCopy" },
-  });
-}
-
-/** Give the target scene the Bolt and provisional stack entry its pending cast refers to. */
-export function withPlayableBolt(state: Record<string, unknown>): Record<string, unknown> {
-  const bolt = pendingCast.object_id;
-  const { [FIRST_HAND_ID]: _bolt, ...objects } = state.objects as Record<number, object>;
-  return {
-    ...state, objects: { ...objects, [bolt]: targetSave.state.objects[bolt] }, stack: targetSave.state.stack,
-    players: (state.players as Array<{ id: number; hand: number[] }>).map((player) =>
-      player.id === 0 ? { ...player, hand: player.hand.map((id) => id === FIRST_HAND_ID ? bolt : id) } : player),
-  };
-}
-
-/** Seat badges for `seats`. The first of them is the monarch, and with `many` also has the initiative: a game has one
- *  holder of each. `many` gives every seat the City's Blessing, a Ring level and five kinds of counter. */
-export function withBadges(state: Record<string, unknown>, seats: number[], load: "one" | "many", poison = 3): Record<string, unknown> {
-  if (load === "one") return { ...state, monarch: seats[0] };
-  const counters = { poison_counters: poison, energy: 4, speed: 2, player_counters: { Rad: 2, Experience: 3 } };
-  return {
-    ...state, monarch: seats[0], initiative: seats[0], city_blessing: seats, ring_level: Object.fromEntries(seats.map((seat) => [seat, 2])),
-    players: (state.players as Array<{ id: number }>).map((player) => (seats.includes(player.id) ? { ...player, ...counters } : player)),
   };
 }
 

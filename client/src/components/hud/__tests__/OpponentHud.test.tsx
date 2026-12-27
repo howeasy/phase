@@ -728,12 +728,10 @@ describe("OpponentHud", () => {
     });
   });
 
-  it("puts the phone Aura in a badge row and leaves an eliminated tab bare", () => {
-    setViewportWidth(500);
+  it("keeps compact-mode aura badge inside the tab for mobile-reachable hit area", () => {
     const gameState = createGameState({
-      eliminated_players: [3],
       derived: {
-        auras_attached_to_player: { "1": [101], "3": [103] },
+        auras_attached_to_player: { "1": [101] },
       },
     });
     act(() => {
@@ -745,21 +743,8 @@ describe("OpponentHud", () => {
     render(<OpponentHud />);
 
     const badge = screen.getByTestId("opponent-aura-badge-1");
-    expect(badge.closest("[data-hud-badges]")).toBeInTheDocument();
-    expect(badge).toHaveAccessibleName("1 enchantment on this player");
-    expect(screen.queryByTestId("opponent-aura-badge-3")).toBeNull();
-  });
-
-  it("keeps the waiting reason inline on an unbadged narrow phone tab", () => {
-    setViewportWidth(320);
-    const waitingFor = buildPriorityWaitingFor({ data: { player: 2 } });
-    useGameStore.setState({ gameState: createGameState({ phase: "PreCombatMain" }), waitingFor });
-    const { container } = render(<OpponentHud />);
-    const tab = container.querySelector<HTMLElement>('button[data-player-hud="2"]')!;
-    const reason = within(tab).getByTitle("main phase");
-    expect(reason).toBeVisible();
-    expect(reason).not.toHaveClass("hidden");
-    expect(tab.querySelector("[data-hud-badges]")).toBeNull();
+    expect(badge.className).toContain("-bottom-1.5");
+    expect(badge.className).not.toContain("-bottom-5");
   });
 
   it("does not open the desktop aura hover preview on mobile", () => {
