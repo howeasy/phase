@@ -475,6 +475,20 @@ function adjacentCombatSideEffects(
   return sideEffects;
 }
 
+/** Mix the origins before the renderer takes a bounded prefix. */
+function flurrySourceOrder(landed: number[], stopped: number[]): number[] {
+  if (landed.length === 0) return stopped;
+  if (stopped.length === 0) return landed;
+
+  const sources: number[] = [];
+  const count = Math.max(landed.length, stopped.length);
+  for (let i = 0; i < count; i++) {
+    if (i < landed.length) sources.push(landed[i]);
+    if (i < stopped.length) sources.push(stopped[i]);
+  }
+  return sources;
+}
+
 /**
  * One collapsed run of combat damage to a player. It is presented as a flurry,
  * not card slams, so it carries no strike band and keeps the flurry's own fixed
@@ -691,7 +705,7 @@ function findAggregateReplacements(
     const skipIndices = new Set<number>([
       aggregateIndex, ...matchedDamageIndices, ...matchedLifeIndices, ...stopped.map(({ index }) => index),
     ]);
-    const sourceIds = [...expectedAmounts.keys(), ...stopped.map(({ event: hit }) => hit.data.source_id)];
+    const sourceIds = flurrySourceOrder([...expectedAmounts.keys()], stopped.map(({ event: hit }) => hit.data.source_id));
     replacements.push({
       aggregateIndex,
       sourceIds: new Set(sourceIds),
@@ -957,7 +971,8 @@ function findFallbackRun(
   if (!firstUnit) return null;
 
   const playerId = playerDamageTarget(firstUnit.damage);
-  const sourceIds: number[] = [];
+  const landedSourceIds: number[] = [];
+  const stoppedSourceIds: number[] = [];
   const damageIndices: number[] = [];
   let totalDamage = 0;
   const lifeChanges: LifeChangeBuckets = new Map();
@@ -967,9 +982,10 @@ function findFallbackRun(
   while (index < events.length) {
     const unit = matchingAdjacentDamageUnit(events, index, playerId);
     if (!unit) break;
-    sourceIds.push(unit.damage.data.source_id);
+    const { source_id, amount } = unit.damage.data;
+    (amount === 0 ? stoppedSourceIds : landedSourceIds).push(source_id);
     damageIndices.push(unit.damageIndex);
-    totalDamage += unit.damage.data.amount;
+    totalDamage += amount;
     if (unit.lifeIndex !== undefined) {
       addLifeChange(lifeChanges, events[unit.lifeIndex], unit.lifeIndex);
     }
@@ -982,7 +998,7 @@ function findFallbackRun(
     const hit = events[at];
     if (consumed.has(at) || !isCombatPlayerDamage(hit, playerId) || hit.data.amount !== 0) continue;
     apart.add(at);
-    sourceIds.push(hit.data.source_id);
+    stoppedSourceIds.push(hit.data.source_id);
     hitCount++;
   }
 
@@ -999,6 +1015,7 @@ function findFallbackRun(
     (event, eventIndex) => eventIndex >= index && event.type === "CombatDamageDealtToPlayer",
   );
   const segmentEnd = aggregateIndex === -1 ? index - 1 : aggregateIndex - 1;
+  const sourceIds = flurrySourceOrder(landedSourceIds, stoppedSourceIds);
   const presented = new Set(sourceIds);
   const unlinkedLife = findUnlinkedLifeChanges(
     events,
