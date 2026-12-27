@@ -135,7 +135,8 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       && a.top < b.top + b.height && a.top + a.height > b.top;
     const rootLayer = (node: Element): number => {
       while (node.parentElement && node.parentElement !== document.body) node = node.parentElement;
-      return Number(getComputedStyle(node).zIndex);
+      const z = getComputedStyle(node).zIndex;
+      return z === "auto" ? 0 : Number(z);
     };
     const sampleDrawn = (node: HTMLElement): Drawn => {
       const box = boxOf(node);

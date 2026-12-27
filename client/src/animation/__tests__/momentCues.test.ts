@@ -221,6 +221,12 @@ describe("several cues", () => {
     expect(cues()).toEqual([]);
   });
 
+  it("gives the first surviving move the full cue when an earlier move is overtaken", () => {
+    play([monarch(1), initiative(2), monarch(3)], { initiative: 2, monarch: 3 });
+    expect(shown()).toEqual([[2, "initiative", "label"]]);
+    expect(cues()[1]).toMatchObject({ slot: 3, moment: "monarch", badgeOnly: true });
+  });
+
   it("skips an overtaken waiting holder and flashes the latest on the next turn", () => {
     play([initiative(1), monarch(2)], { initiative: 1, monarch: 2 });
     placeLabels();

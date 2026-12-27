@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal, flushSync } from "react-dom";
+import { flushSync } from "react-dom";
 
 import {
   CUE_PHASE_MS, REDUCED_FADE_MS, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
@@ -36,11 +36,10 @@ export function MomentCueLayer() {
   return (
     <>
       <SeatMomentLabel key={cue.id} cue={cue} />
-      {(cue.phase === "travel" || cue.phase === "glow") && createPortal(
+      {(cue.phase === "travel" || cue.phase === "glow") && (
         <div aria-hidden data-moment-overlay="" data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.momentCue}`}>
           {cue.phase === "travel" ? <CueFlight key={cue.id} cue={cue} /> : <CueGlow key={cue.id} cue={cue} />}
-        </div>,
-        document.body,
+        </div>
       )}
     </>
   );
@@ -53,7 +52,7 @@ function CueFlight({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
   const phone = useIsPhoneScreen();
   const [path, setPath] = useState<{ size: number; frames: Keyframe[]; canLand: () => boolean } | null>(null);
-  const [fading, setFading] = useState(false);
+  const fading = cue.badgeOnly;
   const paintedEndpoint = useRef(false);
   const finished = useRef(false);
   const animation = useCueAnimation(ref, path?.frames ?? null, {
@@ -72,7 +71,10 @@ function CueFlight({ cue }: { cue: MomentCue }) {
         // Keep the filled endpoint through one paint before handing off.
         if (!paintedEndpoint.current) paintedEndpoint.current = true;
         else if (path.canLand()) finishCuePhase(cue.id, "travel");
-        else flushSync(() => setFading(true));
+        // The endpoint fade still owns the flight, but the only possible handoff is the badge.
+        else flushSync(() => useMomentCues.setState(({ cues }) => ({
+          cues: cues.map((item) => item.id === cue.id ? { ...item, badgeOnly: true } : item),
+        })));
       }
       return;
     }

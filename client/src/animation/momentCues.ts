@@ -266,11 +266,11 @@ function handleCommit(next: GameStore, previous: GameStore): void {
     startWaiting();
     return;
   }
-  // A move to a player who goes out in the same update is not shown: the next one starts where the last shown holder was.
+  // Skip eliminated and overtaken holders before queueing: the next move starts at the last shown holder.
   const passedOver = new Map<Moment, PlayerId | null>();
   startWaiting(live.flatMap(({ slot, moment, from, again }): NewCue[] => {
     const source = passedOver.has(moment) ? passedOver.get(moment)! : from;
-    if (closing.has(slot)) {
+    if (closing.has(slot) || MOMENTS[moment].holder(after) !== slot) {
       passedOver.set(moment, again && !passedOver.has(moment) ? slot : source);
       return [];
     }
@@ -301,7 +301,7 @@ export function startMomentCues(): () => void {
       if (!skipsDrawMotion()) return;
       for (const cue of useMomentCues.getState().cues) {
         if (!cue.running) continue;
-        if (cue.phase === "travel") {
+        if (cue.phase === "travel" && !cue.badgeOnly) {
           skipCueTravel(cue.id);
         } else if (cue.phase === "fold" && !cue.arrived && !cue.reducedFold) {
           const next = { ...cue, reducedFold: true };

@@ -46,6 +46,7 @@ const LIFE = "[data-life-total], [data-testid^='horde-clock-']";
 const NAME = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-mains-who";
 /** The docked bar: its own box, so the big emblem rests beside or above it, never on it. */
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
+const DESKTOP_CONTROLS = `${NAME}, ${LIFE}, button, ${DOCKED_BAR}`;
 /** Cards: table space the big emblem must not rest over. */
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card]";
 const PHONE_CONTROLS = [
@@ -85,11 +86,11 @@ function firstVisible(root: ParentNode, selector: string, mode: "surface" | "anc
   return null;
 }
 
-function drawnBoxes(selector: string): DOMRect[] {
+function drawnBoxes(selector: string, exclude?: (node: Element, box: DOMRect) => boolean): DOMRect[] {
   const boxes: DOMRect[] = [];
   for (const node of document.querySelectorAll(selector)) {
     const box = clippedSurfaceRect(node);
-    if (box) boxes.push(node.matches("[data-hand-card]") ? liftedHandBox(box) : box);
+    if (box && !exclude?.(node, box)) boxes.push(node.matches("[data-hand-card]") ? liftedHandBox(box) : box);
   }
   return boxes;
 }
@@ -112,10 +113,7 @@ function handKeepBoxes(): DOMRect[] {
  * hand cards, in viewport px. The desktop hand also includes its hover allowance.
  */
 export function momentKeepsOut(): DOMRect[] {
-  return [
-    ...drawnBoxes(`${NAME}, ${LIFE}, button, ${DOCKED_BAR}`),
-    ...handKeepBoxes(),
-  ];
+  return [...drawnBoxes(DESKTOP_CONTROLS), ...handKeepBoxes()];
 }
 
 /** The table's occupied card boxes. Hand cards carry their extra clearance. */
@@ -282,13 +280,16 @@ function routeClears(from: MomentSpot, to: MomentSpot, keeps: readonly DOMRect[]
   });
 }
 
-function badgeRouteKeeps(badge: MomentSpot, plate: DOMRect | undefined, keeps: readonly DOMRect[]): DOMRect[] {
-  const half = badge.size / 2;
-  const box = { left: badge.x - half, top: badge.y - half, right: badge.x + half, bottom: badge.y + half };
-  // A badge lives on its own plate; that plate and the chrome behind the badge are intentional handoffs.
-  return keeps.filter((keep) => !hitsKeep(box, keep) && (!plate
-    || keep.left < plate.left - 1 || keep.right > plate.right + 1
-    || keep.top < plate.top - 1 || keep.bottom > plate.bottom + 1));
+function badgeRouteKeeps(badge: MomentSpot, seat: PlayerId, phone: boolean): DOMRect[] {
+  const hud = `[data-player-hud="${seat}"]`;
+  const controls = drawnBoxes(phone ? `${PHONE_CONTROLS}, ${hud} button` : DESKTOP_CONTROLS, (node, box) => {
+    // Only the badge and its backing can receive the handoff, never a sibling control.
+    if (badge.x < box.left || badge.x > box.right || badge.y < box.top || badge.y > box.bottom) return false;
+    if (node.matches(DOCKED_BAR)) return !!node.closest(hud) || !!node.querySelector(hud);
+    return !!node.closest(hud) && (node.matches(`${hud}, ${hud} > [data-hud-target], [data-hud-plate], [data-testid="bar-more-badges"]`)
+      || !!node.querySelector("[data-designation]"));
+  });
+  return phone ? controls : controls.concat(handKeepBoxes());
 }
 
 /** Read the live keep-outs once before moving; a blocked straight line gets no replacement route. */
@@ -296,8 +297,7 @@ export function momentRouteClears(
   badge: MomentSpot, rest: MomentSpot, seat: PlayerId, phone: boolean, middle?: MomentSpot,
 ): boolean {
   const panels = panelKeepBoxes();
-  const controls = badgeRouteKeeps(badge, visibleSeat(seat)?.box,
-    phone ? drawnBoxes(PHONE_CONTROLS) : momentKeepsOut());
+  const controls = badgeRouteKeeps(badge, seat, phone);
   const gap = phone ? 0 : BIG_KEEP_PX;
   const clears = (from: MomentSpot, to: MomentSpot) =>
     routeClears(from, to, panels, gap) && routeClears(from, to, controls, gap);

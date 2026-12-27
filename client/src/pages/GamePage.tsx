@@ -2111,6 +2111,7 @@ function GamePageContent({
       <SpectatorChrome />
       <BattlefieldBackground key={`${boardBackground}-${playerId}`} />
       <StackDisplay effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout} />
+      <MomentCueLayer />
 
       {/* Persistent Sandbox banner — visible to all players whenever the
           game's format_config has debug actions enabled. Not dismissible. */}
@@ -2783,8 +2784,6 @@ function GamePageContent({
           <AnimationOverlay containerRef={containerRef} />
           {/* Committed triggered-ability tags on their battlefield sources */}
           <TriggerTagLayer />
-          {/* Monarch and initiative changes */}
-          <MomentCueLayer />
           {/* Transformed and turned-face-up cards turning over on the board */}
           <CardTurnLayer />
           <MeldPictureProbes />

@@ -19,7 +19,7 @@ import { InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import {
   HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut,
-  momentRestAnchor, momentSpot, placeBigMoment, placePhoneSeatMoment, restTargets, seatPlate,
+  momentRestAnchor, momentRouteClears, momentSpot, placeBigMoment, placePhoneSeatMoment, restTargets, seatPlate,
 } from "../momentPlacement.ts";
 
 vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({
@@ -214,6 +214,17 @@ describe("the big emblem", () => {
     expect(animations.filter((animation) => animation.target === word())).toHaveLength(1);
   });
 
+  it("allows the badge backing but not a sibling button across the fold on the same plate", () => {
+    const plate = el('<div data-player-hud="1" data-box="100 40 300 40"><button data-hud-plate data-hud-target data-box="100 40 300 40"><span data-designation="monarch" data-box="288 48 24 24"></span></button></div>');
+    const badge = momentSpot(1, "monarch")!;
+    const rest = { x: 180, y: 110, size: 60 };
+    expect(momentRouteClears(badge, rest, 1, false)).toBe(true);
+    const button = document.createElement("button");
+    button.dataset.box = "200 44 32 32";
+    plate.append(button);
+    expect(momentRouteClears(badge, rest, 1, false)).toBe(false);
+  });
+
   it("keeps the desktop word and emblem even when the only route to the badge is blocked", async () => {
     vi.stubGlobal("innerWidth", 1024);
     render(<><Plate /><MomentCueLayer /></>);
@@ -308,7 +319,7 @@ describe("the big emblem", () => {
   it.each(["label", "glow"] as const)("ignores %s motion and mutations but still detects a moving card", (phase) => {
     render(<><Plate /><MomentCueLayer /></>);
     const observer = new MutationObserver(() => {});
-    observer.observe(document.body, { childList: true });
+    observer.observe(document.body, { childList: true, subtree: true });
     show({ phase });
     const records = observer.takeRecords();
     observer.disconnect();
@@ -857,6 +868,33 @@ describe("a travelling cue", () => {
     await act(async () => { fade.finish(); });
     expect(momentRestTarget(1)).toBeNull();
     expect(flight).not.toBeInTheDocument();
+  });
+
+  it("keeps a rejected landing badge-only when reduced motion starts during the fade", async () => {
+    const changes = new EventTarget();
+    vi.stubGlobal("matchMedia", (media: string) => ({
+      media, get matches() { return media.includes("reduced-motion") && reduced; },
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }));
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    show({ phase: "travel", from: departure({ x: 50, y: 200, size: 24 }), queuedAt: performance.now() });
+    drawFrame();
+    const target = momentRestTarget(1)!;
+    const flight = document.querySelector("[data-moment-flight]");
+    const button = el(`<button data-box="${target.x - 10} ${target.y - 10} 20 20"></button>`);
+    await act(async () => { animationOn(flight)!.finish(); });
+    drawFrame();
+    drawFrame();
+    const fade = animationOn(flight)!;
+    expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    button.remove();
+    reduced = true;
+    act(() => { changes.dispatchEvent(new Event("change")); });
+    expect(label()).toBeNull();
+    await act(async () => { fade.finish(); });
+    expect(document.querySelector("[data-moment-glow='monarch']")).toBeVisible();
   });
 
   it("opens the label in place when the old plate is missing", () => {

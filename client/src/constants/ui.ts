@@ -64,8 +64,8 @@ export const GAME_Z_LAYER = {
   /** Over the stack panel, whose cards the arrows start on. */
   spellArrow: "z-[35]",
   boardOverlay: "z-[38]",
-  /** Above the board and stack, below even click-through prompts. */
-  momentCue: "z-[39]",
+  /** Inside the paint-contained board column, above the ordinary grid but below the rail, choices and overlays. */
+  momentCue: "z-[11]",
   dialogHost: "z-40",
   handDrag: "z-[45]",
   preventionShield: "z-[46]",

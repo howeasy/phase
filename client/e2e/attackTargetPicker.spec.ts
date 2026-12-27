@@ -506,6 +506,35 @@ for (const [width, height] of [[2560, 1440], [3840, 2160]]) {
   });
 }
 
+test("the board-hosted attack picker paints over a running moment", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const state = attackState(2, 1);
+  const { deliver } = await openOnlineFixture(page, state, {
+    database, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
+  });
+  const attack = page.getByRole("button", { name: "Attack with All", exact: true });
+  await expect(attack).toBeVisible({ timeout: 30_000 });
+  deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+  const cue = page.locator('[data-moment-cue="monarch"]');
+  await expect(cue).toHaveCSS("opacity", "1");
+  await cue.evaluate((node) => node.getAnimations().forEach((animation) => animation.pause()));
+  await attack.click();
+  await page.getByRole("button", { name: "Confirm Attackers (3)", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose Attack Target" });
+  await expect(dialog).toBeVisible();
+  const order = await dialog.evaluate((picker) => {
+    const label = document.querySelector<HTMLElement>("[data-moment-cue]")!;
+    const box = label.getBoundingClientRect();
+    // Include the normally click-through cue in the browser's paint-order sample.
+    label.style.pointerEvents = "auto";
+    const layers = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    label.style.removeProperty("pointer-events");
+    return { backdrop: layers.indexOf(picker.parentElement!), cue: layers.indexOf(label) };
+  });
+  expect(order.backdrop).toBeGreaterThanOrEqual(0);
+  expect(order.cue).toBeGreaterThan(order.backdrop);
+});
+
 async function joinAttackPicker(page: Page) {
   const { sockets } = await openOnlineFixture(page, attackState(4, 3), { database, playerCount: 4 });
   await page.getByRole("button", { name: "Attack with All", exact: true }).click({ timeout: 30_000 });

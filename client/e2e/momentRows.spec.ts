@@ -667,8 +667,8 @@ test("a dialog opened mid-cue paints above the label and fold", async ({ page })
   await withHeldLabelCompletion(page, scene.kind, async () => {
     await resolveMomentScene(page, scene);
     await expect(cue).toHaveCSS("opacity", "1");
-    // Click-through prompts share the dialog layer without blocking the board.
-    expect(await cue.evaluate(layer)).toBe(39);
+    expect(await cue.evaluate(layer)).toBeGreaterThan(await page.locator("[data-board-grid]").evaluate(layer));
+    expect(await cue.evaluate(layer)).toBeLessThan(await page.locator('[data-flex-zone="actionRail"]').evaluate(layer));
     await page.getByRole("button", { name: "1 enchantment on this player", exact: true }).click();
     await expect(dialog).toBeVisible();
     expect(await cue.evaluate(layer)).toBeLessThan(await host.evaluate(layer));

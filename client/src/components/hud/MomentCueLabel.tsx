@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { createPortal, flushSync } from "react-dom";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -234,7 +234,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     });
   }, [folding, reducedFold, place, fade, cue.arrived, holds, glide, glideAnimation, slot, moment, phone]);
 
-  return createPortal(
+  return (
         <div
           ref={outerRef}
           aria-hidden
@@ -274,7 +274,6 @@ function BigMoment({ cue }: { cue: MomentCue }) {
           >
             {t(spec.word)}
           </span>
-        </div>,
-        document.body,
+        </div>
   );
 }
