@@ -280,16 +280,32 @@ function routeClears(from: MomentSpot, to: MomentSpot, keeps: readonly DOMRect[]
   });
 }
 
-function badgeRouteKeeps(badge: MomentSpot, seat: PlayerId, phone: boolean): DOMRect[] {
-  const hud = `[data-player-hud="${seat}"]`;
-  const controls = drawnBoxes(phone ? `${PHONE_CONTROLS}, ${hud} button` : DESKTOP_CONTROLS, (node, box) => {
-    // Only the badge and its backing can receive the handoff, never a sibling control.
-    if (badge.x < box.left || badge.x > box.right || badge.y < box.top || badge.y > box.bottom) return false;
-    if (node.matches(DOCKED_BAR)) return !!node.closest(hud) || !!node.querySelector(hud);
-    return !!node.closest(hud) && (node.matches(`${hud}, ${hud} > [data-hud-target], [data-hud-plate], [data-testid="bar-more-badges"]`)
-      || !!node.querySelector("[data-designation]"));
-  });
-  return phone ? controls : controls.concat(handKeepBoxes());
+const CONTROL = "button, a[href], [role='button'], input";
+
+/** Sample inside both edges and at most 16px apart. */
+function boxClears(left: number, top: number, width: number, height: number, clear: (x: number, y: number) => boolean): boolean {
+  const columns = Math.ceil(width / 16);
+  const rows = Math.ceil(height / 16);
+  for (let row = 0; row <= rows; row++) {
+    for (let column = 0; column <= columns; column++) {
+      if (!clear(left + 1 + column * (width - 2) / columns, top + 1 + row * (height - 2) / rows)) return false;
+    }
+  }
+  return true;
+}
+
+function sampleRoute(from: MomentSpot, to: MomentSpot, clear: (x: number, y: number) => boolean): boolean {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 16));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const size = from.size + t * (to.size - from.size);
+    const x = from.x + t * dx;
+    const y = from.y + t * dy;
+    if (!clear(x, y) || !boxClears(x - size / 2, y - size / 2, size, size, clear)) return false;
+  }
+  return true;
 }
 
 /** Read the live keep-outs once before moving; a blocked straight line gets no replacement route. */
@@ -297,10 +313,23 @@ export function momentRouteClears(
   badge: MomentSpot, rest: MomentSpot, seat: PlayerId, phone: boolean, middle?: MomentSpot,
 ): boolean {
   const panels = panelKeepBoxes();
-  const controls = badgeRouteKeeps(badge, seat, phone);
+  const hud = `[data-player-hud="${seat}"]`;
+  // Only the badge and its backing can receive the handoff, never a sibling control.
+  const backing = (node: Element, box: DOMRect) => {
+    if (badge.x < box.left || badge.x > box.right || badge.y < box.top || badge.y > box.bottom) return false;
+    if (node.matches(DOCKED_BAR)) return !!node.closest(hud) || !!node.querySelector(hud);
+    return !!node.closest(hud) && (node.matches(`${hud}, ${hud} > [data-hud-target], [data-hud-plate], [data-testid="bar-more-badges"]`)
+      || !!node.querySelector("[data-designation]"));
+  };
+  const controls = drawnBoxes(phone ? `${PHONE_CONTROLS}, ${hud} button` : DESKTOP_CONTROLS, backing);
+  if (!phone) controls.push(...handKeepBoxes());
+  const clear = (x: number, y: number) => {
+    const control = document.elementFromPoint(x, y)?.closest(CONTROL);
+    return !control || backing(control, control.getBoundingClientRect());
+  };
   const gap = phone ? 0 : BIG_KEEP_PX;
   const clears = (from: MomentSpot, to: MomentSpot) =>
-    routeClears(from, to, panels, gap) && routeClears(from, to, controls, gap);
+    routeClears(from, to, panels, gap) && routeClears(from, to, controls, gap) && sampleRoute(from, to, clear);
   return middle ? clears(badge, middle) && clears(middle, rest) : clears(badge, rest);
 }
 
@@ -607,19 +636,10 @@ function findBigMoment(
 /** Probe the resting box at placement and landing, never on every frame of the hold. */
 export function onBoard({ left, top, width, height, originX, originY }: BigPlacement): boolean {
   const clear = (x: number, y: number) => {
-    const hit = document.elementFromPoint(left + x, top + y);
-    return !!hit?.closest("[data-board-grid]") && !hit.closest("button, a[href], [role='button'], input");
+    const hit = document.elementFromPoint(x, y);
+    return !!hit?.closest("[data-board-grid]") && !hit.closest(CONTROL);
   };
-  if (!clear(originX, originY)) return false;
-  // Sample inside both edges and at most 16px apart, including the word.
-  const columns = Math.ceil(width / 16);
-  const rows = Math.ceil(height / 16);
-  for (let row = 0; row <= rows; row++) {
-    for (let column = 0; column <= columns; column++) {
-      if (!clear(1 + column * (width - 2) / columns, 1 + row * (height - 2) / rows)) return false;
-    }
-  }
-  return true;
+  return clear(left + originX, top + originY) && boxClears(left, top, width, height, clear);
 }
 
 /** Check the original pocket, not whether a different one is now preferable. */

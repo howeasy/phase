@@ -236,20 +236,24 @@ describe("the big emblem", () => {
     expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
   });
 
-  it("fades the emblem and flashes the badge when a board choice passes to the local player", async () => {
+  it.each(["label", "word"])("freezes the %s entrance and fades when a board choice passes to the local player", async (part) => {
     useGameStore.setState({ gameMode: "local", waitingFor: {
       type: "DeclareBlockers", data: { player: 1, valid_blocker_ids: [7], valid_block_targets: { 7: [8] } },
     } });
     render(<><Plate /><MomentCueLayer /></>);
     screen.getByRole("img", { name: "Monarch" }).setAttribute("data-box", "220 8 24 24");
-    show({ phase: "label" });
+    show(part === "word" ? { from: departure({ x: 50, y: 200, size: 24 }) } : {});
     const big = label()!;
     expect(big).toBeVisible();
-    const entrance = animationOn(big)!;
+    const entrance = animationOn(part === "word" ? word() : big)!;
+    entrance.currentTime = entrance.duration / 2;
     act(() => useGameStore.setState({ waitingFor: {
       type: "EquipTarget", data: { player: 0, equipment_id: 9, valid_targets: [7] },
     } }));
     const fade = animationOn(big)!;
+    expect(entrance.playState).toBe("paused");
+    expect(entrance.currentTime).toBe(entrance.duration / 2);
+    expect(fade.playState).toBe("running");
     expect(fade.duration).toBe(REDUCED_FADE_MS);
     expect(fade.frames.at(-1)?.opacity).toBe(0);
     act(() => useGameStore.setState({ waitingFor: null }));
@@ -287,6 +291,19 @@ describe("the big emblem", () => {
     expect(animations.filter((animation) => animation.target === big)).toHaveLength(1);
     expect(animations.filter((animation) => animation.target === emblem())).toHaveLength(1);
     expect(animations.filter((animation) => animation.target === word())).toHaveLength(1);
+  });
+
+  it("rejects a phone route across a board button but not an ordinary card between clear endpoints", () => {
+    const card = el("<div data-permanent-card></div>");
+    const button = el('<button data-box="116 190 32 32"><span>Library</span></button>');
+    const badge = { x: 100, y: 100, size: 24 };
+    const rest = { x: 100, y: 300, size: 72 };
+    hit.mockReturnValue(card);
+    expect(momentRouteClears(badge, rest, 1, true)).toBe(true);
+    const box = button.getBoundingClientRect();
+    hit.mockImplementation((x, y) => x >= box.left && x < box.right && y >= box.top && y < box.bottom
+      ? button.firstElementChild : card);
+    expect(momentRouteClears(badge, rest, 1, true)).toBe(false);
   });
 
   it("allows the badge backing but not a sibling button across the fold on the same plate", () => {
