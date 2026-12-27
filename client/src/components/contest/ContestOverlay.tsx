@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import type { FocusEvent, KeyboardEvent, MouseEvent, PointerEvent, Ref } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -186,6 +187,7 @@ function ContestPanel({ contest }: { contest: ContestState }) {
   // (spectators have none, so the dialog itself) and returns to where it was when the
   // contest closes.
   const dialogRef = useRef<HTMLDivElement>(null);
+  useMomentCueDialog(true, dialogRef);
   const firstControlRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;

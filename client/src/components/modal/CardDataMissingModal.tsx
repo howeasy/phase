@@ -1,6 +1,7 @@
 import { useId, useRef } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { FocusScope } from "../ui/FocusScope";
 
 interface CardDataMissingModalProps {
@@ -13,6 +14,7 @@ export function CardDataMissingModal({ onContinue }: CardDataMissingModalProps) 
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const continueRef = useRef<HTMLButtonElement>(null);
+  useMomentCueDialog(true, overlayRef);
   const title = t("cardDataMissing.title");
   return (
     <FocusScope

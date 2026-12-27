@@ -2,6 +2,7 @@ import { useId, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { FocusScope } from "../ui/FocusScope";
 
 interface TakebackRequestDialogProps {
@@ -40,6 +41,7 @@ export function TakebackRequestDialog({
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const keepGameRef = useRef<HTMLButtonElement>(null);
+  useMomentCueDialog(isOpen, overlayRef);
   const keepGame = isOwnRequest ? onCancel : onDecline;
   const title = isOwnRequest
     ? t("takebackDialog.ownTitle")

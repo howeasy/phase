@@ -1,7 +1,8 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -67,11 +68,14 @@ export function PayAmountChoiceUI() {
     dispatch({ type: "SubmitPayAmount", data: { amount } });
   }, [dispatch, amount]);
 
+  const coverRef = useRef<HTMLDivElement>(null);
+  useMomentCueDialog(!!data && canAct, coverRef);
   if (!data || !canAct) return null;
 
   return (
     <AnimatePresence>
       <motion.div
+        ref={coverRef}
         className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
         initial={{ y: 80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}

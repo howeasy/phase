@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import type { ParseKeys, TFunction } from "i18next";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { PriorZoneChoices } from "./PriorZoneChoices.tsx";
 import { CardImage } from "../card/CardImage.tsx";
 import { TriggerContextLabel } from "../stack/TriggerContextLabel.tsx";
@@ -3621,6 +3622,8 @@ function CommanderZoneChoiceModal({
   const objects = useGameStore((s) => s.gameState?.objects);
   const hoverProps = useInspectHoverProps();
 
+  const coverRef = useRef<HTMLDivElement>(null);
+  useMomentCueDialog(!!objects, coverRef);
   if (!objects) return null;
 
   const obj = objects[data.commander_id];
@@ -3632,7 +3635,7 @@ function CommanderZoneChoiceModal({
   } as CSSProperties;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6">
+    <div ref={coverRef} className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6">
       <div className="absolute inset-0 bg-black/68" />
       <motion.div
         className="card-scale-reset relative w-full max-w-[34rem] overflow-hidden rounded-[12px] border border-white/10 bg-[#0b1020] shadow-[0_18px_48px_rgba(0,0,0,0.48)]"

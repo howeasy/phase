@@ -50,7 +50,6 @@ function CueFlight({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
   const phone = useIsPhoneScreen();
   const [path, setPath] = useState<{ size: number; frames: Keyframe[] } | null>(null);
-  const [blocked, setBlocked] = useState(false);
   const origin = useRef<MomentSpot | null>(null);
   const destination = useRef<MomentSpot | null>(null);
   const paintedEndpoint = useRef(false);
@@ -61,13 +60,8 @@ function CueFlight({ cue }: { cue: MomentCue }) {
   });
   useEachFrame(() => {
     const to = momentRestTarget(cue.id);
-    reportCuePocket(cue.id, "travel", to !== null);
+    if (!to) return;
     if (path) {
-      if (!to) {
-        paintedEndpoint.current = false;
-        if (!blocked) flushSync(() => setBlocked(true));
-        return;
-      }
       const flight = animation.current;
       if (!flight) {
         skipCueTravel(cue.id);
@@ -78,7 +72,6 @@ function CueFlight({ cue }: { cue: MomentCue }) {
         destination.current = to;
         paintedEndpoint.current = false;
       }
-      if (blocked) flushSync(() => setBlocked(false));
       if (finished.current) {
         // Keep the filled final frame through a paint before replacing it with the label.
         if (paintedEndpoint.current) finishCuePhase(cue.id, "travel");
@@ -87,9 +80,8 @@ function CueFlight({ cue }: { cue: MomentCue }) {
       return;
     }
     const from = origin.current ?? travelStart(cue);
-    // The old holder's badge can disappear while the destination settles.
+    // Keep the departure point fixed even if the plate moves during the flight.
     origin.current = from;
-    if (!to) return;
     if (!from) {
       skipCueTravel(cue.id);
       return;
@@ -105,7 +97,7 @@ function CueFlight({ cue }: { cue: MomentCue }) {
       ref={ref}
       data-moment-flight={cue.moment}
       className="absolute left-0 top-0 flex items-center justify-center overflow-hidden rounded-full bg-[#0b1120]"
-      style={{ width: path?.size, height: path?.size, visibility: path && !blocked ? undefined : "hidden", boxShadow: `0 0 12px ${glowOf(cue)}` }}
+      style={{ width: path?.size, height: path?.size, visibility: path ? undefined : "hidden", boxShadow: `0 0 12px ${glowOf(cue)}` }}
     >
       <MomentArt moment={cue.moment} />
     </div>
@@ -122,9 +114,14 @@ function CueGlow({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [spot, setSpot] = useState<MomentSpot | null>(null);
+  const badgeOnly = cue.queuedPhase !== undefined || cue.retake === true;
+  useLayoutEffect(() => {
+    setSpot(momentSpot(cue.slot, cue.moment, badgeOnly));
+  }, [cue.slot, cue.moment, badgeOnly]);
   useEachFrame(() => {
-    const next = momentSpot(cue.slot, cue.moment, cue.queuedPhase !== undefined);
-    if (!samePlace(next, spot)) flushSync(() => setSpot(next));
+    const next = momentSpot(cue.slot, cue.moment, badgeOnly);
+    if (!next) flushSync(() => finishCuePhase(cue.id, "glow"));
+    else if (!samePlace(next, spot)) flushSync(() => setSpot(next));
   });
   const playback = useCueAnimation(ref, spot || cue.armed ? GLOW : null, {
     duration: CUE_PHASE_MS.glow, easing: "ease-out",

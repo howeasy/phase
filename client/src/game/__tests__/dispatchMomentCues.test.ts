@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
 import { nextSnapshotSeq } from "../../adapter/types.ts";
 import { startMomentCues, useMomentCues } from "../../animation/momentCues.ts";
+import { placeCueLabel, startTestCueRenderer } from "../../animation/__tests__/momentCueTestRenderer.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -21,6 +22,7 @@ const GOES_OUT: GameEvent[] = [
 ];
 
 let stop = () => {};
+let stopRenderer = () => {};
 const shown = () => useMomentCues.getState().cues.map((cue) => [cue.slot, cue.moment]);
 
 beforeEach(() => {
@@ -28,14 +30,17 @@ beforeEach(() => {
   usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
   useGameStore.getState().reset();
   const commit = (state: GameState, events: GameEvent[]) => useGameStore.getState().commitEngineSnapshot(
-    { state, seq: nextSnapshotSeq(), legalResult: buildLegalActionsResult() }, { events });
+    { state, seq: nextSnapshotSeq(), legalResult: buildLegalActionsResult() }, { events, presentedEvents: events });
   commit(board(undefined), []);
   stop = startMomentCues();
+  stopRenderer = startTestCueRenderer();
   commit(board(1), [{ type: "MonarchChanged", data: { player_id: 1 } }]);
   expect(shown()).toEqual([[1, "monarch"]]);
+  placeCueLabel(useMomentCues.getState().cues[0].id);
 });
 
 afterEach(() => {
+  stopRenderer();
   stop();
   abandonPendingDispatches();
   useAnimationStore.getState().clearQueue();

@@ -1,7 +1,8 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -48,11 +49,14 @@ export function AssistPaymentUI() {
     dispatch({ type: "CommitAssistPayment", data: { generic: amount } });
   }, [dispatch, amount]);
 
+  const coverRef = useRef<HTMLDivElement>(null);
+  useMomentCueDialog(isAssistPayment && canAct, coverRef);
   if (!isAssistPayment || !canAct) return null;
 
   return (
     <AnimatePresence>
       <motion.div
+        ref={coverRef}
         className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
         initial={{ y: 80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}

@@ -5,7 +5,6 @@ import {
 } from "../momentCues.ts";
 
 export const placeCueLabel = (id: number) => reportCuePocket(id, "label", true);
-export const pauseCueLabel = (id: number) => reportCuePocket(id, "label", false);
 export const placeCueGlow = (id: number) => reportCuePocket(id, "glow", true);
 export const finishCueTravel = (id: number) => finishCuePhase(id, "travel");
 

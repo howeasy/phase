@@ -1,9 +1,10 @@
 import { motion } from "framer-motion";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { MoveList } from "../deck-builder/MoveList";
 import type { DeckCardCount, MatchScore } from "../../adapter/types";
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import type { DeckEntry } from "../../services/deckParser";
 
 interface DeckPoolEntry {
@@ -101,6 +102,8 @@ export function BetweenGamesSideboardModal({
   onSubmit,
 }: BetweenGamesSideboardModalProps) {
   const { t } = useTranslation("multiplayer");
+  const coverRef = useRef<HTMLDivElement>(null);
+  useMomentCueDialog(true, coverRef);
   const [drafts, setDrafts] = useState<{ main: DeckEntry[]; side: DeckEntry[] }>(
     () => ({
       main: poolToEntries(pool.current_main),
@@ -144,7 +147,7 @@ export function BetweenGamesSideboardModal({
     score.draws > 0 ? t("sideboardModal.draws", { count: score.draws }) : "";
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto px-2 py-2 lg:px-4 lg:py-6">
+    <div ref={coverRef} className="fixed inset-0 z-50 overflow-y-auto px-2 py-2 lg:px-4 lg:py-6">
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(31,41,55,0.55),rgba(2,6,23,0.92)_58%,rgba(2,6,23,0.98))]" />
       <div className="relative flex min-h-full items-center justify-center pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
         <motion.div

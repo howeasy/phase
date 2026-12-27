@@ -17,7 +17,7 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import {
   BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  placeBigMoment, placePhoneSeatMoment,
+  placeBigMoment, placePhoneSeatMoment, stackEnteredMomentPocket,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -48,11 +48,6 @@ const GROW_FRAMES: Keyframe[] = [
 ];
 const REDUCED_IN: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
 const REDUCED_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
-/** Consecutive unchanged plate frames before the cue takes its initial position. */
-export const BIG_STABLE_FRAMES = 3;
-const sameRect = (a: DOMRect, b: DOMRect) =>
-  Math.abs(a.left - b.left) <= 0.5 && Math.abs(a.top - b.top) <= 0.5
-  && Math.abs(a.width - b.width) <= 0.5 && Math.abs(a.height - b.height) <= 0.5;
 
 /**
  * The big emblem at a player's plate: grows in, stands
@@ -76,11 +71,9 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const wordRef = useRef<HTMLSpanElement>(null);
   const labelReduced = useRef<boolean | null>(null);
   const [place, setPlace] = useState<BigPlacement | null>(null);
-  const [blocked, setBlocked] = useState(false);
   const nameSize = useRef<{ width: number; height: number } | null>(null);
   const fixedOpponentRest = useRef(false);
   const followsPlate = useRef(false);
-  const stable = useRef<{ anchor: HTMLElement; rect: DOMRect; count: number } | null>(null);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
   const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
@@ -91,48 +84,38 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
 
   useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
-  useLayoutEffect(() => { stable.current = null; }, [phase]);
-
   useEachFrame(() => {
-    if (folding || fixedOpponentRest.current) return;
-    if (place && !blocked && !phone && !followsPlate.current) {
-      // Keep the desktop flight and its handoff on one endpoint.
-      if (phase !== "label" || travelled || !handEnteredMomentPocket(place)) return;
+    if (phase !== "travel" && phase !== "label") return;
+    const flashBadge = () => flushSync(() => reportCuePocket(id, phase, false));
+    if (place && (fixedOpponentRest.current || (!phone && !followsPlate.current))) {
+      // Keep the flight and label at one endpoint only while it stays clear.
+      if (stackEnteredMomentPocket(place)) {
+        flashBadge();
+        return;
+      }
+      if (fixedOpponentRest.current || phase !== "label" || travelled || !handEnteredMomentPocket(place)) return;
     }
-    const blockPocket = () => {
-      stable.current = null;
-      restTargets.delete(id);
-      if (place && !blocked) flushSync(() => setBlocked(true));
-    };
     const host = momentRestAnchor(slot, phone);
     const anchor = host?.element.getBoundingClientRect();
-    if (!host || !anchor || anchor.width <= 0 || anchor.height <= 0) {
-      blockPocket();
-      return;
-    }
-    if (!place || blocked) {
-      const previous = stable.current;
-      const count = previous?.anchor === host.element && sameRect(previous.rect, anchor) ? previous.count + 1 : 1;
-      stable.current = { anchor: host.element, rect: anchor, count };
-      if (count < BIG_STABLE_FRAMES) return;
-    }
     const spot = momentSpot(slot, moment);
     const word = wordRef.current;
-    if (!spot || !word) {
-      blockPocket();
+    if (!host || !anchor || anchor.width <= 0 || anchor.height <= 0 || !spot || !word) {
+      flashBadge();
       return;
     }
     // Measure the intrinsic word once, before animation. Placement adds the emblem and gap
     // to these dimensions and positions their shared flex box.
     const wordBox = nameSize.current ?? word.getBoundingClientRect();
-    if (wordBox.width <= 0 || wordBox.height <= 0) return;
+    if (wordBox.width <= 0 || wordBox.height <= 0) {
+      flashBadge();
+      return;
+    }
     const name = { width: wordBox.width, height: wordBox.height };
     const phoneOpponent = phone && host.side === "opponent";
     const next = phone ? placePhoneSeatMoment(anchor, name, host.side, slot)
       : placeBigMoment(spot, anchor, name, momentKeepsOut(), momentTableKeepsOut(), host.side);
     if (!next) {
-      restTargets.delete(id);
-      if (place && !blocked) flushSync(() => setBlocked(true));
+      flashBadge();
       return;
     }
     nameSize.current = name;
@@ -141,18 +124,15 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     followsPlate.current = phone;
     const settled = place && samePlace(place, next) ? place : next;
     restTargets.set(id, { x: settled.left + settled.originX, y: settled.top + settled.originY, size: settled.size });
-    if (settled !== place || blocked) flushSync(() => {
-      setPlace(settled);
-      setBlocked(false);
-    });
+    if (settled !== place) flushSync(() => setPlace(settled));
   });
 
   useLayoutEffect(() => {
     if (cue.running && phase === "label" && place) {
       labelReduced.current ??= reduced;
-      reportCuePocket(id, "label", !blocked);
+      reportCuePocket(id, "label", true);
     }
-  }, [place, blocked, phase, id, cue.running, reduced]);
+  }, [place, phase, id, cue.running, reduced]);
 
   useLayoutEffect(() => {
     // If the plate moved during the glide, hand off without leaving a second symbol at the old endpoint.
@@ -169,7 +149,6 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     : labelling && !travelled ? (reducedAppearance ? REDUCED_IN : GROW_FRAMES) : null) : null, {
     duration: fadeWholeEmblem ? REDUCED_FADE_MS : appearMs,
     easing: fadeWholeEmblem ? "ease-in" : EASE_APPEAR,
-    paused: labelling && blocked,
     endDelay: labelling ? BIG_CUE_MS.label - appearMs : 0,
     onFinish: fadeWholeEmblem ? finishFold : labelling && !travelled ? finishLabel : undefined,
     arrival: fadeWholeEmblem ? arrival : undefined,
@@ -177,7 +156,6 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   useCueAnimation(wordRef, visible && !fadeWholeEmblem ? (folding ? REDUCED_OUT : travelled ? GROW_FRAMES : null) : null, {
     duration: folding ? BIG_EMBLEM_MS.wordFade : BIG_EMBLEM_MS.appear,
     easing: folding ? "linear" : EASE_APPEAR,
-    paused: labelling && blocked,
     endDelay: labelling ? BIG_EMBLEM_MS.hold : 0,
     onFinish: labelling && travelled ? finishLabel : undefined,
   });
@@ -235,7 +213,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
             gap: BIG_GAP_PX,
             alignItems: "center",
             flexDirection: place?.stacked ? "column" : place?.nameOnLeft ? "row-reverse" : "row",
-            visibility: visible && !blocked && !(reducedFold && cue.arrived) ? undefined : "hidden",
+            visibility: visible && !(reducedFold && cue.arrived) ? undefined : "hidden",
             transformOrigin: place ? `${place.originX}px ${place.originY}px` : undefined,
           }}
         >

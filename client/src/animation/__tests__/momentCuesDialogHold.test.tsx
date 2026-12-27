@@ -7,6 +7,8 @@ import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
 import { ChoiceOverlay } from "../../components/modal/ChoiceOverlay.tsx";
 import { DialogHost } from "../../components/modal/DialogHost.tsx";
 import { DialogShell } from "../../components/modal/DialogShell.tsx";
+import { ConcedeDialog } from "../../components/multiplayer/ConcedeDialog.tsx";
+import { TakebackRequestDialog } from "../../components/multiplayer/TakebackRequestDialog.tsx";
 import { clearPromptOverlayState } from "../../game/sessionCleanup.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
@@ -45,7 +47,7 @@ function commit(after: GameState, events: GameEvent[] = []) {
   act(() => {
     useGameStore.getState().commitEngineSnapshot(
       { state: after, seq: ++seq, legalResult: buildLegalActionsResult() },
-      { events },
+      { events, presentedEvents: events },
     );
   });
 }
@@ -172,6 +174,35 @@ describe("waiting for dialogs", () => {
   });
 });
 
+describe("live updates behind multiplayer dialogs", () => {
+  it.each(["concede", "takeback"] as const)("holds under %s and plays after Cancel", (dialog) => {
+    function Cover() {
+      const [open, setOpen] = useState(true);
+      const close = () => setOpen(false);
+      return dialog === "concede" ? (
+        <ConcedeDialog isOpen={open} onCancel={close}
+          gameAction={{ kind: "game", consequence: "ordinary-game", onConfirm: () => {} }} />
+      ) : (
+        <TakebackRequestDialog isOpen={open} requesterName="Opponent" isOwnRequest
+          onCancel={close} onApprove={() => {}} onDecline={() => {}} />
+      );
+    }
+
+    render(<Cover />);
+    play([monarch(1)], { monarch: 1 });
+    vi.advanceTimersByTime(3_000);
+    expect(useGameStore.getState().gameState?.monarch).toBe(1);
+    expect(shown()).toEqual([]);
+    expect(cues()).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: dialog === "concede" ? /^cancel$/i : "Cancel request" }));
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS - 1);
+    expect(shown()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+  });
+});
+
 describe("only what still holds after the wait", () => {
   it("plays the final designation once and keeps one slot in order without overlap", () => {
     commit(board({ monarch: 0, initiative: 0 }), [monarch(0), initiative(0)]);
@@ -204,12 +235,28 @@ describe("only what still holds after the wait", () => {
     expect(cues()).toEqual([]);
   });
 
-  it("suppresses a designation that returns to its original holder while a dialog is open", () => {
-    commit(board({ monarch: 0 }));
+  it.each([
+    ["monarch", monarch, "initiative", initiative],
+    ["initiative", initiative, "monarch", monarch],
+  ] as const)("suppresses a %s transfer chain that returns to its original holder", (moment, event, other, next) => {
+    commit(board({ [moment]: 0 }));
     render(<PromptHarness />);
     setPrompt(true);
-    play([monarch(1), initiative(2)], { monarch: 1, initiative: 2 });
-    play([monarch(0)], { monarch: 0 });
+    play([event(1), next(2)], { [moment]: 1, [other]: 2 });
+    play([event(0)], { [moment]: 0 });
+    expect(shown()).toEqual([]);
+
+    setPrompt(false);
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
+    expect(shown()).toEqual([[2, other, "label"]]);
+    expect(cues()).toHaveLength(1);
+  });
+
+  it("drops a same-holder monarch repeat before playing the next cue", () => {
+    commit(board({ monarch: 1 }));
+    render(<PromptHarness />);
+    setPrompt(true);
+    play([monarch(1), initiative(2)], { initiative: 2 });
     expect(shown()).toEqual([]);
 
     setPrompt(false);
@@ -218,20 +265,25 @@ describe("only what still holds after the wait", () => {
     expect(cues()).toHaveLength(1);
   });
 
-  it.each([
-    ["monarch", monarch, "initiative", initiative],
-    ["initiative", initiative, "monarch", monarch],
-  ] as const)("drops a same-holder %s repeat before playing the next cue", (moment, event, other, next) => {
-    commit(board({ [moment]: 1 }));
+  it.each([false, true])("flashes an explicit initiative retake after the dialog closes (round trip: %s)", (roundTrip) => {
+    commit(board({ initiative: 1 }));
     render(<PromptHarness />);
     setPrompt(true);
-    play([event(1), next(2)], { [other]: 2 });
+    if (roundTrip) {
+      play([initiative(2)], { initiative: 2 });
+      play([initiative(1)], { initiative: 1 });
+    }
+    play([initiative(1), monarch(2)], { monarch: 2 });
     expect(shown()).toEqual([]);
 
     setPrompt(false);
-    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
-    expect(shown()).toEqual([[2, other, "label"]]);
-    expect(cues()).toHaveLength(1);
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS - 1);
+    expect(shown()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([[1, "initiative", "glow"]]);
+    placeCueGlow(cues()[0].id);
+    vi.advanceTimersByTime(CUE_PHASE_MS.glow);
+    expect(shown()).toEqual([[2, "monarch", "glow"]]);
   });
 
   it("discards a landed cue's tail when a dialog opens and never replays it", () => {

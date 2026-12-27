@@ -1,16 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
-import { restTargets } from "../../components/hud/momentPlacement.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
 import {
   BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, finishCuePhase, momentUpdateStarts,
-  readMoments, skipCueTravel, startMomentCues, startWaiting, travelStart, useMomentCues,
+  readMoments, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
 } from "../momentCues.ts";
-import { finishCueTravel, pauseCueLabel, placeCueGlow, placeCueLabel, startTestCueRenderer } from "./momentCueTestRenderer.ts";
+import { finishCueTravel, placeCueGlow, placeCueLabel, startTestCueRenderer } from "./momentCueTestRenderer.ts";
 
 const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
 const initiative = (player_id: PlayerId): GameEvent => ({ type: "InitiativeTaken", data: { player_id } });
@@ -28,9 +27,14 @@ let reduced = false;
 let motionListeners: (() => void)[] = [];
 
 /** Commits `after` the way the game does once an update has played. */
-function commit(after: GameState, events: GameEvent[], options: { presentEvents?: boolean; announcedEvents?: GameEvent[]; seq?: number } = {}) {
+function commit(
+  after: GameState, events: GameEvent[],
+  options: { presentEvents?: boolean; presentedEvents?: GameEvent[]; announcedEvents?: GameEvent[]; seq?: number } = {},
+) {
   const { seq: at = ++seq, ...rest } = options;
-  useGameStore.getState().commitEngineSnapshot({ state: after, seq: at, legalResult: buildLegalActionsResult() }, { events, ...rest });
+  useGameStore.getState().commitEngineSnapshot(
+    { state: after, seq: at, legalResult: buildLegalActionsResult() }, { events, presentedEvents: events, ...rest },
+  );
 }
 
 /** Plays `events` on the board now shown, changing it by `overrides`. */
@@ -48,10 +52,6 @@ const finishGlow = () => {
 /** Placement happens in the label; the unit state has no plates, so place every running label now. */
 const placeLabels = () => {
   for (const cue of cues()) if (cue.running && cue.phase === "label" && !cue.armed) placeCueLabel(cue.id);
-};
-const clearPocket = (id: number) => {
-  restTargets.set(id, { x: 100, y: 100, size: 64 });
-  startWaiting();
 };
 
 /** A plate for each of `seats`, 100px apart, that the browser lays out. */
@@ -86,7 +86,6 @@ beforeEach(() => {
 afterEach(() => {
   stopRenderer();
   stop();
-  restTargets.clear();
   document.body.replaceChildren();
   usePreferencesStore.setState(usePreferencesStore.getInitialState(), true);
   useGameStore.setState(useGameStore.getInitialState(), true);
@@ -127,11 +126,8 @@ describe("one cue", () => {
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
   });
 
-  it("opens in place without an old holder, waits for placement, folds, and is gone", () => {
+  it("opens in place without an old holder, folds, and is gone", () => {
     play([monarch(1)], { monarch: 1 });
-    expect(shown()).toEqual([[1, "monarch", "label"]]);
-    // The label clock starts only once the emblem is placed.
-    vi.advanceTimersByTime(1_999);
     expect(shown()).toEqual([[1, "monarch", "label"]]);
     expect(cues()[0].armed).toBeFalsy();
     placeLabels();
@@ -141,32 +137,6 @@ describe("one cue", () => {
     expect(shown()).toEqual([[1, "monarch", "fold"]]);
     vi.advanceTimersByTime(BIG_CUE_MS.fold);
     expect(cues()).toEqual([]);
-  });
-
-  it("keeps the wall-clock placement limit when the animation speed changes", () => {
-    usePreferencesStore.setState({ animationSpeedMultiplier: 0.05 });
-    play([monarch(1)], { monarch: 1 });
-    vi.advanceTimersByTime(50);
-    usePreferencesStore.setState({ animationSpeedMultiplier: 0.5 });
-    vi.advanceTimersByTime(1_949);
-    expect(shown()).toEqual([[1, "monarch", "label"]]);
-    vi.advanceTimersByTime(1);
-    expect(cues()).toEqual([]);
-  });
-
-  it("resumes the rest of the label hold when its pocket clears again", () => {
-    play([initiative(1)], { initiative: 1 });
-    const { id } = cues()[0];
-    placeCueLabel(id);
-    vi.advanceTimersByTime(200);
-    pauseCueLabel(id);
-    vi.advanceTimersByTime(1_999);
-    expect(shown()).toEqual([[1, "initiative", "label"]]);
-    placeCueLabel(id);
-    vi.advanceTimersByTime(BIG_CUE_MS.label - 201);
-    expect(shown()).toEqual([[1, "initiative", "label"]]);
-    vi.advanceTimersByTime(1);
-    expect(shown()).toEqual([[1, "initiative", "fold"]]);
   });
 
   it("marks arrival at the end of the glide, before the fold's tail ends", () => {
@@ -187,9 +157,10 @@ describe("one cue", () => {
     placeLabels();
     vi.advanceTimersByTime(BIG_CUE_MS.label + BIG_EMBLEM_MS.glide);
     expect(cues()[0]).toMatchObject({ arrived: true, slot: 1 });
-    expect(cues()[2]).toMatchObject({ running: false, slot: 1 });
-    vi.advanceTimersByTime(BIG_EMBLEM_MS.tail);
+    expect(cues()).toHaveLength(2);
     expect(cues()[1]).toMatchObject({ running: false, slot: 1 });
+    vi.advanceTimersByTime(BIG_EMBLEM_MS.tail);
+    expect(shown()).toEqual([[1, "monarch", "glow"]]);
   });
 
   it.each([["monarch", monarch], ["initiative", initiative]] as const)("the %s travels from its old holder first", (moment, event) => {
@@ -234,7 +205,6 @@ describe("several cues", () => {
   it("opens the label in place when the renderer cannot place the flight", () => {
     commit(board({ initiative: 3 }), []);
     play([initiative(0)], { initiative: 0 });
-    vi.advanceTimersByTime(1_999);
     expect(shown()).toEqual([[0, "initiative", "travel"]]);
     skipCueTravel(cues()[0].id);
     expect(cues()[0]).toMatchObject({ phase: "label", from: undefined });
@@ -242,21 +212,22 @@ describe("several cues", () => {
     expect(cues()[0].armed).toBe(true);
   });
 
-  it("plays A to B to A as two moves, one after the other, never sharing the glide", () => {
-    commit(board({ monarch: 0 }), [monarch(0)]);
-    placeLabels();
-    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+  it("skips the intermediate holder in a batch that ends back at the original holder", () => {
+    commit(board({ monarch: 0 }), []);
     play([monarch(1), monarch(0)]);
-    expect(shown()).toEqual([[1, "monarch", "travel"]]);
-    finishCueTravel(cues()[0].id);
-    expect(shown()).toEqual([[1, "monarch", "label"]]);
-    placeLabels();
-    vi.advanceTimersByTime(BIG_CUE_MS.label);
-    expect(shown()).toEqual([[1, "monarch", "fold"]]);
-    vi.advanceTimersByTime(BIG_CUE_MS.fold - 1);
-    expect(shown()).toEqual([[1, "monarch", "fold"]]);
-    vi.advanceTimersByTime(1);
+    expect(cues()).toHaveLength(1);
     expect(shown()).toEqual([[0, "monarch", "glow"]]);
+    finishGlow();
+    expect(cues()).toEqual([]);
+  });
+
+  it("skips an overtaken waiting holder and flashes the latest on the next turn", () => {
+    play([initiative(1), monarch(2)], { initiative: 1, monarch: 2 });
+    placeLabels();
+    play([monarch(3)], { monarch: 3 });
+    expect(shown()).toEqual([[1, "initiative", "label"]]);
+    vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
+    expect(shown()).toEqual([[3, "monarch", "glow"]]);
     finishGlow();
     expect(cues()).toEqual([]);
   });
@@ -285,19 +256,16 @@ describe("several cues", () => {
     ]);
   });
 
-  it("drops the blocked cue after the placement deadline and starts the next flash", () => {
+  it("flashes immediately on a blocked pocket and does not resurrect the label", () => {
     play([monarch(1), initiative(2)], { monarch: 1, initiative: 2 });
     const { id } = cues()[0];
-    vi.advanceTimersByTime(1_999);
-    expect(shown()).toEqual([[1, "monarch", "label"]]);
-    vi.advanceTimersByTime(1);
-    expect(shown()).toEqual([[2, "initiative", "glow"]]);
-    expect(cues().some((cue) => cue.id === id), "the blocked cue is removed").toBe(false);
-
-    finishGlow();
-    // A late clear pocket and placement callback cannot bring back the expired emblem.
-    clearPocket(id);
+    reportCuePocket(id, "label", false);
+    expect(shown()).toEqual([[1, "monarch", "glow"]]);
     placeCueLabel(id);
+    expect(shown()).toEqual([[1, "monarch", "glow"]]);
+    finishGlow();
+    expect(shown()).toEqual([[2, "initiative", "glow"]]);
+    finishGlow();
     expect(cues()).toEqual([]);
   });
 });
@@ -315,10 +283,18 @@ describe("no cue", () => {
   it.each([
     ["a hidden or merged update", { presentEvents: false }],
     ["events another board has overtaken", { announcedEvents: [] }],
+    ["a local catch-up with no presentation receipt", { presentedEvents: [] }],
     ["a stale update", { seq: 0 }],
   ])("for %s", (_name, options) => {
     play([monarch(1), initiative(2)], { monarch: 1, initiative: 2 }, options);
     expect(cues()).toEqual([]);
+  });
+
+  it("uses history-only events for continuity without playing them with the presented receipt", () => {
+    const live = initiative(2);
+    play([monarch(1), live], { monarch: 1, initiative: 2 }, { presentedEvents: [live] });
+    expect(shown()).toEqual([[2, "initiative", "label"]]);
+    expect(cues()).toHaveLength(1);
   });
 
   it("for events that arrive after the board they led to, and what shows goes on", () => {

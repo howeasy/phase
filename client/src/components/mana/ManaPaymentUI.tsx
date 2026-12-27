@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -9,6 +9,7 @@ import type {
   PhyrexianShard,
   ShardChoice,
 } from "../../adapter/types.ts";
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
 import { dispatchActionRun } from "../../game/dispatch.ts";
@@ -362,6 +363,8 @@ export function ManaPaymentUI() {
   // CR 601.2g + CR 107.4f: mana payment and Phyrexian per-shard choice are
   // decisions for the caster alone; opponents see the mid-cast state via the
   // stack display, not an interactive panel.
+  const paymentRef = useRef<HTMLDivElement>(null);
+  useMomentCueDialog(isAnyPayment && !!player && canAct && peek?.peeked !== true, paymentRef);
   if (!isAnyPayment || !player || !canAct) return null;
 
   // CR 605.3a + CR 117.1d: an automatic mana ability's payment window is paid
@@ -369,7 +372,7 @@ export function ManaPaymentUI() {
   // withdrawal, the cancel that withdraws the activation.
   if (isManaAbilityPayment && !manaAbilityPayment) {
     return (
-      <div className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4">
+      <div ref={paymentRef} className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4">
         <div className="pointer-events-auto rounded-xl bg-gray-900/95 p-4 shadow-2xl ring-1 ring-gray-700 min-w-[280px] max-w-[420px]">
           <h3 className="mb-3 text-center text-sm font-semibold text-gray-300">
             {t("mana.payMana")}
@@ -395,6 +398,7 @@ export function ManaPaymentUI() {
   return (
     <AnimatePresence>
       <motion.div
+        ref={paymentRef}
         className="game-board-x pointer-events-none fixed bottom-0 z-40 flex justify-center pb-4"
         initial={{ y: 80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
@@ -729,11 +733,15 @@ export function ManaSourceSelectionUI() {
   const dispatch = useGameDispatch();
   const canAct = useCanActForWaitingState();
 
+  const coverRef = useRef<HTMLDivElement>(null);
+  const peek = useOptionalDialogPeek();
+  useMomentCueDialog(waitingFor?.type === "ManaSourceSelection" && canAct && peek?.peeked !== true, coverRef);
   if (waitingFor?.type !== "ManaSourceSelection" || !canAct) return null;
 
   return (
     <AnimatePresence>
       <motion.div
+        ref={coverRef}
         className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-4 sm:items-center"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}

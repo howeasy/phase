@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { onEngineLost, onEngineSlow } from "../../game/engineRecovery";
 import type { DownloadResult } from "../../services/fileDownload";
 import { exportGameStateDebugZip } from "../../services/gameStateExport";
@@ -112,6 +113,7 @@ export function EngineLostModal() {
     };
   }, []);
 
+  useMomentCueDialog(snapshot !== null, overlayRef);
   if (!snapshot) return null;
 
   const { reason, panic } = snapshot;

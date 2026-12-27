@@ -2,6 +2,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useId, useRef, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { FocusScope } from "../ui/FocusScope";
 
@@ -40,6 +41,7 @@ export function ConcedeDialog({
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  useMomentCueDialog(isOpen, overlayRef);
   const title = t("concedeDialog.title");
   return (
     <FocusScope

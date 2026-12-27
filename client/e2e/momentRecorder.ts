@@ -52,7 +52,7 @@ export interface FrameSample {
   hitsUnderEmblem: boolean;
   /** Painted surfaces around opponent placement, during a phone hold, or at the first fully visible desktop frame. */
   pocketSurfaces?: { surface: string; box: Box; stackControl?: "button" | "next" | "collapsed" }[];
-  /** The row's home badge, when one is laid out (even while the cue still hides it). */
+  /** The row's home badge, when one is laid out. */
   badge: Drawn | null;
   /** Home badges drawn visibly on screen this frame. */
   badges: number;
@@ -229,13 +229,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
           ? "[data-action-button-panel], [data-mobile-action-right] :is(button, [role='button']), "
             + "[data-testid='turn-status-line'], [data-testid='priority-mode-chips'], "
             + "[data-hand-chip], [data-hand-organizer], [data-hand-raise-target], [data-life-total], [data-testid^='horde-clock-']"
-          : "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-stack-entry], button, [data-testid='stack-panel']";
-        if (spec.phone) {
-          selector += ", [data-testid='stack-panel'] :is(button, [role='button'], [data-testid='stack-next-badge'])";
-          if (spec.slot === 0) {
-            selector += ", [data-testid='stack-panel'] :is([data-stack-count], [data-stack-pile-scroller])";
-          }
-        }
+          : "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], button";
+        selector += ", [data-stack-entry], [data-testid='stack-panel'], "
+          + "[data-testid='stack-panel'] :is(button, [role='button'], [data-testid='stack-next-badge'], [data-stack-count], [data-stack-pile-scroller])";
         pocketSurfaces = Array.from(document.querySelectorAll<HTMLElement>(selector)).flatMap((node) => {
           if (!laidOut(node) || opacityOf(node) === 0) return [];
           const box = clippedBoxOf(node);

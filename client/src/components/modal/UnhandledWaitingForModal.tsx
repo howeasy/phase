@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { useGameStore } from "../../stores/gameStore";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId";
 import { isWaitingForHandled } from "../../game/waitingForRegistry";
@@ -55,10 +56,11 @@ export function UnhandledWaitingForModal({
 
   // Only surface when the local player is the actor — otherwise the prompt
   // is in flight to another seat and the wait is legitimate.
-  if (!waitingFor || !canAct) return null;
-  if (isWaitingForHandled(waitingFor)) return null;
+  const unhandled = waitingFor && canAct && !isWaitingForHandled(waitingFor) ? waitingFor : null;
+  useMomentCueDialog(unhandled !== null, overlayRef);
+  if (!unhandled) return null;
 
-  const diagnostic = buildDiagnostic(waitingFor);
+  const diagnostic = buildDiagnostic(unhandled);
 
   const handleCopy = async () => {
     if (!(await copyText(diagnostic))) {
@@ -69,7 +71,7 @@ export function UnhandledWaitingForModal({
     window.setTimeout(() => setCopied(false), 2000);
   };
 
-  const reportUrl = buildReportUrl(waitingFor.type, diagnostic, t);
+  const reportUrl = buildReportUrl(unhandled.type, diagnostic, t);
 
   return (
     <FocusScope
@@ -84,7 +86,7 @@ export function UnhandledWaitingForModal({
         <div
           ref={overlayRef}
           className="fixed inset-0 z-[100] flex items-center justify-center"
-          data-unhandled-waiting-for={waitingFor.type}
+          data-unhandled-waiting-for={unhandled.type}
           onKeyDown={onKeyDown}
         >
           {/* The backdrop has no action. Keep a press on it from moving focus

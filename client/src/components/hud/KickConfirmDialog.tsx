@@ -2,6 +2,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useMomentCueDialog } from "../../animation/momentCues.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { FocusScope } from "../ui/FocusScope";
 
@@ -31,6 +32,7 @@ export function KickConfirmDialog({
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  useMomentCueDialog(isOpen, overlayRef);
   return (
     <FocusScope
       active={isOpen}

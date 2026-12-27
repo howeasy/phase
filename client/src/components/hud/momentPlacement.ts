@@ -39,8 +39,6 @@ interface BigLayout {
   nameOnLeft: boolean;
   stacked: boolean;
   showName: boolean;
-  /** The resting box and the word must stay on free table (no cards, hand or stack). */
-  freeTable: boolean;
 }
 
 /** A seat's life total, or the clock the Horde has instead. */
@@ -49,8 +47,8 @@ const LIFE = "[data-life-total], [data-testid^='horde-clock-']";
 const NAME = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-mains-who";
 /** The docked bar: its own box, so the big emblem rests beside or above it, never on it. */
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
-/** Cards and the stack panel: table space the big emblem must not rest over. */
-const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card], [data-testid='stack-panel'], [data-stack-entry]";
+/** Cards: table space the big emblem must not rest over. */
+const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-drawer-card], [data-opponent-hand-card]";
 // Card markers belong to the card surface. The cue's portal takes no pointer input.
 const PHONE_CONTROLS = [
   "[data-action-button-panel]", "[data-mobile-action-right] :is(button, [role='button'])",
@@ -59,7 +57,7 @@ const PHONE_CONTROLS = [
 ].join(", ");
 const STACK_PANEL = "[data-testid='stack-panel']";
 const STACK_CONTROLS = `${STACK_PANEL} :is(button, [role='button'], [data-testid='stack-next-badge'])`;
-const PHONE_STACK_KEEPS = `${STACK_CONTROLS}, ${STACK_PANEL} :is([data-stack-count], [data-stack-pile-scroller])`;
+const STACK_KEEPS = `${STACK_PANEL}, ${STACK_CONTROLS}, ${STACK_PANEL} :is([data-stack-count], [data-stack-pile-scroller]), [data-stack-entry]`;
 const OPPONENT_TABS = "[data-opponent-strip] button[data-player-hud]";
 
 export const BIG_SCALE = 2.5;
@@ -130,7 +128,7 @@ export function momentKeepsOut(): DOMRect[] {
   ];
 }
 
-/** The table's occupied boxes: battlefield cards, hand cards and the stack panel. Hand cards carry their extra clearance. */
+/** The table's occupied card boxes. Hand cards carry their extra clearance. */
 export function momentTableKeepsOut(): DOMRect[] {
   return drawnBoxes(TABLE_OBSTACLES, (node) => {
     const box = node.getBoundingClientRect();
@@ -212,6 +210,15 @@ function clippedSurfaceRect(node: Element): DOMRect {
   return new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
 }
 
+/** Painted stack bounds, including controls or content extending outside the panel. */
+function stackKeepBoxes(): DOMRect[] {
+  return drawnBoxes(STACK_KEEPS, clippedSurfaceRect);
+}
+
+export function stackEnteredMomentPocket({ left, top, width, height }: BigPlacement): boolean {
+  return phoneBlockOverlaps({ left, top, width, height }, stackKeepBoxes());
+}
+
 /** The full-size rest spot on the table side of the phone plate. */
 export function placePhoneSeatMoment(
   plate: DOMRect, name: BigSize, side: "bottom" | "opponent", seat?: PlayerId,
@@ -232,7 +239,8 @@ export function placePhoneSeatMoment(
   }
   const { left, top } = place;
   if (top < 0 || top + height > window.innerHeight || left < 0 || left + width > window.innerWidth) return null;
-  return phoneMomentOverlaps(place, name, drawnBoxes(`${PHONE_CONTROLS}, ${PHONE_STACK_KEEPS}`, clippedSurfaceRect)) ? null : place;
+  return phoneMomentOverlaps(place, name, drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect))
+    || stackEnteredMomentPocket(place) ? null : place;
 }
 
 /** Painted bounds for the fixed own-seat phone cue. */
@@ -273,11 +281,10 @@ function pocketBelongsToOwner({ left, top }: PocketPoint, edges: readonly Pocket
   return edges.every(({ x, y, limit }) => x * left + y * top <= limit + 1e-7);
 }
 
-function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefined): BigPlacement {
-  const controls = drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect);
-  const stack = drawnBoxes(STACK_CONTROLS, clippedSurfaceRect);
+function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefined): BigPlacement | null {
+  const stack = stackKeepBoxes();
   const stackBlocked = phoneBlockOverlaps(fixed, stack);
-  const keeps = [...controls, ...stack];
+  const keeps = [...drawnBoxes(PHONE_CONTROLS, clippedSurfaceRect), ...stack];
   const ownerEdges = opponentPocketEdges(fixed, seat);
   // The whole block translates without changing size, so its centre moves by the same amount as its top-left.
   const withinOwnerReach = (place: BigPlacement) => ownerEdges.length === 0
@@ -326,27 +333,15 @@ function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefine
     if (clearPocket && withinOwnerReach(clearPocket)) return clearPocket;
   }
 
-  const normal = {
-    ...fixed,
-    left: Math.max(0, Math.min(fixed.left, viewport.right)),
-    top: Math.max(viewport.top, Math.min(fixed.top, viewport.bottom)),
-  };
-  // The cue portal sits over the stack and takes no pointer events.
-  if (ownerEdges.length > 0) {
-    if (pocketBelongsToOwner(normal, ownerEdges)) return normal;
-    // A long translated word can make the owner's region too narrow for a
-    // whole block. Keep the centre under its tab even if the word clips the edge.
-    return nearestPhonePocket(normal, viewport, [], ownerEdges)
-      ?? nearestPhonePocket(normal, { ...viewport, left: -fixed.width / 2, right: window.innerWidth - fixed.width / 2 }, [], ownerEdges)
-      ?? normal;
-  }
-  return nearestPhonePocket(fixed, viewport, controls) ?? normal;
+  return null;
 }
 
 const phoneShiftSquared = (from: BigPlacement, to: BigPlacement) =>
   (to.left - from.left) ** 2 + (to.top - from.top) ** 2;
 
-function phoneBlockOverlaps({ left, top, width, height }: BigPlacement, keeps: readonly DOMRect[]): boolean {
+function phoneBlockOverlaps(
+  { left, top, width, height }: Pick<BigPlacement, "left" | "top" | "width" | "height">, keeps: readonly DOMRect[],
+): boolean {
   return keeps.some((keep) => left < keep.right && left + width > keep.left && top < keep.bottom && top + height > keep.top);
 }
 
@@ -402,15 +397,16 @@ export function placeBigMoment(
   const handTop = side === "bottom" ? handKeepBoxes().reduce((top, keep) =>
     keep.right > plate.left && keep.left < plate.right && keep.top < plate.top ? Math.min(top, keep.top) : top,
   Infinity) : Infinity;
-  return (handTop < Infinity ? findBigMoment(spot, plate, name, keeps, table, "named", handTop) : null)
-    ?? findBigMoment(spot, plate, name, keeps, table, "named")
-    ?? findBigMoment(spot, plate, name, keeps, table, "clear-emblem")
-    ?? findBigMoment(spot, plate, name, keeps, table, "fallback");
+  const stack = stackKeepBoxes();
+  const obstacles = [...keeps, ...table, ...stack];
+  return (handTop < Infinity ? findBigMoment(spot, plate, name, keeps, obstacles, stack, "named", handTop) : null)
+    ?? findBigMoment(spot, plate, name, keeps, obstacles, stack, "named")
+    ?? findBigMoment(spot, plate, name, keeps, obstacles, stack, "clear-emblem");
 }
 
 function findBigMoment(
-  spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], table: readonly DOMRect[],
-  form: "named" | "clear-emblem" | "fallback", bottomLimit = Infinity,
+  spot: MomentSpot, plate: DOMRect, name: BigSize, keeps: readonly DOMRect[], obstacles: readonly DOMRect[],
+  stack: readonly DOMRect[], form: "named" | "clear-emblem", bottomLimit = Infinity,
 ): BigPlacement | null {
   const viewW = window.innerWidth;
   const viewH = window.innerHeight;
@@ -436,7 +432,6 @@ function findBigMoment(
   const search = (layout: BigLayout, checkPath: boolean): { place: BigPlacement; cost: number } | null => {
     if (!fits(layout)) return null;
     const { width, height, originX, originY } = layout;
-    const obstacles = layout.freeTable ? [...keeps, ...table] : keeps;
     const fit = (left: number, top: number): boolean => {
       const right = left + width;
       const bottom = top + height;
@@ -445,14 +440,12 @@ function findBigMoment(
       if (overPlate(box) || touched(box, obstacles)) return false;
       const dx = spot.x - (left + originX);
       const dy = spot.y - (top + originY);
-      if (checkPath) {
-        // One straight eased line: the centre moves to the badge while the emblem shrinks to badge size.
-        for (let step = 0; step <= BIG_SEARCH_STEPS; step += 1) {
-          const t = step / BIG_SEARCH_STEPS;
-          const half = (size + (spot.size - size) * t) / 2;
-          const along = boxAt(left + originX + dx * t, top + originY + dy * t, half);
-          if (touched(along, pathKeeps) || !inWindow(along)) return false;
-        }
+      // One straight eased line: the centre moves to the badge while the emblem shrinks to badge size.
+      for (let step = 0; step <= BIG_SEARCH_STEPS; step += 1) {
+        const t = step / BIG_SEARCH_STEPS;
+        const half = (size + (spot.size - size) * t) / 2;
+        const along = boxAt(left + originX + dx * t, top + originY + dy * t, half);
+        if (touched(along, stack) || (checkPath && (touched(along, pathKeeps) || !inWindow(along)))) return false;
       }
       return true;
     };
@@ -512,19 +505,9 @@ function findBigMoment(
 
   const emblem: BigLayout = {
     width: size, height: size, originX: size / 2, originY: size / 2,
-    nameOnLeft: false, stacked: false, showName: false, freeTable: form === "clear-emblem",
+    nameOnLeft: false, stacked: false, showName: false,
   };
   if (form === "clear-emblem") return bestOf([emblem], true) ?? bestOf([emblem], false);
-  if (form === "fallback") {
-    const alone = bestOf([emblem], true) ?? bestOf([emblem], false);
-    if (alone) return alone;
-    const left = Math.min(Math.max(BIG_EDGE_PX, centerX - size / 2), viewW - BIG_EDGE_PX - size);
-    const top = Math.min(Math.max(BIG_EDGE_PX, plate.top - BIG_CLEAR_PX - size), viewH - BIG_EDGE_PX - size);
-    return {
-      left, top, size, width: size, height: size, originX: size / 2, originY: size / 2,
-      nameOnLeft: false, stacked: false, showName: false,
-    };
-  }
 
   const besideW = size + BIG_GAP_PX + name.width;
   const besideH = Math.max(size, name.height);
@@ -532,13 +515,13 @@ function findBigMoment(
     ? [false, true].map((nameOnLeft) => ({
       width: besideW, height: besideH,
       originX: nameOnLeft ? besideW - size / 2 : size / 2, originY: besideH / 2,
-      nameOnLeft, stacked: false, showName: true, freeTable: true,
+      nameOnLeft, stacked: false, showName: true,
     }))
     : [];
   const stackedW = Math.max(size, name.width);
   const stackedH = size + BIG_GAP_PX + name.height;
   const stacked: BigLayout[] = stackedW <= viewW - 2 * BIG_EDGE_PX && stackedH <= viewH - 2 * BIG_EDGE_PX
-    ? [{ width: stackedW, height: stackedH, originX: stackedW / 2, originY: size / 2, nameOnLeft: false, stacked: true, showName: true, freeTable: true }]
+    ? [{ width: stackedW, height: stackedH, originX: stackedW / 2, originY: size / 2, nameOnLeft: false, stacked: true, showName: true }]
     : [];
   const narrow = window.matchMedia?.("(max-width: 640px)")?.matches ?? false;
   const [first, second] = narrow ? [stacked, beside] : [beside, stacked];
