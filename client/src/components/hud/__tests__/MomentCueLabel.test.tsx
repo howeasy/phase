@@ -185,6 +185,42 @@ function el(html: string): HTMLElement {
 }
 
 describe("the big emblem", () => {
+  it("only flashes the badge when the local player is already choosing attackers", () => {
+    useGameStore.setState({ gameMode: "local", waitingFor: {
+      type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [7] },
+    } });
+    render(<><Plate /><MomentCueLayer /></>);
+    screen.getByRole("img", { name: "Monarch" }).setAttribute("data-box", "220 8 24 24");
+    show({ phase: "travel", from: departure({ x: 50, y: 400, size: 24 }), queuedAt: performance.now() });
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+    expect(label()).toBeNull();
+    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
+  });
+
+  it("fades the emblem and flashes the badge when a board choice passes to the local player", async () => {
+    useGameStore.setState({ gameMode: "local", waitingFor: {
+      type: "DeclareBlockers", data: { player: 1, valid_blocker_ids: [7], valid_block_targets: { 7: [8] } },
+    } });
+    render(<><Plate /><MomentCueLayer /></>);
+    screen.getByRole("img", { name: "Monarch" }).setAttribute("data-box", "220 8 24 24");
+    show({ phase: "label" });
+    const big = label()!;
+    expect(big).toBeVisible();
+    const entrance = animationOn(big)!;
+    act(() => useGameStore.setState({ waitingFor: {
+      type: "EquipTarget", data: { player: 0, equipment_id: 9, valid_targets: [7] },
+    } }));
+    const fade = animationOn(big)!;
+    expect(fade.duration).toBe(REDUCED_FADE_MS);
+    expect(fade.frames.at(-1)?.opacity).toBe(0);
+    act(() => useGameStore.setState({ waitingFor: null }));
+    await act(async () => { entrance.finish(); });
+    expect(big).toBeVisible();
+    await act(async () => { fade.finish(); });
+    expect(label()).toBeNull();
+    expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
+  });
+
   it("grows in softly, stands still, then glides straight to the badge while the word fades", () => {
     render(<><Plate /><MomentCueLayer /></>);
     show({ phase: "label" });

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   BIG_CUE_MS, BIG_EMBLEM_MS, REDUCED_FADE_MS, finishCuePhase, markCueArrived, reportCuePocket,
-  type MomentCue,
+  useMomentCues, type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
@@ -13,8 +13,10 @@ import { loadedDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
+import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { isClickThroughWaitingFor } from "../../viewmodel/dialogPrompts.ts";
 import {
   BIG_GAP_PX, handEnteredMomentPocket, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
   momentRouteClears, onBoard, opponentStillOwns, panelEnteredMomentPocket, placeBigMoment, placePhoneSeatMoment,
@@ -52,6 +54,7 @@ const GROW_FRAMES: Keyframe[] = [
 ];
 const REDUCED_IN: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
 const REDUCED_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
+const INTERRUPT: Keyframe[] = [{ opacity: 0 }];
 
 /**
  * The big emblem at a player's plate: grows in, stands
@@ -85,6 +88,18 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const reducedAppearance = labelReduced.current ?? reduced;
   const travelled = !!cue.from && !reducedAppearance;
   const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
+
+  const canAct = useCanActForWaitingState();
+  const choosing = useGameStore(({ waitingFor }) => waitingFor?.type === "DeclareAttackers"
+    || waitingFor?.type === "DeclareBlockers" || isClickThroughWaitingFor(waitingFor));
+  useLayoutEffect(() => {
+    if (!canAct || !choosing || cue.badgeOnly || cue.arrived) return;
+    if (!place) return reportCuePocket(id, phase, false);
+    // Latch the handoff even if the player answers before the fade ends. CueFlight owns travel.
+    useMomentCues.setState(({ cues }) => ({
+      cues: cues.map((item) => item.id === id ? { ...item, badgeOnly: true } : item),
+    }));
+  }, [canAct, choosing, cue.badgeOnly, cue.arrived, place, id, phase]);
 
   useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
   useEachFrame(() => {
@@ -167,8 +182,8 @@ function BigMoment({ cue }: { cue: MomentCue }) {
 
   const visible = cue.running && place !== null && phase !== "travel";
   const labelling = phase === "label";
-  const finishLabel = () => finishCuePhase(id, "label");
-  const finishFold = () => finishCuePhase(id, "fold");
+  const finishLabel = () => { if (!cue.badgeOnly) finishCuePhase(id, "label"); };
+  const finishFold = () => { if (!cue.badgeOnly) finishCuePhase(id, "fold"); };
   const arrival = { tail: BIG_EMBLEM_MS.tail, notify: () => markCueArrived(id) };
   const appearMs = reducedAppearance ? REDUCED_FADE_MS : BIG_EMBLEM_MS.appear;
   const outerAnimation = useCueAnimation(outerRef, visible ? (fadeWholeEmblem ? REDUCED_OUT
@@ -178,6 +193,11 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     endDelay: labelling ? BIG_CUE_MS.label - appearMs : 0,
     onFinish: fadeWholeEmblem ? finishFold : labelling && !travelled ? finishLabel : undefined,
     arrival: fadeWholeEmblem ? arrival : undefined,
+  });
+  // Start at the current opacity, even partway through the entrance.
+  useCueAnimation(outerRef, visible && cue.badgeOnly ? INTERRUPT : null, {
+    duration: REDUCED_FADE_MS, easing: EASE_SOFT,
+    onFinish: () => reportCuePocket(id, phase, false),
   });
   const wordAnimation = useCueAnimation(wordRef, visible && !fadeWholeEmblem ? (folding ? REDUCED_OUT : travelled ? GROW_FRAMES : null) : null, {
     duration: folding ? BIG_EMBLEM_MS.wordFade : BIG_EMBLEM_MS.appear,
