@@ -67,8 +67,8 @@ export const GAME_Z_LAYER = {
   dialogHost: "z-40",
   handDrag: "z-[45]",
   preventionShield: "z-[46]",
-  /** Above the board's card flights (46), below modal surfaces. */
-  momentCue: "z-[47]",
+  /** Above card flights (46) on the board; yield to a blocking DialogHost (40) even mid-cue. */
+  momentCue: "z-[47] [body:has([data-blocking-dialog])_&]:z-[39]",
   modal: "z-50",
   floatingOverlay: "z-[60]",
   mobileHeldCard: "z-[180]",

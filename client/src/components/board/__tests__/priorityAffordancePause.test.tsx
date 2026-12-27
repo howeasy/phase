@@ -144,7 +144,6 @@ describe("priority affordance pause", () => {
     try {
       const cue = {
         id: 1, slot: 0, moment: "monarch", phase: "label", queuedAt: performance.now(), running: true,
-        run: { startedAt: performance.now() },
       } as const;
       act(() => useMomentCues.setState({ cues: [cue] }));
       act(() => useGameStore.setState({ waitingFor: buildPriorityWaitingFor({ data: { player: 1 } }) }));

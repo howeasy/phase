@@ -2,6 +2,7 @@
 /// <reference lib="es2024.promise" />
 // One test per moment-table row and layout: resolve the real card and trigger through the shipped UI,
 // then check the picture, translated word, glide and single visible home badge.
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 import { resolveMomentScene } from "./bigMomentActions";
@@ -632,6 +633,48 @@ for (const viewport of [
     }
   });
 }
+
+test("label sampling settles at the entrance boundary, not the end of the hold", async ({ page }) => {
+  await page.setContent(`<div data-moment-cue="monarch" data-moment-phase="label"><span data-moment-word>Monarch</span></div>`);
+  const word = page.locator("[data-moment-word]");
+  await word.evaluate((node) => {
+    const entrance = node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, endDelay: 900, fill: "both" });
+    entrance.pause();
+  });
+  for (const time of [219, 220, 800]) {
+    await word.evaluate((node, time) => { node.getAnimations()[0]!.currentTime = time; }, time);
+    await startRecording(page, { moment: "monarch", word: "Monarch", slot: 0, designation: "monarch", phone: true });
+    expect((await stopRecording(page))[0]?.settled).toBe(time >= 220);
+  }
+});
+
+test("a dialog opened mid-cue paints above the label and fold", async ({ page }) => {
+  const scene = MOMENT_SCENES.monarch!;
+  // The player-attached Aura opens a real DialogShell from the HUD without advancing play.
+  const { state } = JSON.parse(
+    readFileSync(new URL("./auraCopyChoiceControl.state.json", import.meta.url), "utf8"),
+  ) as { state: { objects: { "181": Json } } };
+  const cards = JSON.parse(readFileSync(new URL("./auraCopyChoiceControl.cards.json", import.meta.url), "utf8")) as Json;
+  await openSave(page, JSON.stringify({
+    ...scene.state,
+    objects: { ...scene.state.objects as Json, 181: state.objects["181"] },
+    battlefield: [...scene.state.battlefield as number[], 181],
+  }), "auto", { animationSpeedMultiplier: ANIMATION_SPEED }, { ...bigMomentCards, ...cards }, MOMENT_ART);
+  const cue = page.locator('[data-moment-cue="monarch"]');
+  const dialog = page.getByRole("dialog", { name: "You", exact: true });
+  const host = page.locator(".fixed.inset-0.z-40").filter({ has: dialog });
+  const layer = (node: Element) => Number(getComputedStyle(node).zIndex);
+  await withHeldLabelCompletion(page, scene.kind, async () => {
+    await resolveMomentScene(page, scene);
+    await expect(cue).toHaveCSS("opacity", "1");
+    expect(await cue.evaluate(layer)).toBeGreaterThan(46);
+    await page.getByRole("button", { name: "1 enchantment on this player", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    expect(await cue.evaluate(layer)).toBeLessThan(await host.evaluate(layer));
+  });
+  await expect(cue).toHaveAttribute("data-moment-phase", "fold");
+  expect(await cue.evaluate(layer)).toBeLessThan(await host.evaluate(layer));
+});
 
 test("arrival sampling checks the visible transfer portal with and without overlap", async ({ page }) => {
   await page.setContent(`

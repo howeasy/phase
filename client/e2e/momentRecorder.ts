@@ -257,8 +257,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         time: performance.now(),
         cue: cue !== null,
         phase,
+        // The entrance fills forwards through the hold (endDelay), before `finished` starts the fold.
         settled: phase === "label" && [cue, wordNode].every((node) =>
-          node?.getAnimations().every(({ playState }) => playState === "finished")),
+          node?.getAnimations().every(({ effect }) => effect?.getComputedTiming().progress === 1)),
         placementPhase,
         opponentPlaced,
         emblem,

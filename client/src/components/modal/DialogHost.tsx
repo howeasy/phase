@@ -177,6 +177,7 @@ export function DialogHost({ children, viewers }: { children: ReactNode; viewers
           normally. */}
       <motion.div
         className={anchored ? `fixed inset-0 ${GAME_Z_LAYER.dialogHost}` : ""}
+        data-blocking-dialog={anchored && !clickThrough ? "" : undefined}
         style={
           anchored
             ? { pointerEvents: clickThrough || peeked ? "none" : undefined }
