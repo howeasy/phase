@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState } from "../../../adapter/types.ts";
 import {
-  BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cancelMomentCues, holdMomentCues, placeCueLabel, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cancelMomentCues, holdMomentCues, reportCuePocket, useMomentCues,
   type CueSlot, type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
@@ -19,7 +19,7 @@ import { OpponentHud } from "../OpponentHud.tsx";
 import { BIG_STABLE_FRAMES } from "../MomentCueLabel.tsx";
 import {
   HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, momentKeepsOut, momentTableKeepsOut,
-  momentRestTarget, momentSpot, placeBigMoment, placePhoneSeatMoment,
+  momentRestAnchor, momentRestTarget, momentSpot, placeBigMoment, placePhoneSeatMoment, seatPlate,
 } from "../momentPlacement.ts";
 
 vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({
@@ -33,7 +33,23 @@ const original = {
   offsetWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!,
   animate: HTMLElement.prototype.animate,
 };
-interface FakeAnimation { target: Element; frames: Keyframe[]; duration: number; easing: string; playbackRate: number; playState: AnimationPlayState; cancel: () => void; pause: () => void; effect: { setKeyframes: (frames: Keyframe[]) => void } }
+interface FakeAnimation {
+  target: Element;
+  frames: Keyframe[];
+  duration: number;
+  endDelay: number;
+  easing: string;
+  currentTime: number;
+  playbackRate: number;
+  playState: AnimationPlayState;
+  finished: Promise<void>;
+  cancel: () => void;
+  finish: () => void;
+  pause: () => void;
+  play: () => void;
+  updatePlaybackRate: (rate: number) => void;
+  effect: { setKeyframes: (frames: Keyframe[]) => void; updateTiming: (timing: EffectTiming) => void };
+}
 const animations: FakeAnimation[] = [];
 let reduced = false;
 /** Frames wait here until a test draws one, so it can change the layout before that. */
@@ -65,10 +81,25 @@ beforeEach(() => {
   });
   animations.length = 0;
   HTMLElement.prototype.animate = (function animate(this: HTMLElement, keyframes: Keyframe[], options?: number | KeyframeAnimationOptions) {
+    let resolve = () => {};
+    const newFinish = () => new Promise<void>((done) => { resolve = done; });
+    let finished = newFinish();
     const animation: FakeAnimation = {
-      target: this, frames: keyframes, playbackRate: 1, playState: "running", cancel: vi.fn(), pause: vi.fn(),
-      effect: { setKeyframes: (next) => { animation.frames = next; } },
+      target: this, frames: keyframes, playbackRate: 1, playState: "running", currentTime: 0, cancel: vi.fn(),
+      get finished() { return finished; },
+      finish() { animation.playState = "finished"; resolve(); },
+      pause: vi.fn(() => { animation.playState = "paused"; }),
+      play: vi.fn(() => {
+        if (animation.playState === "finished") finished = newFinish();
+        animation.playState = "running";
+      }),
+      updatePlaybackRate: (rate) => { animation.playbackRate = rate; },
+      effect: {
+        setKeyframes: (next) => { animation.frames = next; },
+        updateTiming: ({ endDelay }) => { animation.endDelay = endDelay ?? 0; },
+      },
       duration: typeof options === "number" ? options : Number(options?.duration ?? 0),
+      endDelay: typeof options === "number" ? 0 : options?.endDelay ?? 0,
       easing: String(typeof options === "number" ? "linear" : options?.easing ?? "linear"),
     };
     animations.push(animation);
@@ -400,16 +431,45 @@ describe("the big emblem", () => {
     expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
   });
 
-  it("starts the label clock when the emblem is placed", () => {
+  it("starts label playback when the emblem is placed", () => {
     render(<><Plate /><MomentCueLayer /></>);
     mount({ phase: "label" });
     expect(useMomentCues.getState().cues[0].armed).toBeFalsy();
     settle();
     expect(useMomentCues.getState().cues[0].armed).toBe(true);
-    // Calling it again does not restart the clock.
+    // Reporting the same placement does not restart the animation.
     const before = useMomentCues.getState().cues[0];
-    placeCueLabel(before.id);
+    const appearance = animationOn(label());
+    reportCuePocket(before.id, "label", true);
     expect(useMomentCues.getState().cues[0]).toBe(before);
+    expect(animationOn(label())).toBe(appearance);
+  });
+
+  it("reveals the badge on the retimed glide's actual completion and ends on that effect's tail", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1] });
+    commit(before, 1);
+    render(<><Plate /><MomentCueLayer /></>);
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    settle();
+    const grow = animationOn(label())!;
+    expect(grow.endDelay).toBe(BIG_EMBLEM_MS.hold);
+    await act(async () => { grow.finish(); });
+    const glide = animationOn(emblem())!;
+    expect(label()).toHaveAttribute("data-moment-phase", "fold");
+    act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 2 }));
+    expect(animationOn(emblem())).toBe(glide);
+    expect(glide.playbackRate).toBe(0.5);
+    act(() => vi.advanceTimersByTime(BIG_CUE_MS.fold * 2));
+    expect(screen.getByTestId("moment-cue-layer").querySelector("style")).not.toBeNull();
+
+    await act(async () => { glide.finish(); });
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    expect(label()).toHaveAttribute("data-moment-phase", "fold");
+    expect(glide.endDelay).toBe(BIG_EMBLEM_MS.tail);
+    expect(animationOn(emblem())).toBe(glide);
+    await act(async () => { glide.finish(); });
+    expect(label()).toBeNull();
   });
 });
 
@@ -486,12 +546,12 @@ describe("the badge handoff", () => {
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
   });
 
-  it("hands the day/night badge over when its emblem lands, hiding only a newly shown one", () => {
+  it("leaves the live day/night badge visible throughout its first emblem and handoff", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
     render(<><DayNightBadge /><MomentCueLayer /></>);
     mount({ slot: "table", moment: "night", phase: "label", badgeNew: true });
-    expect(screen.getByTestId("moment-cue-layer").querySelector("style")?.textContent)
-      .toBe('[data-designation="dayNight"]{opacity:0}');
+    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    expect(screen.getByRole("img", { name: "Night" })).toBeVisible();
     mount({ slot: "table", moment: "night", phase: "label", badgeNew: false });
     expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
     mount({ slot: "table", moment: "night", phase: "fold", arrived: true, badgeNew: true });
@@ -500,7 +560,7 @@ describe("the badge handoff", () => {
 });
 
 describe("a travelling cue", () => {
-  it("hides an own-plate phone transfer when its destination becomes blocked and hands off once it clears", () => {
+  it("hides an own-plate phone transfer when its destination becomes blocked and hands off once it clears", async () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
     el('<div data-bottom-player-hud data-player-hud="1" data-box="65 754 220 40"></div>');
@@ -513,7 +573,7 @@ describe("a travelling cue", () => {
     expect(flight).toBeVisible();
 
     const control = el(`<button data-hand-chip data-box="${target.x - 20} ${target.y - 10} 40 20">View full hand</button>`);
-    animation.playState = "finished";
+    await act(async () => { animation.finish(); });
     drawFrame();
     expect(momentRestTarget(1)).toBeNull();
     expect(flight).not.toBeVisible();
@@ -530,7 +590,7 @@ describe("a travelling cue", () => {
     expect(label()).toHaveAttribute("data-moment-cue", "monarch");
   });
 
-  it("paints the incoming initiative endpoint before handing off to the label", () => {
+  it("paints the incoming initiative endpoint before handing off to the label", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1], initiative: 0 });
     commit(before, 1);
@@ -544,7 +604,7 @@ describe("a travelling cue", () => {
     act(() => vi.advanceTimersByTime(CUE_PHASE_MS.travel));
     expect(flight.isConnected).toBe(true);
     expect(label()).toBeNull();
-    animation.playState = "finished";
+    await act(async () => { animation.finish(); });
     drawFrame();
     expect(flight.isConnected).toBe(true);
     drawFrame();
@@ -634,7 +694,7 @@ describe("a travelling cue", () => {
     expect(useMomentCues.getState().cues[0].from).toBeUndefined();
   });
 
-  it("only lights the badge up when the same player gets it again", () => {
+  it("only lights the badge up when the same player gets it again and leaves when that flash finishes", async () => {
     el('<div data-player-hud="1" data-box="100 0 100 40"></div>');
     render(<MomentCueLayer />);
     show({ phase: "glow" });
@@ -644,10 +704,22 @@ describe("a travelling cue", () => {
     drawFrame();
     expect(glow.style.left).toBe("338px");
     expect(label()).toBeNull();
+    await act(async () => { animationOn(glow)!.finish(); });
+    expect(glow.isConnected).toBe(false);
   });
 });
 
 describe("big emblem placement", () => {
+  it("prefers the rendered header on desktop and the tab for a phone's opponent rest pocket", () => {
+    const tab = el('<div data-opponent-strip><button data-player-hud="1" data-box="0 0 40 40"></button></div>').firstElementChild;
+    const header = el('<div data-player-hud="1" data-box="75 40 200 60"></div>');
+    expect(seatPlate(1)).toBe(header);
+    expect(momentRestAnchor(1, false)?.element).toBe(header);
+    expect(momentRestAnchor(1, true)?.element).toBe(tab);
+    header.removeAttribute("data-box");
+    expect(seatPlate(1)).toBe(tab);
+  });
+
   it("moves the phone initiative flight destination and its held label with the plate", () => {
     vi.stubGlobal("innerWidth", 390);
     vi.stubGlobal("innerHeight", 844);
@@ -983,37 +1055,40 @@ describe("the day/night big emblem", () => {
     expect(label()).toHaveStyle({ left, top });
   });
 
-  it("keeps the previous face while nightfall waits behind a seat cue", () => {
+  it("shows the committed face while nightfall queues, then confines the old face to the decorative flip", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Day" }) });
     render(<><DayNightBadge /><MomentCueLayer /></>);
     act(() => {
       const night: MomentCue = {
-        id: 2, slot: "table", moment: "night", phase: "flip", previous: "Day", turnsOver: true, running: false, queuedAt: 0,
+        id: 2, slot: "table", moment: "night", phase: "flip", previous: "Day", running: false, queuedAt: 0,
       };
       useMomentCues.setState({
         cues: [{ id: 1, slot: 1, moment: "monarch", phase: "glow", running: true, queuedAt: 0 }, night],
       });
       useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
     });
-    expect(screen.getByRole("img", { name: "Day" })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "Night" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Day" })).toBeNull();
+    expect(screen.getByRole("img", { name: "Night" })).toHaveTextContent(/^🌙$/);
 
-    mount({ slot: "table", moment: "night", phase: "flip", previous: "Day", turnsOver: true });
-    expect(screen.getByRole("img", { name: "Night" }).children).toHaveLength(2);
+    mount({ slot: "table", moment: "night", phase: "flip", previous: "Day" });
+    const badge = screen.getByRole("img", { name: "Night" });
+    expect(badge.children).toHaveLength(2);
+    expect(badge.lastElementChild).toHaveAttribute("aria-hidden", "true");
+    expect(badge.lastElementChild).toHaveTextContent("☀");
   });
 
-  it("keeps the first Day badge hidden from its queued flip until handoff", () => {
+  it("lays out the first Day badge as soon as the game commits it", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Day" }) });
     render(<><DayNightBadge /><MomentCueLayer /></>);
     const firstDay = { slot: "table", moment: "day", previous: null, badgeNew: true } as const;
     mount({ ...firstDay, phase: "flip", running: false });
-    expect(screen.queryByRole("img", { name: "Day" })).toBeNull();
+    expect(screen.getByRole("img", { name: "Day" })).toBeVisible();
 
     mount({ ...firstDay, phase: "flip" });
     const badge = screen.getByRole("img", { name: "Day" });
-    expect(getComputedStyle(badge).opacity).toBe("0");
+    expect(badge).toBeVisible();
     mount({ ...firstDay, phase: "label" });
-    expect(getComputedStyle(badge).opacity).toBe("0");
+    expect(badge).toBeVisible();
     mount({ ...firstDay, phase: "fold", arrived: true });
     expect(getComputedStyle(badge).opacity).not.toBe("0");
   });
@@ -1035,7 +1110,7 @@ describe("the day/night big emblem", () => {
     useGameStore.setState({ gameState: buildGameState({ day_night: "Night" }) });
     render(<><DayNightBadge /><MomentCueLayer /></>);
     el('<div data-player-hand data-box="260 600 400 80"></div>');
-    show({ slot: "table", moment: "night", phase: "flip", turnsOver: true });
+    show({ slot: "table", moment: "night", phase: "flip", previous: "Day" });
     const badge = screen.getByRole("img", { name: "Night" });
     badge.setAttribute("data-box", "800 100 24 24");
     expect(badge).toHaveTextContent("🌙☀");

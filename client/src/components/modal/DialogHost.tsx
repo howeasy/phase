@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { WaitingFor } from "../../adapter/types.ts";
+import { CueCoverSuppressed } from "../../animation/momentCues.ts";
 import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
@@ -202,7 +203,9 @@ export function DialogHost({ children, viewers }: { children: ReactNode; viewers
             lastFocusRef.current = event.target as HTMLElement;
           }}
         >
-          <PromptDialogCtx.Provider value>{children}</PromptDialogCtx.Provider>
+          <CueCoverSuppressed.Provider value={answered}>
+            <PromptDialogCtx.Provider value>{children}</PromptDialogCtx.Provider>
+          </CueCoverSuppressed.Provider>
         </div>
         {viewers}
       </motion.div>

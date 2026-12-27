@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
 import type { GameAction } from "../../../adapter/types.ts";
+import { useMomentCues } from "../../../animation/momentCues.ts";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { resetPriorityPauseClock } from "../../../hooks/useRosePriorityLight.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -133,6 +134,34 @@ function drawerGlow(container: HTMLElement) {
 }
 
 describe("priority affordance pause", () => {
+  it("clears the wash on priority loss and restores it after the normal pause while a seat cue runs", () => {
+    const owner = seed();
+    const { container } = render(surfaces(owner, false));
+    const lit = () => container.querySelector('[data-state-lit="true"]');
+    act(() => vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS));
+    expect(lit()).toHaveAttribute("data-state-tone", "emerald");
+
+    try {
+      const cue = {
+        id: 1, slot: 0, moment: "monarch", phase: "label", queuedAt: performance.now(), running: true,
+        run: { startedAt: performance.now() },
+      } as const;
+      act(() => useMomentCues.setState({ cues: [cue] }));
+      act(() => useGameStore.setState({ waitingFor: buildPriorityWaitingFor({ data: { player: 1 } }) }));
+      expect(container.querySelector('[data-state-tone="emerald"]')).toHaveAttribute("data-state-lit", "false");
+
+      act(() => useGameStore.setState({ waitingFor: buildPriorityWaitingFor({ data: { player: 0 } }) }));
+      act(() => vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS - 1));
+      expect(container.querySelector('[data-state-tone="emerald"]')).toHaveAttribute("data-state-lit", "false");
+      act(() => vi.advanceTimersByTime(1));
+      expect(lit()).toHaveAttribute("data-state-tone", "emerald");
+      expect(lit()).toHaveAttribute("data-state-side", "bottom");
+      expect(useMomentCues.getState().cues[0].running).toBe(true);
+    } finally {
+      act(() => useMomentCues.setState({ cues: [] }));
+    }
+  });
+
   it.each([2, 3, 4])("holds permanent, hand, commander and emblem glows through quick passes at %i seats", (seats) => {
     const owner = seed(seats);
     const { container } = render(surfaces(owner));

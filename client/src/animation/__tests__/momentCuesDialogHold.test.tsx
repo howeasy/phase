@@ -16,8 +16,9 @@ import {
   buildGameState, buildLegalActionsResult, buildPlayer, waitingForFactory,
 } from "../../test/factories/gameStateFactory.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, finishCueTravel, placeCueGlow, placeCueLabel, startMomentCues, useMomentCueHeld, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, DIALOG_SETTLE_MS, startMomentCues, useMomentCueHeld, useMomentCues,
 } from "../momentCues.ts";
+import { finishCueTravel, placeCueGlow, placeCueLabel, startTestCueRenderer } from "./momentCueTestRenderer.ts";
 import { ModalPanelShell } from "../../components/ui/ModalPanelShell.tsx";
 
 const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
@@ -47,6 +48,7 @@ const seatLabel = () => {
 
 let seq = 0;
 let stop = () => {};
+let stopRenderer = () => {};
 const preferences = usePreferencesStore.getInitialState();
 
 function commit(after: GameState, events: GameEvent[] = []) {
@@ -117,10 +119,12 @@ beforeEach(() => {
   seq = 0;
   commit(board());
   stop = startMomentCues();
+  stopRenderer = startTestCueRenderer();
 });
 
 afterEach(() => {
   cleanup();
+  stopRenderer();
   stop();
   stop = () => {};
   useGameStore.getState().reset();
@@ -361,6 +365,18 @@ describe("only what still holds after the wait", () => {
 });
 
 describe("a shell that is answered, exiting, or inert", () => {
+  it("settles from DialogHost's answered commit without waiting for an inert mutation delivery", () => {
+    render(<PromptHarness shell="choice" />);
+    setPrompt(true);
+    play([dayNight("Night")], { day_night: "Night" });
+
+    act(() => useUiStore.getState().setAnsweredPrompt(useGameStore.getState().waitingFor));
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS - 1);
+    expect(shown()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(shown()).toEqual([["table", "night", "flip"]]);
+  });
+
   it("counts an exiting DialogShell as closed while its fade is still running", () => {
     usePreferencesStore.setState({
       pacingMultipliers: { ...preferences.pacingMultipliers, effects: 10 },
@@ -474,6 +490,21 @@ describe("what an exit leaves behind", () => {
     return <span data-testid="cue-held">{String(useMomentCueHeld())}</span>;
   }
   const held = () => screen.getByTestId("cue-held").textContent === "true";
+
+  it("shares one inert observer and settles only after the final cover closes", () => {
+    const observe = vi.spyOn(MutationObserver.prototype, "observe");
+    const first = render(<ModalPanelShell title="First" onClose={() => {}}>body</ModalPanelShell>);
+    const second = render(<ModalPanelShell title="Second" onClose={() => {}}>body</ModalPanelShell>);
+    expect(observe.mock.calls.filter(([, options]) => options?.attributeFilter?.includes("inert"))).toHaveLength(1);
+
+    play([dayNight("Night")], { day_night: "Night" });
+    first.unmount();
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS * 2);
+    expect(shown()).toEqual([]);
+    second.unmount();
+    vi.advanceTimersByTime(DIALOG_SETTLE_MS);
+    expect(shown()).toEqual([["table", "night", "flip"]]);
+  });
 
   it("disconnects the inert observer when the cover unmounts", () => {
     const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");

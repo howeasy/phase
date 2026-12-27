@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, finishCueTravel, hidesNewBadge, placeCueGlow, reportCueTravelPocket, skipCueTravel, startMomentCues,
+  CUE_PHASE_MS, finishCuePhase, hidesNewBadge, reportCuePocket, skipCueTravel, startMomentCues,
   travelStart, useMomentCueHeld, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
@@ -38,20 +38,21 @@ export function MomentCueLayer() {
   const cues = all.filter((cue) => cue.running);
   const travelling = cues.filter((cue) => cue.phase === "travel");
   const glowing = cues.filter((cue) => cue.phase === "glow");
-  // Dialogs reveal seat badges. A newly gained table badge waits for its first handoff.
+  // Dialogs reveal seat badges. The live day/night badge always belongs to the board.
   // A cue queued for the same home badge leaves it revealed once its predecessor lands.
-  const hidden = all.filter((cue) => (!held || cue.slot === "table")
-    && hidesNewBadge(cue) && !cue.arrived && !cue.keepBadgeWhileQueued
+  const hidden = held ? [] : all.filter((cue) => hidesNewBadge(cue) && !cue.arrived && !cue.keepBadgeWhileQueued
     && !cues.some((running) => running.arrived && sameHomeBadge(running, cue)));
   const hasLayer = hidden.length + travelling.length + glowing.length > 0;
   return (
     <>
-      {cues.map((cue) => <SeatMomentLabel key={cue.id} cue={cue} />)}
+      {cues.map((cue) => cue.phase === "flip"
+        ? <CueFlip key={cue.id} id={cue.id} />
+        : <SeatMomentLabel key={cue.id} cue={cue} />)}
       {hasLayer && createPortal(
         <div aria-hidden data-testid="moment-cue-layer" className={`pointer-events-none fixed inset-0 ${GAME_Z_LAYER.momentCue}`}>
           {hidden.map((cue) => {
             const home = MOMENTS[cue.moment].home!;
-            const scope = cue.slot === "table" ? "" : `[data-player-hud="${cue.slot}"] `;
+            const scope = `[data-player-hud="${cue.slot}"] `;
             return <style key={cue.id}>{`${scope}[data-designation="${home.designation}"]{opacity:0}`}</style>;
           })}
           {travelling.map((cue) => <CueFlight key={cue.id} cue={cue} />)}
@@ -63,6 +64,19 @@ export function MomentCueLayer() {
   );
 }
 
+const FLIP_FRAMES: Keyframe[] = [
+  { "--moment-flip": "0", easing: "ease-in" },
+  { "--moment-flip": "0.5", easing: "ease-out" },
+  { "--moment-flip": "1" },
+];
+
+/** Both faces (and responsive copies of the badge) share a single flip effect. */
+function CueFlip({ id }: { id: number }) {
+  const root = useRef(document.documentElement);
+  useCueAnimation(root, FLIP_FRAMES, { duration: CUE_PHASE_MS.flip, onFinish: () => finishCuePhase(id, "flip") });
+  return null;
+}
+
 /** The badge's art on its way from the old holder's plate to the new holder's big emblem rest spot. */
 function CueFlight({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -72,10 +86,14 @@ function CueFlight({ cue }: { cue: MomentCue }) {
   const origin = useRef<MomentSpot | null>(null);
   const destination = useRef<MomentSpot | null>(null);
   const paintedEndpoint = useRef(false);
-  const animation = useCueAnimation(ref, path?.frames ?? null, { duration: CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)" });
+  const finished = useRef(false);
+  const animation = useCueAnimation(ref, path?.frames ?? null, {
+    duration: CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)",
+    onFinish: () => { finished.current = true; },
+  });
   useEachFrame(() => {
     const to = momentRestTarget(cue.id);
-    reportCueTravelPocket(cue.id, to !== null);
+    reportCuePocket(cue.id, "travel", to !== null);
     if (path) {
       if (!to) {
         paintedEndpoint.current = false;
@@ -93,9 +111,9 @@ function CueFlight({ cue }: { cue: MomentCue }) {
         paintedEndpoint.current = false;
       }
       if (blocked) flushSync(() => setBlocked(false));
-      if (flight.playState === "finished") {
+      if (finished.current) {
         // Keep the filled final frame through a paint before replacing it with the label.
-        if (paintedEndpoint.current) finishCueTravel(cue.id);
+        if (paintedEndpoint.current) finishCuePhase(cue.id, "travel");
         else paintedEndpoint.current = true;
       }
       return;
@@ -140,18 +158,25 @@ function CueGlow({ cue }: { cue: MomentCue }) {
     const next = spotOf(cue);
     if (!samePlace(next, spot)) flushSync(() => setSpot(next));
   });
-  useCueAnimation(ref, cue.running && spot ? (reduced ? STILL_GLOW : GLOW) : null, { duration: CUE_PHASE_MS.glow, easing: "ease-out" });
+  const playback = useCueAnimation(ref, spot || cue.armed ? GLOW : null, {
+    duration: CUE_PHASE_MS.glow, easing: "ease-out",
+    onFinish: () => finishCuePhase(cue.id, "glow"),
+  });
+  const placed = !!(spot || cue.armed);
   useLayoutEffect(() => {
-    if (spot) placeCueGlow(cue.id);
+    (playback.current?.effect as KeyframeEffect | null)?.setKeyframes(reduced ? STILL_GLOW : GLOW);
+  }, [placed, playback, reduced]);
+  useLayoutEffect(() => {
+    if (spot) reportCuePocket(cue.id, "glow", true);
   }, [spot, cue.id]);
-  if (!spot || !cue.running) return null;
   return (
     <div
       ref={ref}
-      data-moment-glow={cue.moment}
+      data-moment-glow={spot ? cue.moment : undefined}
       className="absolute rounded-full"
       style={{
-        left: spot.x - spot.size / 2, top: spot.y - spot.size / 2, width: spot.size, height: spot.size,
+        left: spot ? spot.x - spot.size / 2 : undefined, top: spot ? spot.y - spot.size / 2 : undefined,
+        width: spot?.size, height: spot?.size, visibility: spot ? undefined : "hidden",
         boxShadow: `0 0 0 2px ${glowOf(cue)}, 0 0 14px 4px ${glowOf(cue)}`,
       }}
     />

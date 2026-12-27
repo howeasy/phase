@@ -1,7 +1,7 @@
 import { type CSSProperties, useMemo, useRef, useState } from "react";
 
 import type { ManaColor } from "../../adapter/types.ts";
-import { tableMomentFace, useMomentCueHeld, useMomentCues, useTableMomentCue } from "../../animation/momentCues.ts";
+import { finishNightFade, useMomentCueHeld, useMomentCues, useTableMomentCue } from "../../animation/momentCues.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -86,13 +86,17 @@ function NightTint() {
   const held = useMomentCueHeld();
   const cue = useTableMomentCue();
   const committed = useGameStore((s) => s.gameState?.day_night ?? null);
-  const isNight = tableMomentFace(cue, committed) === "Night";
+  // The tint is decoration, so unlike the badge it can wait with the cue.
+  const isNight = cue ? (cue.running ? cue.moment === "night" : cue.previous === "Night") : committed === "Night";
   const fade = useMomentCues((s) => s.nightFade);
   // A background mounted later (another picture, another seat) does not repeat an old nightfall.
   const [fadeAtMount] = useState(fade);
   const ref = useRef<HTMLDivElement>(null);
   const liveFade = !held && fade !== fadeAtMount ? fade : null;
-  useCueAnimation(ref, liveFade && (isNight ? NIGHTFALL : DAYBREAK), { duration: liveFade?.ms ?? 0, easing: "ease-in-out" });
+  useCueAnimation(ref, liveFade && (isNight ? NIGHTFALL : DAYBREAK), {
+    duration: liveFade?.ms ?? 0, easing: "ease-in-out",
+    onFinish: liveFade ? () => finishNightFade(liveFade) : undefined,
+  });
   if (!isNight && !liveFade) return null;
   return (
     <div

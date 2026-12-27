@@ -140,7 +140,10 @@ describe("BattlefieldBackground", () => {
   });
 
   describe("at night", () => {
-    const animate = vi.fn((_frames: Keyframe[], _timing: KeyframeAnimationOptions) => ({ cancel: vi.fn(), playbackRate: 1 }));
+    let finish = () => {};
+    const animate = vi.fn((_frames: Keyframe[], _timing: KeyframeAnimationOptions) => ({
+      cancel: vi.fn(), playbackRate: 1, finished: new Promise<void>((resolve) => { finish = resolve; }),
+    }));
     const original = HTMLElement.prototype.animate;
     const set = (day_night: DayNight | undefined, nightFade: { ms: number } | null) => act(() => {
       useMomentCues.setState({ nightFade });
@@ -167,7 +170,7 @@ describe("BattlefieldBackground", () => {
       expect(animate).not.toHaveBeenCalled();
     });
 
-    it("fades a live nightfall and daybreak, and only once each", () => {
+    it("fades a live nightfall and daybreak, and only once each", async () => {
       usePreferencesStore.setState({ boardBackground: "plain_slate" });
       set("Day", null);
       const { queryByTestId, unmount } = render(<BattlefieldBackground />);
@@ -190,7 +193,7 @@ describe("BattlefieldBackground", () => {
       expect(animate).toHaveBeenCalledTimes(2);
       expect(animate.mock.calls[1][0][1].opacity).toBe(0);
       expect(again.queryByTestId("night-tint")).not.toBeNull();
-      set("Day", null);
+      await act(async () => { finish(); });
       expect(again.queryByTestId("night-tint"), "nothing stays once the fade has ended").toBeNull();
     });
   });

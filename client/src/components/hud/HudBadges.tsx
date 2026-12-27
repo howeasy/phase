@@ -6,8 +6,7 @@ import { HordeRulesPopover } from "./HordeRulesPopover.tsx";
 import { DungeonMapPopover } from "./DungeonMapPopover.tsx";
 import { RingBenefitsPopover } from "./RingBenefitsPopover.tsx";
 import { ManaFontIcon } from "../icons/ManaFontIcon.tsx";
-import { CUE_PHASE_MS, tableMomentFace, useTableMomentCue } from "../../animation/momentCues.ts";
-import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
+import { useTableMomentCue } from "../../animation/momentCues.ts";
 import { GameplayTooltip, type TooltipTouch } from "../ui/GameplayTooltip.tsx";
 import type {
   DungeonRoomView,
@@ -196,26 +195,26 @@ export function CityBlessingBadge({ touch }: BadgeTouchProps) {
 }
 
 /**
- * Game-global day/night indicator (CR 731). The queued transition controls
- * when the action rail changes faces. The badge self-hides
+ * Game-global day/night indicator (CR 731). The badge self-hides
  * when neither is in effect. Art is the matching face of the MID Day //
  * Night token; the sun/moon glyph covers loading and offline.
  */
 export function DayNightBadge() {
   const { t } = useTranslation("game");
-  const committed = useGameStore((s) => s.gameState?.day_night ?? null);
+  const dayNight = useGameStore((s) => s.gameState?.day_night ?? null);
   const cue = useTableMomentCue();
-  const dayNight = tableMomentFace(cue, committed);
   if (dayNight == null) return null;
   const isDay = dayNight === "Day";
-  const flip = cue?.running && cue.phase === "flip" ? cue : null;
+  const flip = cue?.running && cue.phase === "flip" && cue.previous ? cue : null;
+  const flippingToLive = flip && (flip.moment === "day") === isDay;
   return (
     <BadgeTip text={isDay ? t("badges.dayTooltip") : t("badges.nightTooltip")} touch="toggle">
       <span role="img" data-designation="dayNight" aria-label={isDay ? t("badges.day") : t("badges.night")} className="relative inline-flex w-fit shrink-0">
-        <DayNightFace isDay={flip ? flip.moment === "day" : isDay} turn={flip ? "in" : undefined} />
-        {flip?.turnsOver && (
-          <span key={flip.id} className="absolute inset-0">
-            <DayNightFace isDay={flip.moment !== "day"} turn="out" />
+        <DayNightFace isDay={isDay} turn={flippingToLive ? "in" : undefined} hidden={!!flip && !flippingToLive} />
+        {flip && (
+          <span aria-hidden className="pointer-events-none absolute inset-0">
+            {!flippingToLive && <DayNightFace isDay={flip.moment === "day"} turn="in" />}
+            <span className="absolute inset-0"><DayNightFace isDay={flip.previous === "Day"} turn="out" /></span>
           </span>
         )}
       </span>
@@ -224,18 +223,16 @@ export function DayNightBadge() {
 }
 
 /** Each face turns for half of the flip, one after the other. */
-const FACE_TURN: Record<"in" | "out", Keyframe[]> = {
-  in: [{ transform: "scaleX(0)" }, { transform: "scaleX(0)", offset: 0.5, easing: "ease-out" }, { transform: "scaleX(1)" }],
-  out: [{ transform: "scaleX(1)", easing: "ease-in" }, { transform: "scaleX(0)", offset: 0.5 }, { transform: "scaleX(0)" }],
+const FACE_TURN = {
+  in: "scaleX(max(0, calc(2 * var(--moment-flip, 0) - 1)))",
+  out: "scaleX(max(0, calc(1 - 2 * var(--moment-flip, 0))))",
 };
 
 /** One side of the day/night badge, turning into or out of view while the badge flips. */
-function DayNightFace({ isDay, turn }: { isDay: boolean; turn?: "in" | "out" }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  useCueAnimation(ref, turn ? FACE_TURN[turn] : null, { duration: CUE_PHASE_MS.flip });
+function DayNightFace({ isDay, turn, hidden }: { isDay: boolean; turn?: "in" | "out"; hidden?: boolean }) {
   return (
     <span
-      ref={ref}
+      style={{ transform: turn && FACE_TURN[turn], visibility: hidden ? "hidden" : undefined }}
       className={`relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 ${
         isDay
           ? "bg-amber-300 ring-amber-100 shadow-[0_0_14px_rgba(252,211,77,0.6)]"

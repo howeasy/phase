@@ -3,7 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_EMBLEM_MS, REDUCED_FADE_MS, cuePhaseLeftMs, pauseCueLabel, placeCueLabel,
+  BIG_CUE_MS, BIG_EMBLEM_MS, REDUCED_FADE_MS, finishCuePhase, markCueArrived, reportCuePocket,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
@@ -50,12 +50,6 @@ const GROW_FRAMES: Keyframe[] = [
 ];
 const REDUCED_IN: Keyframe[] = [{ opacity: 0 }, { opacity: 1 }];
 const REDUCED_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
-const WORD_IN: Keyframe[] = [
-  { opacity: 0, transform: `scale(${GROW_FROM})` },
-  { opacity: 1, transform: "scale(1)" },
-];
-const WORD_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
-const EMBLEM_OUT: Keyframe[] = [{ opacity: 1 }, { opacity: 0 }];
 /** Consecutive unchanged plate frames before the cue takes its initial position. */
 export const BIG_STABLE_FRAMES = 3;
 const sameRect = (a: DOMRect, b: DOMRect) =>
@@ -82,6 +76,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const outerRef = useRef<HTMLDivElement>(null);
   const emblemRef = useRef<HTMLSpanElement>(null);
   const wordRef = useRef<HTMLSpanElement>(null);
+  const labelReduced = useRef<boolean | null>(null);
   const [place, setPlace] = useState<BigPlacement | null>(null);
   const [blocked, setBlocked] = useState(false);
   const nameSize = useRef<{ width: number; height: number } | null>(null);
@@ -91,11 +86,11 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const blockedRingGeometry = useRef<string | null>(null);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
-  const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot; reducedAtStart: boolean } | null>(null);
-  const fadeWholeEmblem = reducedFold && !glide;
-  const reducedAppearance = glide?.reducedAtStart ?? reduced;
+  const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
+  const [fade, setFade] = useState<{ duration: number; endDelay?: number } | null>(null);
+  const fadeWholeEmblem = reducedFold && !glide && !fade;
+  const reducedAppearance = labelReduced.current ?? reduced;
   const travelled = !!cue.from && !reducedAppearance;
-  const [fadeMs, setFadeMs] = useState<number | null>(null);
   const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
 
   useLayoutEffect(() => () => { restTargets.delete(id); }, [id]);
@@ -170,34 +165,11 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   });
 
   useLayoutEffect(() => {
-    if (!cue.running || phase !== "label") return;
-    if (place && !blocked) placeCueLabel(id);
-    else if (blocked) pauseCueLabel(id);
-  }, [place, blocked, phase, id, cue.running]);
-
-  useLayoutEffect(() => {
-    if (!folding || !place || fadeMs !== null) return;
-    if (reducedFold) {
-      if (glide) setFadeMs(REDUCED_FADE_MS);
-      return;
+    if (cue.running && phase === "label" && place) {
+      labelReduced.current ??= reduced;
+      reportCuePocket(id, "label", !blocked);
     }
-    if (holds && glide) return;
-    const spot = spec.home && holds ? momentSpot(slot, moment) : null;
-    if (spot === null) {
-      setFadeMs(Math.min(REDUCED_FADE_MS, cuePhaseLeftMs(id) ?? REDUCED_FADE_MS));
-      return;
-    }
-    const dx = spot.x - (place.left + place.originX);
-    const dy = spot.y - (place.top + place.originY);
-    setGlide({
-      target: spot,
-      reducedAtStart: reduced,
-      frames: [
-        { transform: "translate(0px, 0px) scale(1)" },
-        { transform: `translate(${dx}px, ${dy}px) scale(${spot.size / place.size})` },
-      ],
-    });
-  }, [folding, reducedFold, place, fadeMs, holds, glide, slot, moment, id, spec, reduced]);
+  }, [place, blocked, phase, id, cue.running, reduced]);
 
   useLayoutEffect(() => {
     // If the plate moved during the glide, hand off without leaving a second symbol at the old endpoint.
@@ -205,25 +177,64 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   }, [cue.arrived, holds, glide, slot, moment]);
 
   const visible = cue.running && place !== null && phase !== "travel";
-  const outerFrames = fadeWholeEmblem ? REDUCED_OUT : travelled ? null : reducedAppearance ? REDUCED_IN : GROW_FRAMES;
-  const wordFrames = fadeWholeEmblem ? null : folding ? WORD_OUT : travelled ? WORD_IN : null;
-  useCueAnimation(outerRef, visible ? outerFrames : null, {
-    duration: fadeWholeEmblem || reducedAppearance ? REDUCED_FADE_MS : BIG_EMBLEM_MS.appear,
+  const labelling = phase === "label";
+  const finishLabel = () => finishCuePhase(id, "label");
+  const finishFold = () => finishCuePhase(id, "fold");
+  const arrival = { tail: BIG_EMBLEM_MS.tail, notify: () => markCueArrived(id) };
+  const appearMs = reducedAppearance ? REDUCED_FADE_MS : BIG_EMBLEM_MS.appear;
+  useCueAnimation(outerRef, visible ? (fadeWholeEmblem ? REDUCED_OUT
+    : labelling && !travelled ? (reducedAppearance ? REDUCED_IN : GROW_FRAMES) : null) : null, {
+    duration: fadeWholeEmblem ? REDUCED_FADE_MS : appearMs,
     easing: fadeWholeEmblem ? "ease-in" : EASE_APPEAR,
+    paused: labelling && blocked,
+    endDelay: labelling ? BIG_CUE_MS.label - appearMs : 0,
+    onFinish: fadeWholeEmblem ? finishFold : labelling && !travelled ? finishLabel : undefined,
+    arrival: fadeWholeEmblem ? arrival : undefined,
   });
-  useCueAnimation(wordRef, visible ? wordFrames : null, {
+  useCueAnimation(wordRef, visible && !fadeWholeEmblem ? (folding ? REDUCED_OUT : travelled ? GROW_FRAMES : null) : null, {
     duration: folding ? BIG_EMBLEM_MS.wordFade : BIG_EMBLEM_MS.appear,
     easing: folding ? "linear" : EASE_APPEAR,
+    paused: labelling && blocked,
+    endDelay: labelling ? BIG_EMBLEM_MS.hold : 0,
+    onFinish: labelling && travelled ? finishLabel : undefined,
   });
-  const glideAnimation = useCueAnimation(emblemRef, glide?.frames ?? null, { duration: BIG_EMBLEM_MS.glide, easing: EASE_GLIDE });
+  const glideAnimation = useCueAnimation(emblemRef, glide?.frames ?? null, {
+    duration: BIG_EMBLEM_MS.glide, easing: EASE_GLIDE,
+    // Freeze the current transform while a replacement opacity effect finishes.
+    paused: fade !== null,
+    onFinish: finishFold,
+    arrival,
+  });
+  useCueAnimation(emblemRef, fade ? REDUCED_OUT : null, {
+    duration: fade?.duration ?? REDUCED_FADE_MS, endDelay: fade?.endDelay, easing: EASE_SOFT,
+    onFinish: finishFold,
+    arrival,
+  });
+
   useLayoutEffect(() => {
-    // Keep the glide's current transform applied while a separate opacity animation fades it.
-    if (fadeMs !== null) glideAnimation.current?.pause();
-  }, [fadeMs, glideAnimation]);
-  useCueAnimation(emblemRef, fadeMs !== null ? EMBLEM_OUT : null, {
-    duration: fadeMs ?? REDUCED_FADE_MS,
-    easing: EASE_SOFT,
-  });
+    if (!folding || !place || fade || cue.arrived) return;
+    if (reducedFold) {
+      if (glide) setFade({ duration: REDUCED_FADE_MS });
+      return;
+    }
+    if (holds && glide) return;
+    const spot = spec.home && holds ? momentSpot(slot, moment) : null;
+    if (!spot) {
+      const left = Math.max(0, BIG_EMBLEM_MS.glide - Number(glideAnimation.current?.currentTime ?? 0));
+      const duration = Math.min(REDUCED_FADE_MS, left);
+      setFade({ duration, endDelay: left - duration });
+      return;
+    }
+    const dx = spot.x - (place.left + place.originX);
+    const dy = spot.y - (place.top + place.originY);
+    setGlide({
+      target: spot,
+      frames: [
+        { transform: "translate(0px, 0px) scale(1)" },
+        { transform: `translate(${dx}px, ${dy}px) scale(${spot.size / place.size})` },
+      ],
+    });
+  }, [folding, reducedFold, place, fade, cue.arrived, holds, glide, glideAnimation, slot, moment, spec]);
 
   return createPortal(
         <div
@@ -251,7 +262,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
             className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0b1120] leading-none"
             style={{
               width: place?.size, height: place?.size, fontSize: place ? Math.round(place.size * 0.5) : 24,
-              visibility: badgeMovedDuringGlide || (fadeMs !== null && cue.arrived && holds) ? "hidden" : undefined,
+              visibility: badgeMovedDuringGlide || (fade && cue.arrived && holds) ? "hidden" : undefined,
             }}
           >
             <MomentArt moment={moment} />

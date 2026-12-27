@@ -71,6 +71,9 @@ test.describe("the big moments on a desktop board", () => {
     }).toPass({ timeout: 30_000 });
     const discardNone = discardNoneButton(page);
     await expect(discardNone).toBeVisible({ timeout: 15_000 });
+    const badge = page.locator('[data-designation="dayNight"][aria-label="Night"]').filter({ visible: true }).first();
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveCSS("opacity", "1");
     const label = page.locator('[data-moment-cue="night"][data-form]');
     await page.waitForTimeout(1_000);
     await expect(label).toHaveCount(0);
@@ -130,8 +133,14 @@ test.describe("the big moments on a desktop board", () => {
             start = state.time;
             born.set(animation, start);
           }
-          if (animation.playState !== "paused") animation.pause();
-          animation.currentTime = Math.max(0, state.time - start);
+          const elapsed = Math.max(0, state.time - start);
+          const end = Number(animation.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY);
+          if (elapsed >= end) {
+            if (animation.playState !== "finished") animation.finish();
+          } else {
+            if (animation.playState !== "paused") animation.pause();
+            animation.currentTime = elapsed;
+          }
         }
       };
     });
@@ -215,6 +224,11 @@ test.describe("the big moments on a desktop board", () => {
       const next = await sample();
       samples.push(next);
       if (next.cue) {
+        if (!sawCue) {
+          // No WAAPI progress: even an entire label+fold of JS time cannot hand off.
+          await page.clock.runFor(2_000);
+          await expect(page.locator('[data-moment-cue="cityBlessing"]')).toHaveAttribute("data-moment-phase", "label");
+        }
         sawCue = true;
         lastCueTime = time;
       }

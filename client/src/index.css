@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@property --moment-flip { syntax: "<number>"; inherits: true; initial-value: 0; }
+
 /* A tablet-sized desktop table, where a full-width action panel would squeeze
    the hand: under 1120px of table, the docked game log taking 20rem of it. From
    1440px up the panel keeps its full size. */

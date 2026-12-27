@@ -1,8 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import type { CSSProperties } from "react";
 
 import type { Act, LightSide, LightTone } from "../../viewmodel/stateDisplay.ts";
-import { useMomentCues } from "../../animation/momentCues.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 
 interface StateLightProps {
@@ -21,34 +20,6 @@ const TONE_COLOR: Record<LightTone, string> = {
   rose: "#f43f5e",
   amber: "#f59e0b",
 };
-
-export const TABLE_WASH_HOLD_MS = 1_600;
-
-/** Retain the last painted wash while a seat cue has the table's attention. */
-export function TableStateLight(props: StateLightProps) {
-  const run = useMomentCues((state) => state.cues.find((cue) => cue.running && cue.slot !== "table")?.run);
-  const motionEnabled = usePreferencesStore((state) => state.animationSpeedMultiplier > 0);
-  const [expired, setExpired] = useState<typeof run>(undefined);
-  const lastShown = useRef(props);
-  const held = motionEnabled && run !== undefined && run !== expired;
-  const shown = held ? lastShown.current : props;
-
-  useLayoutEffect(() => {
-    lastShown.current = shown;
-  }, [shown]);
-  useLayoutEffect(() => {
-    if (!held) return;
-    const remaining = TABLE_WASH_HOLD_MS - (performance.now() - run.startedAt);
-    if (remaining <= 0) {
-      setExpired(run);
-      return;
-    }
-    const timer = setTimeout(() => setExpired(run), remaining);
-    return () => clearTimeout(timer);
-  }, [held, run]);
-
-  return <StateLight {...shown} />;
-}
 
 /**
  * One radial table wash from the mock-up's `.light` rule. Purely decorative:

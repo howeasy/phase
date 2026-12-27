@@ -7,9 +7,10 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, NIGHT_FADE_MS, REDUCED_FADE_MS, momentUpdateStarts, placeCueGlow, placeCueLabel,
-  finishCueTravel, pauseCueLabel, readMoments, skipCueTravel, startMomentCues, startWaiting, tableMomentFace, travelStart, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, NIGHT_FADE_MS, REDUCED_FADE_MS, finishCuePhase, momentUpdateStarts,
+  readMoments, skipCueTravel, startMomentCues, startWaiting, travelStart, useMomentCues,
 } from "../momentCues.ts";
+import { finishCueTravel, pauseCueLabel, placeCueGlow, placeCueLabel, startTestCueRenderer } from "./momentCueTestRenderer.ts";
 
 const monarch = (player_id: PlayerId): GameEvent => ({ type: "MonarchChanged", data: { player_id } });
 const initiative = (player_id: PlayerId): GameEvent => ({ type: "InitiativeTaken", data: { player_id } });
@@ -29,6 +30,7 @@ const board = (overrides: Partial<GameState> = {}, out: PlayerId[] = []) => buil
 
 let seq = 0;
 let stop = () => {};
+let stopRenderer = () => {};
 let reduced = false;
 let motionListeners: (() => void)[] = [];
 
@@ -85,9 +87,11 @@ beforeEach(() => {
   commit(board(), []);
   drawPlates(SEATS);
   stop = startMomentCues();
+  stopRenderer = startTestCueRenderer();
 });
 
 afterEach(() => {
+  stopRenderer();
   stop();
   restTargets.clear();
   document.body.replaceChildren();
@@ -127,6 +131,19 @@ describe("reading a batch", () => {
 });
 
 describe("one cue", () => {
+  it("does not advance a placed label without its renderer's completion", () => {
+    stopRenderer();
+    play([monarch(1)], { monarch: 1 });
+    const { id } = cues()[0];
+    placeCueLabel(id);
+    vi.advanceTimersByTime(10_000);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    finishCuePhase(id, "label");
+    expect(shown()).toEqual([[1, "monarch", "fold"]]);
+    finishCuePhase(id, "label");
+    expect(shown()).toEqual([[1, "monarch", "fold"]]);
+  });
+
   it("opens in place without an old holder, waits for placement, folds, and is gone", () => {
     play([monarch(1)], { monarch: 1 });
     expect(shown()).toEqual([[1, "monarch", "label"]]);
@@ -215,14 +232,14 @@ describe("one cue", () => {
 
   it("day and night flip the table's badge, then name it", () => {
     play([dayNight("Day")], { day_night: "Day" });
-    expect(cues()[0]).toMatchObject({ slot: "table", moment: "day", phase: "flip", turnsOver: false });
+    expect(cues()[0]).toMatchObject({ slot: "table", moment: "day", phase: "flip", previous: null });
     vi.advanceTimersByTime(CUE_PHASE_MS.flip);
     expect(shown()).toEqual([["table", "day", "label"]]);
     placeLabels();
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
     expect(cues()).toEqual([]);
     play([dayNight("Night")], { day_night: "Night" });
-    expect(cues()[0]).toMatchObject({ slot: "table", moment: "night", phase: "flip", turnsOver: true });
+    expect(cues()[0]).toMatchObject({ slot: "table", moment: "night", phase: "flip", previous: "Day" });
   });
 
   it("gives day and night the same big-emblem placement, label, arrival and fold timing as a seat", () => {
@@ -470,13 +487,13 @@ describe("several cues", () => {
     ]);
   });
 
-  it("keeps the table face continuous across queued flips", () => {
+  it("keeps the decorative table flips continuous across a queue", () => {
     commit(board({ day_night: "Day" }), []);
     play([monarch(1)], { monarch: 1 });
     const flips = ["Night", "Day", "Night", "Day", "Night", "Day"] as const;
     for (const face of flips) play([dayNight(face)], { day_night: face });
 
-    expect(tableMomentFace(cues().find((cue) => cue.slot === "table"), "Day")).toBe("Day");
+    expect(cues().find((cue) => cue.slot === "table")?.previous).toBe("Day");
     placeLabels();
     vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);
 
@@ -484,8 +501,7 @@ describe("several cues", () => {
     for (const face of flips) {
       expect(shown()).toEqual([["table", face === "Day" ? "day" : "night", "flip"]]);
       expect(cues()[0].previous).toBe(previous);
-      previous = tableMomentFace(cues()[0], "Day");
-      expect(previous).toBe(face);
+      previous = face;
       vi.advanceTimersByTime(CUE_PHASE_MS.flip);
       placeLabels();
       vi.advanceTimersByTime(BIG_LABEL_AND_FOLD);

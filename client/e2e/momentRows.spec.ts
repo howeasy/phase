@@ -334,8 +334,9 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const restDistance = distance(restCenter, target);
   expect(rest.emblem!.box.width, "the resting emblem is the big one").toBeGreaterThan(badgeSize * 1.5);
   expect(restDistance, "the emblem rests off the badge").toBeGreaterThan(5);
-  if (expected.badgeNew) expect(restBadge.opacity, "a new badge waits hidden while the emblem rests").toBeLessThanOrEqual(0.1);
-  else expect(restBadge.opacity, "a badge the seat already had stays while the emblem rests").toBeGreaterThan(0.9);
+  const waitsForLanding = expected.badgeNew && expected.designation !== "dayNight";
+  if (waitsForLanding) expect(restBadge.opacity, "a new seat badge waits hidden while the emblem rests").toBeLessThanOrEqual(0.1);
+  else expect(restBadge.opacity, "a live badge stays visible while the emblem rests").toBeGreaterThan(0.9);
   expect(distance(arrival.center, target), "the emblem lands on the badge's centre").toBeLessThanOrEqual(3);
   expect(Math.abs(arrival.frame.emblem!.box.height - badgeSize), "the emblem lands at the badge's height").toBeLessThanOrEqual(3.5);
 
@@ -356,8 +357,8 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
     return gap > 3 && gap < restDistance - 3;
   }).length, "the emblem glides through the space between its rest spot and the badge").toBeGreaterThan(0);
 
-  // A new badge is only revealed under the landed emblem, never apart from it.
-  if (expected.badgeNew) {
+  // A new seat badge is only revealed under the landed emblem, never apart from it.
+  if (waitsForLanding) {
     for (const frame of frames.slice(restIndex)) {
       if (!frame.cue || !frame.emblem || !frame.badge) continue;
       if (frame.emblem.opacity <= 0.5 || frame.badge.opacity <= 0.5) continue;
@@ -449,7 +450,7 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     await prepareScene(page, scene.board, touch);
     if (stageOverlap) {
       const staged = scene;
-      await withHeldLabelClock(page, row.kind, async () => {
+      await withHeldLabelCompletion(page, row.kind, async () => {
         await resolveMomentScene(page, staged);
         await resolveBearThroughDungeonCue(page);
       });
@@ -605,28 +606,27 @@ function withWaitingSpell(scene: MomentScene): MomentScene {
   };
 }
 
-/** Defer the label's phase change while leaving animation frames and all other timers running. */
-async function withHeldLabelClock(page: Page, moment: string, action: () => Promise<void>): Promise<void> {
-  // The label timer is (220ms entrance + 900ms hold) at the scene's animation speed.
-  const release = await page.evaluateHandle(({ moment, duration }) => {
-    const browser: Window = window;
-    const schedule = browser.setTimeout;
+/** Defer the label's completion while its appearance and the board keep playing. */
+async function withHeldLabelCompletion(page: Page, moment: string, action: () => Promise<void>): Promise<void> {
+  const release = await page.evaluateHandle((kind) => {
+    const animate = Element.prototype.animate;
     const { promise, resolve } = Promise.withResolvers<void>();
     let captured = false;
-    browser.setTimeout = (handler, delay, ...args) => {
-      if (captured || delay !== duration || typeof handler !== "function"
-        || !document.querySelector(`[data-moment-cue="${moment}"][data-moment-phase="label"]`)) {
-        return schedule.call(browser, handler, delay, ...args);
+    Element.prototype.animate = function (this: Element, ...args: Parameters<typeof animate>) {
+      const animation = animate.apply(this, args);
+      if (!captured && this.closest(`[data-moment-cue="${kind}"][data-moment-phase="label"]`)
+        && (animation.effect?.getTiming().endDelay ?? 0) > 0) {
+        captured = true;
+        Object.defineProperty(animation, "finished", { value: animation.finished.then(() => promise) });
       }
-      captured = true;
-      return schedule.call(browser, () => { void promise.then(() => handler(...args)); }, delay);
+      return animation;
     };
     return () => {
-      browser.setTimeout = schedule;
+      Element.prototype.animate = animate;
       resolve();
       return captured;
     };
-  }, { moment, duration: (220 + 900) * ANIMATION_SPEED });
+  }, moment);
   let captured: boolean;
   try {
     await action();
@@ -634,7 +634,7 @@ async function withHeldLabelClock(page: Page, moment: string, action: () => Prom
     captured = await release.evaluate((resume) => resume());
     await release.dispose();
   }
-  expect(captured, "the label clock was held").toBe(true);
+  expect(captured, "the label's animation completion was held").toBe(true);
 }
 
 /** Resolve the waiting bear and record its real flight crossing the held cue. */
@@ -821,7 +821,7 @@ async function recordOpponentStackHold(
       await expect(page.locator(`[data-moment-cue="${row.kind}"][data-moment-phase="label"]`)).toBeVisible();
     }
   };
-  if (takeStill || tapCollapse) await withHeldLabelClock(page, row.kind, recordHold);
+  if (takeStill || tapCollapse) await withHeldLabelCompletion(page, row.kind, recordHold);
   else await recordHold();
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
   const frames = await stopRecording(page);

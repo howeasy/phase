@@ -165,7 +165,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     holds: (state, _slot, moment) => moment === "day" && state.day_night === "Day",
     read: (event, view) => {
       if (event.data.new_state !== "Day" || view.dayNight === "Day") return null;
-      return { slot: "table", from: null, again: false, previous: view.dayNight, start: "flip", badgeNew: view.dayNight === null };
+      return { slot: "table", from: null, again: false, previous: view.dayNight, start: "flip" };
     },
   }),
   night: defineMoment<"DayNightChanged">({
@@ -177,7 +177,7 @@ export const MOMENTS: Record<Moment, MomentSpec> = {
     holds: (state, _slot, moment) => moment === "night" && state.day_night === "Night",
     read: (event, view) => {
       if (event.data.new_state !== "Night" || view.dayNight === "Night") return null;
-      return { slot: "table", from: null, again: false, previous: view.dayNight, start: "flip", badgeNew: view.dayNight === null };
+      return { slot: "table", from: null, again: false, previous: view.dayNight, start: "flip" };
     },
   }),
   ringTemptsYou: defineMoment<"RingTemptsYou">({

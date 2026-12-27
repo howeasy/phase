@@ -2,7 +2,7 @@ import type { PlayerId } from "../../adapter/types.ts";
 import { MOMENTS, type CueSlot, type Moment } from "../../animation/momentTable.ts";
 import { playerAnchorSelectors } from "../../utils/objectAnchorSelector.ts";
 import { scrollportRect } from "../../utils/visibleRect.ts";
-import { firstRendered } from "../animation/cardVfx/cardAnchors.ts";
+import { firstRendered, firstRenderedOf } from "../animation/cardVfx/cardAnchors.ts";
 
 /** A badge's place on the screen: its centre and drawn height, in viewport px. */
 export interface MomentSpot {
@@ -141,11 +141,7 @@ export function momentTableKeepsOut(wholePocket = false): DOMRect[] {
 
 /** The one plate that stands for a seat when it is drawn twice (a board header and a tab). */
 export function seatPlate(seat: PlayerId): HTMLElement | null {
-  for (const selector of playerAnchorSelectors(seat)) {
-    const plate = firstRendered(selector);
-    if (plate) return plate;
-  }
-  return null;
+  return firstRenderedOf(playerAnchorSelectors(seat));
 }
 
 /** The table's badge when its host draws it twice: GamePage mounts a hidden copy on the phone's left dock. */
