@@ -77,7 +77,7 @@ export function ArchenemyPanel() {
   const openDialog = () => setSchemesDialogOpen(true);
 
   return (
-    <div className="pointer-events-auto absolute right-2 top-2 z-30 flex max-w-[min(92vw,30rem,calc(100%-1rem))] items-start gap-3 rounded-md border border-slate-700 bg-slate-950/90 px-3 py-2 text-slate-100 shadow-lg backdrop-blur">
+    <div data-moment-obstacle="" className="pointer-events-auto absolute right-2 top-2 z-30 flex max-w-[min(92vw,30rem,calc(100%-1rem))] items-start gap-3 rounded-md border border-slate-700 bg-slate-950/90 px-3 py-2 text-slate-100 shadow-lg backdrop-blur">
       <div className="h-[120px] w-[84px] shrink-0 [--card-h:120px] [--card-w:84px]">
         {primaryScheme ? (
           <SchemeThumbnail

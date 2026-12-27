@@ -34,7 +34,7 @@ export interface MomentCue {
   arrived?: boolean;
   /** A reduced-motion fold fades in place and hands off when the fade finishes. */
   reducedFold?: boolean;
-  /** Deferred cues, blocked pockets and initiative retakes need a real badge to flash. */
+  /** Deferred cues, blocked pockets and retakes need a real badge to flash. */
   badgeOnly?: boolean;
 }
 
@@ -132,7 +132,7 @@ export function travelStart(cue: MomentCue): MomentSpot | null {
   return (fresh ? cue.from.spot : null) ?? momentSpot(cue.from.seat, cue.moment);
 }
 
-type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from" | "badgeOnly">;
+type NewCue = Pick<MomentCue, "slot" | "moment" | "phase" | "from">;
 
 /** Recheck running and waiting cues: ownership can change mid-label. */
 function startWaiting(added: readonly NewCue[] = []): void {
@@ -146,7 +146,7 @@ function startWaiting(added: readonly NewCue[] = []): void {
     const queuedAt = performance.now();
     const queued = added.flatMap((cue, index): MomentCue[] => isCurrent(cue) ? [{
       ...cue, id: ++lastId, running: false, queuedAt,
-      badgeOnly: cue.badgeOnly || eligible.length > 0 || index > 0,
+      badgeOnly: cue.phase === "glow" || eligible.length > 0 || index > 0,
     }] : []);
     if (queued.length > 0) next = [...eligible, ...queued];
   }
@@ -276,7 +276,7 @@ function handleCommit(next: GameStore, previous: GameStore): void {
     }
     passedOver.delete(moment);
     const base = { slot, moment };
-    if (again || source === slot) return [{ ...base, phase: "glow", badgeOnly: again && moment === "initiative" }];
+    if (again || source === slot) return [{ ...base, phase: "glow" }];
     if (source === null) return [{ ...base, phase: "label" }];
     // React has not drawn the new board yet, so a plate that closes with it can still be measured.
     return [{ ...base, phase: "travel", from: {

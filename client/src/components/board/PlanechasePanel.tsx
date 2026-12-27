@@ -18,7 +18,7 @@ export function PlanechasePanel() {
   if (!planechase) return null;
 
   return (
-    <div className="pointer-events-auto absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-md border border-slate-700 bg-slate-950/90 px-3 py-2 shadow-lg backdrop-blur">
+    <div data-moment-obstacle="" className="pointer-events-auto absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-md border border-slate-700 bg-slate-950/90 px-3 py-2 shadow-lg backdrop-blur">
       <div className="h-[112px] w-[80px] shrink-0 [--card-h:112px] [--card-w:80px]">
         {activePlane ? (
           <CardImage

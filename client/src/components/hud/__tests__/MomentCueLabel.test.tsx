@@ -15,7 +15,9 @@ import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer, gameStateFactory } from "../../../test/factories/gameStateFactory.ts";
 import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
+import { ArchenemyPanel } from "../../board/ArchenemyPanel.tsx";
 import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
+import { PlanechasePanel } from "../../board/PlanechasePanel.tsx";
 import { InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import {
@@ -540,6 +542,7 @@ describe("the big emblem", () => {
 
   it.each(["label", "glow"] as const)("ignores %s motion and mutations but still detects a moving card", (phase) => {
     render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
     const observer = new MutationObserver(() => {});
     observer.observe(document.body, { childList: true, subtree: true });
     show({ phase });
@@ -768,10 +771,11 @@ describe("the big emblem", () => {
     render(<><Plate /><MomentCueLayer /></>);
     show({ phase: "label" });
     const rest = momentRestTarget(1)!;
-    move("[data-designation='monarch']", "240 30 30 30");
+    // Keep the resized badge inside its 40px plate so the targeting button backs it.
+    move("[data-designation='monarch']", "240 5 30 30");
     mount({ phase: "fold" });
     expect(animationOn(emblem())!.frames.at(-1)?.transform)
-      .toBe(`translate(${255 - rest.x}px, ${45 - rest.y}px) scale(${30 / rest.size})`);
+      .toBe(`translate(${255 - rest.x}px, ${20 - rest.y}px) scale(${30 / rest.size})`);
   });
 
   it("hands off to a badge that moved mid-glide without retaining a second symbol", () => {
@@ -1000,14 +1004,40 @@ describe("a travelling cue", () => {
     drawFrame();
   }
 
-  it("flies over a pile count and folds past its markers", () => {
+  it("flies over pile and stack counts", () => {
     el(`<div data-battlefield-row="creatures">
       <button data-permanent-count="pile" data-box="163 350 24 24">×2</button>
-      <button data-keyword-badge data-box="163 400 24 24">Flying</button>
+      <button data-permanent-count="fan" data-box="163 400 24 24">×3</button>
     </div>`);
     phoneTransfer();
     expect(document.querySelector("[data-moment-flight]")).toBeVisible();
     expect(momentRouteClears({ x: 175, y: 100, size: 24 }, momentRestTarget(1)!, 1, true)).toBe(true);
+  });
+
+  it.each(["data-keyword-badge", "data-status-badge", "data-attachment-control"])(
+    "opens in place rather than crossing a battlefield %s button", (mark) => {
+      el(`<div data-battlefield-row="creatures"><button ${mark} data-box="163 400 24 24">Details</button></div>`);
+      phoneTransfer();
+      expect(document.querySelector("[data-moment-flight]")).toBeNull();
+      expect(label()).toBeVisible();
+    },
+  );
+
+  it.each([PlanechasePanel, ArchenemyPanel])("keeps the flight and resting emblem off %s content", (Panel) => {
+    useGameStore.setState({ gameState: buildGameState({ derived: {
+      planechase: { planar_deck_count: 1, current_roll_cost: { type: "NoCost" }, can_roll: false },
+      archenemy: { archenemy: 0, scheme_deck_count: 1 },
+    } }) });
+    const panel = render(<Panel />).container.firstElementChild!;
+    panel.setAttribute("data-box", "100 350 260 140");
+    panel.querySelector("button")?.setAttribute("data-box", "290 450 60 30");
+    const badge = { x: 175, y: 100, size: 24 };
+    const plate = new DOMRect(65, 700, 220, 40);
+    const rest = () => placePhoneSeatMoment(plate, { width: 90, height: 28 }, "bottom");
+    expect(rest()).not.toBeNull();
+    expect(momentRouteClears(badge, { x: 175, y: 616, size: 72 }, 1, true)).toBe(false);
+    panel.setAttribute("data-box", "100 540 260 140");
+    expect(rest()).toBeNull();
   });
 
   it("opens in place when the flight would cross a prompt", () => {
@@ -1225,14 +1255,20 @@ describe("a travelling cue", () => {
   });
 
   it("only lights the badge up when the same player gets it again and leaves when that flash finishes", async () => {
-    el('<div data-player-hud="1" data-box="100 0 100 40"></div>');
-    render(<MomentCueLayer />);
-    show({ phase: "glow" });
+    const before = { ...gameStateFactory.withPlayers(0, 1).build(), monarch: 1 };
+    commit(before, 1);
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 16 16");
+    commit(before, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
     const glow = document.querySelector<HTMLElement>("[data-moment-glow='monarch']")!;
-    expect(glow.style.left).toBe("138px");
-    move("[data-player-hud='1']", "300 0 100 40");
+    expect(glow).toHaveStyle({ left: "220px", top: "8px", width: "16px", height: "16px" });
+    expect(glow.style.boxShadow).toContain("inset");
+    for (const { transform } of animationOn(glow)!.frames) {
+      expect(Number(/^scale\(([\d.]+)\)$/.exec(String(transform))?.[1])).toBeLessThanOrEqual(1);
+    }
+    move('[data-designation="monarch"]', "320 8 16 16");
     drawFrame();
-    expect(glow.style.left).toBe("338px");
+    expect(glow.style.left).toBe("320px");
     expect(label()).toBeNull();
     await act(async () => { animationOn(glow)!.finish(); });
     expect(glow.isConnected).toBe(false);
