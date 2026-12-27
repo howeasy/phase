@@ -1390,7 +1390,12 @@ async function runAction(
     // (even synchronously) cannot settle an accepted board as abandoned.
     const committed = useGameStore.getState().commitEngineSnapshot(snapshotResult, {
       deliveries: [{ events, logEntries: result.log_entries }],
-      presentedEvents: shown.status === "applied" ? events : undefined,
+      // A host AI follow-up can advance the board without changing the new holder.
+      // Only designation cues can use that later board; readMoments checks continuity.
+      presentedEvents: shown.status === "applied" ? events
+        : result.delivery === "advanced" && !result.stale
+          ? events.filter((event) => event.type === "MonarchChanged" || event.type === "InitiativeTaken")
+          : undefined,
       announcedEvents: announcedSince(arrival),
       undoCheckpoint: checkpoint ?? undefined,
       turnCheckpoint: turnCheckpoint?.kind === "captured" ? turnCheckpoint : undefined,

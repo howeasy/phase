@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
+import { cuePace } from "../animation/momentCues.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
 
 interface CueAnimationOptions {
@@ -43,12 +44,11 @@ export function useCueAnimation(
     }
     const animation = node.animate(keyframes, { duration, easing, endDelay, fill: "both" });
     current.current = animation;
-    const pace = usePreferencesStore.getState().animationSpeedMultiplier;
+    const pace = cuePace();
     if (pace > 0) animation.playbackRate = 1 / pace;
     const stop = usePreferencesStore.subscribe((next, previous) => {
-      if (next.animationSpeedMultiplier > 0 && next.animationSpeedMultiplier !== previous.animationSpeedMultiplier) {
-        animation.updatePlaybackRate(1 / next.animationSpeedMultiplier);
-      }
+      const nextPace = cuePace(next);
+      if (nextPace > 0 && nextPace !== cuePace(previous)) animation.updatePlaybackRate(1 / nextPace);
     });
     const complete = () => {
       if (current.current === animation) callbacks.current.onFinish?.();

@@ -537,6 +537,26 @@ describe("the big emblem", () => {
     expect(animationOn(label())).toBe(appearance);
   });
 
+  it("combines Effect Pacing with master speed and stops and skips cues at Instant", () => {
+    const { setPacingMultiplier } = usePreferencesStore.getState();
+    usePreferencesStore.setState({ animationSpeedMultiplier: 2 });
+    setPacingMultiplier("effects", 0.5);
+    const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1] });
+    commit(before, 1);
+    render(<><Plate /><MomentCueLayer /></>);
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    settle();
+    const grow = animationOn(label())!;
+    expect(grow.playbackRate).toBe(1);
+    act(() => setPacingMultiplier("effects", 1));
+    expect(grow.playbackRate).toBe(0.5);
+    act(() => setPacingMultiplier("effects", 0));
+    expect(grow.cancel).toHaveBeenCalled();
+    expect(useMomentCues.getState().cues).toEqual([]);
+    commit({ ...before, monarch: 1, initiative: 1 }, 3, [{ type: "InitiativeTaken", data: { player_id: 1 } }]);
+    expect(useMomentCues.getState().cues).toEqual([]);
+  });
+
   it("keeps the badge visible during a retimed glide and finishes on that effect's tail", async () => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
     const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1] });

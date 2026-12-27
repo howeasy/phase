@@ -1,6 +1,6 @@
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, finishCuePhase,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cuePace, finishCuePhase,
   markCueArrived, reportCuePocket, useMomentCues,
 } from "../momentCues.ts";
 
@@ -27,7 +27,7 @@ export function startTestCueRenderer() {
       prior.left -= (now - prior.started) / prior.pace;
     }
     if (key === undefined) return;
-    const pace = usePreferencesStore.getState().animationSpeedMultiplier;
+    const pace = cuePace();
     const next = prior?.key === key ? prior : { key, left: duration, done, started: now, pace };
     next.started = now;
     next.pace = pace;

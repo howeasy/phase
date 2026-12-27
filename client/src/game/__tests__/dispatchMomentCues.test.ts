@@ -87,6 +87,19 @@ describe("a live change", () => {
     expect(started).toContain("2 initiative");
   });
 
+  it("keeps the host's live change when an AI follow-up advances the board", async () => {
+    const started = recordStarts();
+    const after = { ...board(1), initiative: 2 };
+    const adapter = buildEngineAdapterMock(after, {
+      submitAction: async () => ({ events: [takesInitiative()], delivery: "advanced" as const }),
+    });
+    useGameStore.setState({ adapter, gameMode: "p2p-host", aiSeatIds: [2], waitingFor: null });
+    const run = dispatchAction({ type: "PassPriority" }, 0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await run;
+    expect(started).toContain("2 initiative");
+  });
+
   it("shows only its board when a full queue merged its update", async () => {
     const started = recordStarts();
     const life = (): GameEvent[] => [{ type: "LifeChanged", data: { player_id: 0, amount: -1 } }];

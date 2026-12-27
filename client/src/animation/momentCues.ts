@@ -62,7 +62,8 @@ const readEvents = new WeakSet<GameEvent>();
 let lastId = 0;
 let owners = 0;
 
-const cuePace = () => usePreferencesStore.getState().animationSpeedMultiplier;
+export const cuePace = (preferences = usePreferencesStore.getState()) =>
+  preferences.animationSpeedMultiplier * preferences.pacingMultipliers.effects;
 const isHidden = () => typeof document !== "undefined" && document.hidden;
 const isGameOver = (state: { type: string } | null | undefined) => state?.type === "GameOver";
 
@@ -294,7 +295,7 @@ export function startMomentCues(): () => void {
         || next.abandonedSnapshotSeq !== previous.abandonedSnapshotSeq) cancelMomentCues();
     }),
     usePreferencesStore.subscribe((next, previous) => {
-      if (next.animationSpeedMultiplier <= 0 && previous.animationSpeedMultiplier > 0) cancelMomentCues();
+      if (cuePace(next) <= 0 && cuePace(previous) > 0) cancelMomentCues();
     }),
     subscribeDrawMotion(() => {
       if (!skipsDrawMotion()) return;
