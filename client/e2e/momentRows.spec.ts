@@ -414,6 +414,9 @@ async function recordOpponentStackHold(
   const forceFallback = mode === "owner-rule" && scene.board.seats === 4
     && scene.slot === 3 && width === 390 && height === 844;
   const beyondReach = mode === "owner-range";
+  // In landscape keep the live header under the emblem but leave a full block
+  // below it on the opponent's side of the bisector with the bottom HUD.
+  const shortStack = width > height && (mode === "owner-rule" || mode === "blocked");
   const ownerRule = mode === "owner-rule" || beyondReach;
   await loadScene(page, scene);
   const tab = page.locator(`[data-opponent-strip] button[data-player-hud="${scene.slot}"]`);
@@ -453,16 +456,16 @@ async function recordOpponentStackHold(
       const left = !fillWidth && rightmost ? innerWidth * 0.39 : 0;
       const width = fillWidth ? innerWidth : innerWidth * 0.61;
       const center = Math.max(36, Math.min(plate.left + plate.width / 2, innerWidth - 36));
-      return { left, width, top: plate.bottom + 26, buttonLeft: center - left - 22 };
+      return { left, width, top: plate.bottom, buttonLeft: center - left - 22 };
     }, forceFallback || beyondReach);
     // Keep a real collapse button under the normal emblem. In the right-tab
     // still the panel fills the screen. The range row leaves room well below it.
     const openStack = '[data-flex-zone="stackPanel"]:has([aria-label="Collapse stack panel"])';
     await page.addStyleTag({ content: `
-      ${openStack} { left: ${dock.left}px !important; right: auto !important; top: ${dock.top}px !important; }
+      ${openStack} { left: ${dock.left}px !important; right: auto !important; top: ${dock.top + (shortStack ? 2 : 26)}px !important; }
       ${openStack} [data-stack-panel] {
         width: ${dock.width}px !important;
-        height: ${beyondReach ? "180px" : forceFallback ? "100dvh" : "72px"} !important;
+        height: ${beyondReach ? "180px" : forceFallback ? "100dvh" : shortStack ? "52px" : "72px"} !important;
       }
       /* Widen the geometry without covering the action rail's Resolve button. */
       ${openStack} [data-stack-panel] * { pointer-events: none !important; }
@@ -485,9 +488,9 @@ async function recordOpponentStackHold(
       [data-flex-zone="stackPanel"]:has([aria-label="Collapse stack panel"]) {
         left: ${dock.left}px !important;
         right: auto !important;
-        top: ${dock.bottom + (mode === "blocked" ? 84 : 160)}px !important;
+        top: ${dock.bottom + (shortStack ? 2 : mode === "blocked" ? 84 : 160)}px !important;
       }
-      ${mode === "blocked" ? '[data-stack-panel]:has([aria-label="Collapse stack panel"]) { height: 64px !important; }' : ""}
+      ${mode === "blocked" ? `[data-stack-panel]:has([aria-label="Collapse stack panel"]) { height: ${shortStack ? 52 : 64}px !important; }` : ""}
     ` });
   }
   await startRecording(page, { moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: true });

@@ -249,7 +249,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
           data-moment-cue={visible ? moment : undefined}
           data-moment-phase={phase}
           data-form={visible ? "big" : undefined}
-          className={`pointer-events-none fixed ${GAME_Z_LAYER.momentCue} flex items-center text-left normal-case tracking-normal select-none`}
+          className={`pointer-events-none fixed ${cue.badgeOnly ? "z-0" : GAME_Z_LAYER.momentCue} flex items-center text-left normal-case tracking-normal select-none`}
           style={{
             left: place?.left ?? 0,
             top: place?.top ?? 0,

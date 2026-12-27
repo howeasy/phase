@@ -6,6 +6,7 @@ import {
   BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cancelMomentCues, reportCuePocket, useMomentCues,
   type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
+import { GAME_Z_LAYER } from "../../../constants/ui.ts";
 import { cardsInMotion, isOverlayMutation } from "../../../hooks/useLiveElementRects.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -218,6 +219,35 @@ describe("the big emblem", () => {
     show({});
     expect(label()).toBeNull();
     expect(document.querySelector("[data-moment-glow]")).toHaveStyle({ left: "220px", top: "8px" });
+  });
+
+  it.each(["travel", "label", "fold"] as const)("drops the fading %s below attackers immediately, but not the badge flash", async (phase) => {
+    useGameStore.setState({ gameMode: "local" });
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    if (phase === "travel") {
+      show({ phase, from: departure({ x: 50, y: 200, size: 24 }), queuedAt: performance.now() });
+      drawFrame();
+    } else {
+      show({});
+      if (phase === "fold") await act(async () => { animationOn(label())!.finish(); });
+    }
+    const surface = phase === "travel" ? document.querySelector("[data-moment-flight]")! : label()!;
+    expect(surface.closest("[data-moment-overlay]")).toHaveClass(GAME_Z_LAYER.momentCue);
+    act(() => useGameStore.setState({ waitingFor: {
+      type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [7] },
+    } }));
+    expect(surface).toBeVisible();
+    for (const layer of document.querySelectorAll("[data-moment-overlay]")) {
+      expect(layer).toHaveClass("z-0");
+      expect(layer).not.toHaveClass(GAME_Z_LAYER.momentCue);
+    }
+    const fade = animationOn(surface)!;
+    expect(fade.duration).toBe(REDUCED_FADE_MS);
+    await act(async () => { fade.finish(); });
+    const glow = document.querySelector("[data-moment-glow]")!;
+    expect(glow).toBeVisible();
+    expect(glow.closest("[data-moment-overlay]")).toHaveClass(GAME_Z_LAYER.momentCue);
   });
 
   it.each(["travel", "fold"] as const)("freezes an interrupted %s in place until the badge flashes", async (phase) => {
