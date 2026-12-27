@@ -296,10 +296,30 @@ export function momentRouteClears(
     departureOnly.push(box);
     return true;
   };
-  const controls = drawnBoxes(phone ? BOARD_CONTROLS : DESKTOP_CONTROLS, passThrough);
-  if (!phone) controls.push(...handKeepBoxes());
+  const selector = phone ? BOARD_CONTROLS : DESKTOP_CONTROLS;
+  const controls = drawnBoxes(selector, passThrough);
+  const hand = phone ? [] : handKeepBoxes();
+  if (!phone) controls.push(...hand);
   const gap = phone ? 0 : BIG_KEEP_PX;
-  if (!middle) return routeClears(badge, rest, controls, gap);
+  if (!middle) {
+    const clear = routeClears(badge, rest, controls, gap);
+    if (!clear) {
+      const blockers: unknown[] = hand.filter((box) => !routeClears(badge, rest, [box], gap))
+        .map((box) => ({ source: "hand clearance", box: box.toJSON() }));
+      drawnBoxes(selector, (node, box) => {
+        if (!passThrough(node, box) && !routeClears(badge, rest, [box], gap)) {
+          blockers.push({
+            source: node.localName,
+            attributes: Array.from(node.attributes, ({ name, value }) => [name, value]),
+            box: box.toJSON(),
+          });
+        }
+        return true;
+      });
+      console.info("[moment fold blockers]", JSON.stringify({ badge, rest, blockers }));
+    }
+    return clear;
+  }
   return routeClears(badge, middle, controls, gap) && routeClears(middle, rest, controls, gap)
     && routeClears(middle, rest, departureOnly, gap);
 }
