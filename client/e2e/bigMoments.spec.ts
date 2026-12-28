@@ -49,18 +49,24 @@ function crowdedViewerState(): Record<string, unknown> {
   const objects = { ...boardObjects as Record<string, Record<string, unknown>> };
   const battlefield = [...(base.battlefield as number[])];
   const seatCards = Object.values(objects).filter((object) => object.owner === 0 && object.zone === "Battlefield");
-  const land = seatCards.find((object) => hasCoreType(object, "Land"));
+  const seatLands = seatCards.filter((object) => hasCoreType(object, "Land"));
+  const forest = Object.values(objects).find((object) => object.owner === 0 && object.zone === "Library" && hasCoreType(object, "Land"));
   const creature = seatCards.find((object) => hasCoreType(object, "Creature"));
   const support = Object.values(objects).find((object) => object.zone === "Stack");
-  if (!land || !creature || !support) throw new Error("the staged viewer seat needs a land, a creature and a support card");
-  let nextId = 700;
-  // Five Grizzly Bears collapse into the pile whose count badge expands the group, and the
-  // seven lands and four Court of Cunning copies keep the middle row tall enough to fit.
-  for (let i = 0; i < 3; i += 1) {
-    const id = nextId++;
-    objects[String(id)] = { ...land, id, owner: 0, controller: 0, zone: "Battlefield", counters: {}, tapped: false };
-    battlefield.push(id);
+  if (seatLands.length < 2 || !forest || !creature || !support) {
+    throw new Error("the staged viewer seat needs two lands, a forest, a creature and a support card");
   }
+  let nextId = 700;
+  // The existing Mountains split into an untapped staggered group and one tapped card; a Forest joins them as
+  // a third land group. In the narrow lands cell the three groups wrap onto two rows, so the middle row is
+  // taller than the viewer's seat and the seat must fit below 1x. Five Grizzly Bears still collapse into the
+  // pile whose count badge expands the group, and the four Court of Cunning copies stay inline in support.
+  for (const [index, land] of seatLands.entries()) {
+    objects[String(land.id)] = { ...land, tapped: index === 1 };
+  }
+  const forestId = nextId++;
+  objects[String(forestId)] = { ...forest, id: forestId, owner: 0, controller: 0, zone: "Battlefield", counters: {}, tapped: false };
+  battlefield.push(forestId);
   for (let i = 0; i < 3; i += 1) {
     const id = nextId++;
     objects[String(id)] = { ...creature, id, owner: 0, controller: 0, zone: "Battlefield", counters: {}, tapped: false };
@@ -83,13 +89,59 @@ async function openCrowdedViewer(page: Page) {
     database: bigMomentCards, playerCount: 3,
     preferences: {
       animationSpeedMultiplier: 2, multiplayerBoardLayout: "split", battlefieldCardDisplay: "full_card", cardSize: "large",
+      // Keep the crowded rows inline instead of collapsing them into a summary tile the seat fit cannot measure.
+      collapseLands: "off", collapseSupport: "off",
+      // The narrow lands cell wraps its groups into two rows: lift the stacked HUD widget so its badge stays
+      // inside the still picture and the viewport while the middle row stands taller than the seat.
+      flexLayout: { landSupportRatio: 0.2, widgets: { playerHud: { dx: 0, dy: -120 } } },
       dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true,
     },
   });
   const seat = page.getByTestId("player-area-0");
   await expect(seat).toBeVisible({ timeout: 30_000 });
-  const seatZoom = () => seat.evaluate((area) => Number(area.querySelector<HTMLElement>(":scope > [style*='zoom']")?.style.zoom) || 1);
-  await expect.poll(seatZoom, { message: "the crowded viewer seat fits smaller than full size" }).toBeLessThan(0.95);
+  const readFit = () => seat.evaluate((area) => {
+    const content = area.querySelector<HTMLElement>(":scope > [style*='zoom']");
+    const seatBox = area.getBoundingClientRect();
+    const rows = Array.from(area.querySelectorAll<HTMLElement>("[data-battlefield-row]"), (row) => {
+      const rect = row.getBoundingClientRect();
+      return {
+        row: row.getAttribute("data-battlefield-row"),
+        cards: row.querySelectorAll("[data-permanent-card]").length,
+        scrolls: row.scrollHeight > row.clientHeight + 1,
+        box: {
+          left: Math.round(rect.left), top: Math.round(rect.top),
+          right: Math.round(rect.right), bottom: Math.round(rect.bottom),
+        },
+      };
+    });
+    const outside = Array.from(area.querySelectorAll<HTMLElement>("[data-permanent-card]"), (card) => {
+      const rect = card.getBoundingClientRect();
+      if (!rect.width || (rect.left >= seatBox.left - 0.5 && rect.right <= seatBox.right + 0.5
+        && rect.top >= seatBox.top - 0.5 && rect.bottom <= seatBox.bottom + 0.5)) return null;
+      return `${card.getAttribute("data-object-id") ?? card.getAttribute("data-permanent-card")} `
+        + `${Math.round(rect.left)},${Math.round(rect.top)} ${Math.round(rect.width)}x${Math.round(rect.height)}`;
+    }).filter((entry): entry is string => entry !== null);
+    return {
+      zoom: Number(content?.style.zoom || 1),
+      viewport: `${window.innerWidth}x${window.innerHeight}`,
+      seat: {
+        left: Math.round(seatBox.left), top: Math.round(seatBox.top),
+        right: Math.round(seatBox.right), bottom: Math.round(seatBox.bottom),
+      },
+      summaries: area.querySelectorAll("[data-zone-summary]").length,
+      rows,
+      outside,
+    };
+  });
+  try {
+    await expect.poll(async () => (await readFit()).zoom, {
+      message: "the crowded viewer seat fits smaller than full size",
+    }).toBeLessThan(0.95);
+  } catch (error) {
+    const fit = await readFit();
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`${reason}\nseat fit geometry: ${JSON.stringify(fit)}`);
+  }
   return { ...opened, state };
 }
 
