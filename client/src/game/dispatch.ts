@@ -1,4 +1,3 @@
-import { P2PHostAdapter } from "../adapter/p2p-adapter";
 import type { AiActionProposal, EngineAdapter, EngineSnapshot, GameAction, GameEvent, GameLogEntry, GameState, LocalCheckpoint, LocalGamePosition, LocalMutationResult, ObjectId, PersistedGameState, RewindOption, UndoOutcome, WaitingFor } from "../adapter/types";
 import type {
   InteractionPreview,
@@ -353,10 +352,10 @@ function isDocumentHidden(): boolean {
 }
 
 /**
- * Bind only designations to the first commit of this board. A host may read
- * past its own action and several ordered AI publications; a guest's recovery
- * receipt can prove only the exact cached frame. Neither takes the original
- * deliveries, whose history and general presentation still belong to the queue.
+ * Bind only designations to the first commit of this board. An ordered host
+ * may read past its own action and several AI publications. Otherwise the
+ * exact cached frame speaks for itself, not for the reply that released the
+ * command. History and general presentation still belong to the queue.
  */
 function advancedMomentReceipt(
   snapshot: EngineSnapshot,
@@ -1441,9 +1440,10 @@ async function runAction(
           ? { status: "superseded", cause: "later-board" }
           : { status: "applied" };
     const committedSeqBefore = useGameStore.getState().lastCommittedSeq;
-    const advancedMoments = result.delivery === "advanced" && !result.stale && snapshotResult.seq > committedSeqBefore
-      ? advancedMomentReceipt(snapshotResult, committedSeqBefore, arrival,
-          gameMode === "p2p-host" || (gameMode === "draft-match" && adapter instanceof P2PHostAdapter))
+    const orderedAdvance = result.delivery === "advanced" && !result.stale
+      && adapter.queuedMomentPublication === "ordered-authority";
+    const advancedMoments = shown.status === "superseded" && snapshotResult.seq > committedSeqBefore
+      ? advancedMomentReceipt(snapshotResult, committedSeqBefore, arrival, orderedAdvance)
       : undefined;
     // The disposition is recorded at the store's commit boundary, before any
     // subscriber hears of the new board, so work a subscriber starts on it

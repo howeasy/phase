@@ -45,6 +45,7 @@ import {
   readFullTerminalResult,
   serverProtocolRejection,
   type ServerInfo,
+  type WsAdapterEvent,
 } from "../ws-adapter";
 import { NativeP2PBridge } from "../p2p-adapter";
 import { disposePingingAdaptersAfterEach } from "./disposePingingAdapters";
@@ -60,7 +61,8 @@ import {
   STATE_CODEC_PREPARATION_TIMEOUT_MS,
   STATE_CODEC_SOCKET_TIMEOUT_MS,
 } from "../../services/stateCodecSocket";
-import type { FormatConfig, GameAction, GameState, SubmitResult } from "../types";
+import type { FormatConfig, GameAction, GameEvent, GameLogEntry, GameState, SubmitResult } from "../types";
+import { buildPassOffer, gameStateFactory } from "../../test/factories/gameStateFactory";
 import type {
   InteractionChoiceId,
   InteractionId,
@@ -3992,6 +3994,136 @@ describe("WebSocketAdapter", () => {
     });
 
     afterEach(() => subject.dispose());
+
+    it.each([
+      { release: "stale correlated frame", cause: "later-board" },
+      { release: "ActionNoOp", cause: "no-op" },
+    ])("presents the exact queued WebSocket frame after $release", async ({ cause }) => {
+      const [
+        { useGameStore }, { useMultiplayerStore }, { usePreferencesStore }, { useUiStore },
+        { abandonPendingDispatches, dispatchActionWithOutcome, processRemoteUpdate },
+        { startMomentCues, useMomentCues }, { MomentAnnouncer }, { TurnBanner },
+      ] = await Promise.all([
+        import("../../stores/gameStore"), import("../../stores/multiplayerStore"),
+        import("../../stores/preferencesStore"), import("../../stores/uiStore"),
+        import("../../game/dispatch"), import("../../animation/momentCues"),
+        import("../../components/hud/MomentAnnouncer"), import("../../components/animation/TurnBanner"),
+      ]);
+      const store = useGameStore.getState();
+      const { activePlayerId, playerNames, isSpectator } = useMultiplayerStore.getState();
+      const { animationSpeedMultiplier, pacingMultipliers } = usePreferencesStore.getState();
+      const { flashTurnBanner, resetTurnBanner } = useUiStore.getState();
+      const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      const before = gameStateFactory.withPlayers(0, 1).priority(0).build({ derived: buildPassOffer() });
+      const after = gameStateFactory.withPlayers({ id: 0, turns_taken: 2 }, 1).onTurn(2).priority(0)
+        .build({ monarch: 1, derived: { turn: { owner: { type: "Individual", data: 0 } } } });
+      const monarch: GameEvent = { type: "MonarchChanged", data: { player_id: 1 } };
+      const staleMonarch: GameEvent = { type: "MonarchChanged", data: { player_id: 0 } };
+      const turn: GameEvent = { type: "TurnStarted", data: { player_id: 0, turn_number: 2 } };
+      const log = (category: GameLogEntry["category"], value: string): GameLogEntry => ({
+        seq: 0, turn: 2, phase: "PreCombatMain", category, segments: [{ type: "Text", value }],
+      });
+      const liveLog = log("Game", "live crown");
+      const diagnostic = log("Debug", "live transport diagnostic");
+      const staleLog = log("Debug", "stale reply diagnostic");
+      const stateUpdate = (state_revision: number, state: GameState, events: GameEvent[], log_entries: GameLogEntry[], command_id?: unknown) =>
+        socket.dispatchSynthetic("message", JSON.stringify({
+          type: "StateUpdate", command_id,
+          data: { full_key: REPLY_OWNERSHIP_FULL_KEY, state_revision, state, events, log_entries },
+        }));
+      const updates: { frame: Extract<WsAdapterEvent, { type: "stateChanged" }>; drain: Promise<void> }[] = [];
+      const commits: { seq: number; delivered: boolean; news: readonly GameEvent[] | null }[] = [];
+      const starts = new Map<number, string>();
+      store.reset();
+      resetTurnBanner();
+      const stop = startMomentCues();
+      const unwatch = useMomentCues.subscribe(({ cues }) => {
+        for (const cue of cues) if (cue.running) starts.set(cue.id, `${cue.slot} ${cue.moment}`);
+      });
+      const uncommits = useGameStore.subscribe((next, previous) => {
+        if (next.engineCommitEpoch !== previous.engineCommitEpoch && next.gameState?.turn_number === 2) {
+          commits.push({
+            seq: next.lastCommittedSeq,
+            delivered: next.events.some((event) => event.type === "TurnStarted"),
+            news: next.advancedMoments?.announced ?? next.announcedEvents,
+          });
+        }
+      });
+      const flashBanner = vi.spyOn(useUiStore.getState(), "flashTurnBanner");
+      try {
+        useMultiplayerStore.setState({ activePlayerId: 0, playerNames: new Map([[0, "Bea"], [1, "Ada"]]), isSpectator: false });
+        usePreferencesStore.setState({ animationSpeedMultiplier: 1, pacingMultipliers: { ...pacingMultipliers, effects: 1, banners: 1 } });
+        stateUpdate(2, before, [], []);
+        useGameStore.setState({ adapter: subject, gameMode: "online" });
+        expect(store.commitEngineSnapshot(await subject.getSnapshot())).toBe(true);
+        // The same adapter event → dispatch queue wiring as the live GameProvider.
+        const unsubscribe = subject.onEvent((frame) => {
+          if (frame.type === "stateChanged") {
+            updates.push({ frame, drain: processRemoteUpdate(frame.snapshot, frame.events, frame.logEntries, frame.rewindTargets) });
+          }
+        });
+        try {
+          const view = render(React.createElement(React.Fragment, null, React.createElement(TurnBanner), React.createElement(MomentAnnouncer)));
+          const run = dispatchActionWithOutcome({ type: "PassPriority" }, 0);
+          await waitFor(() => expect(submissionTypes(socket)).toEqual(["Interaction"]));
+          const commandId = lastSubmissionCommandId(socket);
+          expect(commandId).toEqual(expect.any(Number));
+          await act(async () => {
+            stateUpdate(4, after, [turn, monarch], [liveLog, diagnostic]);
+            expect(updates).toHaveLength(1);
+            expect(useGameStore.getState().gameState?.turn_number).toBe(1);
+            if (cause === "later-board") {
+              stateUpdate(3, { ...before, monarch: 0 }, [staleMonarch], [staleLog], commandId);
+            } else {
+              socket.dispatchSynthetic("message", JSON.stringify({ type: "ActionNoOp", command_id: commandId }));
+            }
+            await expect(run).resolves.toEqual({ status: "superseded", cause });
+            await Promise.all(updates.map(({ drain }) => drain));
+          });
+
+          expect(view.queryAllByText("Ada is now the monarch.")).toHaveLength(1);
+          expect(view.container.querySelector('[role="status"][aria-atomic="false"]')).toBeVisible();
+          expect(view.queryAllByText("Bea is now the monarch.")).toHaveLength(0);
+          expect([...starts.values()]).toEqual(["1 monarch"]);
+          expect(updates).toHaveLength(1);
+          const { frame } = updates[0];
+          const cached = await subject.getSnapshot();
+          expect(frame.serverRevision).toBe(4);
+          expect(cached).toBe(frame.snapshot);
+          expect(useGameStore.getState().gameState).toBe(cached.state);
+          expect(commits).toEqual([
+            { seq: cached.seq, delivered: false, news: [monarch] },
+            { seq: cached.seq, delivered: true, news: [turn, monarch] },
+          ]);
+          expect(view.queryAllByText("YOUR TURN")).toHaveLength(1);
+          expect(flashBanner).toHaveBeenCalledTimes(1);
+          expect(useGameStore.getState().eventHistory).toEqual(cause === "later-board" ? [staleMonarch, turn, monarch] : [turn, monarch]);
+          const expectedLogs = cause === "later-board" ? [staleLog, liveLog, diagnostic] : [liveLog, diagnostic];
+          const fixtureText = ["live crown", "live transport diagnostic", "stale reply diagnostic"];
+          const deliveredLogs = useGameStore.getState().logHistory
+            .filter(({ segments }) => segments.some((segment) => segment.type === "Text" && fixtureText.includes(segment.value)))
+            .map(({ category, segments }) => ({ category, segments }));
+          expect(deliveredLogs).toEqual(expectedLogs.map(({ category, segments }) => ({ category, segments })));
+        } finally {
+          unsubscribe();
+        }
+      } finally {
+        cleanup();
+        unwatch();
+        uncommits();
+        stop();
+        abandonPendingDispatches();
+        resetTurnBanner();
+        flashBanner.mockRestore();
+        useUiStore.setState({ flashTurnBanner });
+        usePreferencesStore.setState({ animationSpeedMultiplier, pacingMultipliers });
+        useMultiplayerStore.setState({ activePlayerId, playerNames, isSpectator });
+        store.reset();
+        hidden.mockRestore();
+        visible.mockRestore();
+      }
+    });
 
     const WITHHELD_REASON = "The game state after this action is too large to send.";
 

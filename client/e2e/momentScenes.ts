@@ -94,7 +94,7 @@ export const MOMENT_ART: SaveArt = {
   },
   tokenImages: {
     "scryfall:2c65185b-6cf0-451d-985e-56aa45d9a57d": tokenEntry("undercity", "Undercity // The Initiative", [
-      ["undercity", MOMENT_ART_URLS.initiative], ["the initiative", MOMENT_ART_URLS.initiative],
+      ["undercity", `${CDN}undercity.png`], ["the initiative", MOMENT_ART_URLS.initiative],
     ]),
   },
 };

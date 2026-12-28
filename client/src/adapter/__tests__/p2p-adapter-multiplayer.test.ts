@@ -8100,7 +8100,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       const store = useGameStore.getState();
       const { activePlayerId, playerNames, isSpectator } = useMultiplayerStore.getState();
       const { animationSpeedMultiplier } = usePreferencesStore.getState();
-      const { flashTurnBanner, resetTurnBanner } = useUiStore.getState();
+      const { flashTurnBanner, resetTurnBanner, flashDiceRoll: originalFlashDiceRoll, resetDiceRoll } = useUiStore.getState();
       const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
       const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
       const offered = {
@@ -8112,6 +8112,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       const events: GameEvent[] = [
         { type: "TurnStarted", data: { player_id: 1, turn_number: 4 } },
         { type: "MonarchChanged", data: { player_id: 1 } },
+        { type: "DieRolled", data: { player_id: 1, sides: 20, result: 15 } },
       ];
       const recoveryLogText = "recovered guest turn";
       const logEntries = [debugLogEntry(recoveryLogText)];
@@ -8121,7 +8122,9 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       const updates: Promise<void>[] = [];
       store.reset();
       resetTurnBanner();
+      resetDiceRoll();
       const stop = startMomentCues();
+      const flashDiceRoll = vi.spyOn(useUiStore.getState(), "flashDiceRoll");
       const unwatch = useMomentCues.subscribe(({ cues }) => {
         for (const cue of cues) if (cue.running && cue.slot === 1 && cue.moment === "monarch") cueIds.add(cue.id);
       });
@@ -8165,6 +8168,8 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
           expect(screen.queryAllByText("YOUR TURN"), "the remote path renders a real turn banner").toHaveLength(1);
           expect(screen.getAllByText("Ada is now the monarch."), "the designation has one announcement").toHaveLength(1);
           expect(cueIds.size, "the designation has one visual cue").toBe(1);
+          const roll = { kind: "die", sides: 20, context: "ability", rolls: [{ playerId: 1, value: 15, sides: 20 }] };
+          expect(useUiStore.getState().diceRoll).toEqual(roll);
 
           await act(async () => {
             await vi.advanceTimersByTimeAsync(5_000);
@@ -8175,6 +8180,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
             { seq: recovered.seq, delivered: false }, { seq: recovered.seq, delivered: true },
           ]);
           expect(bannerAt, "the banner starts once, after local acceptance of that same board").toEqual([recovered.seq]);
+          expect(flashDiceRoll).toHaveBeenCalledExactlyOnceWith(roll);
           expect(cueIds.size).toBe(1);
           expect(updates).toHaveLength(1);
           expect(useGameStore.getState().eventHistory).toEqual(events);
@@ -8194,7 +8200,9 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
         stop();
         abandonPendingDispatches();
         resetTurnBanner();
-        useUiStore.setState({ flashTurnBanner });
+        resetDiceRoll();
+        flashDiceRoll.mockRestore();
+        useUiStore.setState({ flashTurnBanner, flashDiceRoll: originalFlashDiceRoll });
         usePreferencesStore.setState({ animationSpeedMultiplier });
         useMultiplayerStore.setState({ activePlayerId, playerNames, isSpectator });
         store.reset();

@@ -390,11 +390,6 @@ async function expectQueuedTapExpandsLiveGroup(page: Page, hold: Locator, point:
 async function expectReplayedTapExpandsLiveGroup(page: Page, hold: Locator, point: { x: number; y: number }): Promise<void> {
   try {
     await releaseHeldFrames(page);
-    await expect.poll(async () => (await page.evaluate((): SeatReplay[] => window.__seatReplays ?? []))
-      .filter(({ inHold, control }) => !inHold && control === "Expand Grizzly Bears group")
-      .map(({ type }) => type), {
-      message: "the queued press replays once into the live group control", timeout: 6_000,
-    }).toEqual(["pointerdown", "pointerup", "click"]);
     const collapse = page.locator(liveCollapsedGroup);
     await expect(collapse).toBeVisible();
     await expect(hold, "the refit ends after its queued tap is replayed").toHaveCount(0);
@@ -404,11 +399,118 @@ async function expectReplayedTapExpandsLiveGroup(page: Page, hold: Locator, poin
       await promise;
     });
     await expect(collapse, "the live expanded group persists after the refit settles").toBeVisible();
+    const replay = await page.evaluate((): SeatReplay[] => window.__seatReplays ?? []);
+    expect(replay, "the entire settled replay is a single sequence into the live group control").toEqual(
+      ["pointerdown", "pointerup", "click"].map((type) => ({ type, control: "Expand Grizzly Bears group", inHold: false })),
+    );
   } catch (error) {
     const geometry = await readTapGeometry(page, point);
     const replay = await page.evaluate((): SeatReplay[] => window.__seatReplays ?? []);
     throw new Error(`${error instanceof Error ? error.message : String(error)}\nrefit tap geometry: ${JSON.stringify({ replay, after: geometry })}`);
   }
+}
+
+interface TapBox { x: number; y: number; width: number; height: number }
+const crownFlight = '[data-moment-flight="monarch"]';
+const crownFold = '[data-moment-cue="monarch"][data-moment-phase="fold"] [data-moment-emblem]';
+const crownRest = '[data-moment-cue="monarch"][data-moment-phase="label"]';
+
+/** Pause only real crown transforms, before they can run past the sample. */
+async function freezeCrownRoutes(page: Page): Promise<void> {
+  await page.evaluate((selector) => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, ...args: Parameters<typeof animate>) {
+      const animation = animate.apply(this, args);
+      const frames = args[0];
+      if (this.matches(selector) && Array.isArray(frames) && frames.some(({ transform }) => typeof transform === "string")) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+      return animation;
+    };
+  }, `${crownFlight}, ${crownFold}`);
+}
+
+async function fullCrownAtRest(page: Page): Promise<[TapBox, TapBox]> {
+  const label = page.locator(crownRest);
+  const emblem = label.locator("[data-moment-emblem]");
+  const word = label.locator("[data-moment-word]");
+  await expect(label).toHaveCSS("opacity", "1");
+  await expect(word).toHaveCSS("opacity", "1");
+  await expect(emblem).toBeVisible();
+  await expect(word).toBeVisible();
+  const [emblemBox, wordBox] = await Promise.all([emblem.boundingBox(), word.boundingBox()]);
+  if (!emblemBox || !wordBox) throw new Error("The full resting crown and word must both paint");
+  return [emblemBox, wordBox];
+}
+
+function expectRestClearsButton([emblem, word]: [TapBox, TapBox], button: TapBox): void {
+  const overlaps = [emblem, word].map((box) => ({
+    x: Math.max(0, Math.min(box.x + box.width, button.x + button.width) - Math.max(box.x, button.x)),
+    y: Math.max(0, Math.min(box.y + box.height, button.y + button.height) - Math.max(box.y, button.y)),
+  }));
+  expect(overlaps.map(({ x, y }) => x * y)).toEqual([0, 0]);
+}
+
+/**
+ * Seek the circular ink (not just its bounding box) to a real hit target. Only calibration may
+ * translate the count button. The measured route checks hit testing with the button left alone.
+ */
+async function sampleCrownTap(crown: Locator, control: Locator, staging?: "flight" | [TapBox, TapBox]) {
+  await expect(crown).toBeVisible();
+  const target = await control.elementHandle();
+  return crown.evaluate((node, { target, staging }) => {
+    if (!(target instanceof HTMLElement)) return null;
+    const motion = node.getAnimations().find(({ effect }) => effect instanceof KeyframeEffect
+      && effect.getKeyframes().some(({ transform }) => typeof transform === "string"));
+    if (!motion?.effect) return null;
+    const duration = Number(motion.effect.getComputedTiming().duration);
+    const box = target.getBoundingClientRect();
+    const scaleX = box.width / target.offsetWidth;
+    const scaleY = box.height / target.offsetHeight;
+    motion.currentTime = 0;
+    const start = node.getBoundingClientRect();
+    motion.currentTime = duration * 0.999;
+    const end = node.getBoundingClientRect();
+    let best = { time: 0, distance: Infinity, translate: "" };
+    for (let step = 1; step < 100; step++) {
+      const time = duration * step / 100;
+      motion.currentTime = time;
+      const ink = node.getBoundingClientRect();
+      const cx = ink.x + ink.width / 2;
+      const cy = ink.y + ink.height / 2;
+      if (staging) {
+        const dx = (cx - box.x - box.width / 2) / scaleX;
+        const dy = staging === "flight" ? 0 : (cy - box.y - box.height / 2) / scaleY;
+        target.style.translate = `${dx}px ${dy}px`;
+      }
+      const button = target.getBoundingClientRect();
+      const x = button.x + button.width / 2;
+      const y = button.y + button.height / 2;
+      if (!target.contains(document.elementFromPoint(x, y))) continue;
+      if (Array.isArray(staging) && staging.some((rest) => button.left < rest.x + rest.width && rest.x < button.right
+        && button.top < rest.y + rest.height && rest.y < button.bottom)) continue;
+      const distance = Math.hypot((x - cx) / (ink.width / 2), (y - cy) / (ink.height / 2));
+      if (distance < best.distance) best = { time, distance, translate: target.style.translate };
+      // On return the first clear point with the button centered in the ink suffices.
+      if (Array.isArray(staging) && distance < 0.1) break;
+    }
+    if (staging) target.style.translate = best.translate;
+    motion.currentTime = best.time;
+    const button = target.getBoundingClientRect();
+    const ink = node.getBoundingClientRect();
+    const x = button.x + button.width / 2;
+    const y = button.y + button.height / 2;
+    return {
+      x, y, distance: best.distance,
+      end: { x: end.x + end.width / 2, y: end.y + end.height / 2 },
+      displacement: Math.hypot(ink.x + ink.width / 2 - start.x - start.width / 2,
+        ink.y + ink.height / 2 - start.y - start.height / 2),
+      painted: node.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+      liveTarget: target.contains(document.elementFromPoint(x, y)),
+      translate: target.style.translate,
+    };
+  }, { target, staging });
 }
 
 test.describe("touch during a transfer", () => {
@@ -417,7 +519,7 @@ test.describe("touch during a transfer", () => {
   test("a tap through the flying crown opens the ×2 pile", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const before = boardState({ seats: 2, creatures: ["grizzly bears", "grizzly bears"], extra: { monarch: 1 } });
-    const { deliver } = await openOnlineFixture(page, before, {
+    const { deliver, actions } = await openOnlineFixture(page, before, {
       database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
     });
     const area = page.getByTestId("player-area-0");
@@ -425,91 +527,102 @@ test.describe("touch during a transfer", () => {
     await expect(count).toHaveText("×2");
     const source = page.locator('[data-player-hud="1"] [data-designation="monarch"]').filter({ visible: true });
     await expect(source).toBeVisible();
+    await freezeCrownRoutes(page);
 
-    // Stage the pile before the transfer. Placement can change once the pile moves,
-    // so measure the crossing again on the flight that actually receives the tap.
-    const flight = page.locator('[data-moment-flight="monarch"]');
+    const flight = page.locator(crownFlight);
     const transfer = () => deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
     transfer();
-    await expect(flight).toBeVisible();
-    const crossPile = async () => flight.evaluate((crown, button) => {
-      const animation = crown.getAnimations()[0]!;
-      animation.pause();
-      const box = button.getBoundingClientRect();
-      const y = box.top + box.height / 2;
-      let low = 0;
-      let high = Number(animation.effect!.getComputedTiming().duration);
-      for (let i = 0; i < 12; i++) {
-        const mid = (low + high) / 2;
-        animation.currentTime = mid;
-        const rect = crown.getBoundingClientRect();
-        if (rect.top + rect.height / 2 < y) low = mid;
-        else high = mid;
-      }
-      const rect = crown.getBoundingClientRect();
-      const dx = rect.left + rect.width / 2 - box.left - box.width / 2;
-      const pile = button.closest<HTMLElement>("[data-group-shell], [data-staggered-group]")!;
-      const scale = pile.getBoundingClientRect().width / pile.offsetWidth;
-      const previous = Number.parseFloat(pile.style.translate) || 0;
-      pile.style.translate = `${previous + dx / scale}px 0`;
-    }, await count.elementHandle());
-    await crossPile();
+    const calibration = await sampleCrownTap(flight, count, "flight");
+    expect(calibration?.distance).toBeLessThan(0.8);
+    const staged = await count.boundingBox();
+    if (!staged) throw new Error("The calibrated pile count did not paint");
+    // Let the calibrated route land with the pile still collapsed; the measured tap below expands it.
+    await flight.evaluate((node) => node.getAnimations()[0]?.play());
+    const rest = await fullCrownAtRest(page);
+    expectRestClearsButton(rest, staged);
     deliver(before, []);
     await expect(source).toBeVisible();
     await expect(flight).toHaveCount(0);
+    expect(await count.boundingBox()).toEqual(staged);
 
+    // The control is already in place when the measured route is computed.
     transfer();
-    await expect(flight).toBeVisible();
-    await crossPile();
-    const box = (await count.boundingBox())!;
-    const crown = (await flight.boundingBox())!;
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    expect(Math.hypot(x - crown.x - crown.width / 2, y - crown.y - crown.height / 2)).toBeLessThan(crown.width / 2);
-    await page.touchscreen.tap(x, y);
+    const tap = await sampleCrownTap(flight, count);
+    expect(tap).toMatchObject({ painted: true, liveTarget: true, translate: calibration?.translate });
+    expect(tap?.distance).toBeLessThan(0.8);
+    expect(tap?.displacement).toBeGreaterThan(1);
+    expect(await count.boundingBox()).toEqual(staged);
+    if (!tap) throw new Error("The launch did not reach the staged pile count");
+    const [restingEmblem] = rest;
+    expect(Math.hypot(tap.end.x - restingEmblem.x - restingEmblem.width / 2,
+      tap.end.y - restingEmblem.y - restingEmblem.height / 2)).toBeLessThan(1);
+    const actionsBeforeTap = actions.length;
+    await page.touchscreen.tap(tap.x, tap.y);
     await expect(area.getByRole("button", { name: "Collapse Grizzly Bears group", exact: true })).toBeVisible();
+    expect(actions).toHaveLength(actionsBeforeTap);
   });
 
-  test("a tap through the folding crown opens the slim bar's +N Details", async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    const board = boardState({ seats: 2, creatures: [], extra: { city_blessing: [0], enduring_story: [0] } });
-    const before = {
-      ...board,
-      players: (board.players as Record<string, unknown>[]).map((player, seat) => seat === 0 ? {
-        ...player, energy: 2, poison_counters: 3, speed: 2, player_counters: { Rad: 3, Experience: 4 },
-      } : player),
-    };
-    const { deliver } = await openOnlineFixture(page, before, {
-      database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2, vfxQuality: "full" },
-    });
-    await expect(page.getByTestId("bar-life")).toBeVisible();
-    // Widen the badge row, not the HUD: the real fit ladder will put every badge behind +N.
-    await page.addStyleTag({ content: "[data-bottom-player-hud] [data-plate-badges] > * { min-width: 100vw; }" });
-    await page.setViewportSize({ width: 1279, height: 720 });
-    await expect(page.locator("[data-bottom-player-hud] [data-plate-badges]")).toHaveAttribute("data-badge-cap", "0");
-    const chip = page.getByTestId("bar-more-badges");
-    await expect(chip).toBeVisible();
-    await expect(chip).toBeEnabled();
-    await expect(chip).toHaveAttribute("aria-expanded", "false");
+  for (const control of ["slim bar's +N Details", "battlefield ×2 pile"] as const) {
+    test(`a tap through the folding crown opens the ${control}`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const pile = control === "battlefield ×2 pile";
+      const board = boardState({
+        seats: 2, creatures: pile ? ["grizzly bears", "grizzly bears"] : [],
+        extra: { city_blessing: [0], enduring_story: [0] },
+      });
+      const before = {
+        ...board,
+        players: (board.players as Record<string, unknown>[]).map((player, seat) => seat === 0 ? {
+          ...player, energy: 2, poison_counters: 3, speed: 2, player_counters: { Rad: 3, Experience: 4 },
+        } : player),
+      };
+      const { deliver, actions } = await openOnlineFixture(page, before, {
+        database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2, vfxQuality: "full" },
+      });
+      await expect(page.getByTestId("bar-life")).toBeVisible();
+      // Widen the badge row, not the HUD: the real fit ladder will put every badge behind +N.
+      await page.addStyleTag({ content: "[data-bottom-player-hud] [data-plate-badges] > * { min-width: 100vw; }" });
+      await page.setViewportSize({ width: 1279, height: 720 });
+      await expect(page.locator("[data-bottom-player-hud] [data-plate-badges]")).toHaveAttribute("data-badge-cap", "0");
+      const area = page.getByTestId("player-area-0");
+      const chip = page.getByTestId("bar-more-badges");
+      const button = pile ? area.getByRole("button", { name: "Expand Grizzly Bears group", exact: true }) : chip;
+      await expect(button).toBeVisible();
+      await expect(button).toBeEnabled();
+      if (pile) await expect(button).toHaveText("×2");
+      else await expect(button).toHaveAttribute("aria-expanded", "false");
 
-    deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
-    const emblem = page.locator('[data-moment-cue="monarch"][data-moment-phase="fold"] [data-moment-emblem]');
-    await expect(emblem).toBeVisible();
-    // Seek just short of arrival so the opaque emblem covers the tap's coordinates.
-    await emblem.evaluate((node) => {
-      const glide = node.getAnimations()[0]!;
-      glide.pause();
-      glide.currentTime = Number(glide.effect!.getComputedTiming().duration) * 0.99;
+      await freezeCrownRoutes(page);
+      const emblem = page.locator(crownFold);
+      const takeCrown = () => deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+      if (pile) {
+        takeCrown();
+        const rest = await fullCrownAtRest(page);
+        const calibration = await sampleCrownTap(emblem, button, rest);
+        expect(calibration?.distance).toBeLessThan(0.8);
+        deliver(before, []);
+        await expect(page.locator('[data-moment-cue="monarch"]')).toHaveCount(0);
+      }
+      const staged = await button.boundingBox();
+      if (!staged) throw new Error("The fold's stationary control did not paint");
+      takeCrown();
+      expectRestClearsButton(await fullCrownAtRest(page), staged);
+      const tap = await sampleCrownTap(emblem, button);
+      expect(tap).toMatchObject({ painted: true, liveTarget: true });
+      expect(tap?.distance).toBeLessThan(0.95);
+      expect(tap?.displacement).toBeGreaterThan(1);
+      expect(await button.boundingBox()).toEqual(staged);
+      if (!tap) throw new Error("The fold did not reach the stationary control");
+      const actionsBeforeTap = actions.length;
+      await page.touchscreen.tap(tap.x, tap.y);
+      if (pile) await expect(area.getByRole("button", { name: "Collapse Grizzly Bears group", exact: true })).toBeVisible();
+      else {
+        await expect(chip).toHaveAttribute("aria-expanded", "true");
+        await expect(page.getByRole("dialog", { name: "Bar details" })).toBeVisible();
+      }
+      expect(actions).toHaveLength(actionsBeforeTap);
     });
-    const box = (await chip.boundingBox())!;
-    const crown = (await emblem.boundingBox())!;
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    expect(Math.hypot(x - crown.x - crown.width / 2, y - crown.y - crown.height / 2)).toBeLessThan(crown.width / 2);
-    await page.touchscreen.tap(x, y);
-    await expect(chip).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByRole("dialog", { name: "Bar details" })).toBeVisible();
-  });
+  }
 });
 
 test.describe("the big moments on a desktop board", () => {

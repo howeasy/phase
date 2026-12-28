@@ -284,8 +284,18 @@ function handleCommit(next: GameStore, previous: GameStore): void {
   const events = next.events === previous.events ? [] : next.events;
   const advance = next.advancedMoments;
   const { moves, follows } = readMoments(before, advance?.events ?? events, after);
-  const unread = moves.filter(({ event }) => !readEvents.has(event));
-  for (const { event } of moves) readEvents.add(event);
+  const presented = advance?.presented ?? next.presentedEvents;
+  const announced = advance?.announced ?? next.announcedEvents;
+  const canPresent = moves.length > 0 && next.lastCommittedSeq !== previous.lastCommittedSeq
+    && next.eventsPresented && presented && announced && !isHidden() && cuePace() > 0
+    && typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function";
+  let live: Set<GameEvent> | undefined;
+  for (const { event } of moves) {
+    if (canPresent && !readEvents.has(event) && presented.has(event) && announced.includes(event)) {
+      (live ??= new Set()).add(event);
+    }
+    readEvents.add(event);
+  }
   // The shown board already had these events (a P2P host with AI seats, an overtaken update): their cues are lost, as nobody knows who held what before.
   if (next.lastCommittedSeq === previous.lastCommittedSeq) return;
   if (!follows || endsGame(events, after)) {
@@ -294,28 +304,23 @@ function handleCommit(next: GameStore, previous: GameStore): void {
   }
   const closing = clearClosingSeats(events, after);
 
-  // Read all designation events for continuity, but only admit presented events to the queue.
-  const presented = advance?.presented ?? next.presentedEvents;
-  const announced = advance?.announced ?? next.announcedEvents;
-  const live = next.eventsPresented && presented && announced && !isHidden() && cuePace() > 0
-    && typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function"
-    ? unread.filter(({ event }) => presented.has(event) && announced.includes(event))
-    : [];
-  if (live.length === 0) {
+  const eligible = live;
+  if (!eligible) {
     startWaiting();
     return;
   }
-  // Skip eliminated and overtaken holders before queueing: the next move starts at the last shown holder.
+  // Quiet moves still tell us who held the badge before the moves that can play.
   const passedOver = new Map<Moment, PlayerId | null>();
-  startWaiting(live.flatMap(({ slot, moment, from, again }): NewCue[] => {
-    const source = passedOver.has(moment) ? passedOver.get(moment)! : from;
-    if (closing.has(slot) || MOMENTS[moment].holder(after) !== slot) {
-      passedOver.set(moment, again && !passedOver.has(moment) ? slot : source);
+  startWaiting(moves.flatMap(({ event, slot, moment, from, again }): NewCue[] => {
+    const passed = passedOver.get(moment);
+    const source = passed !== undefined ? passed : again ? slot : from;
+    if (!eligible.has(event) || closing.has(slot) || MOMENTS[moment].holder(after) !== slot) {
+      passedOver.set(moment, source);
       return [];
     }
     passedOver.delete(moment);
     const base = { slot, moment };
-    if (again || source === slot) return [{ ...base, phase: "glow" }];
+    if (source === slot) return [{ ...base, phase: "glow" }];
     if (source === null) return [{ ...base, phase: "label" }];
     // React has not drawn the new board yet, so a plate that closes with it can still be measured.
     return [{ ...base, phase: "travel", from: {

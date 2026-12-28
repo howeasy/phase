@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
 import { nextSnapshotSeq } from "../../adapter/types.ts";
-import { startMomentCues, useMomentCues } from "../../animation/momentCues.ts";
+import { startMomentCues, useMomentCues, type MomentCue } from "../../animation/momentCues.ts";
 import { placeCueLabel, startTestCueRenderer } from "../../animation/__tests__/momentCueTestRenderer.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -97,6 +97,7 @@ describe("a live change", () => {
     const started = recordStarts();
     const after = { ...board(1), initiative: 2 };
     const adapter = buildEngineAdapterMock(after, {
+      queuedMomentPublication: "ordered-authority",
       submitAction: async () => ({ events: [takesInitiative()], delivery: "advanced" as const }),
     });
     useGameStore.setState({ adapter, gameMode: "p2p-host", aiSeatIds: [2], waitingFor: null });
@@ -126,7 +127,9 @@ describe("a live change", () => {
     { arrival: "hidden", starts: 0, announcements: 1 },
     { arrival: "merged", starts: 0, announcements: 1 },
     { arrival: "below the committed floor", starts: 0, announcements: 0 },
-  ])("applies the host's queued $arrival designation at the advance boundary", async ({ arrival, starts, announcements }) => {
+    { arrival: "draft host's older frame", starts: 1, announcements: 1 },
+    { arrival: "draft guest's older frame", starts: 0, announcements: 0 },
+  ])("reads the $arrival designation at the advance boundary only with provenance", async ({ arrival, starts, announcements }) => {
     const { playerNames } = useMultiplayerStore.getState();
     useMultiplayerStore.setState({ playerNames: new Map([[2, "Ada"]]) });
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
@@ -141,7 +144,9 @@ describe("a live change", () => {
     const queued: Promise<void>[] = [];
     let sourceSeq: number | undefined;
     let advancedSeq: number | undefined;
+    const guest = arrival === "draft guest's older frame";
     const adapter = buildEngineAdapterMock(after, {
+      queuedMomentPublication: guest ? undefined : "ordered-authority",
       submitAction: async () => {
         if (arrival === "merged") {
           for (let index = 0; index < 4; index++) {
@@ -163,7 +168,8 @@ describe("a live change", () => {
       },
       getSnapshot: async () => ({ state: after, legalResult: buildLegalActionsResult(), seq: advancedSeq = nextSnapshotSeq() }),
     });
-    useGameStore.setState({ adapter, gameMode: "p2p-host", aiSeatIds: [2], waitingFor: null });
+    const gameMode = guest || arrival === "draft host's older frame" ? "draft-match" : "p2p-host";
+    useGameStore.setState({ adapter, gameMode, aiSeatIds: guest ? [] : [2], waitingFor: null });
     try {
       render(createElement(Fragment, null, createElement(OpponentSeatHeader, { playerId: 2 }), createElement(MomentAnnouncer)));
       expect(screen.queryByRole("img", { name: "Monarch" })).not.toBeInTheDocument();
@@ -190,6 +196,46 @@ describe("a live change", () => {
     }
   });
 
+  it.each([
+    { finalHolder: 2, expected: { phase: "travel", from: expect.objectContaining({ seat: 1 }) } },
+    { finalHolder: 1, expected: { phase: "glow" } },
+  ])("uses the shown holder before a quiet handoff followed by a live one to seat $finalHolder", async ({ finalHolder, expected }) => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const starts = new Map<number, MomentCue>();
+    const unsubscribe = useMomentCues.subscribe(({ cues }) => {
+      for (const cue of cues) if (cue.running && !starts.has(cue.id)) starts.set(cue.id, cue);
+    });
+    const historyLength = useGameStore.getState().eventHistory.length;
+    const quiet: GameEvent = { type: "MonarchChanged", data: { player_id: 0 } };
+    const live: GameEvent = { type: "MonarchChanged", data: { player_id: finalHolder } };
+    const queued: Promise<void>[] = [];
+    const after = board(finalHolder);
+    const adapter = buildEngineAdapterMock(after, {
+      queuedMomentPublication: "ordered-authority",
+      submitAction: async () => {
+        hidden.mockReturnValue(true);
+        document.dispatchEvent(new Event("visibilitychange"));
+        queued.push(remote(board(0), [quiet]));
+        hidden.mockReturnValue(false);
+        queued.push(remote(after, [live]));
+        return { events: [], delivery: "advanced" };
+      },
+    });
+    useGameStore.setState({ adapter, gameMode: "p2p-host", aiSeatIds: [2], waitingFor: null });
+    try {
+      await expect(dispatchActionWithOutcome({ type: "PassPriority" }, 0)).resolves.toEqual({
+        status: "superseded", cause: "later-board",
+      });
+      await Promise.all(queued);
+      expect([...starts.values()]).toEqual([expect.objectContaining({ slot: finalHolder, moment: "monarch", ...expected })]);
+      expect(useGameStore.getState().gameState).toBe(after);
+      expect(useGameStore.getState().eventHistory.slice(historyLength)).toEqual([quiet, live]);
+    } finally {
+      unsubscribe();
+      hidden.mockRestore();
+    }
+  });
+
   it("keeps a designation event carried only by the host's AI publication", async () => {
     const { playerNames } = useMultiplayerStore.getState();
     useMultiplayerStore.setState({ playerNames: new Map([[2, "Ada"]]) });
@@ -203,6 +249,7 @@ describe("a live change", () => {
     const aiEvent: GameEvent = { type: "MonarchChanged", data: { player_id: 2 } };
     let aiUpdate: Promise<void> | undefined;
     const adapter = buildEngineAdapterMock(after, {
+      queuedMomentPublication: "ordered-authority",
       submitAction: vi.fn(async () => {
         // The host's AI loop publishes its board through stateChanged while this
         // dispatch still holds the animation mutex, so the host queues it.

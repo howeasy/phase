@@ -7273,6 +7273,12 @@ export interface EngineAdapter {
    */
   getSnapshot(): Promise<EngineSnapshot>;
   /**
+   * After an advanced reply, this authority's queued publications can prove
+   * designation changes through the snapshot read by dispatch. Without this
+   * guarantee, only the exact queued snapshot can speak for its board.
+   */
+  readonly queuedMomentPublication?: "ordered-authority";
+  /**
    * Explicitly resume automation carried by a persisted state after a normal
    * restore. Undo and developer restores deliberately do not call this.
    */
