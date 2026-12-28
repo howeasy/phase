@@ -2,6 +2,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import type { MomentScene } from "./momentScenes";
+import { waitForPassReady } from "./passReady";
 
 /** Resolve the stack until the cue's label is drawn. */
 export async function resolveUntilLabel(page: Page, moment: string) {
@@ -21,6 +22,7 @@ export async function resolveMomentScene(page: Page, scene: MomentScene): Promis
   const resolve = async (step: string) => {
     const button = page.getByTestId("action-column").getByRole("button", { name: "Resolve", exact: true });
     await expect(button, step).toBeEnabled({ timeout: 15_000 });
+    await waitForPassReady([button]);
     await button.click();
   };
   await resolve("Resolve the scene's spell or ability");

@@ -86,6 +86,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const wordGone = useRef(false);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
+  const stationaryChecked = useRef(false);
   const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentFoldTarget } | null>(null);
   const [fade, setFade] = useState<{ duration: number; endDelay?: number; flashBadge?: true } | null>(null);
   const fadeWholeEmblem = reducedFold && !glide && !fade;
@@ -154,8 +155,12 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     held.current = valid;
     const rest = { x: next.left + next.originX, y: next.top + next.originY, size: next.size };
     restTargets.set(id, { spot: rest, canLand: () => onBoard(next) && valid() });
-    // The first measured pocket tells us if the badge will ever receive a glide.
-    const stationary = !cue.foldInPlace && !reduced && !momentFoldTarget(slot, moment, rest, phone);
+    // The first measured pocket tells us if the badge will ever receive a glide. A traveling cue
+    // decides only once its label is authorized: travel measures the flight's destination, not
+    // the settled board a fold will use.
+    const stationary = phase === "label" && !cue.foldInPlace && !reduced
+      && !momentFoldTarget(slot, moment, rest, phone);
+    if (phase === "label") stationaryChecked.current = true;
     flushSync(() => {
       if (stationary) foldCueInPlace(id);
       setPlace({ ...next, wordWidth: name.width });
@@ -166,8 +171,13 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     if (cue.running && phase === "label" && place) {
       labelReduced.current ??= reduced;
       reportCuePocket(id, "label", true);
+      if (!stationaryChecked.current) {
+        stationaryChecked.current = true;
+        const rest = { x: place.left + place.originX, y: place.top + place.originY, size: place.size };
+        if (!cue.foldInPlace && !reduced && !momentFoldTarget(slot, moment, rest, phone)) foldCueInPlace(id);
+      }
     }
-  }, [place, phase, id, cue.running, reduced]);
+  }, [place, phase, id, cue.running, reduced, cue.foldInPlace, slot, moment, phone]);
 
   const visible = cue.running && place !== null && phase !== "travel";
   const labelling = phase === "label";
