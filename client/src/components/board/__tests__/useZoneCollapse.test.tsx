@@ -43,7 +43,7 @@ describe("useZoneCollapse", () => {
   });
 
   it("keeps hysteresis across group-count jitter near the threshold", () => {
-    const { result, rerender } = renderHook((props: Props) => useCollapse(props), {
+    const { result, rerender } = renderHook<ReturnType<typeof useCollapse>, Props>(useCollapse, {
       initialProps: { count: 9 },
     });
     expect(result.current).toEqual({ threshold: 8, collapsed: true });
@@ -59,7 +59,7 @@ describe("useZoneCollapse", () => {
   });
 
   it("re-decides from scratch when the split threshold changes", () => {
-    const { result, rerender } = renderHook((props: Props) => useCollapse(props), {
+    const { result, rerender } = renderHook<ReturnType<typeof useCollapse>, Props>(useCollapse, {
       initialProps: { count: 7, splitOverview: true },
     });
     expect(result.current).toEqual({ threshold: 4, collapsed: true });
@@ -77,7 +77,7 @@ describe("useZoneCollapse", () => {
 
   it("re-decides from scratch when the compact-width threshold changes", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
-    const { result } = renderHook((props: Props) => useCollapse(props), {
+    const { result } = renderHook<ReturnType<typeof useCollapse>, Props>(useCollapse, {
       initialProps: { count: 7 },
     });
     expect(result.current).toEqual({ threshold: 4, collapsed: true });
@@ -90,7 +90,7 @@ describe("useZoneCollapse", () => {
   });
 
   it("clears history when the row is absent or switches rows", () => {
-    const { result, rerender } = renderHook((props: Props) => useCollapse(props), {
+    const { result, rerender } = renderHook<ReturnType<typeof useCollapse>, Props>(useCollapse, {
       initialProps: { count: 9, rowKey: "own" },
     });
     expect(result.current.collapsed).toBe(true);
@@ -111,7 +111,7 @@ describe("useZoneCollapse", () => {
   });
 
   it("starts fresh after a remount", () => {
-    const first = renderHook((props: Props) => useCollapse(props), {
+    const first = renderHook<ReturnType<typeof useCollapse>, Props>(useCollapse, {
       initialProps: { count: 9 },
     });
     expect(first.result.current.collapsed).toBe(true);
@@ -119,14 +119,14 @@ describe("useZoneCollapse", () => {
     expect(first.result.current.collapsed).toBe(true);
     first.unmount();
 
-    const second = renderHook((props: Props) => useCollapse(props), {
+    const second = renderHook<ReturnType<typeof useCollapse>, Props>(useCollapse, {
       initialProps: { count: 7 },
     });
     expect(second.result.current.collapsed).toBe(false);
   });
 
   it("applies on, off and auto overrides and records their result for auto", () => {
-    const { result, rerender } = renderHook((props: Props) => useCollapse(props), {
+    const { result, rerender } = renderHook<ReturnType<typeof useCollapse>, Props>(useCollapse, {
       initialProps: { count: 9 },
     });
     expect(result.current.collapsed).toBe(true);
@@ -149,7 +149,7 @@ describe("useZoneCollapse", () => {
 
   it("converges under StrictMode's double render", () => {
     const wrapper = ({ children }: { children: ReactNode }) => <StrictMode>{children}</StrictMode>;
-    const { result, rerender } = renderHook((props: Props) => useCollapse(props), {
+    const { result, rerender } = renderHook<ReturnType<typeof useCollapse>, Props>(useCollapse, {
       initialProps: { count: 9 },
       wrapper,
     });
