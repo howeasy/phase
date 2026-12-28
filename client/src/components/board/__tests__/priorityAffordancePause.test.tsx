@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
-import type { GameAction } from "../../../adapter/types.ts";
+import { nextSnapshotSeq, type GameAction } from "../../../adapter/types.ts";
 import { useMomentCues } from "../../../animation/momentCues.ts";
 import { dispatchAction } from "../../../game/dispatch.ts";
 import { resetPriorityPauseClock } from "../../../hooks/useRosePriorityLight.ts";
@@ -11,7 +11,7 @@ import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
 import { buildObjectMap, gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
-import { buildGameState, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
+import { buildGameState, buildLegalActionsResult, buildPlayers, buildPriorityWaitingFor } from "../../../test/factories/gameStateFactory.ts";
 import { OWN_PRIORITY_PAUSE_MS } from "../../../viewmodel/stateDisplay.ts";
 import { buildPlayerBattlefieldView } from "../../../viewmodel/gameStateView.ts";
 import { BattlefieldZoneOverflow } from "../BattlefieldZoneOverflow.tsx";
@@ -19,6 +19,8 @@ import { PlayerHand } from "../../hand/PlayerHand.tsx";
 import { MobileHandDrawer } from "../../hand/MobileHandDrawer.tsx";
 import { CommanderCardZone } from "../../zone/CommanderCardZone.tsx";
 import { CommandZone } from "../../zone/CommandZone.tsx";
+import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
+import { MonarchBadge } from "../../hud/HudBadges.tsx";
 import { GameBoard } from "../GameBoard.tsx";
 import { PermanentCard } from "../PermanentCard.tsx";
 
@@ -32,6 +34,9 @@ vi.mock("../../../hooks/useCardImage.ts", () => ({
 }));
 vi.mock("../../../hooks/useEngineCardData.ts", () => ({
   useLocalizedCardName: (name: string) => name,
+}));
+vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({
+  useDesignationTokenArt: () => null, preloadDesignationArt: () => undefined, loadedDesignationArt: () => null,
 }));
 vi.mock("../../card/CardImage.tsx", () => ({ CardImage: () => <div /> }));
 vi.mock("../PlayerArea.tsx", () => ({
@@ -136,16 +141,64 @@ function drawerGlow(container: HTMLElement) {
 describe("priority affordance pause", () => {
   it("clears the wash on priority loss and restores it after the normal pause while a seat cue runs", () => {
     const owner = seed();
-    const { container } = render(surfaces(owner, false));
-    const lit = () => container.querySelector('[data-state-lit="true"]');
-    act(() => vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS));
-    expect(lit()).toHaveAttribute("data-state-tone", "emerald");
-
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 768);
+    const originalRect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function drawn(this: Element) {
+      if (this.matches("[data-board-grid]")) return new DOMRect(0, 0, 1024, 768);
+      if (this.matches('div[data-player-hud="0"]')) return new DOMRect(200, 600, 320, 40);
+      if (this.matches('[data-designation="monarch"]')) return new DOMRect(320, 608, 24, 24);
+      if (this.matches("[data-moment-word]")) return new DOMRect(0, 0, 90, 28);
+      return new DOMRect(0, 0, 0, 0);
+    };
+    const rectSpy = vi.spyOn(document, "elementFromPoint")
+      .mockImplementation(() => document.querySelector("[data-board-grid]"));
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 0;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frames.set(++nextFrame, callback);
+      return nextFrame;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => { frames.delete(id); });
+    const originalAnimate = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = () => ({
+      playbackRate: 1,
+      finished: new Promise<never>(() => {}),
+      cancel: vi.fn(),
+    }) as unknown as Animation;
     try {
-      const cue = {
-        id: 1, slot: 0, moment: "monarch", phase: "label", queuedAt: performance.now(), running: true,
-      } as const;
-      act(() => useMomentCues.setState({ cues: [cue] }));
+      const { container } = render(
+        <div data-board-grid>
+          <MomentCueLayer />
+          <div data-player-hud="0" data-bottom-player-hud=""><MonarchBadge playerId={0} /></div>
+          {surfaces(owner, false)}
+        </div>,
+      );
+      const lit = () => container.querySelector('[data-state-lit="true"]');
+      act(() => vi.advanceTimersByTime(OWN_PRIORITY_PAUSE_MS));
+      expect(lit()).toHaveAttribute("data-state-tone", "emerald");
+
+      const state = useGameStore.getState();
+      const after = { ...state.gameState!, monarch: owner };
+      const event = { type: "MonarchChanged", data: { player_id: owner } } as const;
+      act(() => {
+        state.commitEngineSnapshot(
+          { state: after, seq: nextSnapshotSeq(), legalResult: buildLegalActionsResult({
+            actions: state.legalActions, legalActionsByObject: state.legalActionsByObject,
+          }) },
+          { events: [event], presentedEvents: [event], announcedEvents: [event] },
+        );
+      });
+      act(() => {
+        for (const [id, callback] of [...frames]) {
+          frames.delete(id);
+          callback(0);
+        }
+      });
+      expect(useMomentCues.getState().cues[0]).toMatchObject({ slot: owner, moment: "monarch", running: true });
+      expect(document.querySelector('[data-moment-cue="monarch"]')).toBeVisible();
+      expect(document.querySelector("[data-moment-emblem]")).toBeVisible();
+
       act(() => useGameStore.setState({ waitingFor: buildPriorityWaitingFor({ data: { player: 1 } }) }));
       expect(container.querySelector('[data-state-tone="emerald"]')).toHaveAttribute("data-state-lit", "false");
 
@@ -156,7 +209,11 @@ describe("priority affordance pause", () => {
       expect(lit()).toHaveAttribute("data-state-tone", "emerald");
       expect(lit()).toHaveAttribute("data-state-side", "bottom");
       expect(useMomentCues.getState().cues[0].running).toBe(true);
+      expect(document.querySelector('[data-moment-cue="monarch"]')).toBeVisible();
     } finally {
+      Element.prototype.getBoundingClientRect = originalRect;
+      HTMLElement.prototype.animate = originalAnimate;
+      rectSpy.mockRestore();
       act(() => useMomentCues.setState({ cues: [] }));
     }
   });

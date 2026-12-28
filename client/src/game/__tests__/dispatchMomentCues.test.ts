@@ -1,3 +1,5 @@
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
@@ -7,8 +9,10 @@ import { placeCueLabel, startTestCueRenderer } from "../../animation/__tests__/m
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { MomentAnnouncer } from "../../components/hud/MomentAnnouncer.tsx";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { abandonPendingDispatches, dispatchAction, processRemoteUpdate } from "../dispatch.ts";
 
 const board = (monarch: PlayerId | undefined, out: PlayerId[] = []) => buildGameState({
@@ -40,6 +44,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   stopRenderer();
   stop();
   abandonPendingDispatches();
@@ -113,6 +118,50 @@ describe("a live change", () => {
     expect(useGameStore.getState().gameState).toBe(after);
     expect(useGameStore.getState().events).toContainEqual(event);
     expect(started).not.toContain("2 initiative");
+  });
+
+  it("keeps a designation event carried only by the host's AI publication", async () => {
+    const { playerNames } = useMultiplayerStore.getState();
+    useMultiplayerStore.setState({ playerNames: new Map([[2, "Ada"]]) });
+    render(createElement(MomentAnnouncer));
+    const status = screen.getByRole("status");
+    const started = new Map<number, string>();
+    const unsubscribe = useMomentCues.subscribe(({ cues }) => {
+      for (const cue of cues) if (cue.running && !started.has(cue.id)) started.set(cue.id, `${cue.slot} ${cue.moment}`);
+    });
+    const after = { ...board(1), monarch: 2 };
+    const aiEvent: GameEvent = { type: "MonarchChanged", data: { player_id: 2 } };
+    let aiUpdate: Promise<void> | undefined;
+    const adapter = buildEngineAdapterMock(after, {
+      submitAction: vi.fn(async () => {
+        // The host's AI loop publishes its board through stateChanged while this
+        // dispatch still holds the animation mutex, so the host queues it.
+        aiUpdate = processRemoteUpdate(
+          { state: after, legalResult: buildLegalActionsResult(), seq: nextSnapshotSeq() }, [aiEvent], [],
+        );
+        return { events: [], delivery: "advanced" as const };
+      }),
+    });
+    useGameStore.setState({ adapter, gameMode: "p2p-host", aiSeatIds: [2], waitingFor: null });
+    try {
+      await act(async () => {
+        const run = dispatchAction({ type: "PassPriority" }, 0);
+        await run;
+        await vi.advanceTimersByTimeAsync(0);
+        await aiUpdate;
+      });
+      expect(aiUpdate, "the AI publication was queued").toBeDefined();
+      expect(useGameStore.getState().gameState, "the AI board commits").toBe(after);
+      expect(status.textContent, "the AI designation is announced once").toBe("Ada is now the monarch.");
+      expect(shown(), "the AI designation cue runs once").toEqual([[2, "monarch"]]);
+      expect([...started.values()].filter((cue) => cue === "2 monarch"), "the cue starts once").toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(shown(), "the cue is not duplicated after the queue drains").toEqual([[2, "monarch"]]);
+      expect([...started.values()].filter((cue) => cue === "2 monarch"), "no second cue follows").toHaveLength(1);
+    } finally {
+      unsubscribe();
+      useMultiplayerStore.setState({ playerNames });
+    }
   });
 });
 
