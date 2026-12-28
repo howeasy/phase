@@ -372,9 +372,14 @@ export function isCardDataResident(): boolean {
 
 function loadTokenImagesData(): Promise<TokenImagesDataMap | null> {
   if (!tokenImagesDataPromise) {
-    tokenImagesDataPromise = fetch(__SCRYFALL_TOKEN_IMAGES_URL__)
+    const pending = fetch(__SCRYFALL_TOKEN_IMAGES_URL__)
       .then((r) => r.json() as Promise<TokenImagesDataMap>)
       .catch(() => null);
+    tokenImagesDataPromise = pending;
+    // A failed read is not kept: the next lookup asks again.
+    void pending.then((data) => {
+      if (!data && tokenImagesDataPromise === pending) tokenImagesDataPromise = null;
+    });
   }
   return tokenImagesDataPromise;
 }
