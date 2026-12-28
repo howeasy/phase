@@ -1109,6 +1109,51 @@ describe("badge visibility", () => {
     expect(screen.getByRole("img", { name: "Monarch" })).toBeVisible();
   });
 
+  it.each(["before", "travel", "fold"] as const)("uses the still emblem and reveals the badge at Minimal VFX (%s)", async (when) => {
+    const before = { ...gameStateFactory.withPlayers(0, 1).build(), monarch: 0 };
+    commit(before, 1);
+    usePreferencesStore.setState({ vfxQuality: when === "before" ? "minimal" : "full" });
+    function OldHolder() {
+      const holds = useGameStore((state) => state.gameState?.monarch === 0);
+      return <div data-player-hud="0" data-box="600 400 200 40">{holds && <MonarchBadge playerId={0} />}</div>;
+    }
+    render(<><OldHolder /><CommittedBadges /><MomentCueLayer /></>);
+    move('[data-player-hud="0"] [data-designation="monarch"]', "650 408 24 24");
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    move('[data-player-hud="1"] [data-designation="monarch"]', "220 8 24 24");
+    const badge = document.querySelector('[data-player-hud="1"] [data-designation="monarch"]')!;
+    const flight = () => document.querySelector("[data-moment-flight]");
+    if (when === "before") expect(badge).toBeVisible();
+    else expect(badge).not.toBeVisible();
+    settle();
+    if (when !== "before") {
+      drawFrame();
+      expect(flight()).toBeVisible();
+    }
+    if (when === "fold") {
+      await act(async () => { animationOn(flight())!.finish(); });
+      drawFrame();
+      drawFrame();
+      await act(async () => { animationOn(word())!.finish(); });
+      const glide = animationOn(emblem())!;
+      expect(glide.frames[0]).toHaveProperty("transform");
+
+      act(() => usePreferencesStore.setState({ vfxQuality: "minimal" }));
+      expect(badge).toBeVisible();
+      expect(glide.pause).toHaveBeenCalledOnce();
+      expect(animationOn(emblem())?.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    } else {
+      if (when === "travel") act(() => usePreferencesStore.setState({ vfxQuality: "minimal" }));
+      expect(flight()).toBeNull();
+      expect(badge).toBeVisible();
+      const entrance = animationOn(label())!;
+      expect(entrance.frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+      await act(async () => { entrance.finish(); });
+      expect(animationOn(emblem())).toBeUndefined();
+      expect(animationOn(label())?.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    }
+  });
+
   it.each([false, true])("folds into the reserved +N chip, counting initiative only on landing (existing overflow: %s)", async (overflow) => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
@@ -1210,7 +1255,37 @@ describe("badge visibility", () => {
         { state: { ...before, monarch: 0 }, seq: 3, legalResult: buildLegalActionsResult() },
         { events: [early], announcedEvents: [] },
       ));
-      expect(status).toHaveTextContent(/^Lin is now the monarch\.$/);
+      expect(status).toBeEmptyDOMElement();
+    } finally {
+      useMultiplayerStore.setState({ playerNames });
+    }
+  });
+
+  it("keeps only the latest line per designation across batched commits and clears on silent replacement", () => {
+    const { playerNames } = useMultiplayerStore.getState();
+    useMultiplayerStore.setState({ playerNames: new Map([[0, "Ada"], [1, "Lin"]]) });
+    const before = { ...gameStateFactory.withPlayers(0, 1).build(), turn_number: 2 };
+    commit(before, 1);
+    try {
+      render(<MomentAnnouncer />);
+      const status = screen.getByRole("status");
+      const after = { ...before, monarch: 1, initiative: 0 };
+      act(() => {
+        commit({ ...after, monarch: 0 }, 2, [
+          { type: "MonarchChanged", data: { player_id: 0 } },
+          { type: "InitiativeTaken", data: { player_id: 0 } },
+        ]);
+        commit(after, 3, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+      });
+      expect(status).toHaveTextContent("Ada has the initiative.");
+      expect(status).toHaveTextContent("Lin is now the monarch.");
+      expect(status).not.toHaveTextContent("Ada is now the monarch.");
+
+      commit({ ...after, turn_number: 3 }, 4);
+      expect(status).toHaveTextContent("Lin is now the monarch.");
+
+      commit(after, 5);
+      expect(status).toBeEmptyDOMElement();
     } finally {
       useMultiplayerStore.setState({ playerNames });
     }

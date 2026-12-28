@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, REDUCED_FADE_MS, cancelCuePhase, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
+  CUE_PHASE_MS, REDUCED_FADE_MS, cancelCuePhase, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart,
+  useMomentCues, useStillMomentMotion,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENT_KINDS, MOMENTS } from "../../animation/momentTable.ts";
@@ -12,7 +13,6 @@ import { useEachFrame } from "../../hooks/useEachFrame.ts";
 import { preloadDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useEffectiveOffline } from "../../stores/connectivityStore.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
-import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { emblemStyle, MomentArt, SeatMomentLabel } from "../hud/MomentCueLabel.tsx";
 import { momentBadge, momentRouteClears, restTargets, type MomentSpot } from "../hud/momentPlacement.ts";
 
@@ -140,7 +140,7 @@ function CueGlow({ cue }: { cue: MomentCue }) {
 
 function BadgeRing({ cue }: { cue: MomentCue }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const reduced = useStillMomentMotion();
   const playback = useCueAnimation(ref, BADGE_GLOW, {
     duration: CUE_PHASE_MS.glow, easing: "ease-out",
     onFinish: () => finishCuePhase(cue.id, "glow"), onCancel: () => cancelCuePhase(cue.id, "glow"),

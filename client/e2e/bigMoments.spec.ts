@@ -73,6 +73,47 @@ test.describe("touch during a transfer", () => {
     await page.touchscreen.tap(x, y);
     await expect(area.getByRole("button", { name: "Collapse Grizzly Bears group", exact: true })).toBeVisible();
   });
+
+  test("a tap through the folding crown opens the slim bar's +N Details", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const board = boardState({ seats: 2, creatures: [], extra: { city_blessing: [0], enduring_story: [0] } });
+    const before = {
+      ...board,
+      players: (board.players as Record<string, unknown>[]).map((player, seat) => seat === 0 ? {
+        ...player, energy: 2, poison_counters: 3, speed: 2, player_counters: { Rad: 3, Experience: 4 },
+      } : player),
+    };
+    const { deliver } = await openOnlineFixture(page, before, {
+      database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 0.5, vfxQuality: "full" },
+    });
+    await expect(page.getByTestId("bar-life")).toBeVisible();
+    // Widen the badge row, not the HUD: the real fit ladder will put every badge behind +N.
+    await page.addStyleTag({ content: "[data-bottom-player-hud] [data-plate-badges] > * { min-width: 100vw; }" });
+    await page.setViewportSize({ width: 1279, height: 720 });
+    await expect(page.locator("[data-bottom-player-hud] [data-plate-badges]")).toHaveAttribute("data-badge-cap", "0");
+    const chip = page.getByTestId("bar-more-badges");
+    await expect(chip).toBeVisible();
+    await expect(chip).toBeEnabled();
+    await expect(chip).toHaveAttribute("aria-expanded", "false");
+
+    deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+    const emblem = page.locator('[data-moment-cue="monarch"][data-moment-phase="fold"] [data-moment-emblem]');
+    await expect(emblem).toBeVisible();
+    // Seek just short of arrival so the opaque emblem covers the tap's coordinates.
+    await emblem.evaluate((node) => {
+      const glide = node.getAnimations()[0]!;
+      glide.pause();
+      glide.currentTime = Number(glide.effect!.getComputedTiming().duration) * 0.99;
+    });
+    const box = (await chip.boundingBox())!;
+    const crown = (await emblem.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    expect(Math.hypot(x - crown.x - crown.width / 2, y - crown.y - crown.height / 2)).toBeLessThan(crown.width / 2);
+    await page.touchscreen.tap(x, y);
+    await expect(chip).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("dialog", { name: "Bar details" })).toBeVisible();
+  });
 });
 
 test.describe("the big moments on a desktop board", () => {

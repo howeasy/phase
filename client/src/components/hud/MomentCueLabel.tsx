@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   BIG_CUE_MS, BIG_EMBLEM_MS, REDUCED_FADE_MS, cancelCuePhase, finishCuePhase, foldCueInPlace,
-  markCueArrived, reportCuePocket, useMomentCues, type MomentCue,
+  markCueArrived, reportCuePocket, useMomentCues, useStillMomentMotion, type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
@@ -12,7 +12,6 @@ import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { loadedDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
 import { useEachFrame } from "../../hooks/useEachFrame.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
-import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
@@ -72,7 +71,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const spec = MOMENTS[cue.moment];
   const { id, slot, moment, phase } = cue;
   const phone = useIsPhoneScreen();
-  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const reduced = useStillMomentMotion();
   const seatColor = useSeatColor(slot);
   const holds = useGameStore((state) => {
     const game = state.gameState;

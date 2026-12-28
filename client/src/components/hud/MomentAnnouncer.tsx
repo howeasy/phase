@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { MOMENT_KINDS, MOMENTS } from "../../animation/momentTable.ts";
+import type { PlayerId } from "../../adapter/types.ts";
+import { readMoments } from "../../animation/momentCues.ts";
+import { MOMENT_KINDS, MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getPlayerDisplayName } from "../../stores/multiplayerStore.ts";
 
@@ -9,6 +11,8 @@ const ANNOUNCEMENT_CLEAR_MS = 5000;
 
 interface Line {
   key: number;
+  moment: Moment;
+  slot: PlayerId;
   text: string;
 }
 
@@ -35,7 +39,7 @@ export function MomentAnnouncer() {
         clear();
         return;
       }
-      if (!before || !events?.length || next.engineCommitEpoch === previous.engineCommitEpoch) return;
+      if (!before || next.engineCommitEpoch === previous.engineCommitEpoch) return;
 
       // Only events published as news for this board can name its final holders.
       let batch: Line[] | undefined;
@@ -43,15 +47,25 @@ export function MomentAnnouncer() {
         const spec = MOMENTS[moment];
         const slot = spec.holder(after);
         if (slot === null || slot === spec.holder(before)
-          || !events.some((event) => (event.type === "MonarchChanged" || event.type === "InitiativeTaken")
+          || !events?.some((event) => (event.type === "MonarchChanged" || event.type === "InitiativeTaken")
             && event.type === spec.event && event.data.player_id === slot)) continue;
         const name = getPlayerDisplayName(slot, undefined, "seat");
         const text = moment === "monarch" ? t("badges.monarchAnnouncement", { name }) : t("badges.initiativeAnnouncement", { name });
-        (batch ??= []).push({ key: ++nextKey.current, text });
+        (batch ??= []).push({ key: ++nextKey.current, moment, slot, text });
       }
-      if (batch) {
-        const published = batch;
-        setLines((current) => [...current, ...published]);
+      const published = batch;
+      const history = next.events === previous.events ? [] : next.events;
+      setLines((current) => {
+        if (current.length === 0) return published ?? current;
+        // A replacement can invalidate present-tense news even if the holder is unchanged.
+        if (!published && !readMoments(before, history, after).follows) return EMPTY_LINES;
+        const stillCurrent = ({ moment, slot }: Line) =>
+          MOMENTS[moment].holder(after) === slot && !published?.some((line) => line.moment === moment);
+        if (!published && current.every(stillCurrent)) return current;
+        const kept = current.filter(stillCurrent);
+        return published ? [...kept, ...published] : kept;
+      });
+      if (published) {
         clearTimeout(timer.current);
         timer.current = setTimeout(clear, ANNOUNCEMENT_CLEAR_MS);
       }

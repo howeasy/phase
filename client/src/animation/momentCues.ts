@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import type { GameEvent, GameState, PlayerId } from "../adapter/types.ts";
 import { momentSpot, type MomentSpot } from "../components/hud/momentPlacement.ts";
+import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 import { useAnimationStore } from "../stores/animationStore.ts";
 import { type GameStore, useGameStore } from "../stores/gameStore.ts";
 import { usePreferencesStore } from "../stores/preferencesStore.ts";
@@ -66,6 +67,13 @@ let owners = 0;
 
 export const cuePace = (preferences = usePreferencesStore.getState()) =>
   preferences.animationSpeedMultiplier * preferences.pacingMultipliers.effects;
+const stillMomentMotion = () => usePreferencesStore.getState().vfxQuality === "minimal" || skipsDrawMotion();
+
+export function useStillMomentMotion(): boolean {
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const minimal = usePreferencesStore((state) => state.vfxQuality === "minimal");
+  return reduced || minimal;
+}
 const isHidden = () => typeof document !== "undefined" && document.hidden;
 const isGameOver = (state: { type: string } | null | undefined) => state?.type === "GameOver";
 
@@ -73,7 +81,7 @@ const isGameOver = (state: { type: string } | null | undefined) => state?.type =
 export function pendingMomentBadge(state: MomentCueState, slot: PlayerId | undefined): Moment | undefined {
   const cue = state.cues[0];
   if (cue?.running && cue.slot === slot && cue.phase !== "glow" && !cue.badgeOnly
-    && !cue.arrived && !cue.foldInPlace && !cue.reducedFold && !skipsDrawMotion()
+    && !cue.arrived && !cue.foldInPlace && !cue.reducedFold && !stillMomentMotion()
     && typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function") return cue.moment;
 }
 
@@ -128,7 +136,7 @@ function setPhase(id: number, phase: CuePhase): void {
   const { cues } = useMomentCues.getState();
   const cue = cues.find((other) => other.id === id && other.running);
   if (!cue) return;
-  const next = { ...cue, phase, armed: false, arrived: false, reducedFold: phase === "fold" && skipsDrawMotion() };
+  const next = { ...cue, phase, armed: false, arrived: false, reducedFold: phase === "fold" && stillMomentMotion() };
   useMomentCues.setState({ cues: cues.map((other) => (other.id === id ? next : other)) });
   startWaiting();
 }
@@ -182,7 +190,7 @@ function startWaiting(added: readonly NewCue[] = []): void {
     if (next !== cues) useMomentCues.setState({ cues: next });
     return;
   }
-  const still = skipsDrawMotion();
+  const still = stillMomentMotion();
   const started: MomentCue = {
     ...first, running: true,
     phase: first.badgeOnly ? "glow" : still && first.phase === "travel" ? "label" : first.phase, armed: false, arrived: false,
@@ -313,6 +321,20 @@ function handleCommit(next: GameStore, previous: GameStore): void {
   }));
 }
 
+/** Give the badge back immediately and stop any large emblem from moving. */
+function stopMomentMotion(): void {
+  const cue = useMomentCues.getState().cues[0];
+  if (!cue?.running || cue.arrived || cue.badgeOnly || cue.phase === "glow") return;
+  if (cue.phase === "fold") {
+    if (!cue.reducedFold) useMomentCues.setState(({ cues }) => ({
+      cues: [{ ...cue, reducedFold: true, foldInPlace: true }, ...cues.slice(1)],
+    }));
+  } else {
+    foldCueInPlace(cue.id);
+    if (cue.phase === "travel") skipCueTravel(cue.id);
+  }
+}
+
 /** Start reading committed updates. The returned function stops every cue and the reading. */
 export function startMomentCues(): () => void {
   owners += 1;
@@ -324,20 +346,10 @@ export function startMomentCues(): () => void {
     }),
     usePreferencesStore.subscribe((next, previous) => {
       if (cuePace(next) <= 0 && cuePace(previous) > 0) cancelMomentCues();
+      else if (next.vfxQuality === "minimal" && previous.vfxQuality !== "minimal") stopMomentMotion();
     }),
     subscribeDrawMotion(() => {
-      if (!skipsDrawMotion()) return;
-      for (const cue of useMomentCues.getState().cues) {
-        if (!cue.running || cue.arrived || cue.badgeOnly || cue.phase === "glow") continue;
-        if (cue.phase === "fold") {
-          if (!cue.reducedFold) useMomentCues.setState(({ cues }) => ({
-            cues: cues.map((other) => other.id === cue.id ? { ...other, reducedFold: true, foldInPlace: true as const } : other),
-          }));
-        } else {
-          foldCueInPlace(cue.id);
-          if (cue.phase === "travel") skipCueTravel(cue.id);
-        }
-      }
+      if (skipsDrawMotion()) stopMomentMotion();
     }),
   ];
   const onVisibility = () => {
