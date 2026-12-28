@@ -20,7 +20,7 @@ import { isClickThroughDialog } from "../../viewmodel/dialogPrompts.ts";
 import {
   BIG_GAP_PX, boardControlsClear, momentFoldTarget, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
   onBoard, placeBigMoment, placePhoneSeatMoment, pocketStillClear,
-  type BigPlacement, type MomentSpot, restTargets,
+  type BigPlacement, restTargets,
 } from "./momentPlacement.ts";
 
 export function emblemStyle(size: number | undefined) {
