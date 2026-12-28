@@ -16,6 +16,7 @@ import {
 } from "../../../test/factories/gameStateFactory.ts";
 import { GameBoard } from "../GameBoard.tsx";
 import { PlayerArea } from "../PlayerArea.tsx";
+import { buildPlayerBattlefieldView } from "../../../viewmodel/gameStateView.ts";
 
 vi.mock("../../../hooks/useCardImage", () => ({
   useCardImage: () => ({ src: null, isLoading: false }),
@@ -114,8 +115,8 @@ describe("PlayerArea", () => {
     const landSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.82)";
     const otherSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.92)";
     const supportCard = (area: HTMLElement, id: number) => {
-      const found = area.querySelector<HTMLElement>(`[data-flex-zone="support-col"] [data-permanent-card="${id}"]`);
-      expect(found, `support card ${id} in ${area.dataset.testid}`).not.toBeNull();
+      const found = area.querySelector<HTMLElement>(`[data-battlefield-row="support"] [data-permanent-card="${id}"]`);
+      expect(found, `printed support card ${id} in ${area.dataset.testid}`).not.toBeNull();
       return found!;
     };
     try {
@@ -157,15 +158,32 @@ describe("PlayerArea", () => {
     { viewer: "spectator", gameMode: "spectate", playerId: 0, mode: "full" },
   ] as const)("keeps the base support size for the $viewer view on a fine pointer", ({ gameMode, playerId, mode }) => {
     stubFinePointer();
-    const { gameMode: previousMode } = useGameStore.getState();
-    useGameStore.setState({ gameMode });
+    const support = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(playerId).withId(7).build();
+    const state = buildGameState({
+      players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
+      objects: buildObjectMap(support),
+      battlefield: [support.id],
+      next_object_id: 8,
+    });
+    const previous = useGameStore.getState();
+    useGameStore.setState({ gameMode, gameState: state, waitingFor: state.waiting_for, legalActions: [], spellCosts: {} });
     try {
-      const { getByTestId } = render(<PlayerArea playerId={playerId} mode={mode} />);
-      expect(supportWidth(getByTestId(`player-area-${playerId}`)))
-        .toBe("calc(var(--card-base) * var(--card-size-scale) * 0.92)");
+      const { getByTestId } = render(
+        <PlayerArea
+          playerId={playerId}
+          mode={mode}
+          battlefieldView={buildPlayerBattlefieldView(state, playerId, false)}
+        />,
+      );
+      const area = getByTestId(`player-area-${playerId}`);
+      expect(
+        area.querySelector<HTMLElement>(`[data-battlefield-row="support"] [data-permanent-card="${support.id}"]`),
+        "the viewer's support card prints inline",
+      ).not.toBeNull();
+      expect(supportWidth(area)).toBe("calc(var(--card-base) * var(--card-size-scale) * 0.92)");
     } finally {
       cleanup();
-      useGameStore.setState({ gameMode: previousMode });
+      useGameStore.setState(previous, true);
       vi.unstubAllGlobals();
     }
   });

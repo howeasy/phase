@@ -14,7 +14,7 @@ import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts"
 import type { InteractionId } from "../../../adapter/generated/interaction";
 import { gameStateFactory, recommendedPassView } from "../../../test/factories/gameStateFactory.ts";
 import { buildKeywordViews } from "../../../test/factories/keywordViews.ts";
-import type { Keyword, Phase } from "../../../adapter/types.ts";
+import type { GameObject, Keyword, Phase } from "../../../adapter/types.ts";
 import { buildPlayerBattlefieldView } from "../../../viewmodel/gameStateView.ts";
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
@@ -68,6 +68,14 @@ function stubHybridPointer() {
     matches: query === "(pointer: fine)", addEventListener() {}, removeEventListener() {},
   });
   return (next: boolean) => act(() => { hybrid = next; coarse.dispatchEvent(new Event("change")); });
+}
+
+/** A coarse-pointer (touch) screen and a fine-pointer desktop, for the seat's support base. */
+function stubPointer(touch: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === (touch ? "(any-pointer: coarse)" : "(pointer: fine)"),
+    addEventListener() {}, removeEventListener() {},
+  }));
 }
 
 /** The engine's turn and its tally of steps begun that turn (`steps_started_this_turn`). */
@@ -144,6 +152,75 @@ describe("useFitSeatZoom", () => {
       expect(content.querySelector('[data-permanent-card="7"]')!.getBoundingClientRect().right).toBeLessThanOrEqual(87.5);
       await setHybrid(false);
       expect(content.style.zoom).toBe("");
+    } finally {
+      cleanup();
+      usePreferencesStore.setState({ collapseSupport });
+      useGameStore.setState(original, true);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not retry full size when the same full PlayerArea node switches players", async () => {
+    stubPointer(false);
+    const ownLand = gameObjectFactory.land().named("Forest").onBattlefield().ownedBy(0).withId(7).build();
+    const ownSupport = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(8).build();
+    const otherLand = gameObjectFactory.land().named("Island").onBattlefield().ownedBy(1).withId(9).build();
+    const otherSupport = gameObjectFactory.artifact().named("Arcane Signet").onBattlefield().ownedBy(1).withId(10).build();
+    const state = gameStateFactory.withPlayers(0, 1, 2, 3)
+      .withObjects(ownLand, ownSupport, otherLand, otherSupport).priority(0).build();
+    const original = useGameStore.getState();
+    const { collapseSupport } = usePreferencesStore.getState();
+    useGameStore.setState({ gameMode: "ai", gameState: state });
+    usePreferencesStore.setState({ collapseSupport: "off" });
+    let fullSizeReads = 0;
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      if (this.matches("[data-permanent-card]")) {
+        const content = this.closest<HTMLElement>("[data-play-surface]")!
+          .querySelector<HTMLElement>(":scope > [data-tap-through]")!;
+        const zoom = Number(content.style.zoom || 1);
+        if (zoom === 1) fullSizeReads++;
+        const support = this.closest<HTMLElement>('[data-debug-label="Support"]');
+        if (support) {
+          const width = support.style.getPropertyValue("--card-w");
+          const scale = Number(width.slice(width.lastIndexOf(" ") + 1, -1));
+          return new DOMRect(0, 60, 100 * scale * zoom, 40);
+        }
+        return new DOMRect(0, 0, 100 * zoom, 40);
+      }
+      return new DOMRect(0, 0, 87, 200);
+    });
+
+    try {
+      const ownView = buildPlayerBattlefieldView(state, 0, false);
+      const otherView = buildPlayerBattlefieldView(state, 1, false);
+      const { container, getByTestId, rerender } = render(
+        <PlayerArea playerId={0} mode="full" fitSeat battlefieldView={ownView} />,
+      );
+      const area = getByTestId("player-area-0");
+      const content = area.querySelector<HTMLElement>(":scope > [data-tap-through]")!;
+      const supportBase = () => area.querySelector<HTMLElement>('[data-debug-label="Support"]')!
+        .style.getPropertyValue("--card-w");
+      await pass(5000);
+      expect(content.querySelector('[data-battlefield-row="support"] [data-permanent-card="8"]')).not.toBeNull();
+      expect(supportBase()).toBe("calc(var(--card-base) * var(--card-size-scale) * 0.82)");
+      const zoom = content.style.zoom;
+      expect(Number(zoom || 1)).toBeLessThan(1);
+      const readsBefore = fullSizeReads;
+      rerender(<PlayerArea playerId={1} mode="full" fitSeat battlefieldView={otherView} />);
+      expect(getByTestId("player-area-1")).toBe(area);
+      expect(area.querySelector<HTMLElement>(":scope > [data-tap-through]")).toBe(content);
+      expect(content.querySelector('[data-battlefield-row="support"] [data-permanent-card="10"]')).not.toBeNull();
+      expect(content.querySelector('[data-battlefield-row="support"] [data-permanent-card="8"]')).toBeNull();
+      expect(supportBase()).toBe("calc(var(--card-base) * var(--card-size-scale) * 0.92)");
+      expect(content.style.zoom).toBe(zoom);
+      await pass(910);
+      expect(content.hasAttribute("data-seat-held") || container.querySelector("[data-seat-held]") !== null).toBe(false);
+      expect(content.style.zoom).toBe(zoom);
+      expect(fullSizeReads, "switching players must not measure a full-size trial").toBe(readsBefore);
+      await pass(5000);
+      expect(content.hasAttribute("data-seat-held") || container.querySelector("[data-seat-held]") !== null).toBe(false);
+      expect(content.style.zoom).toBe(zoom);
+      expect(fullSizeReads).toBe(readsBefore);
     } finally {
       cleanup();
       usePreferencesStore.setState({ collapseSupport });
@@ -301,6 +378,75 @@ describe("useFitSeatZoom", () => {
         if (descriptor) Object.defineProperty(window, key, descriptor);
         else Reflect.deleteProperty(window, key);
       }
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { seat: "local touch", playerId: 0, touch: true, transition: "empty" },
+    { seat: "local touch", playerId: 0, touch: true, transition: "collapsed" },
+    { seat: "opponent", playerId: 1, touch: false, transition: "empty" },
+    { seat: "opponent", playerId: 1, touch: false, transition: "collapsed" },
+  ] as const)("stays unheld when inline support arrives on a zoomed $seat seat from $transition support", async ({ playerId, touch, transition }) => {
+    stubPointer(touch);
+    const land = gameObjectFactory.land().named("Forest").onBattlefield().ownedBy(playerId).withId(7).build();
+    const signets = (merged: boolean) => Array.from({ length: 9 }, (_, index) =>
+      gameObjectFactory.artifact().named(merged ? "Signet" : `Signet ${index + 1}`).onBattlefield().ownedBy(playerId).withId(8 + index).build());
+    const stateWith = (...objects: GameObject[]) => gameStateFactory.withPlayers(0, 1, 2, 3)
+      .withObjects(...objects).priority(0).build();
+    const initial = transition === "empty" ? stateWith(land) : stateWith(land, ...signets(false));
+    const arrived = transition === "empty"
+      ? stateWith(land, gameObjectFactory.artifact().named("Signet").onBattlefield().ownedBy(playerId).withId(8).build())
+      : stateWith(land, ...signets(true));
+    const original = useGameStore.getState();
+    const { collapseLands, collapseSupport } = usePreferencesStore.getState();
+    usePreferencesStore.setState({ collapseLands: "off", collapseSupport: "auto" });
+    useGameStore.setState({ gameMode: "ai", gameState: initial });
+    let fullSizeReads = 0;
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      if (this.matches("[data-permanent-card]")) {
+        const area = this.closest<HTMLElement>("[data-play-surface]")!;
+        const content = area.querySelector<HTMLElement>(":scope > div")!;
+        const zoom = Number(content.style.zoom || 1);
+        const y = this.closest("[data-battlefield-row]")?.getAttribute("data-battlefield-row") === "support" ? 60 : 0;
+        if (this.matches('[data-permanent-card="7"]')) {
+          if (zoom === 1) fullSizeReads++;
+          return new DOMRect(0, y, 100 * zoom, 40);
+        }
+        const cell = this.closest<HTMLElement>('[data-debug-label="Support"]')!;
+        const width = cell.style.getPropertyValue("--card-w");
+        const scale = Number(width.slice(width.lastIndexOf(" ") + 1, -1));
+        return new DOMRect(0, y, 100 * scale * zoom, 40);
+      }
+      return new DOMRect(0, 0, 80, 200);
+    });
+    try {
+      const { container, getByTestId } = render(playerId === 0 ? <LocalSeat mode="full" /> : <Pane splitOverview />);
+      const area = getByTestId(`player-area-${playerId}`);
+      const content = area.querySelector<HTMLElement>(":scope > div")!;
+      const inlineSupport = () => area.querySelectorAll('[data-debug-label="Support"] [data-battlefield-row="support"] [data-permanent-card]');
+      const summary = () => area.querySelector('[data-debug-label="Support"] [data-zone-summary]');
+      await pass(5000);
+      expect(inlineSupport()).toHaveLength(0);
+      if (transition === "collapsed") expect(summary(), "nine support stacks collapse").not.toBeNull();
+      const zoom = content.style.zoom;
+      expect(Number(zoom || 1)).toBeLessThan(1);
+      const readsBefore = fullSizeReads;
+      act(() => { useGameStore.setState({ gameState: arrived }); });
+      expect(inlineSupport().length, "support is inline after the transition").toBeGreaterThan(0);
+      if (transition === "collapsed") expect(summary()).toBeNull();
+      await pass(910);
+      expect(container.querySelector("[data-seat-held]") || content.hasAttribute("data-seat-held"), "no full-size trial when inline support arrives").toBeFalsy();
+      expect(content.style.zoom).toBe(zoom);
+      expect(fullSizeReads, "no full-size measurement when inline support arrives").toBe(readsBefore);
+      await pass(5000);
+      expect(container.querySelector("[data-seat-held]") || content.hasAttribute("data-seat-held")).toBeFalsy();
+      expect(content.style.zoom).toBe(zoom);
+      expect(fullSizeReads).toBe(readsBefore);
+    } finally {
+      cleanup();
+      usePreferencesStore.setState({ collapseLands, collapseSupport });
+      useGameStore.setState(original, true);
       vi.unstubAllGlobals();
     }
   });

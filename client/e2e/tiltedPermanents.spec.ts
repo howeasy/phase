@@ -1842,14 +1842,16 @@ type LungeFrame = { seat: number; obstacle: number; reach: number; clip: { top: 
  * from the card's own transform, so a reflow does not count as motion), how far the box passes the seat's edge (`seat`) and how far
  * it reaches into a card in front (`obstacle`, -Infinity when none is), and how far the box passes its closest `[data-card-swing-clip]`
  * scroller's top and bottom edges (`clip`, null when it is in none). `headroom` pads the viewer's area from the line first: a front
- * row sits a few pixels from it, too few for a lunge that has to shorten mid-run to be told from one that does not. */
-async function followLunge(page: Page, setup: Setup, pick: "front" | "rear" | "last", during?: (id: string, rest: Box) => Promise<void>, headroom = 0, every = 40) {
+ * row sits a few pixels from it, too few for a lunge that has to shorten mid-run to be told from one that does not. `ready` inspects
+ * the board once it has settled, before the pick and the lunge. */
+async function followLunge(page: Page, setup: Setup, pick: "front" | "rear" | "last", during?: (id: string, rest: Box) => Promise<void>, headroom = 0, every = 40, ready?: () => Promise<void>) {
   await page.clock.install();
   await page.clock.resume();
   await loadBoard(page, { ...setup, declare: true });
   await expect(page.getByTestId("player-area-0")).toBeVisible();
   if (headroom) await page.addStyleTag({ content: `[data-testid="player-area-0"] { padding-top: ${headroom}px !important; }` });
   await page.waitForTimeout(3500);
+  await ready?.();
   await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 2000));
   const id = await page.evaluate((pick) => {
     const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="player-area-0"] [data-battlefield-row="creatures"] [data-permanent-card]')).filter((card) => card.getBoundingClientRect().width > 0);
@@ -2310,8 +2312,9 @@ for (const [width, height] of [[375, 812], [390, 844]] as const) {
 // Red proof: the same scroller's edge for a lunge picked in the viewer's scrolling creature grid (followLunge's `clip`). Without it
 // the picked attacker steps up out of the grid's top and is cut off there; with it, the lunge only pulls back and returns to its slot.
 // Both of the grid's edges are read on every sampled frame (every 40 ms). The boards have a grid taller than a card while the attackers
-// are being chosen; on a phone it is a few px high then and shows no creature at all.
-for (const [width, height, creatures] of [[768, 1024, 40], [700, 900, 24]] as const) {
+// are being chosen; on a phone it is a few px high then and shows no creature at all. The `ready` guard below proves the scrolling grid
+// exists before the pick, so a fixture count that fits fails loudly there instead of measuring a fitted row.
+for (const [width, height, creatures] of [[768, 1024, 40], [700, 900, 40]] as const) {
   test(`${width}x${height} 4 seats split: a picked attacker's lunge in your scrolling creature grid stays inside it`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const setup = { seats: 4, layout: "split", display: "art_crop", tapRotation: "mtga", creatures, tapped: "none", motion: true } as const;
@@ -2319,6 +2322,25 @@ for (const [width, height, creatures] of [[768, 1024, 40], [700, 900, 24]] as co
     let inGrid = false;
     const frames = await followLunge(page, setup, "front", async (id) => {
       inGrid = await grid.evaluate((box, id) => box.contains(document.querySelector(`[data-testid="player-area-0"] [data-permanent-card="${id}"]`)), id);
+    }, 0, 40, async () => {
+      // The fixture must produce a real scrolling grid while attackers are being chosen,
+      // else the frame checks below would measure a fitted row or nothing at all.
+      await expect(grid, "the viewer's creatures are in a scrolling grid at attack choice").toBeVisible();
+      const reach = await grid.evaluate((box) => {
+        const cards = Array.from(box.querySelectorAll<HTMLElement>('[data-battlefield-row="creatures"] [data-permanent-card]'));
+        return {
+          creatures: cards.length,
+          sized: cards.filter((card) => card.getBoundingClientRect().width > 0).length,
+          selectable: cards.filter((card) => card.querySelector("[data-card-affordance-highlight]") !== null).length,
+          inGrid: cards.every((card) => box.contains(card)),
+          overflow: box.scrollHeight - box.clientHeight,
+        };
+      });
+      expect(reach.creatures, "all fixture creatures are in the grid").toBe(creatures);
+      expect(reach.sized, "every fixture creature has a painted size").toBe(creatures);
+      expect(reach.selectable, "the attack-choice phase offers attackers in the grid").toBeGreaterThan(0);
+      expect(reach.inGrid, "every creature is inside the scrolling grid").toBe(true);
+      expect(reach.overflow, `the grid really overflows before the pick (${reach.overflow}px)`).toBeGreaterThan(0);
     });
     expect(inGrid, "the picked attacker is in the scrolling grid").toBe(true);
     expect(frames.every((frame) => frame.clip !== null), "the picked card is in the grid on every frame").toBe(true);

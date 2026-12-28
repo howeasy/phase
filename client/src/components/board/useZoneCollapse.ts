@@ -37,7 +37,7 @@ export interface ZoneCollapseDecision {
 /**
  * One collapse decision for lands, support, and creature overflow rows. A
  * caller that also needs to know whether a zone paints inline cards (e.g. the
- * seat fit's support-sizing key) owns this hook and passes its returned
+ * seat fit's inline support base sample) owns this hook and passes its returned
  * decision down to the row, so rendering and refit read the same history.
  * For a lifted caller, rowKey tracks which row subtree is mounted (null
  * when absent). Row-local callers keep the default for their whole mount.
