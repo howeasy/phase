@@ -71,6 +71,10 @@ export interface FrameSample {
   phaseBar: Box | null;
   /** The phase bar's fit arrangement: density, compaction and badge cap. */
   phaseBarState: string | null;
+  /** The current band-centring shift written for the local phase bar's slot. */
+  bandShift: number | null;
+  /** The local bar slot's computed translate, which follows that shift through its transition. */
+  slotTranslate: number | null;
   /** The home badge is deliberately out of the local phase bar until its first fold. */
   barDeferred: boolean;
   opponentTabs?: { seat: number; box: Box }[];
@@ -469,6 +473,11 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         gathered: Boolean(barLayout?.querySelector("[data-gathered]")),
         badgeCap: barBadges?.getAttribute("data-badge-cap") ?? null,
       }) : null;
+      const barSlot = phaseBar?.closest<HTMLElement>("[data-player-bar-slot]") ?? null;
+      const shiftRaw = barSlot ? getComputedStyle(barSlot).getPropertyValue("--band-centre-shift").trim() : "";
+      const bandShift = barSlot ? (shiftRaw ? Number.parseFloat(shiftRaw) || 0 : 0) : null;
+      const translateRaw = barSlot ? getComputedStyle(barSlot).translate.trim() : "";
+      const slotTranslate = barSlot ? (translateRaw && translateRaw !== "none" ? Number.parseFloat(translateRaw) || 0 : 0) : null;
       const hit = spec.phone && emblem?.onScreen ? document.elementFromPoint(
         emblem.box.left + emblem.box.width / 2, emblem.box.top + emblem.box.height / 2,
       ) : null;
@@ -533,6 +542,8 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         plate: plate ? (spec.phone ? clippedBoxOf(plate) : boxOf(plate)) : null,
         phaseBar: phaseBar ? boxOf(phaseBar) : null,
         phaseBarState,
+        bandShift,
+        slotTranslate,
         barDeferred,
         opponentTabs,
         hitsUnderEmblem: hit !== null && !cue?.contains(hit),

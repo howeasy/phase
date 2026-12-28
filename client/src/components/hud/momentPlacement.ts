@@ -222,6 +222,25 @@ export function momentSpot(slot: PlayerId, moment: Moment): MomentSpot | null {
   const { element: plate, box: plateBox } = seat;
   // Clipping changes the visible area, not the HUD's scale.
   const scale = plate.getBoundingClientRect().width / (plate.offsetWidth || 1);
+  const bar = plate.matches("[data-two-mains]") ? plate : plate.querySelector<HTMLElement>("[data-two-mains]");
+  if (bar?.querySelector(`[data-moment-bar-deferred] [data-designation="${MOMENTS[moment].home.designation}"]`)) {
+    // A deferred local slim-bar badge is display:none until its first fold. Use
+    // the current bar frame and badge-row zoom as its rest proxy (never the
+    // future landing geometry), matching the size a laid-out badge draws at.
+    const barBox = clippedSurfaceRect(bar, "surface") ?? plateBox;
+    const badges = bar.querySelector<HTMLElement>("[data-plate-badges]");
+    const badgeZoom = badges ? Number.parseFloat(getComputedStyle(badges).zoom) : Number.NaN;
+    const size = Math.max(24 * (Number.isFinite(badgeZoom) ? badgeZoom : 1) * scale, 20);
+    const trailing = bar.querySelector<HTMLElement>("[data-hud-bar-trailing]");
+    const trailingBox = trailing?.getBoundingClientRect() ?? null;
+    const badgesBox = badges?.getBoundingClientRect() ?? null;
+    const anchorX = badgesBox && badgesBox.width > 0
+      ? badgesBox.right + size / 2
+      : trailingBox && (trailingBox.width > 0 || trailingBox.height > 0)
+        ? trailingBox.left + size / 2
+        : barBox.left + barBox.width / 2;
+    return { x: anchorX, y: barBox.top + barBox.height / 2, size };
+  }
   const life = firstVisible(plate, LIFE, "anchor")?.box;
   const box = life ?? plateBox;
   const size = 24 * scale;

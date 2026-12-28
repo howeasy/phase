@@ -29,7 +29,7 @@ function flightFrames(from: MomentSpot, middle: MomentSpot, to: MomentSpot, size
 /** Owns the running cue from announcement to the badge handoff. */
 export function MomentCueLayer() {
   useLayoutEffect(() => startMomentCues(), []);
-  // Offline play makes no image request ahead of time; a moment then shows its glyph.
+  // Offline play skips preloading. A cue uses already-warmed art or falls back to its glyph.
   const offline = useEffectiveOffline();
   useEffect(() => {
     if (!offline) preloadDesignationArt(MOMENT_KINDS.map((kind) => MOMENTS[kind].art.token));

@@ -399,9 +399,29 @@ export function PlayerBar({
     }
     if (reservedCueId !== undefined && !reservedLayoutReady) {
       // Complete the ordinary band centring before the fold locks its landing.
+      // The slot's own translate transition would otherwise glide the landing
+      // target for 220ms after publishing; snap only this admission move.
+      const frame = frameRef.current;
+      const slot = frame ? findBarSlot(frame) : null;
+      const savedTransition = slot?.style.transition ?? "";
+      if (slot) {
+        slot.style.transition = "none";
+        // Flush before centring so the new --band-centre-shift applies without a
+        // transition, and flush after so its final geometry is committed before
+        // the slot's ordinary transition is restored.
+        void slot.offsetWidth;
+      }
       // Later layout changes still invalidate the target through the normal guard.
-      frameRef.current?.getAnimations?.().forEach((animation) => animation.cancel());
-      centreBandWithHand();
+      try {
+        frame?.getAnimations?.().forEach((animation) => animation.cancel());
+        centreBandWithHand();
+        if (slot) void slot.offsetWidth;
+      } finally {
+        if (slot) {
+          if (savedTransition) slot.style.transition = savedTransition;
+          else slot.style.removeProperty("transition");
+        }
+      }
       publishMomentPhaseBarLayout(playerId, reservedCueId);
     }
   });

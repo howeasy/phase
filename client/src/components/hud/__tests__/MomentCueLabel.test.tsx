@@ -1338,6 +1338,7 @@ describe("badge visibility", () => {
 
       settle();
       expect(label()).toHaveAttribute("data-moment-phase", "label");
+      const cueId = useMomentCues.getState().cues[0]!.id;
       expect(wrapper).toHaveAttribute("data-moment-bar-deferred");
       expect(wrapper).toHaveStyle({ display: "none" });
       move('[data-player-hud="1"] [data-designation="monarch"]', "220 8 24 24");
@@ -1349,7 +1350,9 @@ describe("badge visibility", () => {
       expect(badge).toHaveAttribute("data-moment-pending", "");
       expect(badge.style.opacity).toBe("0");
       const glide = animationOn(emblem())!;
-      const rest = momentRestTarget(1)!;
+      const rest = momentRestTarget(cueId);
+      expect(rest, "the committed cue retains its measured resting position").not.toBeNull();
+      if (!rest) throw new Error("The committed cue did not measure a resting position");
       expect(glide.frames.at(-1)!.transform)
         .toBe(`translate(${232 - rest.x}px, ${20 - rest.y}px) scale(${24 / rest.size})`);
       fireEvent.pointerMove(badge, { pointerType: "mouse" });
@@ -1376,7 +1379,9 @@ describe("badge visibility", () => {
     const badge = document.querySelector<HTMLElement>('[data-designation="monarch"]')!;
     const wrapper = badge.closest<HTMLElement>("[data-moment-badge-slot]")!;
     expect(wrapper).toHaveAttribute("data-moment-bar-deferred");
-    const rest = momentRestTarget(1)!;
+    const rest = momentRestTarget(useMomentCues.getState().cues[0]!.id);
+    expect(rest, "the committed cue measured a resting position before the fold").not.toBeNull();
+    if (!rest) throw new Error("The committed cue did not measure a resting position");
     const middleX = (rest.x + 232) / 2;
     const middleY = (rest.y + 20) / 2;
     el(`<div data-moment-obstacle data-box="${middleX - 16} ${middleY - 12} 32 24"></div>`);
@@ -1985,6 +1990,7 @@ describe("a travelling cue", () => {
     const picture = document.createElement("div");
     picture.setAttribute("data-seat-hold", "");
     const copy = seat.cloneNode(true) as HTMLElement;
+    for (const overlay of copy.querySelectorAll("[data-moment-overlay]")) overlay.remove();
     const copyBadge = copy.querySelector<HTMLElement>('[data-designation="monarch"]')!;
     copyBadge.setAttribute("data-box", "320 8 24 24");
     picture.append(copy);

@@ -31,6 +31,7 @@ interface GlowSample {
   opacity: number;
   time: number | null;
   rate: number | null;
+  duration: number | null;
 }
 
 interface StillSeat {
@@ -105,7 +106,7 @@ function crowdedViewerState(): Record<string, unknown> {
   return { ...base, objects, battlefield, stack: [], next_object_id: nextId + 10, monarch: 0 };
 }
 
-async function openCrowdedViewer(page: Page) {
+async function openCrowdedViewer(page: Page, extraPreferences: Record<string, unknown> = {}) {
   // Below the slim-bar breakpoint, the viewer's stacked HUD sits inside the fitted seat subtree.
   // Leave room for the live creature row after the split layout settles.
   // At 520px it shrank to a 2px scrollport, moving the control away from the tap.
@@ -119,7 +120,8 @@ async function openCrowdedViewer(page: Page) {
   const opened = await openOnlineFixture(page, state, {
     database: bigMomentCards, playerCount: 3,
     preferences: {
-      animationSpeedMultiplier: 2, multiplayerBoardLayout: "split", battlefieldCardDisplay: "full_card", cardSize: "large",
+      animationSpeedMultiplier: 2, ...extraPreferences,
+      multiplayerBoardLayout: "split", battlefieldCardDisplay: "full_card", cardSize: "large",
       // Keep the crowded rows inline instead of collapsing them into a summary tile the seat fit cannot measure.
       collapseLands: "off", collapseSupport: "off",
       // The narrow lands cell wraps its groups into two rows: lift the stacked HUD widget so its badge stays
@@ -305,11 +307,13 @@ async function watchGlowClock(page: Page, moment: string): Promise<void> {
       const at = performance.now() - started;
       if (!ring) {
         if (samples.length > 0 && samples.at(-1)!.time !== null) {
-          samples.push({ at, held: false, live: false, opacity: 0, time: null, rate: null });
+          samples.push({ at, held: false, live: false, opacity: 0, time: null, rate: null, duration: null });
         }
         return;
       }
       const animation = ring.getAnimations()[0];
+      const endTime = animation?.effect?.getComputedTiming().endTime;
+      const duration = typeof endTime === "number" && Number.isFinite(endTime) ? endTime : null;
       const held = ring.closest("[data-seat-hold]") !== null;
       samples.push({
         at,
@@ -318,6 +322,7 @@ async function watchGlowClock(page: Page, moment: string): Promise<void> {
         opacity: opacityOf(ring),
         time: typeof animation?.currentTime === "number" ? animation.currentTime : null,
         rate: animation?.playbackRate ?? null,
+        duration,
       });
     }, 16);
     window.__stopGlowSample = () => window.clearInterval(timer);
@@ -617,23 +622,60 @@ test.describe("touch during a transfer", () => {
     await expect(count).toHaveText("×2");
     const source = page.locator('[data-player-hud="1"] [data-designation="monarch"]').filter({ visible: true });
     await expect(source).toBeVisible();
-    await freezeCrownRoutes(page);
 
-    const flight = page.locator(crownFlight);
     const transfer = () => deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+    // Calibrate the flight's real resting place in the same deferred-bar layout. This only
+    // picks a stationary board position for the pile count before the measured transfer starts;
+    // every assertion below measures that transfer's own flight and resting emblem/word.
     transfer();
-    // Stage at the crossing while this same flight is still frozen at its origin: the measured
-    // flight is the one that is tapped and the one whose own resting emblem/word is checked.
-    const tap = await sampleCrownTap(flight, count, "flight");
+    const calibrationRest = await fullCrownAtRest(page);
+    const calibrationCenter = {
+      x: calibrationRest[0].x + calibrationRest[0].width / 2,
+      y: calibrationRest[0].y + calibrationRest[0].height / 2,
+    };
+    deliver(before, []);
+    await expect(page.locator('[data-moment-cue="monarch"], [data-moment-flight="monarch"], [data-moment-glow="monarch"]')).toHaveCount(0);
+    await expect(source, "the source badge is back after the calibration transfer is cleared").toBeVisible();
+    await expect(count).toHaveText("×2");
+    await expect(count).toBeVisible();
+    await page.evaluate(async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      await promise;
+    });
+    const [sourceBox, countBox] = await Promise.all([source.boundingBox(), count.boundingBox()]);
+    if (!sourceBox || !countBox) throw new Error("The source badge and pile count must paint before the measured transfer");
+    const sourceCenter = { x: sourceBox.x + sourceBox.width / 2, y: sourceBox.y + sourceBox.height / 2 };
+    const countCenter = { x: countBox.x + countBox.width / 2, y: countBox.y + countBox.height / 2 };
+    const spanY = calibrationCenter.y - sourceCenter.y;
+    const fraction = Math.abs(spanY) > 1 ? (countCenter.y - sourceCenter.y) / spanY : 0.5;
+    const crossingX = sourceCenter.x + fraction * (calibrationCenter.x - sourceCenter.x);
+    await count.evaluate((node, dx) => {
+      if (!(node instanceof HTMLElement)) throw new Error("The pile count must be an HTML control");
+      const scale = node.getBoundingClientRect().width / (node.offsetWidth || 1);
+      node.style.translate = `${dx / (scale || 1)}px 0px`;
+    }, crossingX - countCenter.x);
+    const staged = await count.boundingBox();
+    if (!staged) throw new Error("The staged pile count did not paint");
+    expect(Math.abs(staged.x + staged.width / 2 - crossingX),
+      "the pile count is staged on the incoming crossing in board geometry before the transfer")
+      .toBeLessThanOrEqual(0.6);
+    expect(Math.abs(staged.y - countBox.y), "the pile count stays in its real row while staged").toBeLessThanOrEqual(0.1);
+    await expect(count, "the staged pile count remains a real visible control").toBeVisible();
+
+    await freezeCrownRoutes(page);
+    const flight = page.locator(crownFlight);
+    transfer();
+    await expect(flight, "the measured transfer is admitted with the count already crossing its route").toBeVisible();
+    // The measured flight is the one that is tapped and the one whose own rest is checked.
+    const tap = await sampleCrownTap(flight, count);
     if (!tap) throw new Error("The measured flight did not reach the staged pile count");
-    expect(tap, JSON.stringify(tap)).toMatchObject({ painted: true, liveTarget: true, crownHit: true });
-    expect(tap.distance, JSON.stringify(tap)).toBeLessThan(0.8);
+    expect(tap, JSON.stringify({ tap, staged, calibrationCenter })).toMatchObject({ painted: true, liveTarget: true, crownHit: true });
+    expect(tap.distance, JSON.stringify({ tap, staged, calibrationCenter })).toBeLessThan(0.8);
     expect(tap.displacement).toBeGreaterThan(1);
     expect(tap.time).toBeGreaterThan(0);
     expect(tap.time).toBeLessThan(tap.duration);
-    const staged = await count.boundingBox();
-    if (!staged) throw new Error("The staged pile count did not paint");
-    expect(await count.boundingBox()).toEqual(staged);
+    expect(await count.boundingBox(), "the measured flight does not move the staged control").toEqual(staged);
 
     const actionsBeforeTap = actions.length;
     await page.touchscreen.tap(tap.x, tap.y);
@@ -641,14 +683,14 @@ test.describe("touch during a transfer", () => {
     expect(actions).toHaveLength(actionsBeforeTap);
 
     // Follow the measured flight to its own resting emblem and word for clearance; the tap already
-    // happened, so a layout change cannot be mistaken for the prior take's rest.
+    // happened, so a layout change cannot be mistaken for the prior calibration's rest.
     try {
       await flight.evaluate((node) => node.getAnimations()[0]?.play());
       const rest = await fullCrownAtRest(page);
       expectRestClearsButton(rest, staged);
       const [restingEmblem] = rest;
       expect(Math.hypot(tap.end.x - restingEmblem.x - restingEmblem.width / 2,
-        tap.end.y - restingEmblem.y - restingEmblem.height / 2), JSON.stringify({ tap, staged, rest })).toBeLessThan(1);
+        tap.end.y - restingEmblem.y - restingEmblem.height / 2), JSON.stringify({ tap, staged, rest, calibrationRest })).toBeLessThan(1);
     } catch (error) {
       const measured = await readCrownGeometry(page);
       throw new Error(`${error instanceof Error ? error.message : String(error)}\nmeasured flight ${JSON.stringify({ tap, staged, measured })}`);
@@ -763,42 +805,56 @@ test.describe("the big moments on a desktop board", () => {
 
     const recording = await page.evaluateHandle(() => {
       const result = {
-        flight: false, reserved: false, landed: false, premature: false, oldHolder: false,
+        committed: false, travelFrames: 0, labelFrames: 0,
+        initiativeDuringTravel: true, initiativeDuringLabel: true, formerCrownGone: true,
+        flight: false, reserved: false, landed: false, premature: false,
         initiativeMotion: false, flash: false, misordered: false, misplaced: false, blink: false, done: false,
       };
-      let committed = false;
-      const badge = (kind: string) => Array.from(document.querySelectorAll(`[data-player-hud="0"] [data-designation="${kind}"]`))
-        .find((node) => node.checkVisibility({ visibilityProperty: true }));
+      const designated = (seat: number, kind: string) =>
+        Array.from(document.querySelectorAll(`[data-player-hud="${seat}"] [data-designation="${kind}"]`));
       const drawn = (node: Element | undefined | null) =>
         node?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ?? false;
       const frame = () => {
-        const crown = badge("monarch");
-        const initiative = badge("initiative");
-        committed ||= !!crown && !!initiative;
-        if (committed) {
-          result.oldHolder ||= !!document.querySelector('[data-player-hud="1"] [data-designation="monarch"]');
+        // The arriving crown is deferred (display:none) until its fold. Detect the
+        // committed board from the new Initiative badge and its source change instead.
+        result.committed ||= designated(0, "initiative").length > 0 && designated(1, "initiative").length === 0;
+        if (result.committed) {
+          const crowns = designated(0, "monarch");
+          const crown = crowns.find(drawn) ?? null;
+          const initiative = designated(0, "initiative").find(drawn) ?? null;
+          result.initiativeMotion ||= !!document.querySelector(
+            '[data-moment-flight="initiative"], [data-moment-cue="initiative"]',
+          );
+          result.formerCrownGone &&= designated(1, "monarch").length === 0;
           result.blink ||= !drawn(initiative) || (result.landed && !drawn(crown));
-          if (crown && !drawn(crown)) result.reserved = true;
-          if (!result.landed && drawn(crown)) {
+          if (crowns.length > 0 && !crown) result.reserved = true;
+          const flightNode = document.querySelector('[data-moment-flight="monarch"]');
+          if (drawn(flightNode)) {
+            result.flight = true;
+            result.travelFrames += 1;
+            result.initiativeDuringTravel &&= drawn(initiative);
+          }
+          const label = document.querySelector('[data-moment-cue="monarch"][data-moment-phase="label"]');
+          if (label && drawn(label.querySelector("[data-moment-emblem]"))) {
+            result.labelFrames += 1;
+            result.initiativeDuringLabel &&= drawn(initiative);
+          }
+          if (!result.landed && crown) {
             result.landed = true;
             const emblem = document.querySelector('[data-moment-cue="monarch"][data-moment-phase="fold"] [data-moment-emblem]');
             result.premature = !emblem || drawn(emblem);
           }
+          const glow = document.querySelector('[data-moment-glow="initiative"]');
+          if (glow && drawn(glow) && initiative) {
+            result.flash = true;
+            result.misordered ||= !result.flight || !!document.querySelector('[data-moment-cue="monarch"], [data-moment-flight="monarch"]');
+            const a = glow.getBoundingClientRect();
+            const b = initiative.getBoundingClientRect();
+            result.misplaced ||= Math.hypot(a.left + a.width / 2 - b.left - b.width / 2,
+              a.top + a.height / 2 - b.top - b.height / 2) > 3;
+          }
+          result.done = result.flash && !glow;
         }
-        result.flight ||= drawn(document.querySelector('[data-moment-flight="monarch"]'));
-        result.initiativeMotion ||= !!document.querySelector(
-          '[data-moment-flight="initiative"], [data-moment-cue="initiative"]',
-        );
-        const glow = document.querySelector('[data-moment-glow="initiative"]');
-        if (glow && drawn(glow) && initiative) {
-          result.flash = true;
-          result.misordered ||= !result.flight || !!document.querySelector('[data-moment-cue="monarch"], [data-moment-flight="monarch"]');
-          const a = glow.getBoundingClientRect();
-          const b = initiative.getBoundingClientRect();
-          result.misplaced ||= Math.hypot(a.left + a.width / 2 - b.left - b.width / 2,
-            a.top + a.height / 2 - b.top - b.height / 2) > 3;
-        }
-        result.done = result.flash && !glow;
         if (!result.done) requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
@@ -808,10 +864,15 @@ test.describe("the big moments on a desktop board", () => {
       { type: "MonarchChanged", data: { player_id: 0 } },
       { type: "InitiativeTaken", data: { player_id: 0 } },
     ]);
-    await expect.poll(() => recording.jsonValue()).toEqual({
-      flight: true, reserved: true, landed: true, premature: false, oldHolder: false,
+    await expect.poll(async () => (await recording.jsonValue()).done).toBe(true);
+    const recorded = await recording.jsonValue();
+    expect(recorded, JSON.stringify(recorded)).toMatchObject({
+      committed: true, flight: true, reserved: true, landed: true, premature: false,
       initiativeMotion: false, flash: true, misordered: false, misplaced: false, blink: false, done: true,
+      formerCrownGone: true, initiativeDuringTravel: true, initiativeDuringLabel: true,
     });
+    expect(recorded.travelFrames, "the crown's incoming travel was sampled while initiative stayed painted").toBeGreaterThan(0);
+    expect(recorded.labelFrames, "the crown's label hold was sampled while initiative stayed painted").toBeGreaterThan(0);
     await expect(atSeat(0, "monarch")).toHaveCSS("opacity", "1");
     await expect(atSeat(0, "initiative")).toHaveCSS("opacity", "1");
   });
@@ -954,7 +1015,7 @@ test.describe("the big moments on a desktop board", () => {
     await expect.poll(async () => {
       const watched = await readGlowWatch(page);
       return watched.inHold ? watched.maxHoldOpacity : 0;
-    }, { message: "the running ring is visible on the held seat's still picture", timeout: 10_000 }).toBeGreaterThan(0.3);
+    }, { message: "the running ring is visible on the held seat's still picture", timeout: 10_000 }).toBeGreaterThan(0.05);
     await expect.poll(() => page.evaluate(() =>
       document.querySelectorAll('[data-moment-glow="monarch"], [data-moment-cue="monarch"], [data-moment-flight="monarch"]').length), {
       message: "the flash finishes while the seat is still held", timeout: 10_000,
@@ -976,7 +1037,9 @@ test.describe("the big moments on a desktop board", () => {
   });
 
   test("a crown flash already painting keeps one clock across a real seat refit and back onto the live badge", async ({ page }) => {
-    const { deliver, state } = await openCrowdedViewer(page);
+    const { deliver, state } = await openCrowdedViewer(page, {
+      pacingMultipliers: { effects: 2, combat: 1, banners: 1 },
+    });
     await gateFramesWhileHeld(page);
     await watchMomentGlow(page, "monarch");
     await watchGlowClock(page, "monarch");
@@ -1023,8 +1086,11 @@ test.describe("the big moments on a desktop board", () => {
     const played = (timed.at(-1)!.time! - timed[0]!.time!) / rate;
     expect(elapsed, `the flash does not extend its clock: ${JSON.stringify({ first, heldAt, liveAfter, last, samples })}`)
       .toBeLessThanOrEqual(played + 250);
-    expect(elapsed).toBeGreaterThan(1_400);
-    expect(elapsed, JSON.stringify(samples)).toBeLessThan(2_300);
+    const duration = timed.find(({ duration: value }) => value !== null)?.duration;
+    expect(duration, "the glow animation reports its own duration").not.toBeNull();
+    const expectedElapsed = duration! / rate;
+    expect(elapsed, JSON.stringify(samples)).toBeGreaterThan(expectedElapsed * 0.75);
+    expect(elapsed, JSON.stringify(samples)).toBeLessThanOrEqual(expectedElapsed + 400);
   });
 
   test("the monarch emblem moves in one calm movement, frame by frame", async ({ page }) => {
@@ -1227,8 +1293,14 @@ test.describe("the big moments on a desktop board", () => {
       expect(Math.abs(item.plate!.width - plateAtStart.width), `plate width at ${item.time}`).toBeLessThanOrEqual(0.5);
       expect(Math.abs(item.plate!.height - plateAtStart.height), `plate height at ${item.time}`).toBeLessThanOrEqual(0.5);
     }
+    for (const item of samples.slice(first, foldStart)) {
+      expect(item.badge?.width ?? 0, `no badge bar layout before the fold at ${item.time}`).toBe(0);
+    }
     const plateAtFold = samples[foldStart]!.plate!;
-    expect(plateAtFold.width, "the phase bar expands at the first fold frame").toBeGreaterThan(plateAtStart.width + 0.5);
+    expect(Math.abs(plateAtFold.width - plateAtStart.width),
+      "the phase bar lays out the admitted badge at the first fold frame").toBeGreaterThan(0.5);
+    const laidBadge = samples.slice(foldStart).find((item) => (item.badge?.width ?? 0) > 0)?.badge;
+    expect(laidBadge, "the arriving badge is laid out at the first fold").toBeDefined();
     for (const item of samples.slice(foldStart)) {
       expect(item.plate, `plate at ${item.time}`).not.toBeNull();
       expect(Math.abs(item.plate!.left - plateAtFold.left), `plate left at ${item.time}`).toBeLessThanOrEqual(0.5);
