@@ -69,7 +69,7 @@ describe("useZoneCollapse", () => {
     rerender({ count: 7, splitOverview: false });
     expect(result.current).toEqual({ threshold: 8, collapsed: false });
 
-    rerender({ count: 9 });
+    rerender({ count: 9, splitOverview: false });
     expect(result.current.collapsed).toBe(true);
     rerender({ count: 7, splitOverview: true });
     expect(result.current).toEqual({ threshold: 4, collapsed: true });
