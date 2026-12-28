@@ -351,11 +351,16 @@ function isDocumentHidden(): boolean {
   return typeof document !== "undefined" && document.hidden;
 }
 
+/** Exact arrival identity without retaining the replaced board of every merged update. */
+const queuedArrivalsByBoard = new WeakMap<EngineSnapshot, WeakSet<UpdateArrival>>();
+
 /**
  * Bind only designations to the first commit of this board. An ordered host
  * may read past its own action and several AI publications. Otherwise the
  * exact cached frame speaks for itself, not for the reply that released the
- * command. History and general presentation still belong to the queue.
+ * command. Each arrival keeps its own board identity after a merge replaces
+ * the entry's winning snapshot. History and general presentation still belong
+ * to the queue.
  */
 function advancedMomentReceipt(
   snapshot: EngineSnapshot,
@@ -363,6 +368,8 @@ function advancedMomentReceipt(
   own: EventArrival,
   host: boolean,
 ): AdvancedMomentReceipt | undefined {
+  const exactArrivals = host ? undefined : queuedArrivalsByBoard.get(snapshot);
+  if (!host && !exactArrivals) return;
   type Eligibility = Map<GameEvent, boolean>;
   const add = (moments: Eligibility | undefined, arrival: EventArrival, animate: boolean): Eligibility | undefined => {
     if (arrival.stale) return moments;
@@ -375,10 +382,16 @@ function advancedMomentReceipt(
   };
   let moments = host ? add(undefined, own, true) : undefined;
   for (const entry of pendingQueue) {
-    if (entry.kind !== "remote" || (host ? entry.snapshot.seq > snapshot.seq : entry.snapshot !== snapshot)) continue;
+    if (entry.kind !== "remote") continue;
+    // A merge marks the whole entry quiet, even for an arrival queued before it.
     const mayAnimate = !entry.hiddenAtArrival && !entry.merged;
     for (const arrival of entry.arrivals) {
-      if (arrival.seq < floor || (host ? arrival.seq > snapshot.seq : arrival.seq !== snapshot.seq)
+      // Judge every arrival by its own board and revision: the entry's winning
+      // snapshot may have been replaced by a later update not on this board.
+      const withinBoard = host
+        ? arrival.seq <= snapshot.seq
+        : arrival.seq === snapshot.seq && exactArrivals?.has(arrival);
+      if (arrival.seq < floor || !withinBoard
         || arrival.events === own.events || isDeliveryRecorded(arrival)) continue;
       moments = add(moments, arrival, mayAnimate && arrival.owesCues && !animatedBatches.has(arrival.events));
     }
@@ -2162,6 +2175,9 @@ function enqueueRemoteUpdate(
   arrival: UpdateArrival,
   rewindPublication: RewindPublication | undefined,
 ): Promise<void> {
+  let arrivals = queuedArrivalsByBoard.get(snapshot);
+  if (!arrivals) queuedArrivalsByBoard.set(snapshot, arrivals = new WeakSet());
+  arrivals.add(arrival);
   return new Promise<void>((resolve, reject) => {
     const last = pendingQueue[pendingQueue.length - 1];
     const hiddenAtArrival = isDocumentHidden();

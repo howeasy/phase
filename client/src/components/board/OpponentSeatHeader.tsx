@@ -200,6 +200,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
           <div className="flex min-w-0 flex-col items-stretch">
           <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
           <span
+            data-hud-name=""
             className={`min-w-0 truncate text-center font-bold uppercase tracking-[0.16em] ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}
             title={label}
             style={{ color: showTurnFill ? "#f8fafc" : seatColor }}

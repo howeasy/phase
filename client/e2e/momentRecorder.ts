@@ -268,9 +268,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const badgeSelector = `[data-designation="${spec.designation}"]`;
       const control = "button, a[href], [role='button'], [role='slider'], input, select";
       const boardControls = `${control}, [data-flex-splitter], [data-hand-raise-target], [data-moment-obstacle], [data-life-total], [data-testid^='horde-clock-']`;
-      const desktopControls = `${boardControls}, [data-hud-name-row] > span[title], [data-opponent-tab-name], .two-mains-who, [data-two-mains], [data-player-bar-slot]`;
+      const name = "[data-hud-name-row] > span[title], [data-opponent-tab-name], [data-hud-name], .two-mains-who";
+      const desktopControls = `${boardControls}, ${name}, [data-two-mains], [data-player-bar-slot]`;
       const life = "[data-life-total], [data-testid^='horde-clock-']";
-      const name = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-mains-who";
       const docked = "[data-two-mains], [data-player-bar-slot]";
       let seat: FoldGate["seat"] = null;
       let seatElement: HTMLElement | null = null;

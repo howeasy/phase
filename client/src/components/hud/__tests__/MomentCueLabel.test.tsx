@@ -677,7 +677,7 @@ describe("the big emblem", () => {
     useGameStore.setState({ gameState: gameStateFactory.withPlayers(...seats).build() });
     const name = seats.length === 2
       ? '<div data-hud-name-row><span title="Opponent" data-box="343 45 60 34">Opponent</span></div>'
-      : '<span title="Opponent" data-box="343 45 60 34">Opponent</span>';
+      : '<span data-hud-name title="Opponent" data-box="343 45 60 34">Opponent</span>';
     el(`<div data-player-hud="${slot}" data-box="250 25 200 58">
       ${name}
       <span data-life-total="${slot}" data-box="320 55 27 25">20</span>
@@ -2233,6 +2233,7 @@ describe("big emblem placement", () => {
   it.each([
     { text: "life", markup: '<span data-life-total="0" data-box="80 140 40 24">20</span>', phone: true },
     { text: "name", markup: '<div data-hud-name-row><span title="You" data-box="80 140 40 24">You</span></div>', phone: false },
+    { text: "split name", markup: '<span data-hud-name title="Opponent" data-box="80 140 40 24">Opponent</span>', phone: false },
   ])("reserves the held HUD's $text ink without blocking its own badge route", ({ markup, phone }) => {
     const live = el(`<div data-player-hud="0">${markup}</div>`);
     const picture = el('<div data-seat-hold></div>');
@@ -2244,6 +2245,7 @@ describe("big emblem placement", () => {
       node.removeAttribute("data-player-hud");
       node.removeAttribute("data-life-total");
       node.removeAttribute("data-hud-name-row");
+      node.removeAttribute("data-hud-name");
     });
     live.style.opacity = "0";
     live.replaceChildren();
@@ -2622,6 +2624,20 @@ describe("a label in every host that draws a seat", () => {
     expect(placed, `${slot} placed its label`).not.toBeNull();
     expect(placed).toHaveAttribute("data-form", "big");
     expect(placed!.style.visibility, "visible once placed").not.toBe("hidden");
+  });
+
+  it("keeps the split header's name in the desktop keep-outs and out of another seat's route", () => {
+    useGameStore.setState({ gameState: seatsState(4) });
+    render(<OpponentSeatHeader playerId={1} />);
+    const name = document.querySelector<HTMLElement>('[data-player-hud="1"] span.truncate[title]');
+    expect(name, "the actual split header draws a name").not.toBeNull();
+    name!.setAttribute("data-box", "80 140 40 24");
+    expect(momentKeepsOut()).toEqual([new DOMRect(80, 140, 40, 24)]);
+    expect(boardControlsClear({ left: 80, top: 140, width: 40, height: 24 }, false)).toBe(false);
+    const badge = { x: 100, y: 20, size: 24 };
+    const rest = { x: 100, y: 300, size: 60 };
+    expect(momentRouteClears(badge, rest, 2, false), "a different seat's route must clear the split header name").toBe(false);
+    expect(momentRouteClears(badge, rest, 1, false), "passive text on the badge's own header does not block transit").toBe(true);
   });
 
   it("hands the landed emblem to the badge when TargetSelection opens during the tail", async () => {

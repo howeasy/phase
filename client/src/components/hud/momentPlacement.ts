@@ -48,9 +48,9 @@ interface BigLayout {
 const LIFE = "[data-life-total], [data-testid^='horde-clock-']";
 const NAME_ROW = "[data-hud-name-row]";
 const NAME_TEXT = "span[title]";
-const TAB_NAME = "[data-opponent-tab-name]";
-/** A seat's name in the HUD plate or opponent tab, or the bar's turn owner. */
-const NAME = `${NAME_ROW} > ${NAME_TEXT}, ${TAB_NAME}, .two-mains-who`;
+const HEADER_NAMES = "[data-opponent-tab-name], [data-hud-name]";
+/** A seat's name in the HUD plate, split header or opponent tab, or the bar's turn owner. */
+const NAME = `${NAME_ROW} > ${NAME_TEXT}, ${HEADER_NAMES}, .two-mains-who`;
 /** The docked bar: its own box, so the big emblem rests beside or above it, never on it. */
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
 // The rail, stack, drawers and dialogs already paint above the cue. Only the grid is below it.
@@ -121,7 +121,7 @@ function drawnBoxes(
   // passive HUD text whose data identity disappeared; never resurrect a live control.
   for (const seat of coveredSeats()) {
     if (!grid.contains(seat.picture)) continue;
-    for (const { copy } of findPictured(seat, recoverHud === "life" ? LIFE : `${LIFE}, ${TAB_NAME}`)) {
+    for (const { copy } of findPictured(seat, recoverHud === "life" ? LIFE : `${LIFE}, ${HEADER_NAMES}`)) {
       collect(copy, "life-or-name");
     }
     if (recoverHud === "life-and-name") {

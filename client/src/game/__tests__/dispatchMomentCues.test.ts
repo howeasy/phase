@@ -2,8 +2,9 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { createElement, Fragment } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
+import type { EngineSnapshot, GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
 import { nextSnapshotSeq } from "../../adapter/types.ts";
+import { director } from "../../animation/director.ts";
 import { startMomentCues, useMomentCues, type MomentCue } from "../../animation/momentCues.ts";
 import { placeCueLabel, startTestCueRenderer } from "../../animation/__tests__/momentCueTestRenderer.ts";
 import { useAnimationStore } from "../../stores/animationStore.ts";
@@ -190,6 +191,101 @@ describe("a live change", () => {
       expect(within(screen.getByRole("status")).queryAllByText("Ada is now the monarch."), "live news is independent of animation")
         .toHaveLength(announcements);
     } finally {
+      unsubscribe();
+      hidden.mockRestore();
+      useMultiplayerStore.setState({ playerNames });
+    }
+  });
+
+  it.each([
+    { provenance: "ordered host", host: true, exact: true },
+    { provenance: "guest's exact frame", host: false, exact: true },
+    { provenance: "guest's different frame at the same sequence", host: false, exact: false },
+  ])("respects the merged $provenance designation's own arrival", async ({ host, exact }) => {
+    const { playerNames } = useMultiplayerStore.getState();
+    useMultiplayerStore.setState({ playerNames: new Map([[2, "Ada"]]) });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const ran = new Set<number>();
+    const unsubscribe = useMomentCues.subscribe(({ cues }) => {
+      for (const cue of cues) if (cue.running && cue.moment === "monarch" && cue.slot === 2) ran.add(cue.id);
+    });
+    const before = useGameStore.getState().gameState;
+    const floor = useGameStore.getState().lastCommittedSeq;
+    const after = board(2);
+    const event: GameEvent = { type: "MonarchChanged", data: { player_id: 2 } };
+    const life = (): GameEvent[] => [{ type: "LifeChanged", data: { player_id: 0, amount: -1 } }];
+    const laterEvents = life();
+    const queued: Promise<void>[] = [];
+    const frames: { shown?: EngineSnapshot } = {};
+    let laterSeq = 0;
+    let didEnterPlayback!: (seq: number) => void;
+    const enteringPlayback = new Promise<number>((resolve) => { didEnterPlayback = resolve; });
+    let finishPlayback!: () => void;
+    const blockedPlayback = new Promise<void>((resolve) => { finishPlayback = resolve; });
+    const play = vi.spyOn(director, "play").mockResolvedValue(undefined).mockImplementationOnce(({ snapshotSeq }) => {
+      didEnterPlayback(snapshotSeq);
+      return blockedPlayback;
+    });
+    const announcedAt: number[] = [];
+    const unsubscribeCommits = useGameStore.subscribe((next, previous) => {
+      if (next.engineCommitEpoch === previous.engineCommitEpoch) return;
+      if (next.advancedMoments?.announced.includes(event)) announcedAt.push(next.lastCommittedSeq);
+    });
+    const adapter = buildEngineAdapterMock(after, {
+      queuedMomentPublication: host ? "ordered-authority" : undefined,
+      submitAction: async () => {
+        // Fill the animated backlog so the next two nonpriority arrivals share a quiet entry.
+        for (let index = 0; index < 4; index++) queued.push(remote(board(1), life()));
+        const shown = { state: after, legalResult: buildLegalActionsResult(), seq: nextSnapshotSeq() };
+        frames.shown = shown;
+        queued.push(processRemoteUpdate(shown, [event], []));
+        return { events: life(), delivery: "advanced" };
+      },
+      getSnapshot: async () => {
+        const shown = frames.shown;
+        if (!shown) throw new Error("the designation frame was not queued");
+        return exact ? shown : { ...shown };
+      },
+    });
+    useGameStore.setState({
+      adapter, gameMode: host ? "p2p-host" : "draft-match", aiSeatIds: host ? [2] : [], waitingFor: null,
+    });
+    try {
+      render(createElement(Fragment, null, createElement(OpponentSeatHeader, { playerId: 2 }), createElement(MomentAnnouncer)));
+      expect(screen.queryByRole("img", { name: "Monarch" })).not.toBeInTheDocument();
+      await act(async () => {
+        const dispatched = dispatchActionWithOutcome({ type: "PassPriority" }, 0);
+        expect(await enteringPlayback, "the command has captured the earlier board and entered playback").toBe(frames.shown?.seq);
+        expect(useGameStore.getState().gameState, "the captured board is still uncommitted").toBe(before);
+        laterSeq = nextSnapshotSeq();
+        queued.push(processRemoteUpdate(
+          { state: after, legalResult: buildLegalActionsResult(), seq: laterSeq }, laterEvents, [],
+        ));
+        finishPlayback();
+        await expect(dispatched).resolves.toEqual({
+          status: "superseded", cause: "later-board",
+        });
+        await Promise.all(queued);
+      });
+      const shown = frames.shown!;
+      expect(shown.seq, "the designation frame is above the committed floor").toBeGreaterThan(floor);
+      expect(laterSeq, "a later update owns the merged entry's winning snapshot").toBeGreaterThan(shown.seq);
+      expect(useGameStore.getState().lastCommittedSeq, "the merged tail's newer board still commits").toBe(laterSeq);
+      expect(useGameStore.getState().gameState).toBe(after);
+      expect(useGameStore.getState().eventHistory.filter((item) => item === event), "history keeps the retained event once").toEqual([event]);
+      expect(useGameStore.getState().eventHistory.filter((item) => item === laterEvents[0]), "history also keeps the later arrival once")
+        .toEqual(laterEvents);
+      expect(ran.size, "the merged entry stays quiet").toBe(0);
+      expect(announcedAt, "news belongs to the older board's actual commit when its provenance matches").toEqual(exact ? [shown.seq] : []);
+      const badge = screen.getByRole("img", { name: "Monarch" });
+      expect(badge).toHaveAttribute("data-designation", "monarch");
+      expect(badge, "a quiet change has no visual reservation").toBeVisible();
+      expect(within(screen.getByRole("status")).queryAllByText("Ada is now the monarch."), "the retained arrival is news")
+        .toHaveLength(exact ? 1 : 0);
+    } finally {
+      finishPlayback();
+      play.mockRestore();
+      unsubscribeCommits();
       unsubscribe();
       hidden.mockRestore();
       useMultiplayerStore.setState({ playerNames });
