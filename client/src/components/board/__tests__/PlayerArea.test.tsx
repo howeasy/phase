@@ -13,7 +13,7 @@ import {
   buildFormatConfig,
   buildGameState,
   buildPlayer,
-  buildPlayers,
+  gameStateFactory,
 } from "../../../test/factories/gameStateFactory.ts";
 import { GameBoard } from "../GameBoard.tsx";
 import { PlayerArea } from "../PlayerArea.tsx";
@@ -97,14 +97,11 @@ describe("PlayerArea", () => {
     stubFinePointer();
     const ownSupport = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
     const opponentSupport = gameObjectFactory.artifact().named("Arcane Signet").onBattlefield().ownedBy(1).withId(8).build();
-    const state = buildGameState({
-      players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
-      objects: buildObjectMap(ownSupport, opponentSupport),
-      battlefield: [ownSupport.id, opponentSupport.id],
-      next_object_id: 9,
-      active_player: 1,
-      turn_decision_controller: null,
-    });
+    const state = gameStateFactory
+      .withPlayers({ id: 0, life: 40 }, { id: 1, life: 40 })
+      .withObjects(ownSupport, opponentSupport)
+      .params({ active_player: 1, turn_decision_controller: null })
+      .build();
     const previous = useGameStore.getState();
     useGameStore.setState({
       gameMode: "ai",
@@ -158,15 +155,11 @@ describe("PlayerArea", () => {
     stubFinePointer();
     const playerOneSupport = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(1).withId(7).build();
     const playerZeroSupport = gameObjectFactory.artifact().named("Arcane Signet").onBattlefield().ownedBy(0).withId(8).build();
-    const state = buildGameState({
-      players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
-      objects: buildObjectMap(playerZeroSupport, playerOneSupport),
-      battlefield: [playerOneSupport.id, playerZeroSupport.id],
-      next_object_id: 9,
-      active_player: 0,
-      priority_player: 0,
-      turn_decision_controller: null,
-    });
+    const state = gameStateFactory
+      .withPlayers({ id: 0, life: 40 }, { id: 1, life: 40 })
+      .withObjects(playerOneSupport, playerZeroSupport)
+      .params({ active_player: 0, priority_player: 0, turn_decision_controller: null })
+      .build();
     const previousGame = useGameStore.getState();
     const previousActivePlayerId = useMultiplayerStore.getState().activePlayerId;
     const previousIsSpectator = useMultiplayerStore.getState().isSpectator;
@@ -224,14 +217,12 @@ describe("PlayerArea", () => {
     stubFinePointer();
     const solRing = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
     const arcaneSignet = gameObjectFactory.artifact().named("Arcane Signet").onBattlefield().ownedBy(1).withId(8).build();
-    const state = buildGameState({
-      players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
-      objects: buildObjectMap(solRing, arcaneSignet),
-      battlefield: [solRing.id, arcaneSignet.id],
-      next_object_id: 9,
-      active_player: 1,
-      waiting_for: { type: "GameOver", data: { winner: 0 } },
-    });
+    const state = gameStateFactory
+      .withPlayers({ id: 0, life: 40 }, { id: 1, life: 40 })
+      .withObjects(solRing, arcaneSignet)
+      .params({ active_player: 1 })
+      .gameOver(0)
+      .build();
     const previousGame = useGameStore.getState();
     const previousActivePlayerId = useMultiplayerStore.getState().activePlayerId;
     const previousIsSpectator = useMultiplayerStore.getState().isSpectator;
@@ -281,12 +272,10 @@ describe("PlayerArea", () => {
   ] as const)("keeps the base support size for the $viewer view on a fine pointer", ({ gameMode, playerId, mode }) => {
     stubFinePointer();
     const support = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(playerId).withId(7).build();
-    const state = buildGameState({
-      players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
-      objects: buildObjectMap(support),
-      battlefield: [support.id],
-      next_object_id: 8,
-    });
+    const state = gameStateFactory
+      .withPlayers({ id: 0, life: 40 }, { id: 1, life: 40 })
+      .withObjects(support)
+      .build();
     const previous = useGameStore.getState();
     useGameStore.setState({ gameMode, gameState: state, waitingFor: state.waiting_for, legalActions: [], spellCosts: {} });
     try {

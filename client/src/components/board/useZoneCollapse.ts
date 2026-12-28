@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useState } from "react";
 
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
@@ -32,6 +32,42 @@ function exceedsWithHysteresis(
 export interface ZoneCollapseDecision {
   threshold: number;
   collapsed: boolean;
+}
+
+interface ZoneCollapseHistory {
+  rowKey: string;
+  threshold: number;
+  collapsed: boolean;
+}
+
+function nextCollapseHistory(
+  previous: ZoneCollapseHistory | null,
+  rowKey: string | null,
+  threshold: number,
+  groupCount: number,
+  collapseMode: ZoneCollapseMode,
+): ZoneCollapseHistory | null {
+  if (rowKey === null) return null;
+  const collapsed = collapseMode === "on" || (
+    collapseMode === "auto" && exceedsWithHysteresis(
+      previous?.collapsed ?? false,
+      groupCount,
+      threshold,
+      previous?.threshold !== threshold,
+    )
+  );
+  return { rowKey, threshold, collapsed };
+}
+
+function sameCollapseHistory(
+  a: ZoneCollapseHistory | null,
+  b: ZoneCollapseHistory | null,
+): boolean {
+  if (a === b) return true;
+  return a !== null && b !== null
+    && a.rowKey === b.rowKey
+    && a.threshold === b.threshold
+    && a.collapsed === b.collapsed;
 }
 
 /**
@@ -69,22 +105,16 @@ export function useZoneCollapse(
   // re-expands only after the count falls back under the bound by
   // COLLAPSE_HYSTERESIS_GROUPS. A bound change itself (resize, viewport)
   // re-decides from scratch — those are deliberate, not jitter.
-  const history = useRef<{ rowKey: string; threshold: number; collapsed: boolean } | null>(null);
-  const last = history.current;
-  const previous = last?.rowKey === rowKey ? last : null;
-  const collapsed = rowKey !== null && (
-    collapseMode === "on" ||
-    (collapseMode === "auto" && exceedsWithHysteresis(
-      previous?.collapsed ?? false,
-      groupCount,
-      threshold,
-      previous?.threshold !== threshold,
-    ))
+  //
+  // React owns the history so a render never mutates it: the render-phase
+  // update below commits the same transition the row paints and the seat fit
+  // samples, with no effect-driven frame, and an abandoned concurrent render's
+  // update is discarded with that render.
+  const [history, setHistory] = useState<ZoneCollapseHistory | null>(() =>
+    nextCollapseHistory(null, rowKey, threshold, groupCount, collapseMode),
   );
-  // Only a committed row can carry history. An absent commit clears it rather
-  // than letting group counts or preference changes seed an unmounted row.
-  useLayoutEffect(() => {
-    history.current = rowKey === null ? null : { rowKey, threshold, collapsed };
-  }, [rowKey, threshold, collapsed]);
-  return { threshold, collapsed: zone !== "creatures" && collapsed };
+  const previous = history?.rowKey === rowKey ? history : null;
+  const next = nextCollapseHistory(previous, rowKey, threshold, groupCount, collapseMode);
+  if (!sameCollapseHistory(history, next)) setHistory(next);
+  return { threshold, collapsed: zone !== "creatures" && next?.collapsed === true };
 }

@@ -118,7 +118,10 @@ describe("useFitSeatZoom", () => {
     expect(container.querySelector("[data-seat-hold]")).not.toBeNull();
   });
 
-  it("refits the local split seat as the pointer changes between fine-only and hybrid", async () => {
+  // Production mounts the local split seat as mode="full" with
+  // fitSeat={splitBoardActive} (GameBoard.tsx:412-413); splitOverview belongs
+  // to the opponent panes. This keeps the real local split path.
+  it("refits the local split seat (mode full, fitSeat) as the pointer changes between fine-only and hybrid", async () => {
     const toggleHybrid = stubHybridPointer();
 
     const support = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
@@ -424,6 +427,127 @@ describe("useFitSeatZoom", () => {
       expect(inlineSupport(), "seven stacks start inline when the game returns").toHaveLength(7);
     } finally {
       cleanup();
+      usePreferencesStore.setState({ collapseLands, collapseSupport });
+      useGameStore.setState(original, true);
+      for (const [key, descriptor] of descriptors) {
+        if (descriptor) Object.defineProperty(window, key, descriptor);
+        else Reflect.deleteProperty(window, key);
+      }
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("re-decides support collapse when the compact-width threshold changes and refits the inline card on the same mounted seat", async () => {
+    const toggleHybrid = stubHybridPointer();
+    const descriptors = ["innerWidth", "innerHeight"].map((key) => [key, Object.getOwnPropertyDescriptor(window, key)] as const);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    const support = Array.from({ length: 7 }, (_, index) =>
+      gameObjectFactory.artifact().named(`Signet ${index + 1}`).onBattlefield().ownedBy(0).withId(8 + index).build());
+    const state = gameStateFactory.withPlayers(0, 1, 2, 3).withObjects(...support).priority(0).build();
+    const original = useGameStore.getState();
+    const { collapseLands, collapseSupport } = usePreferencesStore.getState();
+    useGameStore.setState({ gameMode: "ai", gameState: state });
+    usePreferencesStore.setState({ collapseSupport: "auto", collapseLands: "off" });
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      if (this.matches("[data-permanent-card]")) {
+        const content = this.closest<HTMLElement>("[data-play-surface]")!
+          .querySelector<HTMLElement>(":scope > [data-tap-through]")!;
+        const zoom = Number(content.style.zoom || 1);
+        const cell = this.closest<HTMLElement>('[data-flex-zone="support-col"]')!;
+        const width = cell.style.getPropertyValue("--card-w");
+        const scale = Number(width.slice(width.lastIndexOf(" ") + 1, -1));
+        return new DOMRect(0, 0, 100 * scale * zoom, 100);
+      }
+      return new DOMRect(0, 0, 65, 200);
+    });
+    const resize = (width: number) => act(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+      window.dispatchEvent(new Event("resize"));
+    });
+    try {
+      const { container, getByTestId } = render(<LocalSeat mode="full" />);
+      const content = () => getByTestId("player-area-0").querySelector<HTMLElement>(":scope > [data-tap-through]")!;
+      const inlineSupport = () => container.querySelectorAll('[data-flex-zone="support-col"] [data-permanent-card]');
+      const summary = () => container.querySelector('[data-flex-zone="support-col"] [data-zone-summary]');
+      await pass(5000);
+      expect(summary(), "seven stacks exceed the compact-width threshold of four").not.toBeNull();
+      expect(inlineSupport()).toHaveLength(0);
+
+      resize(1200);
+      expect(summary(), "the desktop threshold starts seven stacks inline").toBeNull();
+      expect(inlineSupport()).toHaveLength(7);
+      act(() => usePreferencesStore.setState({ collapseSupport: "on" }));
+      expect(summary(), "on overrides seven inline stacks").not.toBeNull();
+      expect(inlineSupport()).toHaveLength(0);
+      act(() => usePreferencesStore.setState({ collapseSupport: "off" }));
+      expect(summary(), "off prints all seven inline").toBeNull();
+      expect(inlineSupport()).toHaveLength(7);
+      act(() => usePreferencesStore.setState({ collapseSupport: "auto" }));
+      expect(summary(), "auto is inline below the desktop threshold").toBeNull();
+      expect(inlineSupport()).toHaveLength(7);
+      await pass(5000);
+      expect(content().style.zoom, "fine-pointer inline support fits the row at full size").toBe("");
+
+      toggleHybrid(true);
+      await pass(5000);
+      expect(Number(content().style.zoom || 1), "hybrid support refits on the same mounted seat").toBeLessThan(1);
+      expect(content().querySelector('[data-permanent-card="8"]')!.getBoundingClientRect().right).toBeLessThanOrEqual(65.6);
+
+      toggleHybrid(false);
+      await pass(5000);
+      expect(content().style.zoom, "fine-pointer support returns to full size").toBe("");
+
+      resize(900);
+      expect(summary(), "the compact-width threshold collapses seven stacks again").not.toBeNull();
+      expect(inlineSupport()).toHaveLength(0);
+    } finally {
+      cleanup();
+      usePreferencesStore.setState({ collapseLands, collapseSupport });
+      useGameStore.setState(original, true);
+      for (const [key, descriptor] of descriptors) {
+        if (descriptor) Object.defineProperty(window, key, descriptor);
+        else Reflect.deleteProperty(window, key);
+      }
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("starts support history fresh on the production middle-row edit-mode branch change", async () => {
+    stubHybridPointer();
+    const descriptors = ["innerWidth", "innerHeight"].map((key) => [key, Object.getOwnPropertyDescriptor(window, key)] as const);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    const support = Array.from({ length: 9 }, (_, index) =>
+      gameObjectFactory.artifact().named(`Signet ${index + 1}`).onBattlefield().ownedBy(0).withId(8 + index).build());
+    const stateWith = (count: number) => gameStateFactory.withPlayers(0, 1, 2, 3)
+      .withObjects(...support.slice(0, count)).priority(0).build();
+    const original = useGameStore.getState();
+    const { collapseLands, collapseSupport } = usePreferencesStore.getState();
+    const { flexEditMode } = useUiStore.getState();
+    useGameStore.setState({ gameMode: "ai", gameState: stateWith(9) });
+    usePreferencesStore.setState({ collapseSupport: "auto", collapseLands: "off" });
+    useUiStore.setState({ flexEditMode: false });
+    try {
+      const { container } = render(<LocalSeat mode="full" />);
+      const inlineSupport = () => container.querySelectorAll('[data-flex-zone="support-col"] [data-permanent-card]');
+      const summary = () => container.querySelector('[data-flex-zone="support-col"] [data-zone-summary]');
+      await pass(5000);
+      expect(summary(), "nine stacks collapse under auto").not.toBeNull();
+      act(() => useGameStore.setState({ gameState: stateWith(7) }));
+      expect(summary(), "seven stacks keep mounted hysteresis").not.toBeNull();
+      act(() => useUiStore.setState({ flexEditMode: true }));
+      expect(inlineSupport(), "the reorder wrapper starts seven stacks fresh").toHaveLength(7);
+      expect(summary()).toBeNull();
+      act(() => useGameStore.setState({ gameState: stateWith(9) }));
+      expect(summary()).not.toBeNull();
+      act(() => useGameStore.setState({ gameState: stateWith(7) }));
+      expect(summary()).not.toBeNull();
+      act(() => useUiStore.setState({ flexEditMode: false }));
+      expect(inlineSupport(), "the plain wrapper starts seven stacks fresh").toHaveLength(7);
+    } finally {
+      cleanup();
+      useUiStore.setState({ flexEditMode });
       usePreferencesStore.setState({ collapseLands, collapseSupport });
       useGameStore.setState(original, true);
       for (const [key, descriptor] of descriptors) {
