@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 import { resolveMomentScene } from "./bigMomentActions";
-import { bigMomentCards, boardState, type Json } from "./bigMomentsState";
+import { bigMomentCards, boardState, type BoardScene, type Json } from "./bigMomentsState";
 import { labelled } from "./cornerPanelAudit";
 import { drawnBadges, startRecording, stopRecording, type Box, type EmblemSample, type FrameSample } from "./momentRecorder";
 import {
@@ -994,8 +994,8 @@ for (const layout of LAYOUTS) {
 }
 
 /** Keep a real spell under the first resolution so the stack stays open when the cue appears. */
-function withWaitingSpell(scene: MomentScene): MomentScene {
-  const lower = boardState({ seats: scene.board.seats, stack: [0, "grizzly bears"] });
+function withWaitingSpell(scene: MomentScene, stack: NonNullable<BoardScene["stack"]> = [0, "grizzly bears"]): MomentScene {
+  const lower = boardState({ seats: scene.board.seats, stack });
   const [spell] = lower.stack as Json[];
   const source = (lower.objects as Record<string, Json>)[String(spell!.source_id)]!;
   const id = 19;
@@ -1042,6 +1042,70 @@ async function withHeldLabelCompletion(page: Page, moment: string, action: () =>
   }
   expect(captured, "the label's animation completion was held").toBe(true);
 }
+
+test("a rejected designation decode keeps its cue on the glyph and reconnect warms the next cue", async ({ page }) => {
+  const url = MOMENT_ART_URLS.monarch;
+  // Apply a one-time failure only to the detached warmer. The response, native
+  // load and subsequent native decodes still run; rendered badge art is untouched.
+  await page.addInitScript((picture) => {
+    const decode = HTMLImageElement.prototype.decode;
+    const attempts = { started: 0, rejected: 0, decoded: 0 };
+    Object.defineProperty(window, "__monarchDecodeAttempts", { value: attempts });
+    HTMLImageElement.prototype.decode = async function (this: HTMLImageElement) {
+      const attempt = !this.isConnected && this.src === picture ? ++attempts.started : 0;
+      await decode.call(this);
+      if (attempt === 1) {
+        attempts.rejected += 1;
+        throw new DOMException("First designation decode rejected", "EncodingError");
+      }
+      if (attempt > 1) attempts.decoded += 1;
+    };
+  }, url);
+  const readAttempts = () => page.evaluate(() => (window as Window & {
+    __monarchDecodeAttempts: { started: number; rejected: number; decoded: number };
+  }).__monarchDecodeAttempts);
+  // Resolve two actual Courts in succession. The second has another controller,
+  // so it needs new big art instead of merely flashing the first holder's badge.
+  const scene = withWaitingSpell(MOMENT_SCENES.monarch!, [1, "court of cunning"]);
+  await openSave(page, JSON.stringify(scene.state), "auto", {
+    animationSpeedMultiplier: ANIMATION_SPEED, spellPaymentMode: "auto",
+  }, bigMomentCards, MOMENT_ART);
+  await expect.poll(readAttempts).toEqual({ started: 1, rejected: 1, decoded: 0 });
+
+  const emblem = page.locator('[data-moment-cue="monarch"][data-moment-phase="label"] [data-moment-emblem]');
+  await withHeldLabelCompletion(page, scene.kind, async () => {
+    await resolveMomentScene(page, scene);
+    await expect(emblem).toBeVisible();
+    await expect(emblem).toHaveText("👑");
+    await expect(emblem.locator("img")).toHaveCount(0);
+    expect(await readAttempts()).toEqual({ started: 1, rejected: 1, decoded: 0 });
+
+    const context = page.context();
+    await context.setOffline(true);
+    try {
+      await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+      // Let the mounted layer consume the effective-offline transition before reconnect.
+      await page.evaluate(() => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        return promise;
+      });
+      expect(await readAttempts()).toEqual({ started: 1, rejected: 1, decoded: 0 });
+    } finally {
+      await context.setOffline(false);
+    }
+    await expect.poll(readAttempts).toEqual({ started: 2, rejected: 1, decoded: 1 });
+    await expect(emblem).toHaveText("👑");
+    await expect(emblem.locator("img")).toHaveCount(0);
+  });
+  await expect(page.locator(CUE)).toHaveCount(0);
+  await resolveMomentScene(page, scene);
+  const nextPicture = emblem.locator("img");
+  await expect(nextPicture).toBeVisible();
+  await expect(nextPicture).toHaveAttribute("src", url);
+  await expect.poll(() => nextPicture.evaluate((image) =>
+    image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
+});
 
 test("the open stack stays above a held cue and its collapse button remains usable", async ({ page }) => {
   const scene = withWaitingSpell(MOMENT_SCENES.monarch!);

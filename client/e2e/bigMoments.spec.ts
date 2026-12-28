@@ -1,9 +1,10 @@
 /// <reference lib="dom" />
 /// <reference lib="es2024.promise" />
+import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { resolveUntilLabel } from "./bigMomentActions";
-import { bigMomentCards, boardState } from "./bigMomentsState";
+import { bigMomentCards, boardState, type Json } from "./bigMomentsState";
 import { MOMENT_SCENES, type MomentScene } from "./momentScenes";
 import { openOnlineFixture } from "./onlineGameFixture";
 import { openSave } from "./phoneLayoutState";
@@ -879,6 +880,124 @@ test.describe("the big moments on a desktop board", () => {
     await expect(atSeat(0, "initiative")).toHaveCSS("opacity", "1");
   });
 
+  test("a protected HUD control mounted during the crown flight can reject its last handoff frame", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const before = boardState({ seats: 2, creatures: [], extra: { monarch: 0 } });
+    const { state: auraSave } = JSON.parse(
+      readFileSync(new URL("./auraCopyChoiceControl.state.json", import.meta.url), "utf8"),
+    ) as { state: { objects: { "181": Json } } };
+    const cards = JSON.parse(readFileSync(new URL("./auraCopyChoiceControl.cards.json", import.meta.url), "utf8")) as Json;
+    const { deliver } = await openOnlineFixture(page, before, {
+      database: { ...bigMomentCards, ...cards }, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
+    });
+    await expect(page.locator('[data-player-hud="0"] [data-designation="monarch"]').filter({ visible: true })).toHaveCount(1);
+    const blocker = page.getByRole("button", { name: "1 enchantment on this player", exact: true });
+    await expect(blocker).toHaveCount(0);
+    await freezeCrownRoutes(page);
+    const transferred = { ...before, monarch: 1 };
+    deliver(transferred, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    const flight = page.locator(crownFlight);
+    await expect(flight).toBeVisible();
+    const keyframes = await flight.evaluate((node) => (node.getAnimations()[0]?.effect as KeyframeEffect).getKeyframes());
+    const travelled = await flight.evaluate(async (node) => {
+      const motion = node.getAnimations()[0]!;
+      const from = node.getBoundingClientRect();
+      const duration = Number(motion.effect!.getComputedTiming().duration);
+      motion.play();
+      for (let frames = 0; frames < 120 && node.isConnected; frames += 1) {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        requestAnimationFrame(() => resolve());
+        await promise;
+        if (Number(motion.currentTime) < duration / 4) continue;
+        motion.pause();
+        const mid = node.getBoundingClientRect();
+        return Math.hypot(mid.x - from.x, mid.y - from.y);
+      }
+      throw new Error("The native crown motion did not advance");
+    });
+    expect(travelled, "the native flight has left its source before the control exists").toBeGreaterThan(2);
+    await expect(blocker).toHaveCount(0);
+    const splitter = page.locator('[data-flex-splitter="top"]');
+    await expect(splitter).toHaveCount(0);
+    await page.keyboard.press("Control+Shift+L");
+    await expect(splitter, "a real protected layout grip opens after travel starts").toBeVisible();
+    const middle = await splitter.evaluate((node, flightSelector) => {
+      const grip = node.lastElementChild;
+      const flight = document.querySelector<HTMLElement>(flightSelector);
+      if (!(node instanceof HTMLElement) || !(grip instanceof HTMLElement) || !flight) {
+        throw new Error("The native flight and the real layout grip must both paint");
+      }
+      const { x, y, width, height } = flight.getBoundingClientRect();
+      const at = { x: x + width / 2, y: y + height / 2 };
+      const current = grip.getBoundingClientRect();
+      node.style.translate = `0 ${at.y - current.top - current.height / 2}px`;
+      grip.style.translate = `${at.x - current.left - current.width / 2}px 0`;
+      const now = grip.getBoundingClientRect();
+      const overlaps = now.left < at.x && now.right > at.x && now.top < at.y && now.bottom > at.y;
+      const painted = grip.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      const saved = flight.style.pointerEvents;
+      flight.style.pointerEvents = "auto";
+      try {
+        const top = document.elementFromPoint(at.x, at.y);
+        return { overlaps, painted, gripPaintsAboveFlight: top !== null && grip.contains(top) };
+      } finally {
+        flight.style.pointerEvents = saved;
+      }
+    }, crownFlight);
+    expect(middle, "the protected grip paints above the airborne crown at the actual overlap")
+      .toEqual({ overlaps: true, painted: true, gripPaintsAboveFlight: true });
+    await page.keyboard.press("Escape");
+    await expect(splitter).toHaveCount(0);
+    expect(await flight.evaluate((node) => (node.getAnimations()[0]?.effect as KeyframeEffect).getKeyframes()))
+      .toEqual(keyframes);
+
+    // A second board commit really mounts a protected control in the source HUD.
+    // Only its geometry is staged, and only once the fixed endpoint has passed its first check.
+    deliver({
+      ...transferred,
+      objects: { ...before.objects as Json, 181: auraSave.objects["181"] },
+      battlefield: [...before.battlefield as number[], 181],
+      derived: { ...before.derived as Json, auras_attached_to_player: { 0: [181] } },
+    }, []);
+    await expect(blocker).toBeVisible();
+    const sampled = await blocker.evaluate(async (node, { flightSelector, restSelector }) => {
+      const flight = document.querySelector<HTMLElement>(flightSelector);
+      const motion = flight?.getAnimations()[0];
+      if (!flight || !motion || !(node instanceof HTMLElement)) throw new Error("The real flight and HUD control must be mounted");
+      const frame = () => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        requestAnimationFrame(() => resolve());
+        return promise;
+      };
+      const fading = () => flight.getAnimations().some((animation) => animation !== motion);
+      motion.finish();
+      await motion.finished;
+      // CueFlight already queued its next callback. This sample follows that check
+      // in the first finished frame, before its separately queued handoff frame.
+      await frame();
+      const first = { fly: flight.isConnected, fade: fading(), label: !!document.querySelector(restSelector) };
+      const end = flight.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      const x = end.left + end.width / 2;
+      const y = end.top + end.height / 2;
+      const scale = box.width / node.offsetWidth;
+      node.style.translate = `${(x - box.left - box.width / 2) / scale}px ${(y - box.top - box.height / 2) / scale}px`;
+      const hit = document.elementFromPoint(x, y);
+      const protectedPoint = hit !== null && node.contains(hit) && node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      await frame();
+      return {
+        first, protectedPoint, second: { fly: flight.isConnected, fade: fading(), label: !!document.querySelector(restSelector) },
+      };
+    }, { flightSelector: crownFlight, restSelector: crownRest });
+    expect(sampled.first, "the first clear endpoint frame can paint but cannot promote the label").toEqual({ fly: true, fade: false, label: false });
+    expect(sampled.protectedPoint, "the live button now occupies the fixed endpoint").toBe(true);
+    expect(sampled.second, "the new obstruction forces an endpoint fade, not a label").toEqual({ fly: true, fade: true, label: false });
+    await expect(page.locator('[data-player-hud="1"] [data-moment-glow="monarch"]').filter({ visible: true })).toHaveCount(1);
+    await expect(flight).toHaveCount(0);
+    await blocker.click();
+    await expect(page.getByRole("dialog", { name: "You", exact: true })).toBeVisible();
+  });
+
   test("a resize during the monarch fold reveals the badge without landing at the old spot", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const before = boardState({ seats: 2, creatures: [], extra: { monarch: 1 } });
@@ -1172,11 +1291,18 @@ test.describe("the big moments on a desktop board", () => {
     const spanY = calibrationCenter.y - sourceCenter.y;
     const fraction = Math.abs(spanY) > 1 ? (countCenter.y - sourceCenter.y) / spanY : 0.5;
     const crossingX = sourceCenter.x + fraction * (calibrationCenter.x - sourceCenter.x);
-    await pictureBears.evaluate((node, dx) => {
+    await pictureBears.evaluate((node, crossing) => {
       if (!(node instanceof HTMLElement)) throw new Error("The grouped Bears control must be an HTML control");
-      const scale = node.getBoundingClientRect().width / (node.offsetWidth || 1);
-      node.style.translate = `${dx / (scale || 1)}px 0px`;
-    }, crossingX - countCenter.x);
+      const center = () => {
+        const box = node.getBoundingClientRect();
+        return box.left + box.width / 2;
+      };
+      const start = center();
+      node.style.translate = "10px 0px";
+      const scale = (center() - start) / 10;
+      if (scale <= 0) throw new Error("The held control did not move by its measured translate");
+      node.style.translate = `${(crossing - start) / scale}px 0px`;
+    }, crossingX);
     const staged = await pictureBears.boundingBox();
     if (!staged) throw new Error("The staged held control did not paint");
     expect(Math.abs(staged.x + staged.width / 2 - crossingX), "the staged painted control sits on the crown's flight line")
@@ -1235,7 +1361,8 @@ test.describe("the big moments on a desktop board", () => {
     }
   });
 
-  test("a held picture's painted card keeps the resting crown off its face", async ({ page }) => {
+  const heldKeepOutSurfaces = ["card", "life", "name"] as const;
+  heldKeepOutSurfaces.forEach((surface) => test(`a held picture's painted ${surface} keeps the resting crown clear`, async ({ page }) => {
     const { deliver, state } = await openCrowdedViewer(page);
     await gateFramesWhileHeld(page);
     const hold = await holdViewerSeat(page);
@@ -1248,41 +1375,70 @@ test.describe("the big moments on a desktop board", () => {
     await expect(page.locator('[data-moment-cue="monarch"], [data-moment-flight="monarch"], [data-moment-glow="monarch"]')).toHaveCount(0);
     await expect(hold.locator('[aria-label="Monarch"]')).toBeVisible();
 
-    // The other seat can open a cue while the viewer's picture is up. Put a
-    // real painted card from that picture into the calibrated pocket before admission.
+    // Move only the captured ink to the calibrated pocket. The live original remains
+    // transparent, and none of the identities stripped by the real hold are restored.
     const point = { x: openPocket.x + openPocket.width / 2, y: openPocket.y + openPocket.height / 2 };
-    const card = hold.locator(".permanent-card-face").first();
-    await expect(card).toBeVisible();
     const live = page.locator('[data-testid="player-area-0"] [data-seat-held]');
-    await expect(live.locator("[data-permanent-card]").first()).toHaveCount(1);
+    const marker = surface === "card" ? "data-permanent-card" : surface === "life" ? "data-life-total" : "data-hud-name-row";
+    const original = live.locator(`[${marker}]`).first();
+    await expect(original).toHaveCount(1);
     await expect(live).toHaveCSS("opacity", "0");
-    const painted = await card.evaluate((node, at) => {
-      if (!(node instanceof HTMLElement)) throw new Error("The pictured card must be an HTML element");
+    let target: Locator;
+    if (surface === "card") {
+      target = hold.locator(".permanent-card-face").first();
+    } else if (surface === "life") {
+      const number = original.locator("span[aria-label]").first();
+      const label = await number.getAttribute("aria-label");
+      if (!label) throw new Error("The live life total has no accessible label");
+      target = hold.locator("span[aria-label]").and(hold.getByLabel(label, { exact: true })).locator("..");
+    } else {
+      const name = original.locator(":scope > span[title]");
+      target = hold.locator("span[title]").and(hold.getByText(await name.innerText(), { exact: true }));
+    }
+    await expect(target).toBeVisible();
+    const painted = await target.evaluate(async (node, { at, surface, marker }) => {
+      if (!(node instanceof HTMLElement)) throw new Error("The pictured surface must be an HTML element");
       const cover = node.closest("[data-seat-hold]");
       if (!cover) throw new Error("The still picture disappeared");
       const { width, height } = node.getBoundingClientRect();
-      // Keep the captured element and its identity in the real picture. Its
-      // original row would clip the test position in the adjoining pocket.
-      cover.append(node);
+      // Keep the same captured node and its required name-row ancestry, but free
+      // this staged position from the original row's clip and sibling seat paint.
+      const paintedRoot = surface === "name" ? node.parentElement : node;
+      if (!paintedRoot) throw new Error("The captured HUD name has no row");
+      cover.append(paintedRoot);
+      if (cover instanceof HTMLElement) cover.style.zIndex = "40";
       Object.assign(node.style, {
         position: "fixed", left: `${at.x - width / 2}px`, top: `${at.y - height / 2}px`,
-        width: `${width}px`, height: `${height}px`, opacity: "1",
-        translate: "none", rotate: "none", transform: "none", pointerEvents: "auto", zIndex: "5",
+        width: `${width}px`, height: `${height}px`, translate: "none", rotate: "none", transform: "none",
       });
       const first = node.getBoundingClientRect();
       const scale = first.width / (node.offsetWidth || 1) || 1;
       node.style.left = `${Number.parseFloat(node.style.left) + (at.x - first.left - first.width / 2) / scale}px`;
       node.style.top = `${Number.parseFloat(node.style.top) + (at.y - first.top - first.height / 2) / scale}px`;
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const observer = new IntersectionObserver(([entry]) => {
+        observer.disconnect();
+        const r = entry!.intersectionRect;
+        resolve(entry!.isIntersecting && r.left < at.x && at.x < r.right && r.top < at.y && at.y < r.bottom);
+      });
+      observer.observe(node);
+      const inPaint = await promise;
       const rect = node.getBoundingClientRect();
+      const previous = node.style.pointerEvents;
+      node.style.pointerEvents = "auto";
       const hit = document.elementFromPoint(at.x, at.y);
+      node.style.pointerEvents = previous;
       return {
-        hasMarker: node.hasAttribute("data-permanent-card"),
+        hasMarker: node.closest(`[${marker}]`) !== null,
         hit: hit !== null && node.contains(hit),
+        painted: inPaint && node.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+        cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2,
         box: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
       };
-    }, point);
-    expect(painted, "the real marker-stripped painted card now covers the calibrated pocket")
-      .toMatchObject({ hasMarker: false, hit: true });
+    }, { at: point, surface, marker });
+    expect(painted, "the marker-stripped copy is the painted board surface at the pocket")
+      .toMatchObject({ hasMarker: false, painted: true, hit: true });
+    expect(Math.hypot(painted.cx - point.x, painted.cy - point.y), "the copied surface covers the calibrated pocket").toBeLessThan(1);
 
     transfer();
     const witness: { rest: [TapBox, TapBox] | null } = { rest: null };
@@ -1307,7 +1463,7 @@ test.describe("the big moments on a desktop board", () => {
       .toBe(true);
     if (witness.rest) expectRestClearsButton(witness.rest, painted.box);
     await expect(hold).toHaveCount(1);
-  });
+  }));
 
   test("the monarch emblem moves in one calm movement, frame by frame", async ({ page }) => {
     test.setTimeout(120_000);

@@ -7,7 +7,7 @@ import {
   type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { GAME_Z_LAYER } from "../../../constants/ui.ts";
-import { loadedDesignationArt, preloadDesignationArt } from "../../../hooks/useDesignationTokenArt.ts";
+import { loadedDesignationArt } from "../../../hooks/useDesignationTokenArt.ts";
 import { cardsInMotion, isOverlayMutation } from "../../../hooks/useLiveElementRects.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
 import * as scryfall from "../../../services/scryfall.ts";
@@ -354,7 +354,9 @@ describe("the big emblem", () => {
       });
       expect(loadedDesignationArt("monarch")).toBeNull();
 
-      act(() => preloadDesignationArt(["monarch"]));
+      act(() => useConnectivityStore.getState().setForcedOffline(true));
+      expect(requests).toHaveLength(1);
+      await act(async () => useConnectivityStore.getState().setForcedOffline(false));
       await waitFor(() => expect(requests).toHaveLength(2));
       requests[1]!.complete = true;
       requests[1]!.naturalWidth = 48;
@@ -2043,8 +2045,13 @@ describe("a travelling cue", () => {
     expect(fadeIn.frames).toEqual([{ opacity: 0, transform: "scale(0.86)" }, { opacity: 1, transform: "scale(1)" }]);
   });
 
-  it.each(["moved", "covered"])("fades at the fixed desktop endpoint when it is %s on arrival", async (change) => {
-    render(<><Plate /><MomentCueLayer /></>);
+  it.each([
+    { change: "moved", when: "before arrival" },
+    { change: "covered", when: "before arrival" },
+    { change: "covered", when: "after the first clear finished frame" },
+    { change: "splitter", when: "after the first clear finished frame" },
+  ])("fades at the fixed desktop endpoint when it is $change $when", async ({ change, when }) => {
+    render(<><Plate /><MomentCueLayer /><ColumnEdgeHandle onResizeStart={vi.fn()} onResizeEnd={vi.fn()} /></>);
     const from = departure({ x: 50, y: 200, size: 24 });
     const queuedAt = performance.now();
     show({ phase: "travel", moment: "initiative", from, queuedAt });
@@ -2055,15 +2062,27 @@ describe("a travelling cue", () => {
     const endpoint = `translate(${target.x - target.size / 2}px, ${target.y - target.size / 2}px) scale(1)`;
     expect(animation.frames.at(-1)?.transform).toBe(endpoint);
 
-    if (change === "moved") move("[data-player-hud='1']", "400 0 300 40");
-    else el(`<button data-box="${target.x} ${target.y} 12 12"></button>`);
+    const block = () => {
+      if (change === "moved") move("[data-player-hud='1']", "400 0 300 40");
+      else if (change === "splitter") move("[role='separator']", `${target.x} ${target.y} 12 12`);
+      else el(`<button data-box="${target.x} ${target.y} 12 12"></button>`);
+    };
+    if (when === "before arrival") block();
     drawFrame();
     expect(momentRestTarget(1)).toEqual(target);
     expect(animationOn(flight)).toBe(animation);
     expect(animation.frames.at(-1)?.transform).toBe(endpoint);
     await act(async () => { animation.finish(); });
-    drawFrame();
-    drawFrame();
+    if (when === "before arrival") {
+      drawFrame();
+      drawFrame();
+    } else {
+      drawFrame();
+      expect(label(), "the endpoint's first clear finished frame does not hand off yet").toBeNull();
+      expect(animationOn(flight), "no endpoint fade starts while the handoff is clear").toBe(animation);
+      block();
+      drawFrame();
+    }
     expect(label()).toBeNull();
     const fade = animationOn(flight)!;
     expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
@@ -2209,6 +2228,34 @@ describe("big emblem placement", () => {
     </div>`);
     expect(momentKeepsOut()).toEqual([]);
     expect(momentTableKeepsOut()).toEqual([new DOMRect(50, 160, 60, 20)]);
+  });
+
+  it.each([
+    { text: "life", markup: '<span data-life-total="0" data-box="80 140 40 24">20</span>', phone: true },
+    { text: "name", markup: '<div data-hud-name-row><span title="You" data-box="80 140 40 24">You</span></div>', phone: false },
+  ])("reserves the held HUD's $text ink without blocking its own badge route", ({ markup, phone }) => {
+    const live = el(`<div data-player-hud="0">${markup}</div>`);
+    const picture = el('<div data-seat-hold></div>');
+    const copy = live.cloneNode(true) as HTMLElement;
+    picture.append(copy);
+    const originals = [live, ...live.querySelectorAll("*")];
+    [copy, ...copy.querySelectorAll("*")].forEach((node, index) => {
+      markPictured(node, originals[index]!);
+      node.removeAttribute("data-player-hud");
+      node.removeAttribute("data-life-total");
+      node.removeAttribute("data-hud-name-row");
+    });
+    live.style.opacity = "0";
+    live.replaceChildren();
+
+    const pocket = { left: 80, top: 140, width: 40, height: 24 };
+    expect(momentKeepsOut()).toEqual([new DOMRect(80, 140, 40, 24)]);
+    expect(boardControlsClear(pocket, false)).toBe(false);
+    expect(boardControlsClear(pocket, true)).toBe(!phone);
+    const badge = { x: 100, y: 20, size: 24 };
+    const rest = { x: 100, y: 300, size: 60 };
+    expect(momentRouteClears(badge, rest, 1, false), "a different seat's route must clear the painted text").toBe(false);
+    expect(momentRouteClears(badge, rest, 0, false), "passive text on the badge's own plate does not block transit").toBe(true);
   });
 
   it("keeps a held seat's painted marker-stripped card out of the desktop resting pocket", () => {

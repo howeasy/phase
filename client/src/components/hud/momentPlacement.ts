@@ -46,8 +46,11 @@ interface BigLayout {
 
 /** A seat's life total, or the clock the Horde has instead. */
 const LIFE = "[data-life-total], [data-testid^='horde-clock-']";
+const NAME_ROW = "[data-hud-name-row]";
+const NAME_TEXT = "span[title]";
+const TAB_NAME = "[data-opponent-tab-name]";
 /** A seat's name in the HUD plate or opponent tab, or the bar's turn owner. */
-const NAME = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-mains-who";
+const NAME = `${NAME_ROW} > ${NAME_TEXT}, ${TAB_NAME}, .two-mains-who`;
 /** The docked bar: its own box, so the big emblem rests beside or above it, never on it. */
 const DOCKED_BAR = "[data-two-mains], [data-player-bar-slot]";
 // The rail, stack, drawers and dialogs already paint above the cue. Only the grid is below it.
@@ -96,19 +99,44 @@ function firstVisible(root: ParentNode, selector: string, mode: "surface" | "anc
 
 type PocketBox = Pick<BigPlacement, "left" | "top" | "width" | "height">;
 
-function drawnBoxes(selector: string, exclude?: (node: Element, box: DOMRect) => boolean, pocket?: PocketBox): DOMRect[] {
+type ExcludeBox = (node: Element, box: DOMRect, picturedHud?: "life-or-name") => boolean;
+
+function drawnBoxes(
+  selector: string, exclude?: ExcludeBox, pocket?: PocketBox, recoverHud?: "life" | "life-and-name",
+): DOMRect[] {
   const boxes: DOMRect[] = [];
   const grid = document.querySelector("[data-board-grid]");
   if (!grid) return boxes;
-  for (const node of grid.querySelectorAll(selector)) {
+  const collect = (node: Element, picturedHud?: "life-or-name") => {
     const rect = node.getBoundingClientRect();
     // During a hold, skip style and ancestor reads for controls outside the fixed box.
     if (pocket && (rect.right <= pocket.left || rect.left >= pocket.left + pocket.width
-      || rect.bottom <= pocket.top || rect.top >= pocket.top + pocket.height)) continue;
+      || rect.bottom <= pocket.top || rect.top >= pocket.top + pocket.height)) return;
     const box = clippedSurfaceRect(node, "surface", rect);
-    if (box && !exclude?.(node, box)) boxes.push(node.matches("[data-hand-card]") ? liftedHandBox(box) : box);
+    if (box && !exclude?.(node, box, picturedHud)) boxes.push(node.matches("[data-hand-card]") ? liftedHandBox(box) : box);
+  };
+  for (const node of grid.querySelectorAll(selector)) collect(node);
+  if (!recoverHud) return boxes;
+  // Native controls and class selectors can still match the painted DOM. Recover only
+  // passive HUD text whose data identity disappeared; never resurrect a live control.
+  for (const seat of coveredSeats()) {
+    if (!grid.contains(seat.picture)) continue;
+    for (const { copy } of findPictured(seat, recoverHud === "life" ? LIFE : `${LIFE}, ${TAB_NAME}`)) {
+      collect(copy, "life-or-name");
+    }
+    if (recoverHud === "life-and-name") {
+      for (const { copy } of findPictured(seat, NAME_ROW)) {
+        for (const name of copy.querySelectorAll(`:scope > ${NAME_TEXT}`)) collect(name, "life-or-name");
+      }
+    }
   }
   return boxes;
+}
+
+function controlBoxes(phone: boolean, exclude?: ExcludeBox, pocket?: PocketBox): DOMRect[] {
+  return phone
+    ? drawnBoxes(BOARD_CONTROLS, exclude, pocket, "life")
+    : drawnBoxes(DESKTOP_CONTROLS, exclude, pocket, "life-and-name");
 }
 
 /** A hand card's keep box, lifted by the visible gap and the raise/hover height it can reach. */
@@ -129,7 +157,7 @@ function handKeepBoxes(): DOMRect[] {
  * hand cards, in viewport px. The desktop hand also includes its hover allowance.
  */
 export function momentKeepsOut(): DOMRect[] {
-  return [...drawnBoxes(DESKTOP_CONTROLS), ...handKeepBoxes()];
+  return [...controlBoxes(false), ...handKeepBoxes()];
 }
 
 /** Painted cards in a seat's fit-hold picture. The copy's live identity was stripped
@@ -419,7 +447,7 @@ export function momentRouteClears(
     left: badge.x - badge.size / 2, right: badge.x + badge.size / 2,
     top: badge.y - badge.size / 2, bottom: badge.y + badge.size / 2,
   };
-  const passThrough = (node: Element, box: DOMRect) => {
+  const passThrough: ExcludeBox = (node, box, picturedHud) => {
     if (node === landingChip) return true;
     // Only in transit. Pile counts can be siblings of the permanent rather than children.
     if (rowControlPassesRoute(node)) return true;
@@ -427,7 +455,7 @@ export function momentRouteClears(
       // The hand's tap-through strip and the bar's full-width alignment box
       // are not painted surfaces. The badge's own passive plate chrome is safe.
       if (node.matches('[data-hand-raise-target][aria-hidden="true"], [data-player-bar-slot]')) return true;
-      if (node.matches(`${NAME}, ${LIFE}`) && node.closest(hud)) return true;
+      if (picturedHud ? closestPictured(node, hud) : node.matches(`${NAME}, ${LIFE}`) && node.closest(hud)) return true;
       if (node.matches(DOCKED_BAR) && (node.closest(hud) || node.querySelector(hud))) return true;
     }
     if (badge.x < box.left || badge.x > box.right || badge.y < box.top || badge.y > box.bottom) return false;
@@ -438,7 +466,7 @@ export function momentRouteClears(
     departureOnly.push(box);
     return true;
   };
-  const controls = drawnBoxes(phone ? BOARD_CONTROLS : DESKTOP_CONTROLS, passThrough);
+  const controls = controlBoxes(phone, passThrough);
   addHandChoiceBoxes(controls);
   const gap = phone ? 0 : BIG_KEEP_PX;
   if (!middle) return routeClears(badge, rest, controls, gap);
@@ -503,7 +531,7 @@ function withinOwnerReach(origin: PocketPoint, place: BigPlacement, edges: reado
 }
 
 function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefined): BigPlacement | null {
-  const keeps = drawnBoxes(BOARD_CONTROLS);
+  const keeps = controlBoxes(true);
   const ownerEdges = opponentPocketEdges(fixed, seat);
   if (pocketFits(fixed) && pocketBelongsToOwner(fixed, ownerEdges) && !phoneBlockOverlaps(fixed, keeps)) return fixed;
   const bounds = paintBounds();
@@ -721,7 +749,7 @@ export function pocketStillClear(
 }
 
 export function boardControlsClear(place: PocketBox, phone: boolean): boolean {
-  return !phoneBlockOverlaps(place, drawnBoxes(phone ? BOARD_CONTROLS : DESKTOP_CONTROLS, undefined, place));
+  return !phoneBlockOverlaps(place, controlBoxes(phone, undefined, place));
 }
 
 /** A flight takes its target and arrival check together at launch. */

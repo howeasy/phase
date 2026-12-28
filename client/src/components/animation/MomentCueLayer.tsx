@@ -75,13 +75,17 @@ function CueFlight({ cue }: { cue: MomentCue }) {
     if (path) {
       if (!animation.current) skipCueTravel(cue.id);
       else if (finished.current) {
+        // Revalidate the fixed endpoint on the handoff frame too: an obstacle that arrives
+        // after the first clear frame must fade the flight at its endpoint, never promote
+        // the label from the place it measured earlier.
+        if (!path.canLand()) {
+          // The endpoint fade still owns the flight, but the only possible handoff is the badge.
+          flushSync(() => useMomentCues.setState(({ cues }) => ({
+            cues: cues.map((item) => item.id === cue.id ? { ...item, badgeOnly: true } : item),
+          })));
+        } else if (paintedEndpoint.current) finishCuePhase(cue.id, "travel");
         // Only a clear endpoint gets one paint above the grid before handoff.
-        if (paintedEndpoint.current) finishCuePhase(cue.id, "travel");
-        else if (path.canLand()) paintedEndpoint.current = true;
-        // The endpoint fade still owns the flight, but the only possible handoff is the badge.
-        else flushSync(() => useMomentCues.setState(({ cues }) => ({
-          cues: cues.map((item) => item.id === cue.id ? { ...item, badgeOnly: true } : item),
-        })));
+        else paintedEndpoint.current = true;
       }
       return;
     }
