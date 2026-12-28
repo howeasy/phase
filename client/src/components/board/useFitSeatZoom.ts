@@ -176,15 +176,13 @@ const PAINTED_DATA = /^data-(tap-through|battlefield-row|tap-angle|card-foil|foi
  * Trying full size again lays the seat out unzoomed for a few frames, behind a still copy of what was on screen, so the trial is
  * never drawn. It happens only when the seat can have gained room: a permanent left it, a pile was regrouped or expanded, a fan
  * closed, the pane or a layout preference changed, the game reached a quiet point (`quietAt` changed: a turn began or combat
- * ended), or the rendered inline support base changed on the same mounted seat and player while both samples were inline. Every other change
- * (a tap, a card arriving, any other render) can only make a seat tighter, and then it only ever steps down from where it is.
+ * ended), or the rendered inline support base changed on the same mounted seat and player while both samples were inline.
+ * Every other change (a tap, a card arriving, any other render) can only make a seat tighter, and then it only ever steps
+ * down from where it is.
  */
 export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, enabled: boolean, seatIds: string, quietAt = "", inlineSupportBase = "", seatPlayerId: PlayerId | null = null): void {
   const relaxRef = useRef<() => void>(() => {});
   const idsRef = useRef(seatIds);
-  const quietRef = useRef(quietAt);
-  const seatIdentityRef = useRef<{ content: HTMLElement | null; playerId: PlayerId | null }>({ content: null, playerId: null });
-  const supportSampleRef = useRef<{ seat: HTMLElement | null; playerId: PlayerId | null; base: string }>({ seat: null, playerId: null, base: "" });
   const guardRef = useRef<{ content: HTMLElement; activations: SeatActivationTracker } | null>(null);
 
   // The guard belongs to the mounted content, not to a fitting trial: switching
@@ -838,33 +836,34 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     };
   }, [contentRef, enabled]);
 
-  // A permanent that left the seat leaves room behind. A different mounted
-  // element, player, or disabled/absent row starts fresh: its history belongs
-  // to the old seat and must not read as room gained by the new one. An inline
-  // support row's painted base changes with the pointer; compare samples of the
-  // same mounted seat and player only, and never retry when either sample is
-  // absent. Each new `quietAt` (the caller's points the game reaches every
-  // turn) tries full size again.
+  // A permanent that left the seat leaves room behind.
   useLayoutEffect(() => {
-    const seat = enabled ? contentRef.current : null;
-    const playerId = seat ? seatPlayerId : null;
-    const base = seat ? inlineSupportBase : "";
-    const previousIdentity = seatIdentityRef.current;
-    const seatChanged = previousIdentity.content !== seat || previousIdentity.playerId !== playerId;
-    let relax = false;
-    if (!seatChanged) {
-      const before = idsRef.current;
-      const now = new Set(seatIds.split(","));
-      if (before.split(",").some((id) => id !== "" && !now.has(id))) relax = true;
-      if (quietRef.current !== quietAt) relax = true;
-      const previousSupport = supportSampleRef.current;
-      if (seat && previousSupport.seat === seat && previousSupport.playerId === playerId
-        && previousSupport.base && base && previousSupport.base !== base) relax = true;
-    }
-    seatIdentityRef.current = { content: seat, playerId };
+    const before = idsRef.current;
     idsRef.current = seatIds;
+    const now = new Set(seatIds.split(","));
+    if (before.split(",").some((id) => id !== "" && !now.has(id))) relaxRef.current();
+  }, [seatIds]);
+
+  // A zoom is otherwise only taken back by one of the changes above, so a seat shrunk by a look that misread a passing card
+  // would stay small for the rest of the game. Each new `quietAt` (the caller's points the game reaches every turn) tries full
+  // size again.
+  const quietRef = useRef(quietAt);
+  useLayoutEffect(() => {
+    if (quietRef.current === quietAt) return;
     quietRef.current = quietAt;
-    supportSampleRef.current = { seat, playerId, base };
-    if (relax) relaxRef.current();
+    relaxRef.current();
+  }, [quietAt]);
+
+  // An inline support row's painted base changes with the pointer. A different base on the same mounted seat and player, with
+  // support inline in both samples, can have given the seat room; arriving from empty or collapsed is not a retry.
+  const supportRef = useRef<{ content: HTMLElement | null; playerId: PlayerId | null; base: string }>({ content: null, playerId: null, base: "" });
+  useLayoutEffect(() => {
+    const content = enabled ? contentRef.current : null;
+    const base = content ? inlineSupportBase : "";
+    const previous = supportRef.current;
+    supportRef.current = { content, playerId: seatPlayerId, base };
+    if (!content || previous.content !== content || previous.playerId !== seatPlayerId) return;
+    if (!previous.base || !base || previous.base === base) return;
+    relaxRef.current();
   });
 }

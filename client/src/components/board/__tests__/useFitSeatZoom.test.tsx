@@ -14,7 +14,7 @@ import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts"
 import type { InteractionId } from "../../../adapter/generated/interaction";
 import { gameStateFactory, recommendedPassView } from "../../../test/factories/gameStateFactory.ts";
 import { buildKeywordViews } from "../../../test/factories/keywordViews.ts";
-import type { GameObject, Keyword, Phase } from "../../../adapter/types.ts";
+import type { GameObject, Keyword, Phase, PlayerId } from "../../../adapter/types.ts";
 import { buildPlayerBattlefieldView } from "../../../viewmodel/gameStateView.ts";
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
@@ -25,11 +25,13 @@ vi.mock("../../../hooks/useCardImage.ts", () => ({
  * The fit's scheduling, on a stand-in seat. The test DOM lays nothing out, so each element reports the rectangle in its
  * `data-rect` ("x,y,width,height"), and a card placed past its row's right edge is a seat that does not fit.
  */
-function Seat({ strayLand, enabled = true, mounted = true, surface = "0", children, landChildren }: {
-  strayLand: boolean; enabled?: boolean; mounted?: boolean; surface?: string; children?: ReactNode; landChildren?: ReactNode;
+function Seat({ strayLand, enabled = true, mounted = true, surface = "0", seatIds = "1,2", quietAt = "", inlineSupportBase = "", playerId = null, children, landChildren }: {
+  strayLand: boolean; enabled?: boolean; mounted?: boolean; surface?: string;
+  seatIds?: string; quietAt?: string; inlineSupportBase?: string; playerId?: PlayerId | null;
+  children?: ReactNode; landChildren?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useFitSeatZoom(ref, enabled, "1,2");
+  useFitSeatZoom(ref, enabled, seatIds, quietAt, inlineSupportBase, playerId);
   // A seat with no game yet renders nothing under the hook.
   if (!mounted) return null;
   return (
@@ -160,7 +162,7 @@ describe("useFitSeatZoom", () => {
     }
   });
 
-  it("does not retry full size when the same full PlayerArea node switches players", async () => {
+  it("retries full size when the same full PlayerArea node switches players and the old seat's permanents leave", async () => {
     stubPointer(false);
     const ownLand = gameObjectFactory.land().named("Forest").onBattlefield().ownedBy(0).withId(7).build();
     const ownSupport = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(8).build();
@@ -213,20 +215,70 @@ describe("useFitSeatZoom", () => {
       expect(content.querySelector('[data-battlefield-row="support"] [data-permanent-card="8"]')).toBeNull();
       expect(supportBase()).toBe("calc(var(--card-base) * var(--card-size-scale) * 0.92)");
       expect(content.style.zoom).toBe(zoom);
+      expect(fullSizeReads, "detecting the departure happens before the settle time").toBe(readsBefore);
       await pass(910);
-      expect(content.hasAttribute("data-seat-held") || container.querySelector("[data-seat-held]") !== null).toBe(false);
-      expect(content.style.zoom).toBe(zoom);
-      expect(fullSizeReads, "switching players must not measure a full-size trial").toBe(readsBefore);
+      expect(content.hasAttribute("data-seat-held") || container.querySelector("[data-seat-held]") !== null,
+        "the seat lays out full size behind its still picture").toBe(true);
       await pass(5000);
       expect(content.hasAttribute("data-seat-held") || container.querySelector("[data-seat-held]") !== null).toBe(false);
-      expect(content.style.zoom).toBe(zoom);
-      expect(fullSizeReads).toBe(readsBefore);
+      expect(Number(content.style.zoom || 1), "the seat is still zoomed to fit").toBeLessThan(1);
+      expect(fullSizeReads, "the retry measured the seat at full size").toBeGreaterThan(readsBefore);
     } finally {
       cleanup();
       usePreferencesStore.setState({ collapseSupport });
       useGameStore.setState(original, true);
       vi.unstubAllGlobals();
     }
+  });
+
+  it("does not retry full size when the same mounted seat switches players with the same permanents and quiet point", async () => {
+    const { getByTestId, rerender } = render(
+      <Seat strayLand seatIds="1,2" quietAt="3:0" inlineSupportBase="0.82" playerId={0} />,
+    );
+    const content = getByTestId("content");
+    await pass(5000);
+    const zoom = content.style.zoom;
+    expect(Number(zoom || 1)).toBeLessThan(1);
+    // The seat fits at full size now: only a scheduled retry would clear its zoom.
+    rerender(<Seat strayLand={false} seatIds="1,2" quietAt="3:0" inlineSupportBase="0.82" playerId={0} />);
+    await pass(5000);
+    expect(content.style.zoom).toBe(zoom);
+    rerender(<Seat strayLand={false} seatIds="1,2" quietAt="3:0" inlineSupportBase="0.92" playerId={1} />);
+    expect(getByTestId("content")).toBe(content);
+    await pass(5000);
+    expect(content.style.zoom, "a different player's inline support base is not a retry").toBe(zoom);
+  });
+
+  it("gives a seat its full size back when a permanent leaves as the same mounted seat switches players", async () => {
+    const { getByTestId, rerender } = render(
+      <Seat strayLand seatIds="1,2" quietAt="3:0" inlineSupportBase="0.82" playerId={0} />,
+    );
+    const content = getByTestId("content");
+    await pass(5000);
+    expect(Number(content.style.zoom || 1)).toBeLessThan(1);
+    rerender(<Seat strayLand={false} seatIds="1,2" quietAt="3:0" inlineSupportBase="0.82" playerId={0} />);
+    await pass(5000);
+    expect(Number(content.style.zoom || 1)).toBeLessThan(1);
+    rerender(<Seat strayLand={false} seatIds="1" quietAt="3:0" inlineSupportBase="0.82" playerId={1} />);
+    expect(getByTestId("content")).toBe(content);
+    await pass(5000);
+    expect(content.style.zoom, "the original seatIds effect still retries").toBe("");
+  });
+
+  it("gives a seat its full size back when the quiet point moves as the same mounted seat switches players", async () => {
+    const { getByTestId, rerender } = render(
+      <Seat strayLand seatIds="1,2" quietAt="3:0" inlineSupportBase="0.82" playerId={0} />,
+    );
+    const content = getByTestId("content");
+    await pass(5000);
+    expect(Number(content.style.zoom || 1)).toBeLessThan(1);
+    rerender(<Seat strayLand={false} seatIds="1,2" quietAt="3:0" inlineSupportBase="0.82" playerId={0} />);
+    await pass(5000);
+    expect(Number(content.style.zoom || 1)).toBeLessThan(1);
+    rerender(<Seat strayLand={false} seatIds="1,2" quietAt="3:1" inlineSupportBase="0.82" playerId={1} />);
+    expect(getByTestId("content")).toBe(content);
+    await pass(5000);
+    expect(content.style.zoom, "the original quietAt effect still retries").toBe("");
   });
 
   it.each([

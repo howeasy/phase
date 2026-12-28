@@ -470,8 +470,8 @@ export function PlayerArea({
     : isMirrored ? "opponent"
     : editsMiddleRow ? "reorder"
     : "own";
-  // Only inline cards paint at supportBase. Rendering and the seat's quiet
-  // key share the same collapse decision, including the mounted row's history.
+  // Only inline cards paint at supportBase. Rendering and the seat's support-base
+  // sample share the same collapse decision, including the mounted row's history.
   const supportCollapse = useZoneCollapse("support", supportGroups.length, splitOverview, supportRow);
 
   // A split pane's lands and support cells never go narrower than one of their cards, so neither paints into the other, and they stay
@@ -498,10 +498,9 @@ export function PlayerArea({
   // The fit tries full size again as each turn begins and as each end of combat step begins, an added combat's too (CR 511.1,
   // CR 500.8), so a seat a misread look left small does not stay small for the rest of the game. Both counts are the engine's:
   // the turn, and how many end of combat steps have begun in it. A combat an effect ends early has no such step (CR 725.2e):
-  // the next turn retries. The seat fit compares inline support bases itself,
-  // sampling the same mounted seat and player and never retrying when either
-  // side is absent.
+  // the next turn retries.
   const quietAt = gameState ? `${gameState.turn_number}:${gameState.steps_started_this_turn?.EndCombat ?? 0}` : "";
+  // Only inline cards paint at supportBase; the seat fit compares inline support bases on the same mounted seat and player.
   const inlineSupportBase = showsBattlefield && supportGroups.length > 0 && !supportCollapse.collapsed ? String(supportBase) : "";
   useFitSeatZoom(seatContentRef, (splitOverview || fitSeat) && showsBattlefield, seatIds, quietAt, inlineSupportBase, playerId);
   const defaultFlexLayout = usePreferencesStore(({ flexLayout }) => {
