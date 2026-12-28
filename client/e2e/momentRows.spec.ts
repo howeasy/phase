@@ -1062,7 +1062,7 @@ test("a rejected designation decode keeps its cue on the glyph and reconnect war
     };
   }, url);
   const readAttempts = () => page.evaluate(() => (window as Window & {
-    __monarchDecodeAttempts: { started: number; rejected: number; decoded: number };
+    __monarchDecodeAttempts?: { started: number; rejected: number; decoded: number };
   }).__monarchDecodeAttempts);
   // Resolve two actual Courts in succession. The second has another controller,
   // so it needs new big art instead of merely flashing the first holder's badge.
