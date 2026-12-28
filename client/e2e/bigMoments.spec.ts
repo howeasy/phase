@@ -1,3 +1,5 @@
+/// <reference lib="dom" />
+/// <reference lib="es2024.promise" />
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { resolveUntilLabel } from "./bigMomentActions";
@@ -12,6 +14,13 @@ interface GlowWatch {
   inHold: boolean;
   maxHoldOpacity: number;
   heldPressOpacity: number;
+  heldPressOnGroup: boolean;
+}
+
+interface SeatReplay {
+  type: string;
+  control: string | null;
+  inHold: boolean;
 }
 
 interface StillSeat {
@@ -30,6 +39,8 @@ declare global {
     __seatHoldGate?: { release: () => void };
     __glowWatch?: GlowWatch;
     __stopGlowWatch?: () => void;
+    __seatReplays?: SeatReplay[];
+    __stopSeatReplayWatch?: () => void;
   }
 }
 
@@ -214,6 +225,7 @@ async function watchMomentGlow(page: Page, moment: string): Promise<void> {
   await page.evaluate((moment) => {
     const watched: GlowWatch = {
       beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0, heldPressOpacity: 0,
+      heldPressOnGroup: false,
     };
     window.__glowWatch = watched;
     const opacityOf = (node: Element) => {
@@ -240,11 +252,13 @@ async function watchMomentGlow(page: Page, moment: string): Promise<void> {
     const onPress = (event: PointerEvent) => {
       if (!event.isTrusted || !(event.target instanceof Element)) return;
       const hold = event.target.closest("[data-seat-hold]");
-      const group = hold?.querySelector('button[aria-label="Expand Grizzly Bears group"]')?.getBoundingClientRect();
+      const control = hold?.querySelector<HTMLElement>('button[aria-label="Expand Grizzly Bears group"]');
+      const group = control?.getBoundingClientRect();
       if (!group || event.clientX < group.left || event.clientX > group.right
         || event.clientY < group.top || event.clientY > group.bottom) return;
       const ring = hold?.querySelector(`[data-moment-glow="${moment}"]`);
       watched.heldPressOpacity = ring ? opacityOf(ring) : 0;
+      watched.heldPressOnGroup = !!control && (event.target === control || control.contains(event.target));
     };
     window.addEventListener("pointerdown", onPress, true);
     window.__stopGlowWatch = () => {
@@ -256,7 +270,32 @@ async function watchMomentGlow(page: Page, moment: string): Promise<void> {
 
 const readGlowWatch = (page: Page) => page.evaluate((): GlowWatch => window.__glowWatch ?? {
   beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0, heldPressOpacity: 0,
+  heldPressOnGroup: false,
 });
+
+/** Records untrusted events that reach the live seat wrapper, so the queued press's replay is seen at the real control. */
+async function watchSeatReplay(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const wrapper = document.querySelector<HTMLElement>(
+      '[data-testid="player-area-0"] > [data-tap-through], [data-testid="player-area-0"] > .flex-col');
+    if (!wrapper) throw new Error("the live seat wrapper is present to witness the replay");
+    const seen: SeatReplay[] = [];
+    window.__seatReplays = seen;
+    const record = (event: Event) => {
+      if (event.isTrusted) return;
+      const target = event.target instanceof Element ? event.target : null;
+      seen.push({
+        type: event.type,
+        control: target?.closest("button")?.getAttribute("aria-label") ?? null,
+        inHold: !!target?.closest("[data-seat-hold]"),
+      });
+    };
+    for (const type of ["pointerdown", "pointerup", "click"]) wrapper.addEventListener(type, record, true);
+    window.__stopSeatReplayWatch = () => {
+      for (const type of ["pointerdown", "pointerup", "click"]) wrapper.removeEventListener(type, record, true);
+    };
+  });
+}
 
 const readStillSeat = (page: Page) => page.evaluate((): StillSeat => {
   const hold = document.querySelector<HTMLElement>("[data-seat-hold]");
@@ -344,6 +383,31 @@ async function expectQueuedTapExpandsLiveGroup(page: Page, hold: Locator, point:
   } catch (error) {
     const geometry = await readTapGeometry(page, point);
     throw new Error(`${error instanceof Error ? error.message : String(error)}\nrefit tap geometry: ${JSON.stringify({ before, after: geometry })}`);
+  }
+}
+
+/** After a press whose refit may replay independently while the still picture is up: witness the one live replay and the persisted state. */
+async function expectReplayedTapExpandsLiveGroup(page: Page, hold: Locator, point: { x: number; y: number }): Promise<void> {
+  try {
+    await releaseHeldFrames(page);
+    await expect.poll(async () => (await page.evaluate((): SeatReplay[] => window.__seatReplays ?? []))
+      .filter(({ inHold, control }) => !inHold && control === "Expand Grizzly Bears group")
+      .map(({ type }) => type), {
+      message: "the queued press replays once into the live group control", timeout: 6_000,
+    }).toEqual(["pointerdown", "pointerup", "click"]);
+    const collapse = page.locator(liveCollapsedGroup);
+    await expect(collapse).toBeVisible();
+    await expect(hold, "the refit ends after its queued tap is replayed").toHaveCount(0);
+    await page.evaluate(async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      await promise;
+    });
+    await expect(collapse, "the live expanded group persists after the refit settles").toBeVisible();
+  } catch (error) {
+    const geometry = await readTapGeometry(page, point);
+    const replay = await page.evaluate((): SeatReplay[] => window.__seatReplays ?? []);
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\nrefit tap geometry: ${JSON.stringify({ replay, after: geometry })}`);
   }
 }
 
@@ -531,28 +595,88 @@ test.describe("the big moments on a desktop board", () => {
 
   test("a resize during the monarch fold reveals the badge without landing at the old spot", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    const before = boardState({ seats: 2, creatures: [] });
-    const { deliver } = await openOnlineFixture(page, before, {
+    const before = boardState({ seats: 2, creatures: [], extra: { monarch: 1 } });
+    const { deliver, sockets } = await openOnlineFixture(page, before, {
       database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
     });
-    await expect(page.getByTestId("bar-life")).toBeVisible();
+    // deliver sends a raw StateUpdate on the fixture socket. The board is ready only once the client has joined,
+    // parsed the socket's GameStarted, and drawn both real seats with the old monarch's badge.
+    await expect(page.getByTestId("player-area-0")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("player-area-1")).toBeVisible();
+    await expect(page.locator('[data-player-hud="1"] [data-designation="monarch"]').filter({ visible: true }),
+      "the old holder's badge is drawn from the joined state").toHaveCount(1);
+    expect(sockets, "the page joined the fixture socket once").toHaveLength(1);
+
+    const foldSelector = '[data-moment-cue="monarch"][data-moment-phase="fold"] [data-moment-emblem]';
+    // Pause the real transform as it is created. Only a stale-destination check can now end the fold.
+    await page.evaluate((selector) => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function patched(this: Element, ...args: Parameters<typeof animate>) {
+        const animation = animate.apply(this, args);
+        const frames = args[0];
+        if (this.matches(selector) && Array.isArray(frames) && frames.some((frame) => typeof frame.transform === "string")) {
+          animation.pause();
+          animation.currentTime = Number(animation.effect?.getComputedTiming().endTime) / 2;
+        }
+        return animation;
+      };
+    }, foldSelector);
     deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
-    const emblem = page.locator('[data-moment-cue="monarch"][data-moment-phase="fold"] [data-moment-emblem]');
+    const emblem = page.locator(foldSelector);
     await expect(emblem).toBeVisible();
-    // Freeze a real in-flight transform: only a stale-destination check can now end the fold.
-    await emblem.evaluate((node) => {
-      const glide = node.getAnimations()[0]!;
-      glide.pause();
-      glide.currentTime = Number(glide.effect!.getComputedTiming().duration) / 2;
+    const displacement = await emblem.evaluate((node) => {
+      const glide = node.getAnimations().find((animation) => animation.playState === "paused");
+      if (!glide || typeof glide.currentTime !== "number") return 0;
+      const rect = node.getBoundingClientRect();
+      const frozenAt = glide.currentTime;
+      glide.currentTime = 0;
+      const start = node.getBoundingClientRect();
+      glide.currentTime = frozenAt;
+      return Math.hypot(rect.x - start.x, rect.y - start.y);
     });
+    expect(displacement, "the frozen fold has left its origin").toBeGreaterThan(1);
     const badge = page.locator('[data-player-hud="0"] [data-designation="monarch"]');
+    await expect(badge, "the destination badge stays pending while the glide is frozen").toHaveAttribute("data-moment-pending", "");
     await expect(badge).toHaveCSS("opacity", "0");
     const oldBox = (await badge.boundingBox())!;
 
     await page.setViewportSize({ width: 1440, height: 720 });
-    await expect.poll(async () => Math.abs(((await badge.boundingBox())?.x ?? oldBox.x) - oldBox.x)).toBeGreaterThan(8);
-    await expect(badge).toHaveCSS("opacity", "1");
-    await expect(emblem).toHaveCount(0);
+    try {
+      await expect.poll(async () => Math.abs(((await badge.boundingBox())?.x ?? oldBox.x) - oldBox.x), {
+        message: "the resized layout moves the destination badge away from the frozen glide's old end",
+      }).toBeGreaterThan(8);
+      await expect(badge).not.toHaveAttribute("data-moment-pending");
+      await expect(badge).toHaveCSS("opacity", "1");
+      await expect(emblem).toHaveCount(0);
+      await expect(page.locator('[data-moment-cue="monarch"]')).toHaveCount(0);
+    } catch (error) {
+      const diagnosis = await page.evaluate(() => {
+        const badge = document.querySelector<HTMLElement>('[data-player-hud="0"] [data-designation="monarch"]');
+        const emblem = document.querySelector<HTMLElement>("[data-moment-emblem]");
+        const animation = emblem?.getAnimations()[0];
+        const box = (node: Element | null) => {
+          if (!node) return null;
+          const rect = node.getBoundingClientRect();
+          return [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)];
+        };
+        return {
+          viewport: `${window.innerWidth}x${window.innerHeight}`,
+          badge: {
+            box: box(badge),
+            pending: badge?.hasAttribute("data-moment-pending") ?? null,
+            opacity: badge ? getComputedStyle(badge).opacity : null,
+          },
+          emblem: box(emblem),
+          cuePhase: document.querySelector<HTMLElement>("[data-moment-cue]")?.dataset.momentPhase ?? null,
+          emblemAnimation: animation ? {
+            playState: animation.playState,
+            progress: animation.effect?.getComputedTiming().progress ?? null,
+            currentTime: animation.currentTime,
+          } : null,
+        };
+      });
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nresize fold state: ${JSON.stringify(diagnosis)}`);
+    }
   });
 
   test("a crown flash admitted during a real seat refit paints on its still picture, finishes without ink, and keeps its queued tap", async ({ page }) => {
@@ -574,8 +698,13 @@ test.describe("the big moments on a desktop board", () => {
       const remaining = (Number(animation.effect.getComputedTiming().endTime) - animation.currentTime) / animation.playbackRate;
       return remaining > 120 && remaining < 250;
     }, undefined, { timeout: 5_000 });
+    await expect(page.locator(liveCollapsedGroup), "no live expanded group exists before the trusted press").toHaveCount(0);
+    await expect(hold, "the still seat covers the live control before the press").toHaveCount(1);
+    await watchSeatReplay(page);
     await page.mouse.click(point.x, point.y);
-    expect((await readGlowWatch(page)).heldPressOpacity, "the trusted press hits the still control during the painted tail").toBeGreaterThan(0.015);
+    const press = await readGlowWatch(page);
+    expect(press.heldPressOpacity, "the trusted press hits the still control during the painted tail").toBeGreaterThan(0.015);
+    expect(press.heldPressOnGroup, "the trusted press lands on the real still group control").toBe(true);
     await expect.poll(() => page.evaluate(() =>
       document.querySelectorAll('[data-moment-glow="monarch"], [data-moment-cue="monarch"], [data-moment-flight="monarch"]').length), {
       message: "the flash finishes while the seat is still held", timeout: 10_000, intervals: [16, 32, 50],
@@ -583,8 +712,11 @@ test.describe("the big moments on a desktop board", () => {
     expect(await readStillSeat(page), "no transient ring ink is left on the still picture").toEqual({
       hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
     });
-    await expectQueuedTapExpandsLiveGroup(page, hold, point);
-    await page.evaluate(() => window.__stopGlowWatch?.());
+    await expectReplayedTapExpandsLiveGroup(page, hold, point);
+    await page.evaluate(() => {
+      window.__stopGlowWatch?.();
+      window.__stopSeatReplayWatch?.();
+    });
   });
 
   test("a crown flash already painting when a real seat refit starts moves onto its still picture, finishes without ink, and keeps its queued tap", async ({ page }) => {

@@ -177,10 +177,10 @@ describe("a live change", () => {
       expect(useGameStore.getState().lastCommittedSeq, "the local advance accepts the newer board").toBe(advancedSeq);
       expect(useGameStore.getState().gameState).toBe(after);
       expect(useGameStore.getState().eventHistory.filter((item) => item === event), "history keeps the original event once").toEqual([event]);
+      expect(ran.size, "only eligible arrivals run an animation").toBe(starts);
       const badge = screen.getByRole("img", { name: "Monarch" });
       expect(badge).toHaveAttribute("data-designation", "monarch");
       if (!starts) expect(badge, "a quiet change has no visual reservation").toBeVisible();
-      expect(ran.size, "only eligible arrivals run an animation").toBe(starts);
       expect(within(screen.getByRole("status")).queryAllByText("Ada is now the monarch."), "live news is independent of animation")
         .toHaveLength(announcements);
     } finally {

@@ -8162,7 +8162,7 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
           expect(updates).toHaveLength(1);
           expect(useGameStore.getState().gameState, "the cached recovery board is already committed").toBe(recovered.state);
           expect(recovered.state.monarch).toBe(1);
-          expect(screen.getAllByText("YOUR TURN"), "the remote path renders a real turn banner").toHaveLength(1);
+          expect(screen.queryAllByText("YOUR TURN"), "the remote path renders a real turn banner").toHaveLength(1);
           expect(screen.getAllByText("Ada is now the monarch."), "the designation has one announcement").toHaveLength(1);
           expect(cueIds.size, "the designation has one visual cue").toBe(1);
 
