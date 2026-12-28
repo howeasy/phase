@@ -28,6 +28,26 @@ export interface WordSample extends Drawn {
   text: string;
 }
 
+export interface FoldGate {
+  /** Why momentFoldTarget rejects the fold at this label frame. */
+  reason: string;
+  seat: { selector: string; box: Box } | null;
+  /** The travel-time rest spot the label layout effect passed to momentFoldTarget. */
+  rest: { x: number; y: number; size: number } | null;
+  /** The home badge (or folded +N chip) momentBadge selects, when one is visible. */
+  badge: { source: "badge" | "chip"; box: Box; opacity: number; pending: boolean; landing: string | null } | null;
+  /** Every designation badge inside the seat's HUD, with why it fails the anchor test. */
+  candidates: { box: Box; opacity: number; pending: boolean; visible: boolean; why: string | null }[];
+  /** Every bar-more-badges chip inside the seat's HUD. */
+  chips: { box: Box | null; opacity: number; pending: boolean; landing: string | null; visible: boolean }[];
+  /** Pending badge and chip state on the last frame before the label mounted. */
+  beforeLabel: { phase: string | null; badgePending: boolean; chipLanding: string | null } | null;
+  /** Controls blocking the straight route from the badge to the rest spot. */
+  blockers: { surface: string; box: Box }[];
+  /** Whether prefers-reduced-motion is reduce at the label frame. */
+  reduced: boolean;
+}
+
 export interface FrameSample {
   time: number;
   cue: boolean;
@@ -55,6 +75,8 @@ export interface FrameSample {
   /** Home badges drawn visibly on screen this frame. */
   badges: number;
   unrelatedDesignations: number;
+  /** Gate inputs sampled on the first label frame, including the reason a fold is stationary. */
+  foldGate?: FoldGate;
 }
 
 export interface RecordSpec {
@@ -84,6 +106,8 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
     const frames: FrameSample[] = [];
     let running = true;
     let sampledPocket = false;
+    let sampledFoldGate = false;
+    let lastPrelabel: FoldGate["beforeLabel"] = null;
     const boxOf = (node: Element): Box => {
       const box = node.getBoundingClientRect();
       return { left: box.left, top: box.top, width: box.width, height: box.height };
@@ -160,6 +184,218 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       return Array.from(document.querySelectorAll<HTMLElement>(`[data-player-hud="${spec.slot}"]`))
         .flatMap((hud) => Array.from(hud.querySelectorAll<HTMLElement>(selector)));
     };
+    const surfaceBoxOf = (node: Element, anchor: boolean): Box | null => {
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const pending = anchor && node.hasAttribute("data-moment-pending");
+      if (style.visibility === "hidden" || style.visibility === "collapse"
+        || (Number(style.opacity) === 0 && !pending)) return null;
+      let left = Math.max(0, rect.left);
+      let right = Math.min(window.innerWidth, rect.right);
+      let top = Math.max(0, rect.top);
+      let bottom = Math.min(window.innerHeight, rect.bottom);
+      if (right <= left || bottom <= top) return null;
+      for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        const parentStyle = getComputedStyle(parent);
+        if (parentStyle.display === "none" || Number(parentStyle.opacity) === 0) return null;
+        const clipX = parentStyle.overflowX !== "visible";
+        const clipY = parentStyle.overflowY !== "visible";
+        if (parentStyle.display === "contents" || (!clipX && !clipY)) continue;
+        const frame = parent.getBoundingClientRect();
+        const sx = parent.offsetWidth ? frame.width / parent.offsetWidth : 1;
+        const sy = parent.offsetHeight ? frame.height / parent.offsetHeight : 1;
+        const clipLeft = frame.left + parent.clientLeft * sx;
+        const clipTop = frame.top + parent.clientTop * sy;
+        if (clipX) {
+          left = Math.max(left, clipLeft);
+          right = Math.min(right, clipLeft + parent.clientWidth * sx);
+        }
+        if (clipY) {
+          top = Math.max(top, clipTop);
+          bottom = Math.min(bottom, clipTop + parent.clientHeight * sy);
+        }
+        if (right <= left || bottom <= top) return null;
+      }
+      if (anchor && (rect.width - (right - left) > 0.5 || rect.height - (bottom - top) > 0.5)) return null;
+      return { left, top, width: right - left, height: bottom - top };
+    };
+    const entersEdge = (start: number, end: number, edge: number): number => {
+      if (start > edge) return 0;
+      return end > edge ? (edge - start) / (end - start) : Infinity;
+    };
+    const blocksRoute = (
+      from: { x: number; y: number; size: number }, to: { x: number; y: number; size: number }, box: Box, gap: number,
+    ): boolean => {
+      const a = from.size / 2;
+      const b = to.size / 2;
+      const right = box.left + box.width;
+      const bottom = box.top + box.height;
+      const entry = Math.max(
+        entersEdge(from.x + a, to.x + b, box.left - gap),
+        entersEdge(a - from.x, b - to.x, -right - gap),
+        entersEdge(from.y + a, to.y + b, box.top - gap),
+        entersEdge(a - from.y, b - to.y, -bottom - gap),
+      );
+      if (entry >= 1) return false;
+      const reverse = Math.max(
+        entersEdge(to.x + b, from.x + a, box.left - gap),
+        entersEdge(b - to.x, a - from.x, -right - gap),
+        entersEdge(to.y + b, from.y + a, box.top - gap),
+        entersEdge(b - to.y, a - from.y, -bottom - gap),
+      );
+      return entry < 1 - reverse;
+    };
+    const sampleFoldGate = (
+      cue: HTMLElement, emblemNode: HTMLElement | null, beforeLabel: FoldGate["beforeLabel"],
+    ): FoldGate => {
+      const phone = spec.phone;
+      const hud = `[data-player-hud="${spec.slot}"]`;
+      const badgeSelector = `[data-designation="${spec.designation}"]`;
+      const control = "button, a[href], [role='button'], [role='slider'], input, select";
+      const boardControls = `${control}, [data-flex-splitter], [data-hand-raise-target], [data-moment-obstacle], [data-life-total], [data-testid^='horde-clock-']`;
+      const desktopControls = `${boardControls}, [data-hud-name-row] > span[title], [data-opponent-tab-name], .two-mains-who, [data-two-mains], [data-player-bar-slot]`;
+      const life = "[data-life-total], [data-testid^='horde-clock-']";
+      const name = "[data-hud-name-row] > span[title], [data-opponent-tab-name], .two-mains-who";
+      const docked = "[data-two-mains], [data-player-bar-slot]";
+      let seat: FoldGate["seat"] = null;
+      let seatElement: HTMLElement | null = null;
+      for (const selector of [`div${hud}`, `button${hud}`, hud]) {
+        for (const node of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
+          const box = surfaceBoxOf(node, false);
+          if (box) {
+            seat = { selector, box };
+            seatElement = node;
+            break;
+          }
+        }
+        if (seat) break;
+      }
+      const huds = Array.from(document.querySelectorAll<HTMLElement>(hud));
+      const badgeEntries = huds.flatMap((node) => Array.from(node.querySelectorAll<HTMLElement>(badgeSelector))
+        .map((badge) => ({ node, badge })));
+      const candidates = badgeEntries.map(({ badge }) => {
+        const rect = badge.getBoundingClientRect();
+        const box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+        const anchor = surfaceBoxOf(badge, true);
+        const laid = laidOut(badge);
+        const opacity = laid ? opacityOf(badge) : 0;
+        const pending = badge.hasAttribute("data-moment-pending");
+        const visibility = getComputedStyle(badge).visibility;
+        let why: string | null = null;
+        if (!laid) why = "not laid out";
+        else if (rect.width <= 0 || rect.height <= 0) why = "zero size";
+        else if (visibility === "hidden" || visibility === "collapse") why = `visibility ${visibility}`;
+        else if (opacity === 0 && !pending) why = "effective opacity 0 without data-moment-pending";
+        else if (!anchor) why = "clipped or outside the viewport";
+        return { box, opacity, pending, visible: anchor !== null, why };
+      });
+      const chips = huds.flatMap((node) => Array.from(node.querySelectorAll<HTMLElement>('[data-testid="bar-more-badges"]')))
+        .map((node) => {
+          const rect = node.getBoundingClientRect();
+          const laid = laidOut(node);
+          return {
+            box: rect.width > 0 && rect.height > 0 ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height } : null,
+            opacity: laid ? opacityOf(node) : 0,
+            pending: node.hasAttribute("data-moment-pending"),
+            landing: node.getAttribute("data-moment-landing"),
+            visible: surfaceBoxOf(node, true) !== null,
+          };
+        });
+      let foldedChip: HTMLElement | null = null;
+      for (const row of Array.from(document.querySelectorAll<HTMLElement>(`${hud} [data-plate-badges][data-badge-cap]`))) {
+        const parent = row.parentElement;
+        if (!parent) continue;
+        for (let i = Number(row.dataset.badgeCap); i < row.children.length; i++) {
+          const child = row.children[i];
+          if (!child || (!child.matches(badgeSelector) && !child.querySelector(badgeSelector))) continue;
+          foldedChip = Array.from(parent.querySelectorAll<HTMLElement>('[data-testid="bar-more-badges"]'))
+            .find((node) => surfaceBoxOf(node, true) !== null) ?? null;
+          break;
+        }
+        if (foldedChip) break;
+      }
+      let badge: FoldGate["badge"] = null;
+      if (seat) {
+        let visibleBadge = seatElement
+          ? badgeEntries.findIndex(({ node }, index) => candidates[index]?.visible === true && seatElement?.contains(node))
+          : -1;
+        if (visibleBadge < 0) visibleBadge = candidates.findIndex((candidate) => candidate.visible);
+        if (visibleBadge >= 0) {
+          const candidate = candidates[visibleBadge]!;
+          badge = {
+            source: "badge", box: candidate.box, opacity: candidate.opacity,
+            pending: candidate.pending, landing: null,
+          };
+        } else if (foldedChip) {
+          const box = surfaceBoxOf(foldedChip, true);
+          if (box) {
+            badge = {
+              source: "chip", box,
+              opacity: laidOut(foldedChip) ? opacityOf(foldedChip) : 0,
+              pending: foldedChip.hasAttribute("data-moment-pending"),
+              landing: foldedChip.getAttribute("data-moment-landing"),
+            };
+          }
+        }
+      }
+      const left = Number.parseFloat(cue.style.left || getComputedStyle(cue).left);
+      const top = Number.parseFloat(cue.style.top || getComputedStyle(cue).top);
+      const origin = (cue.style.transformOrigin || getComputedStyle(cue).transformOrigin).split(/\s+/);
+      const originX = Number.parseFloat(origin[0] ?? "");
+      const originY = Number.parseFloat(origin[1] ?? "");
+      const size = Number.parseFloat(emblemNode?.style.width || (emblemNode ? getComputedStyle(emblemNode).width : ""));
+      const rest = [left, top, originX, originY, size].every((value) => Number.isFinite(value))
+        ? { x: left + originX, y: top + originY, size } : null;
+      const controls: FoldGate["blockers"] = [];
+      const grid = document.querySelector("[data-board-grid]");
+      if (grid) {
+        for (const node of Array.from(grid.querySelectorAll<HTMLElement>(phone ? boardControls : desktopControls))) {
+          const box = surfaceBoxOf(node, false);
+          if (!box) continue;
+          if (node.matches("[data-battlefield-row] button[data-permanent-count], [data-battlefield-row] [data-permanent-card] button")) continue;
+          if (!node.matches(`${control}, [data-moment-obstacle]`)) {
+            if (node.matches('[data-hand-raise-target][aria-hidden="true"], [data-player-bar-slot]')) continue;
+            if (node.matches(`${name}, ${life}`) && node.closest(hud)) continue;
+            if (node.matches(docked) && (node.closest(hud) || node.querySelector(hud))) continue;
+          }
+          const surface = node.getAttribute("aria-label") || node.title || node.dataset.testid
+            || node.querySelector("img[alt]")?.getAttribute("alt") || node.textContent?.trim()
+            || `${node.tagName} ${node.dataset.objectId ?? ""}`.trim();
+          controls.push({ surface, box });
+        }
+      }
+      const spot = badge ? {
+        x: badge.box.left + badge.box.width / 2,
+        y: badge.box.top + badge.box.height / 2,
+        size: Math.max(badge.box.height, 20),
+      } : null;
+      const gap = phone ? 0 : 1;
+      const blockers = spot && rest ? controls.filter(({ box }) => blocksRoute(spot, rest, box, gap)) : [];
+      let reason: string;
+      if (!seat) reason = `no visible seat anchor ${hud}`;
+      else if (!badge) {
+        const chip = chips.find((candidate) => candidate.visible);
+        reason = candidates.length === 0
+          ? `no ${badgeSelector} badge in ${hud}${chip ? `; visible +N chip landing=${chip.landing ?? "none"}` : ""}`
+          : `no visible badge: ${candidates.map((candidate) => candidate.why ?? "visible").join("; ")}`;
+      } else if (!rest) reason = "label layout has no measured rest spot";
+      else if (badge.source === "chip") {
+        const landing = beforeLabel?.chipLanding ?? badge.landing;
+        reason = landing !== spec.moment
+          ? `+N chip does not reserve ${spec.moment}: data-moment-landing=${landing ?? "missing"}`
+          : blockers.length > 0
+            ? `route blocked by ${blockers.map(({ surface }) => JSON.stringify(surface)).join(", ")}`
+            : "route clear at label snapshot";
+      } else if (blockers.length > 0) {
+        reason = `route blocked by ${blockers.map(({ surface }) => JSON.stringify(surface)).join(", ")}`;
+      } else {
+        reason = "badge visible and route clear at label snapshot";
+      }
+      return {
+        reason, seat, rest, badge, candidates, chips, beforeLabel, blockers,
+        reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      };
+    };
     const sample = (): FrameSample => {
       const cue = document.querySelector<HTMLElement>(`[data-moment-cue="${spec.moment}"]`);
       const measuringWord = cue ? null : Array.from(document.querySelectorAll("[data-moment-phase] > [data-moment-word]"))
@@ -192,6 +428,15 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const homeNodes = badgeNodes();
       const drawnBadges = drawn(homeNodes);
       const badgeNode = drawnBadges[0] ?? homeNodes.find((node) => laidOut(node) && intersectsViewport(boxOf(node))) ?? null;
+      if (!cue && placementPhase !== null && placementPhase !== "label") {
+        const pending = Array.from(document.querySelectorAll<HTMLElement>(`[data-player-hud="${spec.slot}"] [data-moment-pending]`));
+        const chip = document.querySelector<HTMLElement>(`[data-player-hud="${spec.slot}"] [data-testid="bar-more-badges"]`);
+        lastPrelabel = {
+          phase: placementPhase,
+          badgePending: pending.some((node) => node.matches(`[data-designation="${spec.designation}"]`)),
+          chipLanding: chip?.getAttribute("data-moment-landing") ?? null,
+        };
+      }
       const badgeSeat = badgeNode?.closest("[data-play-surface]");
       const plateNodes = Array.from(document.querySelectorAll<HTMLElement>(`[data-player-hud="${spec.slot}"]`));
       const plates = plateNodes.filter((node) => laidOut(node) && opacityOf(node) > 0 && intersectsViewport(boxOf(node)));
@@ -246,7 +491,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
           .map((node) => ({ seat: Number(node.dataset.playerHud), box: boxOf(node) }))
         : undefined;
       const designations = drawn(Array.from(document.querySelectorAll<HTMLElement>("[data-designation]")));
-      return {
+      const frame: FrameSample = {
         time: performance.now(),
         cue: cue !== null,
         phase,
@@ -269,6 +514,11 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         badges: drawnBadges.length,
         unrelatedDesignations: designations.filter((node) => node.dataset.designation !== spec.designation).length,
       };
+      if (!sampledFoldGate && cue && phase === "label") {
+        sampledFoldGate = true;
+        frame.foldGate = sampleFoldGate(cue, emblemNode, lastPrelabel);
+      }
+      return frame;
     };
     const recorder: MomentRecorder = { frames, stop: () => { running = false; } };
     window.__momentFrames = recorder;

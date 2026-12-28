@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { resolveMomentScene } from "./bigMomentActions";
 import { bigMomentCards, boardState, type Json } from "./bigMomentsState";
+import { labelled } from "./cornerPanelAudit";
 import { drawnBadges, startRecording, stopRecording, type Box, type EmblemSample, type FrameSample } from "./momentRecorder";
 import {
   expectationOf, MOMENT_ART, MOMENT_ART_URLS, MOMENT_ROWS as ROWS, MOMENT_SCENES, PHONE_OPPONENT_SCENES,
@@ -171,6 +172,21 @@ function expectIncomingFlight(frames: FrameSample[], rest: FrameSample): void {
   expect(distance(flight.at(-1)!, target), "the flight reaches the resting emblem").toBeLessThanOrEqual(8);
 }
 
+function foldGateDiagnosis(frames: FrameSample[]): string {
+  const gate = frames.find((frame) => frame.foldGate !== undefined)?.foldGate;
+  if (!gate) return "no label-start fold-gate snapshot";
+  return `label-start fold gate: ${JSON.stringify({
+    reason: gate.reason,
+    seat: gate.seat?.selector ?? null,
+    rest: gate.rest,
+    badge: gate.badge,
+    beforeLabel: gate.beforeLabel,
+    blockers: gate.blockers,
+    reduced: gate.reduced,
+    ...(gate.badge === null || gate.badge.source === "chip" ? { candidates: gate.candidates, chips: gate.chips } : {}),
+  })}`;
+}
+
 function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const label = labelledFrame(frames, expected);
   const restIndex = firstSteady(frames, label);
@@ -181,7 +197,8 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   // PlayerArea dims a non-active seat to 0.82. Its badge must still reach
   // the seat's full brightness, and may never appear before landing.
   const landingIndex = frames.findIndex((frame) => (frame.badge?.opacity ?? 0) > 0.9 * frame.badgeSeatOpacity);
-  expect(landingIndex, "the badge only paints after the hold").toBeGreaterThan(restIndex);
+  labelled(landingIndex, `the badge only paints after the hold; landing=${landingIndex}, rest=${restIndex}; ${foldGateDiagnosis(frames)}`)
+    .toBeGreaterThan(restIndex);
   const landed = frames[landingIndex]!;
   expect(landed.phase, "the badge appears in the fold, not after the tail").toBe("fold");
   expect(landed.emblem?.opacity, "the landed overlay is no longer painted").toBe(0);
