@@ -83,7 +83,9 @@ function crowdedViewerState(): Record<string, unknown> {
 
 async function openCrowdedViewer(page: Page) {
   // Below the slim-bar breakpoint, the viewer's stacked HUD sits inside the fitted seat subtree.
-  await page.setViewportSize({ width: 768, height: 520 });
+  // Leave room for the live creature row after the split layout settles.
+  // At 520px it shrank to a 2px scrollport, moving the control away from the tap.
+  await page.setViewportSize({ width: 768, height: 704 });
   const state = crowdedViewerState();
   const opened = await openOnlineFixture(page, state, {
     database: bigMomentCards, playerCount: 3,
@@ -252,7 +254,7 @@ const readStillSeat = (page: Page) => page.evaluate((): StillSeat => {
 });
 
 async function holdViewerSeat(page: Page) {
-  await page.setViewportSize({ width: 772, height: 520 });
+  await page.setViewportSize({ width: 772, height: 704 });
   const hold = page.locator('[data-testid="player-area-0"] > [data-seat-hold]');
   await expect(hold).toHaveCount(1, { timeout: 15_000 });
   await expect(hold.locator('[aria-label="Monarch"]')).toBeVisible();

@@ -259,7 +259,8 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         glow: glowNode ? sampleDrawn(glowNode) : null,
         flight,
         arrivalLayers,
-        plate: plate ? boxOf(plate) : null,
+        // A wide plate can extend off the phone. Only the visible part anchors the cue.
+        plate: plate ? (spec.phone ? clippedBoxOf(plate) : boxOf(plate)) : null,
         opponentTabs,
         hitsUnderEmblem: hit !== null && !cue?.contains(hit),
         pocketSurfaces,
