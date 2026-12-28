@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { resolveUntilLabel } from "./bigMomentActions";
 import { bigMomentCards, boardState } from "./bigMomentsState";
@@ -145,17 +145,31 @@ async function openCrowdedViewer(page: Page) {
   return { ...opened, state };
 }
 
-/** Queues every animation frame once the seat's still picture exists, so the real fit hold stays up until released. */
+/** Queues only the seat's own row-resting frames while its still picture is up, so the real fit hold stays up until
+ *  released. Every other frame runs normally: flushing a page-wide backlog after the tap would lay the live rows out
+ *  from the trial zoom and move the control before the queued press is replayed. */
 async function gateFramesWhileHeld(page: Page): Promise<void> {
   await page.evaluate(() => {
     const realRequest = window.requestAnimationFrame.bind(window);
     const realCancel = window.cancelAnimationFrame.bind(window);
+    const seat = document.querySelector<HTMLElement>('[data-testid="player-area-0"]');
+    const content = seat?.querySelector<HTMLElement>(":scope > [data-tap-through], :scope > .flex-col");
+    if (!seat || !content) throw new Error("the viewer seat has no content to hold");
+    const realQuery = content.querySelectorAll;
+    const query = realQuery.bind(content);
     const waiting = new Map<number, FrameRequestCallback>();
+    const looks = new Set<FrameRequestCallback>();
+    let running: FrameRequestCallback | undefined;
     let next = -1;
+    content.querySelectorAll = ((selector: string) => {
+      if (running && selector === "[data-permanent-card]") looks.add(running);
+      return query(selector);
+    }) as typeof content.querySelectorAll;
     const gate = {
       release() {
         window.requestAnimationFrame = realRequest;
         window.cancelAnimationFrame = realCancel;
+        content.querySelectorAll = realQuery;
         const queued = Array.from(waiting.values());
         waiting.clear();
         for (const callback of queued) realRequest(callback);
@@ -163,12 +177,19 @@ async function gateFramesWhileHeld(page: Page): Promise<void> {
     };
     window.__seatHoldGate = gate;
     window.requestAnimationFrame = ((callback: FrameRequestCallback) => {
-      if (document.querySelector("[data-seat-hold]")) {
+      if (seat.querySelector(":scope > [data-seat-hold]") && looks.has(callback)) {
         const id = next--;
         waiting.set(id, callback);
         return id;
       }
-      return realRequest(callback);
+      return realRequest((time) => {
+        running = callback;
+        try {
+          callback(time);
+        } finally {
+          running = undefined;
+        }
+      });
     }) as typeof window.requestAnimationFrame;
     window.cancelAnimationFrame = ((id: number) => {
       if (waiting.delete(id)) return;
@@ -238,16 +259,77 @@ async function holdViewerSeat(page: Page) {
   return hold;
 }
 
-async function queueGroupExpand(page: Page): Promise<void> {
+async function queueGroupExpand(page: Page): Promise<{ x: number; y: number }> {
   const button = page.locator('[data-testid="player-area-0"] > [data-seat-hold] button[aria-label="Expand Grizzly Bears group"]');
   await expect(button).toBeVisible();
   const box = await button.boundingBox();
   expect(box, "the still seat draws its group control").not.toBeNull();
-  if (!box) return;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  if (!box) throw new Error("the still seat draws its group control");
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.click(point.x, point.y);
+  return point;
 }
 
 const liveCollapsedGroup = '[data-testid="player-area-0"] > [data-tap-through] button[aria-label="Collapse Grizzly Bears group"]';
+
+/** What the live seat shows at the tap's coordinates once the frames are back, for a failed replay's report. */
+async function readTapGeometry(page: Page, point: { x: number; y: number }) {
+  return page.evaluate(({ x, y }) => {
+    const box = (node: Element | null) => {
+      if (!node) return null;
+      const rect = node.getBoundingClientRect();
+      return [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)];
+    };
+    const describe = (node: Element | null) => node ? {
+      tag: node.tagName.toLowerCase(),
+      aria: node.getAttribute("aria-label"),
+      testid: node.getAttribute("data-testid"),
+      control: node.closest("button")?.getAttribute("aria-label") ?? null,
+      box: box(node),
+    } : null;
+    const area = document.querySelector<HTMLElement>('[data-testid="player-area-0"]');
+    const hold = area?.querySelector<HTMLElement>(":scope > [data-seat-hold]") ?? null;
+    const content = area?.querySelector<HTMLElement>(":scope > [data-tap-through], :scope > .flex-col") ?? null;
+    let hit = describe(document.elementFromPoint(x, y));
+    if (hold) {
+      const shown = hold.style.display;
+      hold.style.display = "none";
+      hit = describe(document.elementFromPoint(x, y));
+      hold.style.display = shown;
+    }
+    const rows = content
+      ? Array.from(content.querySelectorAll<HTMLElement>("[data-battlefield-row]"), (row) => ({
+        row: row.getAttribute("data-battlefield-row"),
+        cards: row.querySelectorAll("[data-permanent-card]").length,
+        scrolls: row.scrollHeight > row.clientHeight + 1,
+        box: box(row),
+      }))
+      : [];
+    return {
+      point,
+      hold: hold !== null,
+      zoom: content?.style.zoom || "1",
+      atHold: box(hold?.querySelector('button[aria-label="Expand Grizzly Bears group"]') ?? null),
+      liveExpand: box(content?.querySelector('button[aria-label="Expand Grizzly Bears group"]') ?? null),
+      liveCollapse: box(content?.querySelector('button[aria-label="Collapse Grizzly Bears group"]') ?? null),
+      hit,
+      rows,
+      cards: content?.querySelectorAll("[data-permanent-card]").length ?? 0,
+    };
+  }, point);
+}
+
+async function expectQueuedTapExpandsLiveGroup(page: Page, hold: Locator, point: { x: number; y: number }): Promise<void> {
+  await expect(page.locator(liveCollapsedGroup)).toHaveCount(0);
+  await releaseHeldFrames(page);
+  try {
+    await expect(page.locator(liveCollapsedGroup)).toHaveCount(1);
+    await expect(hold, "the refit ends after its queued tap is replayed").toHaveCount(0);
+  } catch (error) {
+    const geometry = await readTapGeometry(page, point);
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\nrefit tap geometry: ${JSON.stringify(geometry)}`);
+  }
+}
 
 test.describe("touch during a transfer", () => {
   test.use({ viewport: { width: 1280, height: 720 }, hasTouch: true, isMobile: false, deviceScaleFactor: 1 });
@@ -474,11 +556,8 @@ test.describe("the big moments on a desktop board", () => {
     expect(await readStillSeat(page), "no transient ring ink is left on the still picture").toEqual({
       hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
     });
-    await queueGroupExpand(page);
-    await expect(page.locator(liveCollapsedGroup)).toHaveCount(0);
-    await releaseHeldFrames(page);
-    await expect(page.locator(liveCollapsedGroup)).toHaveCount(1);
-    await expect(hold, "the refit ends after its queued tap is replayed").toHaveCount(0);
+    const point = await queueGroupExpand(page);
+    await expectQueuedTapExpandsLiveGroup(page, hold, point);
     await page.evaluate(() => window.__stopGlowWatch?.());
   });
 
@@ -502,11 +581,8 @@ test.describe("the big moments on a desktop board", () => {
     expect(await readStillSeat(page), "no transient ring ink is left on the still picture").toEqual({
       hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
     });
-    await queueGroupExpand(page);
-    await expect(page.locator(liveCollapsedGroup)).toHaveCount(0);
-    await releaseHeldFrames(page);
-    await expect(page.locator(liveCollapsedGroup)).toHaveCount(1);
-    await expect(hold, "the refit ends after its queued tap is replayed").toHaveCount(0);
+    const point = await queueGroupExpand(page);
+    await expectQueuedTapExpandsLiveGroup(page, hold, point);
     await page.evaluate(() => window.__stopGlowWatch?.());
   });
 
