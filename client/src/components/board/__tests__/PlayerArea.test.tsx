@@ -2,6 +2,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import {
   buildCommanderGameObject,
   buildObjectMap,
@@ -149,6 +150,72 @@ describe("PlayerArea", () => {
     } finally {
       cleanup();
       useGameStore.setState(previous, true);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("sizes inline support by the wire-assigned local seat 1, not seat 0, across the perspective switch", () => {
+    stubFinePointer();
+    const playerOneSupport = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(1).withId(7).build();
+    const playerZeroSupport = gameObjectFactory.artifact().named("Arcane Signet").onBattlefield().ownedBy(0).withId(8).build();
+    const state = buildGameState({
+      players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
+      objects: buildObjectMap(playerZeroSupport, playerOneSupport),
+      battlefield: [playerOneSupport.id, playerZeroSupport.id],
+      next_object_id: 9,
+      active_player: 0,
+      priority_player: 0,
+      turn_decision_controller: null,
+    });
+    const previousGame = useGameStore.getState();
+    const previousActivePlayerId = useMultiplayerStore.getState().activePlayerId;
+    const previousIsSpectator = useMultiplayerStore.getState().isSpectator;
+    useGameStore.setState({
+      gameMode: "online",
+      gameState: state,
+      waitingFor: state.waiting_for,
+      legalActions: [],
+      spellCosts: {},
+    });
+    useMultiplayerStore.setState({ activePlayerId: 1, isSpectator: false });
+    const landSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.82)";
+    const otherSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.92)";
+    const supportCard = (area: HTMLElement, id: number) => {
+      const found = area.querySelector<HTMLElement>(`[data-battlefield-row="support"] [data-permanent-card="${id}"]`);
+      expect(found, `printed support card ${id} in ${area.dataset.testid}`).not.toBeNull();
+      return found!;
+    };
+    try {
+      const { getByTestId } = render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+      const seatZeroTop = getByTestId("player-area-0");
+      const seatOneBottom = getByTestId("player-area-1");
+      expect(seatZeroTop.compareDocumentPosition(seatOneBottom) & Node.DOCUMENT_POSITION_FOLLOWING,
+        "the opponent seat 0 sits above the wire-assigned local seat 1").toBeTruthy();
+      expect(seatOneBottom).toHaveAttribute("data-tap-through");
+      expect(seatZeroTop).not.toHaveAttribute("data-tap-through");
+      const seatOneCardBefore = supportCard(seatOneBottom, playerOneSupport.id);
+      const seatZeroCardBefore = supportCard(seatZeroTop, playerZeroSupport.id);
+      expect(supportWidth(seatOneBottom), "wire-assigned local seat 1 in full mode").toBe(landSupport);
+      expect(supportWidth(seatZeroTop), "opponent seat 0 in focused mode").toBe(otherSupport);
+
+      act(() => {
+        useGameStore.setState({ gameState: { ...state, turn_decision_controller: 1 } });
+      });
+
+      const seatOneTop = getByTestId("player-area-1");
+      const seatZeroBottom = getByTestId("player-area-0");
+      expect(seatOneTop.compareDocumentPosition(seatZeroBottom) & Node.DOCUMENT_POSITION_FOLLOWING,
+        "the controlled opponent seat 0 moves below the local seat 1").toBeTruthy();
+      expect(seatZeroBottom).toHaveAttribute("data-tap-through");
+      expect(seatOneTop).not.toHaveAttribute("data-tap-through");
+      expect(supportCard(seatOneTop, playerOneSupport.id), "the local seat 1 support remounts in the focused seat").not.toBe(seatOneCardBefore);
+      expect(supportCard(seatZeroBottom, playerZeroSupport.id), "the opponent seat 0 support remounts in the full seat").not.toBe(seatZeroCardBefore);
+      expect(supportWidth(seatOneTop), "wire-assigned local seat 1 keeps the land base in focused mode").toBe(landSupport);
+      expect(supportWidth(seatZeroBottom), "opponent seat 0 keeps the other base in full mode").toBe(otherSupport);
+    } finally {
+      cleanup();
+      useGameStore.setState(previousGame, true);
+      useMultiplayerStore.setState({ activePlayerId: previousActivePlayerId, isSpectator: previousIsSpectator });
       vi.unstubAllGlobals();
     }
   });
