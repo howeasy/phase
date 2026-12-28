@@ -114,10 +114,10 @@ export function useRowGlide(frameRef: RefObject<HTMLElement | null>, snapRef?: R
       });
     });
 
-    // New items need the frame's centre to pick their slide direction and
-    // rank; nearest to the centre enters first.
+    // New items enter nearest-first, except designation badges: the moment
+    // cue owns their paint, not an independent delayed row entrance.
     items
-      .filter((entry) => animate && entry.was === undefined)
+      .filter((entry) => animate && entry.was === undefined && !entry.item.querySelector("[data-designation]"))
       .sort((a, b) => a.distance - b.distance)
       .forEach((entry, rank) => {
         entry.item.animate(

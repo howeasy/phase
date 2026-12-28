@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState } from "../../../adapter/types.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cancelMomentCues, reportCuePocket, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, cancelMomentCues, finishCuePhase, reportCuePocket, useMomentCues,
   type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { GAME_Z_LAYER } from "../../../constants/ui.ts";
 import { cardsInMotion, isOverlayMutation } from "../../../hooks/useLiveElementRects.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
+import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -24,6 +25,7 @@ import { PlanechasePanel } from "../../board/PlanechasePanel.tsx";
 import { ColumnEdgeHandle } from "../../flexlayout/ColumnEdgeHandle.tsx";
 import { InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
+import { PlayerBar } from "../PlayerBar.tsx";
 import {
   HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, boardControlsClear, momentKeepsOut, momentTableKeepsOut,
   momentBadge, momentRestAnchor, momentRouteClears, momentSpot, placeBigMoment, placePhoneSeatMoment, restTargets, seatPlate,
@@ -52,6 +54,7 @@ interface FakeAnimation {
   playState: AnimationPlayState;
   finished: Promise<void>;
   cancel: () => void;
+  abort: () => void;
   finish: () => void;
   pause: () => void;
   play: () => void;
@@ -79,6 +82,7 @@ beforeEach(() => {
     const drawn = element.getAttribute("data-box");
     if (drawn) return drawn.split(" ").map(Number);
     if (element.matches("[data-moment-word]")) return [0, 0, 90, 28];
+    if (element.matches("[data-test-moment-plate] [data-designation]")) return [220, 8, 24, 24];
     return [0, 0, 0, 0];
   };
   Element.prototype.getBoundingClientRect = function drawn(this: Element) {
@@ -92,11 +96,14 @@ beforeEach(() => {
   animations.length = 0;
   HTMLElement.prototype.animate = (function animate(this: HTMLElement, keyframes: Keyframe[], options?: number | KeyframeAnimationOptions) {
     let resolve = () => {};
-    const newFinish = () => new Promise<void>((done) => { resolve = done; });
+    let reject: (reason: unknown) => void;
+    // The app's TypeScript lib predates Promise.withResolvers.
+    const newFinish = () => new Promise<void>((done, cancelled) => { resolve = done; reject = cancelled; });
     let finished = newFinish();
     const animation: FakeAnimation = {
       target: this, frames: keyframes, playbackRate: 1, playState: "running", currentTime: 0, cancel: vi.fn(),
       get finished() { return finished; },
+      abort() { animation.playState = "idle"; reject(new DOMException("Animation cancelled", "AbortError")); },
       finish() { animation.playState = "finished"; resolve(); },
       pause: vi.fn(() => { animation.playState = "paused"; }),
       play: vi.fn(() => {
@@ -133,6 +140,8 @@ afterEach(() => {
   cleanup();
   cancelMomentCues();
   document.body.replaceChildren();
+  const { abandonedSnapshotSeq, presentationCancellationGeneration } = useAnimationStore.getInitialState();
+  useAnimationStore.setState({ abandonedSnapshotSeq, presentationCancellationGeneration });
   useGameStore.setState(useGameStore.getInitialState(), true);
   usePreferencesStore.setState(usePreferencesStore.getInitialState(), true);
   Object.defineProperty(Element.prototype, "getBoundingClientRect", original.rect);
@@ -182,10 +191,10 @@ const commit = (state: GameState, seq: number, events: GameEvent[] = []) => act(
 /** An opponent's plate, 300px wide, with the life total in the middle and the badge right of it. */
 function Plate({ onTarget, as: Tag = "div" }: { onTarget?: () => void; as?: "div" | "button" }) {
   return (
-    <Tag data-player-hud="1" data-box="100 0 300 40">
+    <Tag data-player-hud="1" data-test-moment-plate="" data-box="100 0 300 40">
       {onTarget && <button data-hud-target="" data-box="100 0 300 40" onClick={onTarget}>target</button>}
       <span data-life-total="1" data-box="180 8 30 24">20</span>
-      <MonarchBadge touch="toggle" />
+      <MonarchBadge playerId={1} touch="toggle" />
     </Tag>
   );
 }
@@ -477,6 +486,7 @@ describe("the big emblem", () => {
     expect(word()).toBeVisible();
     expect(word()).toHaveTextContent("Monarch");
     expect(parseFloat(label()!.style.top)).toBeGreaterThan(60);
+    expect(screen.getByRole("img", { name: "Monarch" })).toBeVisible();
     await act(async () => { animationOn(label())!.finish(); });
     const fade = animationOn(emblem())!;
     expect(fade.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
@@ -762,6 +772,7 @@ describe("the big emblem", () => {
     reduced = true;
     act(() => { changes.dispatchEvent(new Event("change")); });
     expect(entrance.frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+    expect(screen.getByRole("img", { name: "Monarch" })).toBeVisible();
     expect(entrance.cancel).not.toHaveBeenCalled();
     expect(entrance.duration + entrance.endDelay - entrance.currentTime).toBe(BIG_CUE_MS.label - BIG_EMBLEM_MS.appear / 2);
     expect(animationOn(label())).toBe(afterFlight ? undefined : entrance);
@@ -893,12 +904,19 @@ describe("the big emblem", () => {
     expect(useMomentCues.getState().cues).toEqual([]);
   });
 
-  it("keeps the badge visible during a retimed glide and finishes on that effect's tail", async () => {
+  it("reserves and names the badge at announcement, then swaps it for the retimed glide in the arrival frame", async () => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
     const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1] });
     commit(before, 1);
     render(<><Plate /><MomentCueLayer /></>);
     commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(badge).not.toBeVisible();
+    expect(badge.parentElement).toHaveStyle({ pointerEvents: "none" });
+    fireEvent.pointerMove(badge, { pointerType: "mouse" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    const box = badge.getBoundingClientRect();
+    expect(momentSpot(1, "monarch")).toEqual({ x: 232, y: 20, size: 24 });
     settle();
     const grow = animationOn(label())!;
     expect(grow.endDelay).toBe(BIG_EMBLEM_MS.hold);
@@ -908,13 +926,17 @@ describe("the big emblem", () => {
     act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 2 }));
     expect(animationOn(emblem())).toBe(glide);
     expect(glide.playbackRate).toBe(0.5);
-    const badge = screen.getByRole("img", { name: "Monarch" });
     act(() => vi.advanceTimersByTime(BIG_CUE_MS.fold * 2));
-    expect(badge).toBeVisible();
+    expect(badge).not.toBeVisible();
     expect(useMomentCues.getState().cues[0].arrived).toBeFalsy();
 
     await act(async () => { glide.finish(); });
     expect(badge).toBeVisible();
+    expect(emblem()).not.toBeVisible();
+    expect(screen.getByRole("img", { name: "Monarch" })).toBe(badge);
+    expect(badge.getBoundingClientRect()).toEqual(box);
+    fireEvent.pointerMove(badge, { pointerType: "mouse" });
+    expect(screen.getByRole("tooltip")).toBeVisible();
     expect(useMomentCues.getState().cues[0].arrived).toBe(true);
     expect(label()).toHaveAttribute("data-moment-phase", "fold");
     expect(glide.endDelay).toBe(BIG_EMBLEM_MS.tail);
@@ -932,7 +954,7 @@ describe("badge visibility", () => {
       const holder = useGameStore((state) => state.gameState?.monarch);
       return [0, 1, 2].map((seat) => (
         <div key={seat} data-player-hud={seat} data-box={`${80 + seat * 300} 0 280 40`}>
-          {holder === seat && <MonarchBadge />}
+          {holder === seat && <MonarchBadge playerId={seat} />}
         </div>
       ));
     }
@@ -956,19 +978,190 @@ describe("badge visibility", () => {
     const game = useGameStore((state) => state.gameState);
     return (
       <div data-player-hud="1" data-box="100 0 300 40">
-        {game?.monarch === 1 && <MonarchBadge />}
-        {game?.initiative === 1 && <InitiativeBadge />}
+        {game?.monarch === 1 && <MonarchBadge playerId={1} />}
+        {game?.initiative === 1 && <InitiativeBadge playerId={1} />}
       </div>
     );
   }
 
-  it.each([false, true])("paints both badges on commit, then flies the first cue and flashes the second (reduced at flash: %s)", async (reduceFlash) => {
+  it.each<[string, (id: number) => void]>([
+    ["speed zero", () => usePreferencesStore.setState({ animationSpeedMultiplier: 0 })],
+    ["a hidden tab", () => {
+      vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+    }],
+    ["undo", () => useGameStore.setState({ pendingUndoId: 7 })],
+    ["a skipped presentation", () => useAnimationStore.setState((s) => ({
+      presentationCancellationGeneration: s.presentationCancellationGeneration + 1,
+    }))],
+    ["an abandoned presentation", () => useAnimationStore.setState((s) => ({
+      abandonedSnapshotSeq: s.abandonedSnapshotSeq + 1,
+    }))],
+    ["a fold cut short", (id) => finishCuePhase(id, "fold")],
+  ])("reveals the reserved badge when the glide ends early: %s", async (_name, stop) => {
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    render(<><CommittedBadges /><MomentCueLayer /></>);
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    settle();
+    await act(async () => { animationOn(label())!.finish(); });
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(label()).toHaveAttribute("data-moment-phase", "fold");
+    expect(badge).not.toBeVisible();
+    act(() => stop(useMomentCues.getState().cues[0].id));
+    expect(badge).toBeVisible();
+    expect(emblem()).toBeNull();
+  });
+
+  it("replaces an in-progress crown with the next holder's cue without carrying the old reservation over", async () => {
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    function Plates() {
+      const holder = useGameStore((state) => state.gameState?.monarch);
+      return [0, 1].map((seat) => (
+        <div key={seat} data-player-hud={seat} data-box={`${100 + seat * 300} 0 280 40`}>
+          {holder === seat && <MonarchBadge playerId={seat} />}
+        </div>
+      ));
+    }
+    render(<><Plates /><MomentCueLayer /></>);
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    const old = screen.getByRole("img", { name: "Monarch" });
+    old.setAttribute("data-box", "520 8 24 24");
+    settle();
+    await act(async () => { animationOn(label())!.finish(); });
+    expect(old).not.toBeVisible();
+
+    commit({ ...before, monarch: 0 }, 3, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+    expect(old).not.toBeInTheDocument();
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(badge.closest("[data-player-hud]")).toHaveAttribute("data-player-hud", "0");
+    expect(badge).not.toBeVisible();
+    act(() => cancelMomentCues());
+    expect(badge).toBeVisible();
+  });
+
+  it("reveals the badge when the browser cancels the glide instead of finishing it", async () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    show({});
+    await act(async () => { animationOn(label())!.finish(); });
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(badge).not.toBeVisible();
+    await act(async () => { animationOn(emblem())!.abort(); });
+    expect(badge).toBeVisible();
+    expect(emblem()).toBeNull();
+  });
+
+  it("reveals the badge as an interrupted label starts its fade, before the flash", () => {
+    useGameStore.setState({ gameMode: "local" });
+    render(<><Plate /><MomentCueLayer /></>);
+    show({});
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(badge).not.toBeVisible();
+    act(() => useGameStore.setState({ waitingFor: {
+      type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [7] },
+    } }));
+    expect(badge).toBeVisible();
+    expect(label()).toBeVisible();
+    expect(document.querySelector("[data-moment-glow]")).toBeNull();
+  });
+
+  it("reveals on layer unmount and does not replay a reconnect snapshot when the layer remounts", () => {
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    render(<CommittedBadges />);
+    const layer = render(<MomentCueLayer />);
+    const after = { ...before, monarch: 1 };
+    commit(after, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(badge).not.toBeVisible();
+    layer.unmount();
+    expect(badge).toBeVisible();
+
+    commit(after, 3);
+    render(<MomentCueLayer />);
+    settle();
+    expect(badge).toBeVisible();
+    expect(label()).toBeNull();
+  });
+
+  it.each([
+    ["joining spectator", () => useGameStore.setState({ gameState: null, gameMode: "spectate" })],
+    ["speed zero", () => usePreferencesStore.setState({ animationSpeedMultiplier: 0 })],
+    ["a hidden tab", () => { vi.spyOn(document, "hidden", "get").mockReturnValue(true); }],
+    ["no Web Animations API", () => { Reflect.deleteProperty(HTMLElement.prototype, "animate"); }],
+  ] as const)("shows the badge on announcement with %s", (_name, prepare) => {
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    prepare();
+    render(<><CommittedBadges /><MomentCueLayer /></>);
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    expect(screen.getByRole("img", { name: "Monarch" })).toBeVisible();
+  });
+
+  it.each([false, true])("folds into the reserved +N chip, counting initiative only on landing (existing overflow: %s)", async (overflow) => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      const row = this.querySelector("[data-plate-badges]");
+      return row && row.children.length > 3 && !row.hasAttribute("data-badge-cap") ? 1000 : 100;
+    });
+    function Bar() {
+      const holds = useGameStore((state) => state.gameState?.initiative === 1);
+      return (
+        <div data-player-hud="1" data-box="100 0 300 40">
+          <PlayerBar playerId={1} label="Seat 1" tone="neutral" active={false} underAttack={false}
+            step={{ step: "", phase: undefined, turn: "", tone: "text-slate-300" }} mana={null} nextUp={null}
+            trailing={<>
+              <span>First</span><span>Second</span><span>Third</span>
+              {overflow && <MonarchBadge playerId={1} />}
+              {holds && <InitiativeBadge playerId={1} />}
+            </>}
+          />
+        </div>
+      );
+    }
+    const before = { ...gameStateFactory.withPlayers(0, 1).build(), monarch: overflow ? 1 : undefined };
+    commit(before, 1);
+    render(<><Bar /><MomentCueLayer /></>);
+    commit({ ...before, initiative: 1 }, 2, [{ type: "InitiativeTaken", data: { player_id: 1 } }]);
+    const chip = screen.getByTestId("bar-more-badges");
+    chip.setAttribute("data-box", "260 8 28 24");
+    expect(chip).toHaveAccessibleName(overflow ? "Bar details +1, Monarch, Initiative" : "Bar details, Initiative");
+    if (overflow) expect(chip).toBeVisible();
+    else {
+      expect(chip).not.toBeVisible();
+      fireEvent.click(chip);
+      expect(chip).toHaveAttribute("aria-expanded", "false");
+    }
+    expect(momentSpot(1, "initiative")).toEqual({ x: 274, y: 20, size: 24 });
+    settle();
+    await act(async () => { animationOn(label())!.finish(); });
+    const glide = animationOn(emblem())!;
+    expect(glide.frames[0]?.transform).toBeDefined();
+    expect(chip).toHaveAccessibleName(overflow ? "Bar details +1, Monarch, Initiative" : "Bar details, Initiative");
+
+    await act(async () => { glide.finish(); });
+    expect(emblem()).not.toBeVisible();
+    expect(chip).toBeVisible();
+    expect(chip).toHaveTextContent(overflow ? "+2" : "+1");
+    expect(momentSpot(1, "initiative")).toEqual({ x: 274, y: 20, size: 24 });
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it.each([false, true])("only holds back the flying crown; initiative paints and then flashes (reduced at flash: %s)", async (reduceFlash) => {
     const before = buildGameState({
       players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1], monarch: 0, initiative: 0,
     });
     commit(before, 1);
-    el('<div data-player-hud="0" data-box="600 400 200 40"></div>');
-    render(<><CommittedBadges /><MomentCueLayer /></>);
+    function OldHolder() {
+      const holds = useGameStore((state) => state.gameState?.monarch === 0);
+      return <div data-player-hud="0" data-box="600 400 200 40">{holds && <MonarchBadge playerId={0} />}</div>;
+    }
+    render(<><OldHolder /><CommittedBadges /><MomentCueLayer /></>);
+    const oldBadge = screen.getByRole("img", { name: "Monarch" });
+    expect(oldBadge).toBeVisible();
     const flight = (kind: string) => document.querySelector(`[data-moment-flight="${kind}"]`);
 
     commit({ ...before, monarch: 1, initiative: 1 }, 2, [
@@ -977,8 +1170,11 @@ describe("badge visibility", () => {
     ]);
     const badge = document.querySelector<HTMLElement>('[data-designation="initiative"]')!;
     expect(badge).toBeVisible();
-    expect(screen.getByRole("img", { name: "Monarch" })).toBeVisible();
+    expect(oldBadge).not.toBeInTheDocument();
+    const crown = screen.getByRole("img", { name: "Monarch" });
+    expect(crown).not.toBeVisible();
     expect(flight("initiative")).toBeNull();
+    move('[data-designation="monarch"]', "220 8 24 24");
     move('[data-designation="initiative"]', "250 8 24 24");
 
     settle();
@@ -992,6 +1188,8 @@ describe("badge visibility", () => {
     await act(async () => { animationOn(word())!.finish(); });
     const glide = animationOn(emblem())!;
     await act(async () => { glide.finish(); });
+    expect(crown).toBeVisible();
+    expect(emblem()).not.toBeVisible();
     expect(badge).toBeVisible();
     reduced = reduceFlash;
     await act(async () => { glide.finish(); });
@@ -1682,7 +1880,8 @@ describe("a label in every host that draws a seat", () => {
     await act(async () => { animationOn(label())!.finish(); });
     await act(async () => { animationOn(emblem())!.finish(); });
     expect(useMomentCues.getState().cues[0].arrived).toBe(true);
-    expect(emblem()).toBeVisible();
+    expect(emblem()).not.toBeVisible();
+    expect(screen.getByRole("img", { name: "Monarch" })).toBeVisible();
 
     act(() => useGameStore.setState({ waitingFor: waitingForFactory.targetSelection({
       player: 0,
@@ -1691,6 +1890,29 @@ describe("a label in every host that draws a seat", () => {
     }).build() }));
     expect(document.querySelector('button[data-hud-plate] [data-designation="monarch"]')).toBeVisible();
     expect(emblem()).toBeNull();
+  });
+
+  it("shows the initiative on a four-player phone tab as soon as the fold is ruled out", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("innerHeight", 844);
+    const before = gameStateFactory.withPlayers(0, 1, 2, 3).build();
+    commit(before, 1);
+    render(<><OpponentHud /><MomentCueLayer /></>);
+    for (const [seat, x] of [[1, 10], [2, 135], [3, 260]]) {
+      move(`[data-opponent-strip] button[data-player-hud="${seat}"]`, `${x} 20 120 40`);
+    }
+    commit({ ...before, initiative: 2 }, 2, [{ type: "InitiativeTaken", data: { player_id: 2 } }]);
+    const badge = screen.getByRole("img", { name: "Initiative" });
+    badge.setAttribute("data-box", "220 28 24 24");
+    expect(badge.closest("button")).toHaveAttribute("aria-description", "Initiative");
+    expect(badge).toBeVisible();
+
+    settle();
+    expect(label()).toBeVisible();
+    expect(badge).toBeVisible();
+    await act(async () => { animationOn(label())!.finish(); });
+    expect(animationOn(emblem())?.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    expect(badge).toBeVisible();
   });
 
   it("shows a live initiative change on the spectator's three-seat opponent strip", () => {

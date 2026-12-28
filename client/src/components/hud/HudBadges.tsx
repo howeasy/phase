@@ -21,6 +21,7 @@ import type {
   RuleSummaryLine,
   UnboundedFamily,
 } from "../../adapter/types.ts";
+import { usePendingMomentBadge } from "../../animation/momentCues.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useBoundedLoopRepetitions } from "../../hooks/usePlayerDesignations.ts";
 import {
@@ -106,13 +107,16 @@ export function DesignationArt({
   );
 }
 
-export function MonarchBadge({ touch }: BadgeTouchProps) {
+export function MonarchBadge({ touch, playerId }: BadgeTouchProps & { playerId?: PlayerId }) {
   const { t } = useTranslation("game");
+  const pending = usePendingMomentBadge(playerId, "monarch");
   return (
-    <BadgeTip text={t("badges.monarchTooltip")} touch={touch}>
+    <BadgeTip text={t("badges.monarchTooltip")} touch={touch} pending={pending}>
       <span
         role="img"
         data-designation="monarch"
+        data-moment-pending={pending ? "" : undefined}
+        style={pending ? { opacity: 0 } : undefined}
         aria-label={t("badges.monarch")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-amber-400 ring-amber-200/80 shadow-[0_0_14px_rgba(251,191,36,0.55)]"
       >
@@ -135,13 +139,16 @@ export function MonarchBadge({ touch }: BadgeTouchProps) {
   );
 }
 
-export function InitiativeBadge({ touch }: BadgeTouchProps) {
+export function InitiativeBadge({ touch, playerId }: BadgeTouchProps & { playerId?: PlayerId }) {
   const { t } = useTranslation("game");
+  const pending = usePendingMomentBadge(playerId, "initiative");
   return (
-    <BadgeTip text={t("badges.initiativeTooltip")} touch={touch}>
+    <BadgeTip text={t("badges.initiativeTooltip")} touch={touch} pending={pending}>
       <span
         role="img"
         data-designation="initiative"
+        data-moment-pending={pending ? "" : undefined}
+        style={pending ? { opacity: 0 } : undefined}
         aria-label={t("badges.initiative")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-cyan-500 ring-cyan-200/80 shadow-[0_0_14px_rgba(34,211,238,0.55)]"
       >
@@ -565,12 +572,12 @@ const CONDITION_LABEL_KEY = {
  * escapes the badge's own rounded `overflow-hidden` clip. Newline-separated text
  * becomes stacked rows (native `title` line breaks have no inline-HTML analog).
  */
-function BadgeTip({ text, touch, children }: { text: string; children: ReactNode } & BadgeTouchProps) {
+function BadgeTip({ text, touch, pending, children }: { text: string; pending?: boolean; children: ReactNode } & BadgeTouchProps) {
   const lines = text.split("\n");
   return (
-    <span className="group relative inline-flex">
+    <span className="group relative inline-flex" style={pending ? { pointerEvents: "none" } : undefined}>
       {children}
-      <GameplayTooltip touch={touch}>
+      <GameplayTooltip touch={touch} disabled={pending}>
         {lines.length === 1
           ? lines[0]
           : lines.map((line, i) => (

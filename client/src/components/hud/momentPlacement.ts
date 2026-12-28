@@ -188,16 +188,26 @@ export function momentSpot(slot: PlayerId, moment: Moment): MomentSpot | null {
   if (!seat) return null;
   const { element: plate, box: plateBox } = seat;
   const drawn = momentBadge(slot, moment, seat);
-  if (drawn) {
-    const { box } = drawn;
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
-  }
+  if (drawn) return badgeSpot(drawn.box);
   // Clipping changes the visible area, not the HUD's scale.
   const scale = plate.getBoundingClientRect().width / (plate.offsetWidth || 1);
   const life = firstVisible(plate, LIFE, "anchor")?.box;
   const box = life ?? plateBox;
   const size = 24 * scale;
   return { x: life ? box.right + 14 * scale : box.left + box.width / 2, y: box.top + box.height / 2, size };
+}
+
+function badgeSpot(box: DOMRect): MomentSpot {
+  return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
+}
+
+/** A fold must end on a real badge, never on the fallback seat/life anchor. */
+export function momentFoldTarget(slot: PlayerId, moment: Moment, rest: MomentSpot, phone: boolean): MomentSpot | null {
+  const badge = momentBadge(slot, moment);
+  if (!badge) return null;
+  const spot = badgeSpot(badge.box);
+  const chip = badge.element.matches('[data-testid="bar-more-badges"]') ? badge.element : undefined;
+  return momentRouteClears(spot, rest, slot, phone, undefined, chip) ? spot : null;
 }
 
 const hitsKeep = (box: BigBox, keep: DOMRect) =>
@@ -216,11 +226,12 @@ function clippedSurfaceRect(
   if (right <= left || bottom <= top) return null;
   if (!includeVeiled) {
     const { visibility, opacity } = getComputedStyle(node);
-    if (visibility === "hidden" || visibility === "collapse" || opacity === "0") return null;
+    const pendingBadge = mode === "anchor" && node.hasAttribute("data-moment-pending");
+    if (visibility === "hidden" || visibility === "collapse" || (opacity === "0" && !pendingBadge)) return null;
   }
   for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
     const { display, overflowX, overflowY, opacity } = getComputedStyle(parent);
-    if (!includeVeiled && opacity === "0") return null;
+    if (display === "none" || (!includeVeiled && opacity === "0")) return null;
     const clipX = overflowX && overflowX !== "visible";
     const clipY = overflowY && overflowY !== "visible";
     if (display === "contents" || (!clipX && !clipY)) continue;
@@ -301,7 +312,7 @@ function addHandChoiceBoxes(controls: DOMRect[]): void {
 
 /** Read the live keep-outs once before moving; a blocked straight line gets no replacement route. */
 export function momentRouteClears(
-  badge: MomentSpot, rest: MomentSpot, seat: PlayerId, phone: boolean, middle?: MomentSpot,
+  badge: MomentSpot, rest: MomentSpot, seat: PlayerId, phone: boolean, middle?: MomentSpot, landingChip?: HTMLElement,
 ): boolean {
   const departureOnly: DOMRect[] = [];
   const hud = `[data-player-hud="${seat}"]`;
@@ -312,6 +323,7 @@ export function momentRouteClears(
     top: badge.y - badge.size / 2, bottom: badge.y + badge.size / 2,
   };
   const passThrough = (node: Element, box: DOMRect) => {
+    if (node === landingChip) return true;
     // Only in transit. Pile counts can be siblings of the permanent rather than children.
     if (node.matches("[data-battlefield-row] button[data-permanent-count], [data-battlefield-row] [data-permanent-card] button")) return true;
     if (!node.matches(`${CONTROL}, [data-moment-obstacle]`)) {

@@ -768,13 +768,23 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     // Expanding or regrouping a pile changes the footprint inside a pane that does not resize and renders nothing here. Cards
     // mounting, tapping or fanning out count: this hook's own zoom writes and hover decorations do not.
     const holdsCard = (node: Node) => node instanceof Element && (node.matches("[data-permanent-card]") || node.querySelector("[data-permanent-card]") !== null);
+    const holdsDesignation = (node: Node) => node instanceof Element
+      && (node.matches("[data-designation]") || node.querySelector("[data-designation]") !== null);
     const changed = new MutationObserver((records) => {
+      // A still picture must not retain a departed badge or cover a handoff.
+      if (cover && records.some((record) => record.type === "attributes"
+        ? record.attributeName === "data-moment-pending"
+        : [...record.addedNodes, ...record.removedNodes].some(holdsDesignation))) {
+        restore(cover.dataset.zoom ?? "");
+        abandon();
+      }
       let kind: "tighten" | "relax" | null = null;
       for (const record of records) {
         if (record.type === "childList") {
           if ([...record.addedNodes, ...record.removedNodes].some(holdsCard)) kind ??= "tighten";
           continue;
         }
+        if (record.attributeName === "data-moment-pending") continue;
         const now = (record.target as Element).getAttribute(record.attributeName!);
         const regrouped = (record.attributeName === "data-expanded-groups" || record.attributeName === "data-regroup") && now !== record.oldValue;
         const fanClosed = record.attributeName === "data-fan-reserve" && Number(now ?? 0) < Number(record.oldValue ?? 0);
@@ -785,7 +795,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     });
     changed.observe(content, {
       childList: true, subtree: true, attributeOldValue: true,
-      attributeFilter: ["data-fan-reserve", "data-tap-angle", "data-expanded-groups", "data-regroup"],
+      attributeFilter: ["data-fan-reserve", "data-tap-angle", "data-expanded-groups", "data-regroup", "data-moment-pending"],
     });
 
     let pane = "";

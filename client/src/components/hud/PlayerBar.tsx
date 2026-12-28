@@ -12,6 +12,8 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { ManaUnit, Phase, PlayerId } from "../../adapter/types.ts";
+import { pendingMomentBadge, useMomentCues } from "../../animation/momentCues.ts";
+import { MOMENT_KINDS, MOMENTS } from "../../animation/momentTable.ts";
 import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
@@ -207,8 +209,18 @@ export function PlayerBar({
   // Which of BADGE_CAPS the row uses, and how many badges there are.
   const [capStep, setCapStep] = useState(0);
   const [badgeCount, setBadgeCount] = useState(0);
+  const [foldedMoments, setFoldedMoments] = useState(0);
   const badgeCap = BADGE_CAPS[capStep];
   const hiddenBadges = Math.max(0, badgeCount - badgeCap);
+  const pendingMoment = useMomentCues((state) => pendingMomentBadge(state, playerId));
+  const foldedPending = pendingMoment !== undefined && (foldedMoments & (1 << MOMENT_KINDS.indexOf(pendingMoment))) !== 0;
+  const shownHiddenBadges = Math.max(0, hiddenBadges - Number(foldedPending));
+  const chipPending = shownHiddenBadges === 0;
+  const detailsLabel = t("playerBar.detailsTitle");
+  const foldedBadgeLabel = hiddenBadges > 0 ? [
+    shownHiddenBadges > 0 ? `${detailsLabel} +${shownHiddenBadges}` : detailsLabel,
+    ...MOMENT_KINDS.flatMap((kind, index) => (foldedMoments & (1 << index)) !== 0 ? [t(MOMENTS[kind].word)] : []),
+  ].join(", ") : undefined;
   // Past the tightest density rung, the mana pips fold behind one count chip (1).
   const [fold, setFold] = useState(0);
   // Scratch strip mock-ups: the bar never folds into a popover. Overflow steps density 0..4
@@ -317,8 +329,20 @@ export function PlayerBar({
       return;
     }
     const overflowing = rowOverflows(content);
-    const count = badgesRef.current?.children.length ?? badgeCount;
+    const badges = badgesRef.current?.children;
+    const count = badges?.length ?? badgeCount;
     if (count !== badgeCount) setBadgeCount(count);
+    let folded = 0;
+    if (badges) {
+      for (let i = badgeCap; i < badges.length; i++) {
+        const badge = badges[i];
+        const kind = badge.getAttribute("data-designation")
+          ?? badge.querySelector("[data-designation]")?.getAttribute("data-designation");
+        const index = MOMENT_KINDS.findIndex((moment) => moment === kind);
+        if (index !== -1) folded |= 1 << index;
+      }
+    }
+    if (folded !== foldedMoments) setFoldedMoments(folded);
     if (overflowing && density < STRIP_MAX_DENSITY) {
       setDensity(density + 1);
       return;
@@ -578,13 +602,19 @@ export function PlayerBar({
                   ref={ref}
                   type="button"
                   data-testid="bar-more-badges"
-                  aria-label={`${t("playerBar.detailsTitle")} +${hiddenBadges}`}
+                  data-moment-pending={chipPending ? "" : undefined}
+                  aria-label={foldedBadgeLabel}
                   aria-expanded={open}
-                  onClick={(event) => { event.stopPropagation(); toggle(event); }}
+                  aria-disabled={chipPending || undefined}
+                  tabIndex={chipPending ? -1 : undefined}
+                  style={chipPending ? { opacity: 0, pointerEvents: "none" } : undefined}
+                  onClick={(event) => { event.stopPropagation(); if (!chipPending) toggle(event); }}
                   onKeyDown={keepActivationKeysLocal}
-                  className="relative flex h-6 min-w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/15 bg-slate-900 px-1 text-[11px] font-bold text-slate-200"
+                  className="relative grid h-6 min-w-7 shrink-0 place-items-center rounded-[7px] border border-white/15 bg-slate-900 px-1 text-[11px] font-bold text-slate-200"
                 >
-                  +{hiddenBadges}
+                  {/* Reserve the final count's width without painting it. */}
+                  {foldedPending && <span aria-hidden className="invisible col-start-1 row-start-1">+{hiddenBadges}</span>}
+                  <span className="col-start-1 row-start-1">+{shownHiddenBadges}</span>
                 </button>
               )}
             >

@@ -37,7 +37,7 @@ it("requests no emblem art on an offline mount and preloads it when connectivity
     // Nothing has asked for the moment yet: no lookup that could go to the live search.
     expect(scryfall.fetchTokenImageUrl).not.toHaveBeenCalled();
     expect(scryfall.fetchTokenImageAssetByRef).toHaveBeenCalledWith(
-      expect.objectContaining({ face_name: "The Initiative" }), "art_crop",
+      expect.objectContaining({ face_name: "The Initiative" }), "art_crop", "resident",
     );
     expect(requestImage).toHaveBeenCalledWith(monarch);
     expect(requestImage).toHaveBeenCalledWith(initiative);

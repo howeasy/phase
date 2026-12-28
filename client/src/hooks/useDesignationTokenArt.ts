@@ -66,14 +66,11 @@ const REF_LOOKUPS: Partial<Record<DesignationArtKind, TokenRefLookup>> = {
   },
 };
 
-async function resolveDesignationArt(
-  kind: DesignationArtKind,
-  lookupName: (name: string, size: "art_crop") => Promise<string | null> = fetchTokenImageUrl,
-): Promise<string | null> {
+async function resolveDesignationArt(kind: DesignationArtKind, speculative = false): Promise<string | null> {
   const name = NAME_LOOKUPS[kind];
   if (name !== undefined) {
     try {
-      return await lookupName(name, "art_crop");
+      return await (speculative ? fetchLocalTokenImageUrl : fetchTokenImageUrl)(name, "art_crop");
     } catch {
       return null;
     }
@@ -84,10 +81,10 @@ async function resolveDesignationArt(
     // `preset_id` is a token-preset concept with no meaning for a
     // designation; `fetchTokenImageAssetByRef` reads only the ids and the
     // face name. Same dummy the dungeon art hook passes.
-    const asset = await fetchTokenImageAssetByRef(
-      { scryfall_id: ref.scryfall_id, face_name: ref.face_name, preset_id: "" },
-      "art_crop",
-    );
+    const tokenRef = { ...ref, preset_id: "" };
+    const asset = speculative
+      ? await fetchTokenImageAssetByRef(tokenRef, "art_crop", "resident")
+      : await fetchTokenImageAssetByRef(tokenRef, "art_crop");
     return asset?.src ?? null;
   } catch {
     return null;
@@ -99,12 +96,12 @@ const warmed = new Map<DesignationArtKind, HTMLImageElement>();
 
 /**
  * Fetch these pictures before anything wants them, so a moment does not open on its glyph.
- * Speculative, so it reads the local tables only: a game may never show the moment.
+ * Speculative, so it reads the local tables and already-resident locale art only.
  */
 export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): void {
   for (const kind of kinds) {
     if (warmed.has(kind)) continue;
-    void resolveDesignationArt(kind, fetchLocalTokenImageUrl)
+    void resolveDesignationArt(kind, true)
       .then((url) => {
         // Offline Mode may have been switched on while the lookup ran.
         if (!url || warmed.has(kind) || getEffectiveOffline()) return;

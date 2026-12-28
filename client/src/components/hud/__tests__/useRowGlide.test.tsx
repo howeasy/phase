@@ -27,7 +27,9 @@ function Row() {
     <div ref={frame} data-testid="frame">
       <span className="two-mains-fade" />
       <span data-glide="who" className="two-mains-who">{whoName}</span>
-      {keys.map((key) => <span key={key} data-glide={key} />)}
+      {keys.map((key) => <span key={key} data-glide={key}>
+        {key === "monarch" && <span data-designation="monarch">Monarch</span>}
+      </span>)}
     </div>
   );
 }
@@ -147,6 +149,16 @@ describe("useRowGlide", () => {
       { from: "7px 0", to: "0 0", delay: 193, duration: 200, easing: EASE, fill: "backwards" },
       { from: "-7px 0", to: "0 0", delay: 218, duration: 200, easing: EASE, fill: "backwards" },
     ]);
+  });
+
+  it("does not give an arriving designation a delayed row entrance", () => {
+    render(<Row />);
+    animate.mockClear();
+    keys = ["tileA", "tileB", "tileC", "monarch"];
+    itemLefts = { tileC: 60, monarch: -70 };
+    step(2);
+    const entrances = animate.mock.calls.filter(([frames]) => frames[0].opacity === 0 && "translate" in frames[0]);
+    expect(entrances.map(([frames]) => frames[0].translate)).toEqual(["7px 0"]);
   });
 
   it("opens the band with a growing row at once, and closes it with a shrinking one", () => {

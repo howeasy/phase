@@ -177,16 +177,19 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const restCenter = centerOf(rest.emblem!.box);
 
   // The emblem's distance to the badge it lands in, frame by frame (the badge may still settle during the hold).
-  const glide = frames.slice(restIndex)
-    .filter((frame) => frame.cue && frame.emblem !== null && frame.emblem.opacity > 0.5)
+  const landingIndex = frames.findIndex((frame) => (frame.badge?.opacity ?? 0) > 0.9);
+  expect(landingIndex, "the badge only paints after the hold").toBeGreaterThan(restIndex);
+  const landed = frames[landingIndex]!;
+  expect(landed.phase, "the badge appears in the fold, not after the tail").toBe("fold");
+  expect(landed.emblem?.opacity, "the landed overlay is no longer painted").toBe(0);
+  const glide = frames.slice(restIndex, landingIndex + 1)
+    .filter((frame) => frame.emblem && (frame.emblem.opacity > 0.5 || frame === landed))
     .map((frame) => {
       const center = centerOf(frame.emblem!.box);
       const badge = frame.badge;
       return { frame, center, badge, gap: badge ? distance(center, centerOf(badge.box)) : Number.POSITIVE_INFINITY };
     });
-  const arrivedAt = glide.findIndex((item) => item.badge !== null && item.gap <= 3);
-  expect(arrivedAt, "the emblem reaches the badge").toBeGreaterThanOrEqual(0);
-  if (arrivedAt < 0) return;
+  const arrivedAt = glide.length - 1;
   const arrival = glide[arrivedAt]!;
   const arrivalBadge = arrival.badge!;
   const target = centerOf(arrivalBadge.box);
@@ -197,7 +200,7 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const restDistance = distance(restCenter, target);
   expect(rest.emblem!.box.width, "the resting emblem is the big one").toBeGreaterThan(badgeSize * 1.5);
   expect(restDistance, "the emblem rests off the badge").toBeGreaterThan(5);
-  expect(restBadge.opacity, "the live badge stays visible while the emblem rests").toBeGreaterThan(0.9);
+  expect(restBadge.opacity, "the badge is not painted while the emblem rests").toBe(0);
   expect(distance(arrival.center, target), "the emblem lands on the badge's centre").toBeLessThanOrEqual(3);
   expect(Math.abs(arrival.frame.emblem!.box.height - badgeSize), "the emblem lands at the badge's height").toBeLessThanOrEqual(3.5);
 
@@ -210,7 +213,7 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
     const perpendicular = Math.abs((item.center.x - restCenter.x) * dy - (item.center.y - restCenter.y) * dx) / restDistance;
     expect(perpendicular, `glide stays on the line at ${item.frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(2.5);
     expect(gap, `glide only moves toward the badge at ${item.frame.time.toFixed(0)}ms`).toBeLessThanOrEqual(previous + 2);
-    expect(item.frame.emblem!.opacity, `glide stays opaque at ${item.frame.time.toFixed(0)}ms`).toBeGreaterThanOrEqual(0.9);
+    if (item !== arrival) expect(item.frame.emblem!.opacity, `glide stays opaque at ${item.frame.time.toFixed(0)}ms`).toBeGreaterThanOrEqual(0.9);
     previous = gap;
   }
   expect(glide.slice(0, arrivedAt).filter((item) => {
@@ -218,8 +221,11 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
     return gap > 3 && gap < restDistance - 3;
   }).length, "the emblem glides through the space between its rest spot and the badge").toBeGreaterThan(0);
 
-  for (const frame of frames.slice(restIndex)) {
-    expect(frame.badge?.opacity, `the badge never blinks at ${frame.time.toFixed(0)}ms`).toBeGreaterThan(0.9);
+  for (const frame of frames.slice(restIndex, landingIndex)) {
+    expect(frame.badge?.opacity, `the badge does not paint before landing at ${frame.time.toFixed(0)}ms`).toBe(0);
+  }
+  for (const frame of frames.slice(landingIndex)) {
+    expect(frame.badge?.opacity, `the landed badge never blinks at ${frame.time.toFixed(0)}ms`).toBeGreaterThan(0.9);
   }
   const last = frames.at(-1)!;
   expect(last.badge, "the badge stays after the cue").not.toBeNull();
@@ -307,6 +313,7 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     const folds = frames.filter(({ phase, emblem }) => phase === "fold" && emblem?.onScreen);
     expect(folds.length, "the emblem fades in place rather than gliding onto the tab").toBeGreaterThan(0);
     for (const frame of folds) expect(frame.emblem!.box).toEqual(rest.emblem!.box);
+    expect(rest.badge?.opacity, "the tab badge already paints during a stationary cue").toBeGreaterThan(0.9);
     const flash = frames.find(({ glow }) => glow?.onScreen && glow.opacity > 0.5);
     expect(flash?.badge, "the tab badge flashes after the fade").toBeTruthy();
     expect(distance(centerOf(flash!.badge!.box), centerOf(flash!.glow!.box))).toBeLessThan(1);

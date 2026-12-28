@@ -3,14 +3,14 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, REDUCED_FADE_MS, finishCuePhase,
+  BIG_CUE_MS, BIG_EMBLEM_MS, REDUCED_FADE_MS, cancelCuePhase, finishCuePhase, foldCueInPlace,
   markCueArrived, reportCuePocket, useMomentCues, type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
 import { useCueAnimation } from "../../hooks/useCueAnimation.ts";
 import { loadedDesignationArt } from "../../hooks/useDesignationTokenArt.ts";
-import { samePlace, useEachFrame } from "../../hooks/useEachFrame.ts";
+import { useEachFrame } from "../../hooks/useEachFrame.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
@@ -18,8 +18,8 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { isClickThroughDialog } from "../../viewmodel/dialogPrompts.ts";
 import {
-  BIG_GAP_PX, boardControlsClear, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
-  momentRouteClears, onBoard, placeBigMoment, placePhoneSeatMoment, pocketStillClear,
+  BIG_GAP_PX, boardControlsClear, momentFoldTarget, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
+  onBoard, placeBigMoment, placePhoneSeatMoment, pocketStillClear,
   type BigPlacement, type MomentSpot, restTargets,
 } from "./momentPlacement.ts";
 
@@ -87,12 +87,11 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const wordGone = useRef(false);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
-  const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentSpot } | null>(null);
+  const [glide, setGlide] = useState<Keyframe[] | null>(null);
   const [fade, setFade] = useState<{ duration: number; endDelay?: number; flashBadge?: true } | null>(null);
   const fadeWholeEmblem = reducedFold && !glide && !fade;
   const reducedAppearance = labelReduced.current ?? reduced;
   const travelled = !!cue.from && !reducedAppearance;
-  const [badgeMovedDuringGlide, setBadgeMovedDuringGlide] = useState(false);
 
   const canAct = useCanActForWaitingState();
   const choosing = useGameStore(({ waitingFor, gameState }) => waitingFor?.type === "DeclareAttackers"
@@ -150,11 +149,14 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const valid = () => pocketStillClear(next, slot, phone, host);
     if (!valid()) return flashBadge();
     held.current = valid;
-    restTargets.set(id, {
-      spot: { x: next.left + next.originX, y: next.top + next.originY, size: next.size },
-      canLand: () => onBoard(next) && valid(),
+    const rest = { x: next.left + next.originX, y: next.top + next.originY, size: next.size };
+    restTargets.set(id, { spot: rest, canLand: () => onBoard(next) && valid() });
+    // The first measured pocket tells us if the badge will ever receive a glide.
+    const stationary = !cue.foldInPlace && !reduced && !momentFoldTarget(slot, moment, rest, phone);
+    flushSync(() => {
+      if (stationary) foldCueInPlace(id);
+      setPlace({ ...next, wordWidth: name.width });
     });
-    flushSync(() => setPlace({ ...next, wordWidth: name.width }));
   });
 
   useLayoutEffect(() => {
@@ -164,16 +166,13 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     }
   }, [place, phase, id, cue.running, reduced]);
 
-  useLayoutEffect(() => {
-    // If the plate moved during the glide, hand off without leaving a second symbol at the old endpoint.
-    if (cue.arrived && holds && glide && !samePlace(glide.target, momentSpot(slot, moment))) setBadgeMovedDuringGlide(true);
-  }, [cue.arrived, holds, glide, slot, moment]);
-
   const visible = cue.running && place !== null && phase !== "travel";
   const labelling = phase === "label";
   const finishLabel = () => { if (!cue.badgeOnly) finishCuePhase(id, "label"); };
   const finishFold = () => { if (!cue.badgeOnly) finishCuePhase(id, "fold"); };
-  const arrival = { tail: BIG_EMBLEM_MS.tail, notify: () => markCueArrived(id) };
+  const cancel = () => cancelCuePhase(id, phase);
+  // Both subscribers commit before the browser can paint the completed animation.
+  const arrival = { tail: BIG_EMBLEM_MS.tail, notify: () => flushSync(() => markCueArrived(id)) };
   const appearMs = reducedAppearance ? REDUCED_FADE_MS : BIG_EMBLEM_MS.appear;
   const outerAnimation = useCueAnimation(outerRef, visible ? (fadeWholeEmblem ? REDUCED_OUT
     : labelling && !travelled ? (reducedAppearance ? REDUCED_IN : GROW_FRAMES) : null) : null, {
@@ -182,12 +181,14 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     easing: fadeWholeEmblem ? "ease-in" : EASE_APPEAR,
     endDelay: labelling ? BIG_CUE_MS.label - appearMs : 0,
     onFinish: fadeWholeEmblem ? finishFold : labelling && !travelled ? finishLabel : undefined,
+    onCancel: cancel,
     arrival: fadeWholeEmblem ? arrival : undefined,
   });
   // Start at the current opacity, even partway through the entrance.
   useCueAnimation(outerRef, visible && cue.badgeOnly ? INTERRUPT : null, {
     duration: REDUCED_FADE_MS, easing: EASE_SOFT,
     onFinish: () => reportCuePocket(id, phase, false),
+    onCancel: cancel,
   });
   const wordAnimation = useCueAnimation(wordRef, visible && !fadeWholeEmblem ? (folding ? REDUCED_OUT : travelled ? GROW_FRAMES : null) : null, {
     paused: cue.badgeOnly,
@@ -195,6 +196,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     easing: folding ? "linear" : EASE_APPEAR,
     endDelay: labelling ? BIG_EMBLEM_MS.hold : 0,
     onFinish: folding ? () => { wordGone.current = true; } : labelling && travelled ? finishLabel : undefined,
+    onCancel: cancel,
   });
   useLayoutEffect(() => {
     if (cue.badgeOnly || !labelling || !reduced || reducedAppearance) return;
@@ -202,17 +204,19 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const entrance = travelled ? wordAnimation : outerAnimation;
     (entrance.current?.effect as KeyframeEffect | null)?.setKeyframes(REDUCED_IN);
   }, [cue.badgeOnly, labelling, reduced, reducedAppearance, travelled, wordAnimation, outerAnimation]);
-  const glideAnimation = useCueAnimation(emblemRef, glide?.frames ?? null, {
+  const glideAnimation = useCueAnimation(emblemRef, glide, {
     duration: BIG_EMBLEM_MS.glide, easing: EASE_GLIDE,
     // Freeze the current transform while a replacement opacity effect finishes.
     paused: fade !== null || cue.badgeOnly,
     onFinish: finishFold,
+    onCancel: cancel,
     arrival,
   });
   useCueAnimation(emblemRef, fade ? REDUCED_OUT : null, {
     paused: cue.badgeOnly,
     duration: fade?.duration ?? REDUCED_FADE_MS, endDelay: fade?.endDelay, easing: EASE_SOFT,
     onFinish: fade?.flashBadge ? () => reportCuePocket(id, "fold", false) : finishFold,
+    onCancel: cancel,
     arrival: fade?.flashBadge ? undefined : arrival,
   });
 
@@ -223,28 +227,24 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       return;
     }
     if (holds && glide) return;
-    const spot = holds ? momentSpot(slot, moment) : null;
-    if (!spot) {
+    if (!holds) {
       const left = Math.max(0, BIG_EMBLEM_MS.glide - Number(glideAnimation.current?.currentTime ?? 0));
       const duration = Math.min(REDUCED_FADE_MS, left);
       setFade({ duration, endDelay: left - duration });
       return;
     }
     const rest = { x: place.left + place.originX, y: place.top + place.originY, size: place.size };
-    if (!momentRouteClears(spot, rest, slot, phone)) {
+    const spot = cue.foldInPlace ? null : momentFoldTarget(slot, moment, rest, phone);
+    if (!spot) {
+      if (!cue.foldInPlace) foldCueInPlace(id);
       setFade({ duration: REDUCED_FADE_MS, flashBadge: true });
       return;
     }
-    const dx = spot.x - rest.x;
-    const dy = spot.y - rest.y;
-    setGlide({
-      target: spot,
-      frames: [
-        { transform: "translate(0px, 0px) scale(1)" },
-        { transform: `translate(${dx}px, ${dy}px) scale(${spot.size / place.size})` },
-      ],
-    });
-  }, [folding, reducedFold, place, fade, cue.arrived, cue.badgeOnly, holds, glide, glideAnimation, slot, moment, phone]);
+    setGlide([
+      { transform: "translate(0px, 0px) scale(1)" },
+      { transform: `translate(${spot.x - rest.x}px, ${spot.y - rest.y}px) scale(${spot.size / place.size})` },
+    ]);
+  }, [folding, reducedFold, place, fade, cue.arrived, cue.badgeOnly, cue.foldInPlace, holds, glide, glideAnimation, id, slot, moment, phone]);
 
   return (
         <div
@@ -274,7 +274,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
             className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0b1120]"
             style={{
               ...emblemStyle(place?.size),
-              visibility: badgeMovedDuringGlide || (fade && cue.arrived && holds) ? "hidden" : undefined,
+              visibility: cue.arrived ? "hidden" : undefined,
             }}
           >
             <MomentArt moment={moment} />

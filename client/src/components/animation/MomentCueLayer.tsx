@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 
 import {
-  CUE_PHASE_MS, REDUCED_FADE_MS, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
+  CUE_PHASE_MS, REDUCED_FADE_MS, cancelCuePhase, finishCuePhase, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
   type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENT_KINDS, MOMENTS } from "../../animation/momentTable.ts";
@@ -26,7 +26,7 @@ function flightFrames(from: MomentSpot, middle: MomentSpot, to: MomentSpot, size
     ({ transform: `translate(${x - size / 2}px, ${y - size / 2}px) scale(${drawnSize / size})` }));
 }
 
-/** Draws the running cue without changing the board's badges. */
+/** Owns the running cue from announcement to the badge handoff. */
 export function MomentCueLayer() {
   useLayoutEffect(() => startMomentCues(), []);
   // Offline play makes no image request ahead of time; a moment then shows its glyph.
@@ -61,13 +61,14 @@ function CueFlight({ cue }: { cue: MomentCue }) {
   const fading = cue.badgeOnly;
   const paintedEndpoint = useRef(false);
   const finished = useRef(false);
+  const cancel = () => cancelCuePhase(cue.id, "travel");
   const animation = useCueAnimation(ref, path?.frames ?? null, {
     duration: CUE_PHASE_MS.travel, easing: "cubic-bezier(.4,0,.2,1)", paused: fading,
-    onFinish: () => { finished.current = true; },
+    onFinish: () => { finished.current = true; }, onCancel: cancel,
   });
   useCueAnimation(ref, fading ? FADE_OUT : null, {
     duration: REDUCED_FADE_MS, easing: "ease-out",
-    onFinish: () => reportCuePocket(cue.id, "travel", false),
+    onFinish: () => reportCuePocket(cue.id, "travel", false), onCancel: cancel,
   });
   useEachFrame(() => {
     if (fading) return;
@@ -142,7 +143,7 @@ function BadgeRing({ cue }: { cue: MomentCue }) {
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const playback = useCueAnimation(ref, BADGE_GLOW, {
     duration: CUE_PHASE_MS.glow, easing: "ease-out",
-    onFinish: () => finishCuePhase(cue.id, "glow"),
+    onFinish: () => finishCuePhase(cue.id, "glow"), onCancel: () => cancelCuePhase(cue.id, "glow"),
   });
   useLayoutEffect(() => {
     (playback.current?.effect as KeyframeEffect | null)?.setKeyframes(reduced ? STILL_GLOW : BADGE_GLOW);

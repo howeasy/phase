@@ -9,6 +9,7 @@ interface CueAnimationOptions {
   endDelay?: number;
   paused?: boolean;
   onFinish?: () => void;
+  onCancel?: () => void;
   arrival?: { tail: number; notify: () => void };
 }
 
@@ -21,14 +22,14 @@ interface CueAnimationOptions {
 export function useCueAnimation(
   ref: RefObject<HTMLElement | null>,
   keyframes: Keyframe[] | null,
-  { duration, easing = "linear", endDelay = 0, paused = false, onFinish, arrival }: CueAnimationOptions,
+  { duration, easing = "linear", endDelay = 0, paused = false, onFinish, onCancel, arrival }: CueAnimationOptions,
 ): RefObject<Animation | null> {
   const current = useRef<Animation | null>(null);
   const pausedHere = useRef<Animation | null>(null);
-  const callbacks = useRef({ onFinish, arrival });
+  const callbacks = useRef({ onFinish, onCancel, arrival });
   useLayoutEffect(() => {
-    callbacks.current = { onFinish, arrival };
-  }, [onFinish, arrival]);
+    callbacks.current = { onFinish, onCancel, arrival };
+  }, [onFinish, onCancel, arrival]);
   const reportsCompletion = !!onFinish;
   useLayoutEffect(() => {
     const node = ref.current;
@@ -53,6 +54,9 @@ export function useCueAnimation(
     const complete = () => {
       if (current.current === animation) callbacks.current.onFinish?.();
     };
+    const cancelled = () => {
+      if (current.current === animation) callbacks.current.onCancel?.();
+    };
     if (reportsCompletion) void animation.finished.then(() => {
       if (current.current !== animation) return;
       const handoff = callbacks.current.arrival;
@@ -62,9 +66,9 @@ export function useCueAnimation(
       animation.effect!.updateTiming({ endDelay: endDelay + handoff.tail });
       animation.currentTime = duration + endDelay;
       animation.play();
-      void animation.finished.then(complete, () => {});
+      void animation.finished.then(complete, cancelled);
       handoff.notify();
-    }, () => {});
+    }, cancelled);
     return () => {
       stop();
       if (pausedHere.current === animation) pausedHere.current = null;

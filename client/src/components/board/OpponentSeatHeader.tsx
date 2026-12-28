@@ -247,8 +247,8 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
                 full-header overlay behind this row, and this row stops taking
                 pointer events while the button shows, so a tap on a badge never
                 also targets the seat. A tap on a badge shows its explanation. */}
-            {designations.isMonarch ? <MonarchBadge touch="toggle" /> : null}
-            {designations.hasInitiative ? <InitiativeBadge touch="toggle" /> : null}
+            {designations.isMonarch ? <MonarchBadge playerId={playerId} touch="toggle" /> : null}
+            {designations.hasInitiative ? <InitiativeBadge playerId={playerId} touch="toggle" /> : null}
             {designations.hasCityBlessing ? <CityBlessingBadge touch="toggle" /> : null}
             {designations.hasEnduringStory ? <EnduringStoryBadge touch="toggle" /> : null}
             {designations.dungeonRoom ? (

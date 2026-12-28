@@ -90,6 +90,28 @@ describe("useFitSeatZoom", () => {
     expect(copy?.hasAttribute("data-permanent-card")).toBe(false);
   });
 
+  it.each(["handoff", "transfer"] as const)("retires the still seat instead of retaining the wrong crown paint at %s", async (change) => {
+    const pending = change === "handoff";
+    const { container, rerender, getByTestId } = render(
+      <Seat strayLand><span data-designation="monarch" data-moment-pending={pending ? "" : undefined}
+        style={pending ? { opacity: 0 } : undefined}>Monarch</span></Seat>,
+    );
+    await pass(5000);
+    const content = getByTestId("content");
+    content.querySelector('[data-battlefield-row="lands"]')!.setAttribute("data-expanded-groups", "1");
+    await pass(910);
+    expect(container.querySelector("[data-seat-hold]")).toHaveTextContent("Monarch");
+    expect(content).toHaveAttribute("data-seat-held");
+
+    rerender(<Seat strayLand>{pending ? <span data-designation="monarch">Monarch</span> : null}</Seat>);
+    await pass(0);
+    expect(container.querySelector("[data-seat-hold]")).toBeNull();
+    expect(content).not.toHaveAttribute("data-seat-held");
+    const badge = content.querySelector("[data-designation]");
+    if (pending) expect(badge).toBeVisible();
+    else expect(badge).toBeNull();
+  });
+
   it("keeps a held press when fitting is switched off and back on", async () => {
     const { getByTestId, rerender } = render(<Seat strayLand={false} enabled />);
     await pass(5000);

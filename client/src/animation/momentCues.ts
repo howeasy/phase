@@ -11,8 +11,8 @@ import { MOMENT_KINDS, MOMENTS, type Moment } from "./momentTable.ts";
 export type { Moment } from "./momentTable.ts";
 
 /**
- * Badges show the committed game state. Only live changes play a cue, and the
- * game never waits for one. All seats share one queue through the glide and tail.
+ * Badge ownership follows committed game state. A running glide owns only the
+ * badge's paint until arrival; the game never waits for a cue.
  */
 
 /** `travel`: fly to the new holder. `glow`: light the badge. `label`: show the big emblem. `fold`: close into the badge. */
@@ -34,6 +34,8 @@ export interface MomentCue {
   arrived?: boolean;
   /** A reduced-motion fold fades in place and hands off when the fade finishes. */
   reducedFold?: boolean;
+  /** The badge already paints: a blocked route or reduced motion ruled out a glide. */
+  foldInPlace?: true;
   /** Deferred cues, blocked pockets and retakes need a real badge to flash. */
   badgeOnly?: boolean;
 }
@@ -67,6 +69,26 @@ export const cuePace = (preferences = usePreferencesStore.getState()) =>
 const isHidden = () => typeof document !== "undefined" && document.hidden;
 const isGameOver = (state: { type: string } | null | undefined) => state?.type === "GameOver";
 
+/** A queued cue, flash or tail never owns the badge. Opacity alone follows this selection. */
+export function pendingMomentBadge(state: MomentCueState, slot: PlayerId | undefined): Moment | undefined {
+  const cue = state.cues[0];
+  if (cue?.running && cue.slot === slot && cue.phase !== "glow" && !cue.badgeOnly
+    && !cue.arrived && !cue.foldInPlace && !cue.reducedFold && !skipsDrawMotion()
+    && typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function") return cue.moment;
+}
+
+export function usePendingMomentBadge(slot: PlayerId | undefined, moment: Moment): boolean {
+  return useMomentCues((state) => pendingMomentBadge(state, slot) === moment);
+}
+
+/** A stationary fade may keep its label, but it no longer owns the badge. */
+export function foldCueInPlace(id: number): void {
+  const { cues } = useMomentCues.getState();
+  const cue = cues[0];
+  if (cue?.id !== id || !cue.running || cue.foldInPlace || cue.arrived) return;
+  useMomentCues.setState({ cues: [{ ...cue, foldInPlace: true }, ...cues.slice(1)] });
+}
+
 /** Confirm a measured pocket, or fall back to the badge when a pocket or route is blocked. */
 export function reportCuePocket(id: number, phase: CuePhase, ready: boolean): void {
   const { cues } = useMomentCues.getState();
@@ -95,6 +117,11 @@ function dropCues(drop: (cue: MomentCue) => boolean): void {
   if (kept.length === cues.length) return;
   useMomentCues.setState({ cues: kept });
   startWaiting();
+}
+
+/** A browser-cancelled effect cannot advance or keep ownership of the badge. */
+export function cancelCuePhase(id: number, phase: CuePhase): void {
+  dropCues((cue) => cue.id === id && cue.running && cue.phase === phase);
 }
 
 function setPhase(id: number, phase: CuePhase): void {
@@ -155,10 +182,11 @@ function startWaiting(added: readonly NewCue[] = []): void {
     if (next !== cues) useMomentCues.setState({ cues: next });
     return;
   }
-  const still = first.phase === "travel" && skipsDrawMotion();
+  const still = skipsDrawMotion();
   const started: MomentCue = {
     ...first, running: true,
-    phase: first.badgeOnly ? "glow" : still ? "label" : first.phase, armed: false, arrived: false,
+    phase: first.badgeOnly ? "glow" : still && first.phase === "travel" ? "label" : first.phase, armed: false, arrived: false,
+    foldInPlace: still ? true : undefined,
   };
   useMomentCues.setState({ cues: next.map((cue) => cue === first ? started : cue) });
 }
@@ -300,12 +328,14 @@ export function startMomentCues(): () => void {
     subscribeDrawMotion(() => {
       if (!skipsDrawMotion()) return;
       for (const cue of useMomentCues.getState().cues) {
-        if (!cue.running) continue;
-        if (cue.phase === "travel" && !cue.badgeOnly) {
-          skipCueTravel(cue.id);
-        } else if (cue.phase === "fold" && !cue.arrived && !cue.reducedFold) {
-          const next = { ...cue, reducedFold: true };
-          useMomentCues.setState(({ cues }) => ({ cues: cues.map((other) => other.id === cue.id ? next : other) }));
+        if (!cue.running || cue.arrived || cue.badgeOnly || cue.phase === "glow") continue;
+        if (cue.phase === "fold") {
+          if (!cue.reducedFold) useMomentCues.setState(({ cues }) => ({
+            cues: cues.map((other) => other.id === cue.id ? { ...other, reducedFold: true, foldInPlace: true as const } : other),
+          }));
+        } else {
+          foldCueInPlace(cue.id);
+          if (cue.phase === "travel") skipCueTravel(cue.id);
         }
       }
     }),

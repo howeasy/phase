@@ -204,8 +204,8 @@ export function PlayerHud({ ref, sideControlsHost, railMaxScale = Infinity }: Pl
       <EnchantmentsBadge playerId={playerId} />
       <StormCounter count={stormCount} />
       {showMatchScore && matchScore ? <ScoreBadge score={matchScore} player={0} /> : null}
-      {designations.isMonarch ? <MonarchBadge touch={badgeTouch} /> : null}
-      {designations.hasInitiative ? <InitiativeBadge touch={badgeTouch} /> : null}
+      {designations.isMonarch ? <MonarchBadge playerId={playerId} touch={badgeTouch} /> : null}
+      {designations.hasInitiative ? <InitiativeBadge playerId={playerId} touch={badgeTouch} /> : null}
       {designations.hasCityBlessing ? <CityBlessingBadge touch={badgeTouch} /> : null}
       {designations.hasEnduringStory ? <EnduringStoryBadge touch={badgeTouch} /> : null}
       {designations.dungeonRoom ? (

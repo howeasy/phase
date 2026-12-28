@@ -1767,30 +1767,18 @@ export interface TokenImageAssetByRef {
 export async function fetchTokenImageAssetByRef(
   ref: TokenImageRef,
   size: ImageSize = "normal",
+  locale: "settled" | "resident" = "settled",
 ): Promise<TokenImageAssetByRef | null> {
   const data = await loadTokenImagesData();
   if (!data) return null;
 
-  const idEntry = data[`scryfall:${ref.scryfall_id.toLowerCase()}`];
-  if (idEntry) {
-    const faceIndex = ref.face_name
-      ? Math.max(0, idEntry.face_names.indexOf(ref.face_name.toLowerCase()))
-      : 0;
-    return { src: resolveImageUrl(idEntry, faceIndex, size, idEntry.name, await settledLocaleArt(idEntry.oracle_id)), faceIndex };
-  }
-
-  if (ref.scryfall_oracle_id) {
-    const faceKey = ref.face_name?.toLowerCase() ?? "";
-    const oracleEntry = data[`oracle:${ref.scryfall_oracle_id.toLowerCase()}:${faceKey}`];
-    if (oracleEntry) {
-      const faceIndex = ref.face_name
-        ? Math.max(0, oracleEntry.face_names.indexOf(ref.face_name.toLowerCase()))
-        : 0;
-      return { src: resolveImageUrl(oracleEntry, faceIndex, size, oracleEntry.name, await settledLocaleArt(oracleEntry.oracle_id)), faceIndex };
-    }
-  }
-
-  return null;
+  const face = ref.face_name?.toLowerCase();
+  const entry = data[`scryfall:${ref.scryfall_id.toLowerCase()}`]
+    ?? (ref.scryfall_oracle_id ? data[`oracle:${ref.scryfall_oracle_id.toLowerCase()}:${face ?? ""}`] : undefined);
+  if (!entry) return null;
+  const faceIndex = face ? Math.max(0, entry.face_names.indexOf(face)) : 0;
+  const art = locale === "resident" ? canonicalLocaleArt(entry.oracle_id) : await settledLocaleArt(entry.oracle_id);
+  return { src: resolveImageUrl(entry, faceIndex, size, entry.name, art), faceIndex };
 }
 
 export async function fetchTokenImageByRef(
@@ -1800,15 +1788,16 @@ export async function fetchTokenImageByRef(
   return (await fetchTokenImageAssetByRef(ref, size))?.src ?? null;
 }
 
-/** The local token table only, never the live search: for lookups nothing on screen has asked for yet. */
+/** Speculative lookup: local token table and resident locale art only, no search or shard reads. */
 export async function fetchLocalTokenImageUrl(name: string, size: ImageSize = "normal"): Promise<string | null> {
-  return fetchTokenImageFromLocal(name, size);
+  return fetchTokenImageFromLocal(name, size, undefined, "resident");
 }
 
 async function fetchTokenImageFromLocal(
   tokenName: string,
   size: ImageSize,
   filters?: TokenSearchFilters,
+  locale: "settled" | "resident" = "settled",
 ): Promise<string | null> {
   const data = await loadScryfallData();
   const key = `token:${tokenName.toLowerCase()}`;
@@ -1820,7 +1809,8 @@ async function fetchTokenImageFromLocal(
   // stored blue one. On any mismatch, fall through to the remote ladder.
   if (filters && !tokenLocalEntryMatches(entry, filters)) return null;
   const face = entry.faces[0];
-  return localFaceImageUrl(face, size, await settledLocaleArt(entry.oracle_id)) ?? null;
+  const art = locale === "resident" ? canonicalLocaleArt(entry.oracle_id) : await settledLocaleArt(entry.oracle_id);
+  return localFaceImageUrl(face, size, art) ?? null;
 }
 
 /**

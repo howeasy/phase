@@ -90,7 +90,7 @@ test.describe("the big moments on a desktop board", () => {
     await expect(label).toHaveCount(0, { timeout: 15_000 });
   });
 
-  test("simultaneous transfers paint both badges from commit, then fly the crown and flash the initiative", async ({ page }) => {
+  test("simultaneous transfers paint initiative at commit, then land the crown and flash initiative", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const before = boardState({ seats: 2, creatures: [], extra: { monarch: 1, initiative: 1 } });
     const { deliver } = await openOnlineFixture(page, before, {
@@ -102,7 +102,10 @@ test.describe("the big moments on a desktop board", () => {
     await expect(atSeat(1, "initiative")).toHaveCount(1);
 
     const recording = await page.evaluateHandle(() => {
-      const result = { flight: false, initiativeMotion: false, flash: false, misordered: false, misplaced: false, blink: false, done: false };
+      const result = {
+        flight: false, reserved: false, landed: false, premature: false, oldHolder: false,
+        initiativeMotion: false, flash: false, misordered: false, misplaced: false, blink: false, done: false,
+      };
       let committed = false;
       const badge = (kind: string) => Array.from(document.querySelectorAll(`[data-player-hud="0"] [data-designation="${kind}"]`))
         .find((node) => node.checkVisibility({ visibilityProperty: true }));
@@ -112,7 +115,16 @@ test.describe("the big moments on a desktop board", () => {
         const crown = badge("monarch");
         const initiative = badge("initiative");
         committed ||= !!crown && !!initiative;
-        if (committed && (!drawn(crown) || !drawn(initiative))) result.blink = true;
+        if (committed) {
+          result.oldHolder ||= !!document.querySelector('[data-player-hud="1"] [data-designation="monarch"]');
+          result.blink ||= !drawn(initiative) || (result.landed && !drawn(crown));
+          if (crown && !drawn(crown)) result.reserved = true;
+          if (!result.landed && drawn(crown)) {
+            result.landed = true;
+            const emblem = document.querySelector('[data-moment-cue="monarch"][data-moment-phase="fold"] [data-moment-emblem]');
+            result.premature = !emblem || drawn(emblem);
+          }
+        }
         result.flight ||= drawn(document.querySelector('[data-moment-flight="monarch"]'));
         result.initiativeMotion ||= !!document.querySelector(
           '[data-moment-flight="initiative"], [data-moment-cue="initiative"]',
@@ -137,7 +149,8 @@ test.describe("the big moments on a desktop board", () => {
       { type: "InitiativeTaken", data: { player_id: 0 } },
     ]);
     await expect.poll(() => recording.jsonValue()).toEqual({
-      flight: true, initiativeMotion: false, flash: true, misordered: false, misplaced: false, blink: false, done: true,
+      flight: true, reserved: true, landed: true, premature: false, oldHolder: false,
+      initiativeMotion: false, flash: true, misordered: false, misplaced: false, blink: false, done: true,
     });
     await expect(atSeat(0, "monarch")).toHaveCSS("opacity", "1");
     await expect(atSeat(0, "initiative")).toHaveCSS("opacity", "1");
@@ -302,10 +315,9 @@ test.describe("the big moments on a desktop board", () => {
     const glideStart = samples.slice(samples.indexOf(grown) + 1)
       .find((item) => item.emblem !== null && distance(center(item.emblem), startCenter) > 1.5)!;
     expect(glideStart, "the emblem started gliding").toBeDefined();
-    const arrived = samples.slice(samples.indexOf(fadeStart) + 1)
-      .find(({ badge, emblem }) => badge && emblem && distance(center(badge), center(emblem)) <= 2
-        && Math.abs(badge.width - emblem.width) <= 2 && Math.abs(badge.height - emblem.height) <= 2)!;
-    expect(arrived, "the emblem reached the already visible badge").toBeDefined();
+    const arrived = samples.find(({ badge }) => (badge?.opacity ?? 0) >= 0.9)!;
+    expect(arrived?.emblem, "the badge appears in the glide's arrival frame, not before or after").toBeTruthy();
+    expect(arrived.emblem!.opacity, "the overlay does not paint over the revealed badge").toBe(0);
     const wordGone = samples.slice(samples.indexOf(fadeStart) + 1)
       .find((item) => item.word === null || item.word.opacity < 0.05)!;
     expect(wordGone, "the word faded out").toBeDefined();
@@ -368,18 +380,21 @@ test.describe("the big moments on a desktop board", () => {
       previousAlong = along;
       expect(distance(at, previousCenter), `glide step at ${item.time}`).toBeLessThanOrEqual(total * 0.12 + 2);
       previousCenter = at;
-      expect(emblem.opacity, `emblem opaque in glide at ${item.time}`).toBeGreaterThanOrEqual(0.9);
+      if (item !== arrived) expect(emblem.opacity, `emblem opaque in glide at ${item.time}`).toBeGreaterThanOrEqual(0.9);
     }
-    // At arrival the emblem sits on the already visible badge.
+    // The last transform and the revealed badge occupy the same spot.
     expect(distance(center(arrived.emblem!), badgeCenter)).toBeLessThanOrEqual(2);
     expect(Math.abs(arrived.emblem!.width - arrived.badge!.width)).toBeLessThanOrEqual(2);
     expect(Math.abs(arrived.emblem!.height - arrived.badge!.height)).toBeLessThanOrEqual(2);
 
     const committed = samples.findIndex(({ badge }) => badge !== null);
-    expect(committed, "the badge commits before the emblem grows").toBeLessThanOrEqual(first);
+    expect(committed, "the badge reserves room before the emblem grows").toBeLessThanOrEqual(first);
     expect(committed).toBeGreaterThanOrEqual(0);
-    for (const item of samples.slice(committed)) {
-      expect(item.badge?.opacity, `the badge stays visible at ${item.time}`).toBeGreaterThan(0.9);
+    for (const item of samples.slice(committed, samples.indexOf(arrived))) {
+      expect(item.badge?.opacity, `no painted badge before landing at ${item.time}`).toBe(0);
+    }
+    for (const item of samples.slice(samples.indexOf(arrived))) {
+      expect(item.badge?.opacity, `the landed badge stays visible at ${item.time}`).toBeGreaterThan(0.9);
     }
     const last = samples.at(-1)!;
     expect(last.emblem).toBeNull();

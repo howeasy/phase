@@ -2111,7 +2111,7 @@ function GamePageContent({
       <SpectatorChrome />
       <BattlefieldBackground key={`${boardBackground}-${playerId}`} />
       <StackDisplay effectiveMultiplayerBoardLayout={effectiveMultiplayerBoardLayout} />
-      <MomentCueLayer />
+      {reconnectState.status === "idle" && <MomentCueLayer />}
 
       {/* Persistent Sandbox banner — visible to all players whenever the
           game's format_config has debug actions enabled. Not dismissible. */}
