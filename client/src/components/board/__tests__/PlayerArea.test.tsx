@@ -299,6 +299,60 @@ describe("PlayerArea", () => {
     }
   });
 
+  it("drops an online wire-assigned seat's inline support from the land base once it becomes a spectator", () => {
+    stubFinePointer();
+    const support = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
+    const state = gameStateFactory
+      .withPlayers({ id: 0, life: 40 }, { id: 1, life: 40 })
+      .withObjects(support)
+      .params({ active_player: 1, turn_decision_controller: null })
+      .build();
+    const previousGame = useGameStore.getState();
+    const previousActivePlayerId = useMultiplayerStore.getState().activePlayerId;
+    const previousIsSpectator = useMultiplayerStore.getState().isSpectator;
+    useGameStore.setState({
+      gameMode: "online",
+      gameState: state,
+      waitingFor: state.waiting_for,
+      legalActions: [],
+      spellCosts: {},
+    });
+    useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false });
+    const landSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.82)";
+    const otherSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.92)";
+    try {
+      const { getByTestId } = render(
+        <PlayerArea
+          playerId={0}
+          mode="full"
+          battlefieldView={buildPlayerBattlefieldView(state, 0, false)}
+        />,
+      );
+      const area = getByTestId("player-area-0");
+      const supportCard = area.querySelector<HTMLElement>(
+        `[data-battlefield-row="support"] [data-permanent-card="${support.id}"]`,
+      );
+      expect(supportCard, "the wire-assigned seat's support card prints inline").not.toBeNull();
+      expect(supportWidth(area), "the seated player's inline support uses the land base").toBe(landSupport);
+
+      act(() => {
+        useMultiplayerStore.setState({ isSpectator: true });
+      });
+
+      expect(useMultiplayerStore.getState().activePlayerId, "the wire seat assignment is retained").toBe(0);
+      expect(
+        area.querySelector<HTMLElement>(`[data-battlefield-row="support"] [data-permanent-card="${support.id}"]`),
+        "the same card stays inline after becoming a spectator",
+      ).toBe(supportCard);
+      expect(supportWidth(area), "a spectator's inline support uses the other base").toBe(otherSupport);
+    } finally {
+      cleanup();
+      useGameStore.setState(previousGame, true);
+      useMultiplayerStore.setState({ activePlayerId: previousActivePlayerId, isSpectator: previousIsSpectator });
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("dims nothing before the first turn", () => {
     const state = useGameStore.getState().gameState!;
     useGameStore.setState({ gameState: { ...state, turn_number: 0 } });

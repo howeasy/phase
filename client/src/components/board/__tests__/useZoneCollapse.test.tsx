@@ -3,7 +3,7 @@ import { Suspense, StrictMode, startTransition, useState, type ReactNode } from 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
-import { useZoneCollapse } from "../useZoneCollapse.ts";
+import { useZoneCollapse, type ZoneCollapseDecision } from "../useZoneCollapse.ts";
 
 interface Props {
   count: number;
@@ -56,6 +56,35 @@ describe("useZoneCollapse", () => {
     expect(result.current.collapsed, "an inline row does not collapse below the threshold").toBe(false);
     rerender({ count: 9 });
     expect(result.current.collapsed).toBe(true);
+  });
+
+  it.each([
+    { label: "null", persisted: null },
+    { label: "an unknown string", persisted: "legacy" },
+  ])("treats a persisted $label collapse preference as auto through hydration and jitter", async ({ persisted }) => {
+    const key = "phase-preferences";
+    const previous = localStorage.getItem(key);
+    try {
+      localStorage.setItem(key, JSON.stringify({
+        version: 43,
+        state: { collapseSupport: persisted },
+      }));
+      await act(async () => {
+        await usePreferencesStore.persist.rehydrate();
+      });
+      const { result, rerender } = renderHook<ZoneCollapseDecision, Props>(useCollapse, {
+        initialProps: { count: 9 },
+      });
+      expect(result.current).toEqual({ threshold: 8, collapsed: true });
+
+      rerender({ count: 7 });
+      expect(result.current.collapsed, "one merged stack stays collapsed").toBe(true);
+      rerender({ count: 6 });
+      expect(result.current.collapsed, "a real clear-out re-expands the row").toBe(false);
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
   });
 
   it("re-decides from scratch when the split threshold changes", () => {
@@ -130,18 +159,22 @@ describe("useZoneCollapse", () => {
       initialProps: { count: 9 },
     });
     expect(result.current.collapsed).toBe(true);
+    rerender({ count: 7 });
+    expect(result.current.collapsed, "the auto history is still collapsed at seven groups").toBe(true);
 
     act(() => usePreferencesStore.setState({ collapseSupport: "off" }));
-    expect(result.current.collapsed).toBe(false);
+    expect(result.current.collapsed, "off overrides a crowded count").toBe(false);
     act(() => usePreferencesStore.setState({ collapseSupport: "auto" }));
-    expect(result.current.collapsed, "auto decides from the threshold after off").toBe(true);
+    expect(result.current.collapsed, "auto decides from the inline history the off override recorded").toBe(false);
+
+    act(() => usePreferencesStore.setState({ collapseSupport: "on" }));
+    expect(result.current.collapsed, "on overrides an inline seven-group row").toBe(true);
+    act(() => usePreferencesStore.setState({ collapseSupport: "auto" }));
+    expect(result.current.collapsed, "auto still sees the collapsed history the on override recorded").toBe(true);
 
     act(() => usePreferencesStore.setState({ collapseSupport: "on" }));
     rerender({ count: 1 });
     expect(result.current.collapsed, "on overrides a small count").toBe(true);
-    act(() => usePreferencesStore.setState({ collapseSupport: "auto" }));
-    expect(result.current.collapsed, "auto still sees the override's collapsed history").toBe(false);
-
     act(() => usePreferencesStore.setState({ collapseSupport: "off" }));
     rerender({ count: 9 });
     expect(result.current.collapsed, "off overrides a crowded count").toBe(false);

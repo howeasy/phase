@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
-import { usePreferencesStore, type ZoneCollapseMode } from "../../stores/preferencesStore.ts";
+import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 
 const MOBILE_COLLAPSE_GROUPS = 4;
 const DESKTOP_COLLAPSE_GROUPS = 8;
@@ -45,11 +45,13 @@ function nextCollapseHistory(
   rowKey: string | null,
   threshold: number,
   groupCount: number,
-  collapseMode: ZoneCollapseMode,
+  collapseMode: unknown,
 ): ZoneCollapseHistory | null {
   if (rowKey === null) return null;
+  // Persisted values are external input: only an explicit "on"/"off" overrides
+  // auto, so legacy or corrupt preferences fall back to the row's auto history.
   const collapsed = collapseMode === "on" || (
-    collapseMode === "auto" && exceedsWithHysteresis(
+    collapseMode !== "off" && exceedsWithHysteresis(
       previous?.collapsed ?? false,
       groupCount,
       threshold,
@@ -96,7 +98,7 @@ export function useZoneCollapse(
   // they always fall through to "auto" (the threshold compare below).
   const collapseLands = usePreferencesStore((s) => s.collapseLands);
   const collapseSupport = usePreferencesStore((s) => s.collapseSupport);
-  const collapseMode: ZoneCollapseMode =
+  const collapseMode: unknown =
     zone === "lands" ? collapseLands : zone === "support" ? collapseSupport : "auto";
   // The auto-collapse decision remembers its current state (hysteresis): group
   // counts jitter as cards tap/untap, take damage, or gain/lose counters, and
