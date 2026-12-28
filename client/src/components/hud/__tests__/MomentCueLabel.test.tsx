@@ -467,6 +467,71 @@ describe("the big emblem", () => {
     expect(momentRouteClears(badge, rest, 1, true)).toBe(false);
   });
 
+  it.each([
+    {
+      name: "a pictured pile count in its real row",
+      markup: '<div data-battlefield-row="creatures" data-box="40 80 320 160"><button data-permanent-count="pile" data-box="80 140 40 24">×2</button></div>',
+      pictured: true, passes: true,
+    },
+    {
+      name: "a pictured button on a battlefield permanent",
+      markup: '<div data-battlefield-row="creatures" data-box="40 80 320 160"><div data-permanent-card="7" data-box="60 100 120 100"><button data-box="80 140 40 24">Tap</button></div></div>',
+      pictured: true, passes: true,
+    },
+    {
+      name: "a pictured unrelated button in a row",
+      markup: '<div data-battlefield-row="creatures" data-box="40 80 320 160"><button data-box="80 140 40 24">Other</button></div>',
+      pictured: true, passes: false,
+    },
+    {
+      name: "a pictured pile count with no real row ancestry",
+      markup: '<button data-permanent-count="pile" data-box="80 140 40 24">×2</button>',
+      pictured: true, passes: false,
+    },
+    {
+      name: "a pictured permanent button with no real row ancestry",
+      markup: '<div data-permanent-card="7" data-box="60 100 120 100"><button data-box="80 140 40 24">Tap</button></div>',
+      pictured: true, passes: false,
+    },
+    {
+      name: "a live pile count in its row",
+      markup: '<div data-battlefield-row="creatures" data-box="40 80 320 160"><button data-permanent-count="pile" data-box="80 140 40 24">×2</button></div>',
+      pictured: false, passes: true,
+    },
+    {
+      name: "a live button on a battlefield permanent",
+      markup: '<div data-battlefield-row="creatures" data-box="40 80 320 160"><div data-permanent-card="7" data-box="60 100 120 100"><button data-box="80 140 40 24">Tap</button></div></div>',
+      pictured: false, passes: true,
+    },
+  ])("$name passes both route legs only when it may: $passes", ({ markup, pictured, passes }) => {
+    const live = el(`<div data-box="0 0 400 400">${markup}</div>`);
+    if (pictured) {
+      const copy = live.cloneNode(true) as HTMLElement;
+      const liveNodes = live.querySelectorAll("*");
+      const copies = copy.querySelectorAll("*");
+      // The still picture keeps only its paint data; pile and permanent identities live in markPictured.
+      for (const node of [copy, ...Array.from(copies)]) {
+        for (const { name } of Array.from(node.attributes)) {
+          if (name.startsWith("data-") && name !== "data-box" && name !== "data-battlefield-row") node.removeAttribute(name);
+        }
+      }
+      live.style.opacity = "0";
+      markPictured(copy, live);
+      liveNodes.forEach((node, index) => markPictured(copies[index]!, node));
+      document.body.append(copy);
+    }
+    const badge = { x: 100, y: 20, size: 24 };
+    const rest = { x: 100, y: 300, size: 60 };
+    const middle = { x: 100, y: 160, size: 45 };
+    expect(momentRouteClears(badge, rest, 0, false), "fold route").toBe(passes);
+    expect(momentRouteClears(badge, rest, 0, false, middle), "travel route").toBe(passes);
+    // Only the route exempts it: the resting spot still has to clear the painted control.
+    expect(momentKeepsOut().some((box) => box.left <= 80 && box.right >= 120 && box.top <= 140 && box.bottom >= 164),
+      "the painted row control still occupies the resting keep-outs").toBe(true);
+    expect(boardControlsClear({ left: 70, top: 130, width: 60, height: 44 }, false),
+      "the painted row control still blocks a resting spot").toBe(false);
+  });
+
   it("glides both ways between the local badge and rest over the hand and passive bar chrome", () => {
     el(`<div data-player-bar-slot data-box="0 675 800 45">
       <div data-player-hud="0" data-box="168 690 640 30">

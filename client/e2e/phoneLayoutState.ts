@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { type GameState, type PersistedGameState, persistedGameStateView } from "../src/adapter/types";
+import { routeDesignationArt } from "./designationArt";
 
 function readJson(path: string): Record<string, unknown> {
   const value: unknown = JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
@@ -251,11 +252,7 @@ export async function openSave(
   await page.route("**/scryfall-token-images.json", (route) => route.fulfill({ json: art?.tokenImages ?? {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   await page.route("https://api.scryfall.com/**", (route) => route.fulfill({ json: { object: "list", total_cards: 0, has_more: false, data: [] } }));
-  if (art) {
-    // Every designation picture is the same tiny bitmap: the client needs it decoded, not its art.
-    const bitmap = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
-    await page.route("https://cards.scryfall.io/**", (route) => route.fulfill({ contentType: "image/png", body: bitmap }));
-  }
+  if (art) await routeDesignationArt(page);
   await page.addInitScript(([multiplayerBoardLayout, preferences]) => {
     localStorage.setItem("phase-preferences", JSON.stringify({
       version: 42,

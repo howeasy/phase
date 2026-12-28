@@ -617,8 +617,10 @@ test.describe("touch during a transfer", () => {
     const { deliver, actions } = await openOnlineFixture(page, before, {
       database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
     });
-    const area = page.getByTestId("player-area-0");
-    const count = area.getByRole("button", { name: "Expand Grizzly Bears group", exact: true });
+    // Stage the former holder's own grouped pile beside its source badge: near the
+    // start of the flight the endpoint's resting variation moves the crossing far less.
+    const pileArea = page.getByTestId("player-area-1");
+    const count = pileArea.getByRole("button", { name: "Expand Grizzly Bears group", exact: true });
     await expect(count).toHaveText("×2");
     const source = page.locator('[data-player-hud="1"] [data-designation="monarch"]').filter({ visible: true });
     await expect(source).toBeVisible();
@@ -679,7 +681,7 @@ test.describe("touch during a transfer", () => {
 
     const actionsBeforeTap = actions.length;
     await page.touchscreen.tap(tap.x, tap.y);
-    await expect(area.getByRole("button", { name: "Collapse Grizzly Bears group", exact: true })).toBeVisible();
+    await expect(pileArea.getByRole("button", { name: "Collapse Grizzly Bears group", exact: true })).toBeVisible();
     expect(actions).toHaveLength(actionsBeforeTap);
 
     // Follow the measured flight to its own resting emblem and word for clearance; the tap already
@@ -1091,6 +1093,134 @@ test.describe("the big moments on a desktop board", () => {
     const expectedElapsed = duration! / rate;
     expect(elapsed, JSON.stringify(samples)).toBeGreaterThan(expectedElapsed * 0.75);
     expect(elapsed, JSON.stringify(samples)).toBeLessThanOrEqual(expectedElapsed + 400);
+  });
+
+  test("a held viewer picture lets the moving crown cross its grouped Bears before admission and keeps the live tap", async ({ page }) => {
+    const { deliver, state } = await openCrowdedViewer(page);
+    await gateFramesWhileHeld(page);
+    const hold = await holdViewerSeat(page);
+    const pictureBears = hold.getByRole("button", { name: "Expand Grizzly Bears group", exact: true });
+    await expect(pictureBears).toBeVisible();
+    await expect(pictureBears).toHaveText("×5");
+    const liveBears = page.locator('[data-testid="player-area-0"] [data-seat-held] button[aria-label="Expand Grizzly Bears group"]');
+    await expect(liveBears).toHaveCount(1);
+    const naturalBox = await pictureBears.boundingBox();
+    if (!naturalBox) throw new Error("the held picture's grouped Bears control did not paint");
+    const [pictureState, liveState] = await Promise.all([
+      pictureBears.evaluate((node, point) => {
+        const opacityOf = (target: Element) => {
+          let opacity = 1;
+          for (let current: Element | null = target; current; current = current.parentElement) {
+            const style = getComputedStyle(current);
+            if (style.display === "none" || style.visibility === "hidden") return 0;
+            opacity *= Number(style.opacity);
+          }
+          return opacity;
+        };
+        const hit = document.elementFromPoint(point.x, point.y);
+        return {
+          opacity: opacityOf(node),
+          hit: hit !== null && node.contains(hit),
+          count: node.hasAttribute("data-permanent-count"),
+        };
+      }, { x: naturalBox.x + naturalBox.width / 2, y: naturalBox.y + naturalBox.height / 2 }),
+      liveBears.evaluate((node) => {
+        let opacity = 1;
+        for (let current: Element | null = node; current; current = current.parentElement) {
+          const style = getComputedStyle(current);
+          if (style.display === "none" || style.visibility === "hidden") return 0;
+          opacity *= Number(style.opacity);
+        }
+        return opacity;
+      }),
+    ]);
+    expect(pictureState.opacity, "the held picture paints its grouped Bears control").toBeGreaterThan(0.9);
+    expect(pictureState.hit, "the held picture is the real painted control under the pointer").toBe(true);
+    expect(pictureState.count, "the still picture stripped the live pile-count marker").toBe(false);
+    expect(liveState, "the live control is hidden beneath the still picture").toBe(0);
+    const source = hold.locator('[aria-label="Monarch"]');
+    await expect(source).toBeVisible();
+
+    const transfer = (player: number) => deliver(
+      { ...state, monarch: player }, [{ type: "MonarchChanged", data: { player_id: player } }],
+    );
+    // Calibrate the flight's real resting place beside the held source. Only a stationary
+    // board position for the held control is chosen; the measured take asserts its own flight.
+    transfer(1);
+    const calibrationRest = await fullCrownAtRest(page);
+    const calibrationCenter = {
+      x: calibrationRest[0].x + calibrationRest[0].width / 2,
+      y: calibrationRest[0].y + calibrationRest[0].height / 2,
+    };
+    deliver(state, []);
+    await expect(page.locator('[data-moment-cue="monarch"], [data-moment-flight="monarch"], [data-moment-glow="monarch"]')).toHaveCount(0);
+    await expect(source, "the held source badge is back after the calibration transfer is cleared").toBeVisible();
+    await expect(pictureBears).toHaveText("×5");
+    await expect(pictureBears).toBeVisible();
+    await page.evaluate(async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      await promise;
+    });
+    const [sourceBox, countBox] = await Promise.all([source.boundingBox(), pictureBears.boundingBox()]);
+    if (!sourceBox || !countBox) throw new Error("The held source badge and grouped Bears control must paint before the measured transfer");
+    const sourceCenter = { x: sourceBox.x + sourceBox.width / 2, y: sourceBox.y + sourceBox.height / 2 };
+    const countCenter = { x: countBox.x + countBox.width / 2, y: countBox.y + countBox.height / 2 };
+    const spanY = calibrationCenter.y - sourceCenter.y;
+    const fraction = Math.abs(spanY) > 1 ? (countCenter.y - sourceCenter.y) / spanY : 0.5;
+    const crossingX = sourceCenter.x + fraction * (calibrationCenter.x - sourceCenter.x);
+    await pictureBears.evaluate((node, dx) => {
+      if (!(node instanceof HTMLElement)) throw new Error("The grouped Bears control must be an HTML control");
+      const scale = node.getBoundingClientRect().width / (node.offsetWidth || 1);
+      node.style.translate = `${dx / (scale || 1)}px 0px`;
+    }, crossingX - countCenter.x);
+    const staged = await pictureBears.boundingBox();
+    if (!staged) throw new Error("The staged held control did not paint");
+    expect(Math.abs(staged.x + staged.width / 2 - crossingX), "the held Bears control is staged on the flight line")
+      .toBeLessThanOrEqual(0.6);
+    expect(Math.abs(staged.y - countBox.y), "the held Bears control stays in its real row while staged").toBeLessThanOrEqual(0.1);
+    await expect(pictureBears, "the staged held control remains a real painted control").toBeVisible();
+
+    await freezeCrownRoutes(page);
+    const flight = page.locator(crownFlight);
+    transfer(1);
+    await expect(flight, "the transfer is admitted with the held control crossing its route").toBeVisible();
+    const tap = await sampleCrownTap(flight, pictureBears);
+    if (!tap) throw new Error("The measured crown flight did not reach the staged held control");
+    expect(tap, JSON.stringify({ tap, staged, calibrationCenter })).toMatchObject({ painted: true, liveTarget: true, crownHit: true });
+    expect(tap.distance, JSON.stringify({ tap, staged, calibrationCenter })).toBeLessThan(0.8);
+    expect(tap.displacement).toBeGreaterThan(1);
+    expect(tap.time).toBeGreaterThan(0);
+    expect(tap.time).toBeLessThan(tap.duration);
+    expect(await pictureBears.boundingBox(), "the measured flight does not move the staged held control").toEqual(staged);
+
+    // Put the held control back in its real row and trust a press on it: the hold replays into the live control.
+    await pictureBears.evaluate((node) => {
+      if (node instanceof HTMLElement) node.style.removeProperty("translate");
+    });
+    const restored = await pictureBears.boundingBox();
+    if (!restored) throw new Error("The restored held control did not paint");
+    expect(Math.abs(restored.x - countBox.x) + Math.abs(restored.y - countBox.y),
+      "the held control returns to its real row before the trusted press").toBeLessThanOrEqual(0.5);
+    const point = { x: restored.x + restored.width / 2, y: restored.y + restored.height / 2 };
+    await watchSeatReplay(page);
+    await page.mouse.click(point.x, point.y);
+    await expectReplayedTapExpandsLiveGroup(page, hold, point);
+
+    try {
+      await flight.evaluate((node) => node.getAnimations()[0]?.play());
+      const rest = await fullCrownAtRest(page);
+      expectRestClearsButton(rest, staged);
+      expectRestClearsButton(rest, naturalBox);
+      const [restingEmblem] = rest;
+      expect(Math.hypot(tap.end.x - restingEmblem.x - restingEmblem.width / 2,
+        tap.end.y - restingEmblem.y - restingEmblem.height / 2), JSON.stringify({ tap, staged, rest, calibrationRest })).toBeLessThan(1);
+    } catch (error) {
+      const measured = await readCrownGeometry(page);
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nheld-picture flight ${JSON.stringify({ tap, staged, measured })}`);
+    } finally {
+      await page.evaluate(() => { window.__stopSeatReplayWatch?.(); });
+    }
   });
 
   test("the monarch emblem moves in one calm movement, frame by frame", async ({ page }) => {

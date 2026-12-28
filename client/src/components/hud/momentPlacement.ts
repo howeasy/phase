@@ -1,7 +1,7 @@
 import type { PlayerId } from "../../adapter/types.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { getCanActForWaitingState } from "../../hooks/usePlayerId.ts";
-import { coveredSeats, findPictured } from "../board/seatActivation.ts";
+import { closestPictured, coveredSeats, findPictured, picturedData } from "../board/seatActivation.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { playerAnchorSelectors } from "../../utils/objectAnchorSelector.ts";
 import { scrollportRect } from "../../utils/visibleRect.ts";
@@ -376,6 +376,19 @@ function addHandChoiceBoxes(controls: DOMRect[]): void {
   }
 }
 
+/** A pile count, or a button on a battlefield permanent, in a real battlefield row. The
+ *  seat's still picture strips those markers, so read the originals it captured. */
+function rowControlPassesRoute(node: Element): boolean {
+  if (node.matches("[data-battlefield-row] button[data-permanent-count], [data-battlefield-row] [data-permanent-card] button")) return true;
+  const pictured = picturedData(node);
+  if (!pictured || !node.matches("button")) return false;
+  const row = node.closest("[data-battlefield-row]");
+  if (!row) return false;
+  if (pictured.has("data-permanent-count")) return true;
+  const permanent = closestPictured(node, "[data-permanent-card]");
+  return permanent !== null && permanent !== node && row.contains(permanent);
+}
+
 /** Read the live keep-outs once before moving; a blocked straight line gets no replacement route. */
 export function momentRouteClears(
   badge: MomentSpot, rest: MomentSpot, seat: PlayerId, phone: boolean, middle?: MomentSpot, landingChip?: HTMLElement,
@@ -391,7 +404,7 @@ export function momentRouteClears(
   const passThrough = (node: Element, box: DOMRect) => {
     if (node === landingChip) return true;
     // Only in transit. Pile counts can be siblings of the permanent rather than children.
-    if (node.matches("[data-battlefield-row] button[data-permanent-count], [data-battlefield-row] [data-permanent-card] button")) return true;
+    if (rowControlPassesRoute(node)) return true;
     if (!node.matches(`${CONTROL}, [data-moment-obstacle]`)) {
       // The hand's tap-through strip and the bar's full-width alignment box
       // are not painted surfaces. The badge's own passive plate chrome is safe.

@@ -54,13 +54,18 @@ function expectBoxClose(actual: Box | null, expected: Box, label: string, tolera
 }
 
 /**
- * The local slim phase bar keeps its previous geometry through travel and the
- * label hold, lays out the arriving badge once at the first fold paint, and then
- * keeps the actual landing badge still and unpainted until arrival.
+ * The local slim phase bar keeps the arriving badge deferred and unpainted
+ * through travel and the label hold, lays it out once at the first fold paint,
+ * and then keeps the actual landing badge still and unpainted until arrival.
+ * Unrelated real board content (for example the Dungeon badge admitted with
+ * the initiative) may legitimately refit the bar during the hold, so that
+ * fixture measures the settled bar geometry just before the fold.
  */
 function expectPhaseBarAdmission(
   frames: FrameSample[], scene: MomentScene,
-  { requireWidthGrowth = false, requireCentringDelta = false }: { requireWidthGrowth?: boolean; requireCentringDelta?: boolean } = {},
+  {
+    requireWidthGrowth = false, requireCentringDelta = false, preFoldBarMayRefit = false,
+  }: { requireWidthGrowth?: boolean; requireCentringDelta?: boolean; preFoldBarMayRefit?: boolean } = {},
 ): void {
   const firstFold = frames.findIndex((frame) => frame.phase === "fold");
   expect(firstFold, "the fold phase was recorded").toBeGreaterThan(-1);
@@ -68,16 +73,15 @@ function expectPhaseBarAdmission(
   const firstCue = frames.findIndex((frame) => frame.barDeferred || frame.phase === "label" || frame.placementPhase === "travel");
   const baselineIndex = Math.max(0, firstCue);
   const baseline = frames[baselineIndex]?.phaseBar;
-  const baselineState = frames[baselineIndex]?.phaseBarState;
-  const baselineShift = frames[baselineIndex]?.bandShift ?? null;
   expect(baseline, "the local slim phase bar was laid out while the badge was deferred").not.toBeNull();
   if (!baseline) return;
   expect(baseline.width, "the deferred bar arrangement has a measured width").toBeGreaterThan(0);
 
   const beforeFold = frames.slice(0, firstFold);
   for (const frame of beforeFold.slice(baselineIndex)) {
-    expectBoxClose(frame.phaseBar, baseline, `the deferred bar arrangement at ${frame.time.toFixed(0)}ms`);
-    expect(frame.phaseBarState, `the deferred fit arrangement at ${frame.time.toFixed(0)}ms`).toBe(baselineState);
+    expect(frame.phaseBar, `the local slim phase bar is laid out at ${frame.time.toFixed(0)}ms`).not.toBeNull();
+    expect(frame.barDeferred, `the arriving badge stays deferred out of layout at ${frame.time.toFixed(0)}ms`).toBe(true);
+    expect(frame.badge, `no arriving badge is laid out before the first fold at ${frame.time.toFixed(0)}ms`).toBeNull();
   }
   const deferredLabel = beforeFold.filter((frame) => frame.barDeferred && frame.phase === "label");
   expect(deferredLabel.length, "the label hold actually deferred the arriving badge").toBeGreaterThan(0);
@@ -85,33 +89,43 @@ function expectPhaseBarAdmission(
     const deferredTravel = beforeFold.filter((frame) => frame.barDeferred && frame.placementPhase === "travel");
     expect(deferredTravel.length, "the incoming travel actually deferred the arriving badge").toBeGreaterThan(0);
   }
-  for (const frame of beforeFold.filter((entry) => entry.barDeferred || entry.phase === "label" || entry.placementPhase === "travel")) {
-    expect(frame.badge, "no arriving badge is laid out before the first fold").toBeNull();
+  // Measure the settled bar just before the fold, after any unrelated real bar content has fit.
+  const settled = frames[firstFold - 1]?.phaseBar;
+  const settledState = frames[firstFold - 1]?.phaseBarState;
+  expect(settled, "the phase bar is laid out just before the first fold").not.toBeNull();
+  if (!settled) return;
+  const checked = preFoldBarMayRefit
+    ? beforeFold.slice(Math.max(baselineIndex, firstFold - 3))
+    : beforeFold.slice(baselineIndex);
+  for (const frame of checked) {
+    expectBoxClose(frame.phaseBar, settled, `the deferred bar arrangement at ${frame.time.toFixed(0)}ms`);
+    expect(frame.phaseBarState, `the deferred fit arrangement at ${frame.time.toFixed(0)}ms`).toBe(settledState);
   }
+  const settledShift = frames[firstFold - 1]?.bandShift ?? null;
 
   const fold = frames[firstFold]!;
   expect(fold.phaseBar, "the phase bar is laid out on the first fold frame").not.toBeNull();
   if (!fold.phaseBar) return;
   if (requireWidthGrowth) {
     expect(fold.phaseBar.width, "the phase bar expands only at the first fold frame in a roomy pane")
-      .toBeGreaterThan(baseline.width + 0.5);
+      .toBeGreaterThan(settled.width + 0.5);
   } else {
     // A constrained fit may legitimately pick a more compact rung when the
     // badge is admitted; the arrival layout must still be added at the fold.
     expect(
-      Math.abs(fold.phaseBar.width - baseline.width) > 0.5 || fold.phaseBarState !== baselineState,
-      `the arriving badge changes the bar layout at the first fold (${baseline.width.toFixed(1)} -> ${fold.phaseBar.width.toFixed(1)})`,
+      Math.abs(fold.phaseBar.width - settled.width) > 0.5 || fold.phaseBarState !== settledState,
+      `the arriving badge changes the bar layout at the first fold (${settled.width.toFixed(1)} -> ${fold.phaseBar.width.toFixed(1)})`,
     ).toBe(true);
   }
   expect(fold.barDeferred, "the first fold frame released the deferred badge").toBe(false);
   expect(fold.badge, "the arriving badge is laid out on the first fold frame").not.toBeNull();
   const foldShift = fold.bandShift;
   if (requireCentringDelta) {
-    expect(baselineShift, "the deferred bar has a measured band-centre shift").not.toBeNull();
+    expect(settledShift, "the deferred bar has a measured band-centre shift").not.toBeNull();
     expect(foldShift, "the fold admission has a measured band-centre shift").not.toBeNull();
-    if (baselineShift !== null && foldShift !== null) {
-      expect(Math.abs(foldShift - baselineShift),
-        `the fold admission induces a real band-centre shift (${baselineShift} -> ${foldShift})`).toBeGreaterThan(0.5);
+    if (settledShift !== null && foldShift !== null) {
+      expect(Math.abs(foldShift - settledShift),
+        `the fold admission induces a real band-centre shift (${settledShift} -> ${foldShift})`).toBeGreaterThan(0.5);
     }
   }
   for (const frame of frames.slice(firstFold)) {
@@ -140,6 +154,73 @@ function expectPhaseBarAdmission(
   }
 }
 
+/** The designation pictures preloaded as the board opened: wait for the served bytes to decode. */
+async function waitForMomentArt(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(async (urls) => {
+    const loaded = await Promise.all(urls.map((url) => {
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const image = new Image();
+      image.onload = () => {
+        if (typeof image.decode === "function") void image.decode().then(() => resolve(image.naturalWidth > 0), () => resolve(false));
+        else resolve(image.naturalWidth > 0);
+      };
+      image.onerror = () => resolve(false);
+      image.src = url;
+      return promise;
+    }));
+    return loaded.every(Boolean);
+  }, Object.values(MOMENT_ART_URLS)), { timeout: 15_000 }).toBe(true);
+}
+
+/** Wait for the opening board, hand and bar to rest so an admission starts from a settled slot. */
+async function waitForSettledBoard(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await document.fonts?.ready;
+    const tracking = "[data-board-grid], [data-slim-hand-band], [data-player-bar-slot], [data-two-mains]";
+    const box = (node: Element) => {
+      const rect = node.getBoundingClientRect();
+      return [rect.left, rect.top, rect.width, rect.height].map((value) => value.toFixed(2)).join(",");
+    };
+    const read = () => {
+      const board = document.querySelector<HTMLElement>("[data-game-board-column]");
+      const slot = document.querySelector<HTMLElement>("[data-player-bar-slot]");
+      const bar = document.querySelector<HTMLElement>('[data-player-hud="0"] [data-two-mains]');
+      if (!board || !slot || !bar) return null;
+      const hand = document.querySelector<HTMLElement>("[data-slim-hand-band], [data-slim-player-hand]");
+      const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-hand-card]"));
+      const piles = Array.from(document.querySelectorAll<HTMLElement>("[data-exile-pile], [data-graveyard-pile], [data-library-pile]"));
+      const rail = document.querySelector<HTMLElement>('[data-flex-zone="actionRail"]');
+      const widgets = document.querySelector<HTMLElement>('[data-flex-zone="playerPiles"]');
+      const style = getComputedStyle(slot);
+      return [
+        box(board), box(slot), box(bar), hand ? box(hand) : "", cards.map(box).join(";"), piles.map(box).join(";"),
+        rail ? box(rail) : "", widgets ? box(widgets) : "",
+        style.translate, style.getPropertyValue("--band-centre-shift").trim(),
+        bar.dataset.density ?? "", bar.querySelector("[data-player-bar-layout]")?.getAttribute("data-player-bar-layout") ?? "",
+      ].join("|");
+    };
+    const moving = () => document.getAnimations().some((animation) => {
+      if (animation.playState !== "running") return false;
+      const end = Number(animation.effect?.getComputedTiming().endTime ?? 0);
+      if (!Number.isFinite(end)) return false;
+      const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+      return target instanceof Element && target.closest(tracking) !== null;
+    });
+    let last = read();
+    let steady = 0;
+    for (let attempt = 0; attempt < 240; attempt += 1) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      requestAnimationFrame(() => resolve());
+      await promise;
+      const now = read();
+      if (now !== null && now === last && !moving()) steady += 1;
+      else { steady = 0; last = now; }
+      if (steady >= 6) return;
+    }
+    throw new Error(`the starting board did not settle: ${last ?? "missing bar"}`);
+  });
+}
+
 async function loadScene(page: Page, scene: MomentScene, speed = ANIMATION_SPEED): Promise<void> {
   // The designation pictures preload as the board opens: wait for both sidecars and for the bytes themselves.
   const sidecars = Promise.all([
@@ -152,17 +233,7 @@ async function loadScene(page: Page, scene: MomentScene, speed = ANIMATION_SPEED
       ...(scene.slot !== 0 ? { followActiveOpponent: false } : {}),
     }, bigMomentCards, MOMENT_ART);
   await sidecars;
-  await expect.poll(() => page.evaluate(async (urls) => {
-    const loaded = await Promise.all(urls.map((url) => {
-      const { promise, resolve } = Promise.withResolvers<boolean>();
-      const image = new Image();
-      image.onload = () => resolve(image.naturalWidth > 0);
-      image.onerror = () => resolve(false);
-      image.src = url;
-      return promise;
-    }));
-    return loaded.every(Boolean);
-  }, Object.values(MOMENT_ART_URLS)), { timeout: 15_000 }).toBe(true);
+  await waitForMomentArt(page);
   await expect(page.locator(CUE)).toHaveCount(0);
 }
 
@@ -510,7 +581,8 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   const deferredBar = !touch && scene.slot === 0;
   if (deferredBar) {
     expect(frames.some((frame) => frame.barDeferred), "the local slim phase bar deferred the arriving badge").toBe(true);
-    expectPhaseBarAdmission(frames, scene);
+    // Taking the initiative also resolves a real venture, so its Dungeon badge can refit the bar during the hold.
+    expectPhaseBarAdmission(frames, scene, { preFoldBarMayRefit: scene.incomingFlight });
     expect(frames.find((frame) => frame.foldGate)?.foldGate?.measuredAt,
       "the local slim phase bar measures its route once the first fold lays out the badge").toBe("fold");
   }
@@ -620,12 +692,21 @@ test("the slim phase bar snaps its admission centring to keep the landing target
       : player),
     exile,
   };
+  const sidecars = Promise.all([
+    page.waitForResponse((response) => response.url().endsWith("/scryfall-data.json"), { timeout: 60_000 }),
+    page.waitForResponse((response) => response.url().endsWith("/scryfall-token-images.json"), { timeout: 60_000 }),
+  ]);
   const { deliver } = await openOnlineFixture(page, state, {
-    database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
+    database: bigMomentCards, playerCount: 2, art: MOMENT_ART, preferences: { animationSpeedMultiplier: 2 },
   });
+  await sidecars;
+  await waitForMomentArt(page);
   await expect(page.getByTestId("player-area-0")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-exile-pile="0"]')).toBeVisible();
   await expect(page.locator('[data-graveyard-pile="0"]')).toBeVisible();
+  // The opening piles, hand and bar centring must rest before the admission
+  // measures its first-fold shift; a moving slot would look like admission drift.
+  await waitForSettledBoard(page);
   const scene = MOMENT_SCENES.monarch!;
   const expected = expectationOf(ROWS.find(({ kind }) => kind === "monarch")!);
   await startRecording(page, {
@@ -645,17 +726,30 @@ test("the slim phase bar snaps its admission centring to keep the landing target
   await expectAfterwards(page, frames, scene, expected);
 });
 
-test("the slim bar hides empty group dividers and lays out a deferred badge only at the fold", async ({ page }) => {
+test("the slim bar keeps the live mana divider and lays out a deferred badge only at the fold", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const scene = MOMENT_SCENES.monarch!;
   await loadScene(page, scene, ANIMATION_SPEED);
   const geometry = () => page.evaluate(() => {
     const bar = document.querySelector<HTMLElement>('[data-player-hud="0"] [data-two-mains]');
+    const layout = bar?.querySelector<HTMLElement>("[data-player-bar-layout]") ?? null;
     const trailing = bar?.querySelector<HTMLElement>("[data-hud-bar-trailing]") ?? null;
     const dividers = trailing ? Array.from(trailing.querySelectorAll<HTMLElement>(":scope > .two-mains-div")) : [];
+    const mana = trailing?.querySelector<HTMLElement>('[data-glide="mana"]') ?? null;
     const badges = trailing?.querySelector<HTMLElement>("[data-plate-badges]") ?? null;
     const wrapper = badges?.querySelector<HTMLElement>("[data-moment-badge-slot]") ?? null;
+    const trailingBox = trailing?.getBoundingClientRect() ?? null;
+    const relative = (node: Element | null) => {
+      if (!node || !trailingBox) return null;
+      const box = node.getBoundingClientRect();
+      return {
+        left: box.left - trailingBox.left,
+        top: box.top + box.height / 2 - (trailingBox.top + trailingBox.height / 2),
+        width: box.width,
+        height: box.height,
+      };
+    };
     const rule = (node: Element | null) => {
       if (!node) return null;
       const style = getComputedStyle(node);
@@ -663,16 +757,32 @@ test("the slim bar hides empty group dividers and lays out a deferred badge only
       return {
         display: style.display,
         width: Number.parseFloat(style.width) || 0,
+        height: Number.parseFloat(style.height) || 0,
         opacity: Number.parseFloat(style.opacity),
         marginLeft: style.marginLeft,
         marginRight: style.marginRight,
+        transitionProperty: style.transitionProperty,
+        transitionDuration: style.transitionDuration,
         boxWidth: box.width,
         boxHeight: box.height,
+        relative: relative(node),
       };
     };
     return {
       barWidth: bar?.getBoundingClientRect().width ?? 0,
+      density: bar?.getAttribute("data-density") ?? null,
+      arrangement: layout ? JSON.stringify({
+        bare: layout.hasAttribute("data-bare"), tiny: layout.hasAttribute("data-tiny"),
+        gathered: Boolean(layout.querySelector("[data-gathered]")),
+      }) : null,
       dividerCount: dividers.length,
+      manaSpan: mana ? {
+        tag: mana.tagName,
+        empty: mana.matches(":empty"),
+        children: mana.childElementCount,
+        display: getComputedStyle(mana).display,
+        relative: relative(mana),
+      } : null,
       manaDivider: rule(dividers[0] ?? null),
       badgeDivider: rule(dividers[1] ?? null),
       badges: rule(badges),
@@ -682,22 +792,35 @@ test("the slim bar hides empty group dividers and lays out a deferred badge only
   });
   const baseline = await geometry();
   expect(baseline.dividerCount, "the trailing group has both dividers").toBe(2);
-  expect(baseline.manaDivider, "the empty-mana divider exists").not.toBeNull();
-  expect(baseline.badgeDivider, "the empty-badge divider exists").not.toBeNull();
-  expect(baseline.manaDivider!.width, "an empty mana group collapses its divider").toBeCloseTo(0, 1);
-  expect(baseline.manaDivider!.opacity, "an empty mana divider is transparent").toBe(0);
-  expect(baseline.manaDivider!.marginLeft).toBe("-6px");
-  expect(baseline.manaDivider!.marginRight).toBe("-6px");
+  expect(Number(baseline.density), "the roomy fixture is not at the density-5 both-dividers override").toBeLessThan(5);
+  expect(baseline.arrangement).toBe(JSON.stringify({ bare: false, tiny: false, gathered: false }));
+  expect(baseline.manaSpan, "the live mana span is present").not.toBeNull();
+  expect(baseline.manaSpan!.empty, "PlayerHud wraps the mana slot in a real child, so it is not :empty").toBe(false);
+  expect(baseline.manaSpan!.children).toBeGreaterThan(0);
+  expect(baseline.manaSpan!.display, "the live mana slot is not display:none").not.toBe("none");
+  expect(baseline.manaDivider, "the normal mana divider exists").not.toBeNull();
+  expect(baseline.badgeDivider, "the badge divider exists").not.toBeNull();
+  expect(baseline.manaDivider!.width, "the normal mana divider keeps its separator width").toBeGreaterThan(0.5);
+  expect(baseline.manaDivider!.height).toBeGreaterThan(0);
+  expect(baseline.manaDivider!.opacity, "the normal mana divider is visible").toBe(1);
+  expect(baseline.manaDivider!.marginLeft).toBe(baseline.manaDivider!.marginRight);
+  const normalMargin = Number.parseFloat(baseline.manaDivider!.marginLeft);
+  expect(normalMargin, "the normal separator margin is positive").toBeGreaterThan(0);
+  expect(normalMargin, "the normal separator margin follows the separator height (3px per 18px)")
+    .toBeCloseTo(baseline.manaDivider!.height / 6, 1);
   expect(baseline.badgeDivider!.width, "an empty badge group collapses its divider").toBeCloseTo(0, 1);
   expect(baseline.badgeDivider!.opacity, "an empty badge divider is transparent").toBe(0);
   expect(baseline.badgeDivider!.marginLeft).toBe("-6px");
   expect(baseline.badgeDivider!.marginRight).toBe("-6px");
   expect(baseline.badges?.display, "an empty badge group is display:none").toBe("none");
+  expect(baseline.manaDivider!.transitionProperty).toBe("opacity");
+  expect(baseline.manaDivider!.transitionDuration).toBe("0.24s");
 
   await withHeldLabelCompletion(page, scene.kind, async () => {
     await resolveMomentScene(page, scene);
     await expect(page.locator('[data-moment-cue="monarch"]')).toHaveCSS("opacity", "1");
     const deferred = await geometry();
+    expect(Number(deferred.density), "the deferred label is not at the density-5 override").toBeLessThan(5);
     expect(deferred.wrapperDeferred, "the arriving badge is deferred through the label").toBe(true);
     expect(deferred.wrapper?.display, "the deferred badge wrapper is display:none").toBe("none");
     expect(deferred.wrapper?.boxWidth, "the deferred wrapper occupies no bar width").toBe(0);
@@ -706,8 +829,17 @@ test("the slim bar hides empty group dividers and lays out a deferred badge only
     expect(deferred.badgeDivider!.opacity).toBe(0);
     expect(deferred.badgeDivider!.marginLeft).toBe("-6px");
     expect(deferred.badgeDivider!.marginRight).toBe("-6px");
-    expect(deferred.manaDivider!.width, "empty mana stays collapsed during the label").toBeCloseTo(0, 1);
-    expect(deferred.manaDivider!.opacity).toBe(0);
+    // The pre-existing live mana structure, divider geometry and position stay unchanged.
+    expect(deferred.manaSpan!.empty).toBe(false);
+    expect(deferred.manaSpan!.children).toBe(baseline.manaSpan!.children);
+    expect(deferred.manaSpan!.display).toBe(baseline.manaSpan!.display);
+    expectBoxClose(deferred.manaSpan!.relative, baseline.manaSpan!.relative!, "the live mana span position through the label");
+    expectBoxClose(deferred.manaDivider!.relative, baseline.manaDivider!.relative!, "the normal mana divider position through the label");
+    expect(deferred.manaDivider!.width).toBeCloseTo(baseline.manaDivider!.width, 1);
+    expect(deferred.manaDivider!.height).toBeCloseTo(baseline.manaDivider!.height, 1);
+    expect(deferred.manaDivider!.opacity).toBe(1);
+    expect(deferred.manaDivider!.marginLeft).toBe(baseline.manaDivider!.marginLeft);
+    expect(deferred.manaDivider!.marginRight).toBe(baseline.manaDivider!.marginRight);
     expect(Math.abs(deferred.barWidth - baseline.barWidth),
       "the deferred badge wrapper adds no bar geometry before the fold").toBeLessThanOrEqual(0.5);
   });
@@ -716,15 +848,31 @@ test("the slim bar hides empty group dividers and lays out a deferred badge only
     message: "the fold releases the deferred badge wrapper", timeout: 10_000,
   }).toBe(false);
   const folded = await geometry();
+  expect(Number(folded.density), "the admitted badge is not at the density-5 override").toBeLessThan(5);
   expect(folded.wrapper?.display, "the fold lays the badge wrapper out").not.toBe("none");
   expect(folded.wrapper?.boxWidth, "the fold gives the badge wrapper real bar width").toBeGreaterThan(0);
   expect(folded.badges?.display, "the fold lays out the badge group").not.toBe("none");
+  // Layout and position arrive at the first fold; the 240ms opacity transition settles afterwards.
   expect(folded.badgeDivider!.width, "the badge divider returns with the badge group").toBeGreaterThan(0.5);
-  expect(folded.badgeDivider!.opacity, "the badge divider is visible with the badge group").toBe(1);
-  expect(folded.manaDivider!.width, "empty mana stays collapsed when a badge is present").toBeCloseTo(0, 1);
-  expect(folded.manaDivider!.opacity).toBe(0);
+  expect(folded.badgeDivider!.height).toBeCloseTo(baseline.manaDivider!.height, 1);
+  expect(Number.parseFloat(folded.badgeDivider!.marginLeft), "the restored badge divider keeps the normal separator margin")
+    .toBeCloseTo(normalMargin, 1);
+  expect(Number.parseFloat(folded.badgeDivider!.marginRight)).toBeCloseTo(normalMargin, 1);
+  // The pre-existing live mana structure, divider geometry and position stay unchanged.
+  expect(folded.manaSpan!.empty).toBe(false);
+  expect(folded.manaSpan!.children).toBe(baseline.manaSpan!.children);
+  expectBoxClose(folded.manaSpan!.relative, baseline.manaSpan!.relative!, "the live mana span position at the fold");
+  expectBoxClose(folded.manaDivider!.relative, baseline.manaDivider!.relative!, "the normal mana divider position at the fold");
+  expect(folded.manaDivider!.width).toBeCloseTo(baseline.manaDivider!.width, 1);
+  expect(folded.manaDivider!.height).toBeCloseTo(baseline.manaDivider!.height, 1);
+  expect(folded.manaDivider!.opacity).toBe(1);
+  expect(folded.manaDivider!.marginLeft).toBe(baseline.manaDivider!.marginLeft);
+  expect(folded.manaDivider!.marginRight).toBe(baseline.manaDivider!.marginRight);
   expect(Math.abs(folded.barWidth - baseline.barWidth),
     "the admitted badge changes the bar geometry at the fold").toBeGreaterThan(0.5);
+  await expect.poll(async () => (await geometry()).badgeDivider!.opacity, {
+    message: "the badge divider settles visible after its real 240ms opacity transition", timeout: 2_000,
+  }).toBe(1);
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 15_000 });
 });
 

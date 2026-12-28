@@ -1,6 +1,8 @@
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import type { GameAction, GameEvent, GameLogEntry, LegalActionsResult, ViewerInteraction } from "../src/adapter/types";
 import { PROTOCOL_VERSION } from "../src/generated/protocol-versions";
+import { routeDesignationArt } from "./designationArt";
+import type { SaveArt } from "./phoneLayoutState";
 
 // The browser joins through its real adapter. Playwright supplies the server frames.
 const WS_ENDPOINT = "wss://attack-target-e2e.example/ws";
@@ -9,6 +11,7 @@ export async function openOnlineFixture(page: Page, initialState: Record<string,
   database,
   playerCount,
   images = {},
+  art,
   yourPlayer = 0,
   resume = false,
   afterSelectCards,
@@ -26,6 +29,8 @@ export async function openOnlineFixture(page: Page, initialState: Record<string,
   database: Record<string, unknown>;
   playerCount: number;
   images?: Record<string, unknown>;
+  /** Designation token sidecars and their CDN bitmap, served exactly as the save fixtures do. */
+  art?: SaveArt;
   yourPlayer?: number;
   resume?: boolean | Promise<void>;
   afterSelectCards?: Record<string, unknown>;
@@ -175,9 +180,13 @@ export async function openOnlineFixture(page: Page, initialState: Record<string,
     });
   });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
-  await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: images }));
+  await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: art?.scryfallData ?? images }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
   await page.route("https://api.scryfall.com/**", (route) => route.fulfill({ json: { object: "list", total_cards: 0, has_more: false, data: [] } }));
+  if (art) {
+    await page.route("**/scryfall-token-images.json", (route) => route.fulfill({ json: art.tokenImages ?? {} }));
+    await routeDesignationArt(page);
+  }
   await page.addInitScript((overrides) => {
     localStorage.setItem("phase-preferences", JSON.stringify({
       version: 42,
