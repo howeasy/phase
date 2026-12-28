@@ -33,7 +33,7 @@ export function MomentAnnouncer() {
     };
     return useGameStore.subscribe((next, previous) => {
       const { gameState: before } = previous;
-      const { gameState: after, announcedEvents: events } = next;
+      const { gameState: after, announcedEvents, advancedMoments } = next;
       if (!after || next.gameSessionGeneration !== previous.gameSessionGeneration
         || next.gameId !== previous.gameId || next.rewindCount !== previous.rewindCount) {
         clear();
@@ -42,6 +42,7 @@ export function MomentAnnouncer() {
       if (!before || next.engineCommitEpoch === previous.engineCommitEpoch) return;
 
       // Only events published as news for this board can name its final holders.
+      const events = advancedMoments?.announced ?? announcedEvents;
       let batch: Line[] | undefined;
       for (const moment of MOMENT_KINDS) {
         const spec = MOMENTS[moment];
@@ -54,7 +55,7 @@ export function MomentAnnouncer() {
         (batch ??= []).push({ key: ++nextKey.current, moment, slot, text });
       }
       const published = batch;
-      const history = next.events === previous.events ? [] : next.events;
+      const history = advancedMoments?.events ?? (next.events === previous.events ? [] : next.events);
       setLines((current) => {
         if (current.length === 0) return published ?? current;
         // A replacement can invalidate present-tense news even if the holder is unchanged.

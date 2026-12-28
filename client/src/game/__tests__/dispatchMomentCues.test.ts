@@ -1,5 +1,5 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { createElement } from "react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { createElement, Fragment } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState, PlayerId } from "../../adapter/types.ts";
@@ -9,11 +9,12 @@ import { placeCueLabel, startTestCueRenderer } from "../../animation/__tests__/m
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { OpponentSeatHeader } from "../../components/board/OpponentSeatHeader.tsx";
 import { MomentAnnouncer } from "../../components/hud/MomentAnnouncer.tsx";
 import { buildEngineAdapterMock } from "../../test/factories/engineAdapterFactory.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
-import { abandonPendingDispatches, dispatchAction, processRemoteUpdate } from "../dispatch.ts";
+import { abandonPendingDispatches, dispatchAction, dispatchActionWithOutcome, processRemoteUpdate } from "../dispatch.ts";
 
 const board = (monarch: PlayerId | undefined, out: PlayerId[] = []) => buildGameState({
   players: [0, 1, 2].map((id) => buildPlayer({ id, is_eliminated: out.includes(id) })), seat_order: [0, 1, 2], monarch,
@@ -118,6 +119,75 @@ describe("a live change", () => {
     expect(useGameStore.getState().gameState).toBe(after);
     expect(useGameStore.getState().events).toContainEqual(event);
     expect(started).not.toContain("2 initiative");
+  });
+
+  it.each([
+    { arrival: "foreground", starts: 1, announcements: 1 },
+    { arrival: "hidden", starts: 0, announcements: 1 },
+    { arrival: "merged", starts: 0, announcements: 1 },
+    { arrival: "below the committed floor", starts: 0, announcements: 0 },
+  ])("applies the host's queued $arrival designation at the advance boundary", async ({ arrival, starts, announcements }) => {
+    const { playerNames } = useMultiplayerStore.getState();
+    useMultiplayerStore.setState({ playerNames: new Map([[2, "Ada"]]) });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const ran = new Set<number>();
+    const unsubscribe = useMomentCues.subscribe(({ cues }) => {
+      for (const cue of cues) if (cue.running && cue.moment === "monarch" && cue.slot === 2) ran.add(cue.id);
+    });
+    const before = useGameStore.getState().gameState;
+    const floor = useGameStore.getState().lastCommittedSeq;
+    const after = board(2);
+    const event: GameEvent = { type: "MonarchChanged", data: { player_id: 2 } };
+    const queued: Promise<void>[] = [];
+    let sourceSeq: number | undefined;
+    let advancedSeq: number | undefined;
+    const adapter = buildEngineAdapterMock(after, {
+      submitAction: async () => {
+        if (arrival === "merged") {
+          for (let index = 0; index < 4; index++) {
+            queued.push(remote(board(1), [{ type: "LifeChanged", data: { player_id: 0, amount: -1 } }]));
+          }
+        }
+        act(() => {
+          hidden.mockReturnValue(arrival === "hidden");
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        sourceSeq = arrival === "below the committed floor" ? floor - 1 : nextSnapshotSeq();
+        queued.push(processRemoteUpdate({ state: after, legalResult: buildLegalActionsResult(), seq: sourceSeq }, [event], []));
+        expect(useGameStore.getState().gameState, "arrival queues behind the command without changing its board").toBe(before);
+        act(() => {
+          hidden.mockReturnValue(false);
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        return { events: [], delivery: "advanced" };
+      },
+      getSnapshot: async () => ({ state: after, legalResult: buildLegalActionsResult(), seq: advancedSeq = nextSnapshotSeq() }),
+    });
+    useGameStore.setState({ adapter, gameMode: "p2p-host", aiSeatIds: [2], waitingFor: null });
+    try {
+      render(createElement(Fragment, null, createElement(OpponentSeatHeader, { playerId: 2 }), createElement(MomentAnnouncer)));
+      expect(screen.queryByRole("img", { name: "Monarch" })).not.toBeInTheDocument();
+      await act(async () => {
+        await expect(dispatchActionWithOutcome({ type: "PassPriority" }, 0)).resolves.toEqual({
+          status: "superseded", cause: "later-board",
+        });
+        await Promise.all(queued);
+      });
+      expect(sourceSeq, "the designation was received through the remote entry").toBeDefined();
+      expect(useGameStore.getState().lastCommittedSeq, "the local advance accepts the newer board").toBe(advancedSeq);
+      expect(useGameStore.getState().gameState).toBe(after);
+      expect(useGameStore.getState().eventHistory.filter((item) => item === event), "history keeps the original event once").toEqual([event]);
+      const badge = screen.getByRole("img", { name: "Monarch" });
+      expect(badge).toHaveAttribute("data-designation", "monarch");
+      if (!starts) expect(badge, "a quiet change has no visual reservation").toBeVisible();
+      expect(ran.size, "only eligible arrivals run an animation").toBe(starts);
+      expect(within(screen.getByRole("status")).queryAllByText("Ada is now the monarch."), "live news is independent of animation")
+        .toHaveLength(announcements);
+    } finally {
+      unsubscribe();
+      hidden.mockRestore();
+      useMultiplayerStore.setState({ playerNames });
+    }
   });
 
   it("keeps a designation event carried only by the host's AI publication", async () => {

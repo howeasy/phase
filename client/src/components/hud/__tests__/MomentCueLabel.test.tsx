@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState } from "../../../adapter/types.ts";
@@ -7,8 +7,11 @@ import {
   type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { GAME_Z_LAYER } from "../../../constants/ui.ts";
+import { loadedDesignationArt } from "../../../hooks/useDesignationTokenArt.ts";
 import { cardsInMotion, isOverlayMutation } from "../../../hooks/useLiveElementRects.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
+import * as scryfall from "../../../services/scryfall.ts";
+import { useConnectivityStore } from "../../../stores/connectivityStore.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
@@ -32,8 +35,11 @@ import {
   momentBadge, momentRestAnchor, momentRouteClears, momentSpot, placeBigMoment, placePhoneSeatMoment, restTargets, seatPlate,
 } from "../momentPlacement.ts";
 
-vi.mock("../../../hooks/useDesignationTokenArt.ts", () => ({
-  useDesignationTokenArt: () => null, preloadDesignationArt: () => undefined, loadedDesignationArt: () => null,
+vi.mock("../../../services/scryfall.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof scryfall>(),
+  fetchLocalTokenImageUrl: vi.fn<typeof scryfall.fetchLocalTokenImageUrl>().mockResolvedValue(null),
+  fetchTokenImageAssetByRef: vi.fn<typeof scryfall.fetchTokenImageAssetByRef>().mockResolvedValue(null),
+  fetchTokenImageUrl: vi.fn<typeof scryfall.fetchTokenImageUrl>().mockRejectedValue(new Error("No test token art")),
 }));
 
 // The test DOM lays nothing out: an element with `data-box="left top width height"` is drawn
@@ -208,6 +214,77 @@ function el(html: string): HTMLElement {
 }
 
 describe("the big emblem", () => {
+  it("keeps its fallback after a failed Monarch preload while the next cue uses connectivity-rewarmed art", async () => {
+    const monarch = "https://img.example/rewarmed-monarch.jpg";
+    const localLookup = vi.mocked(scryfall.fetchLocalTokenImageUrl);
+    localLookup.mockImplementation(async (name) => name === "The Monarch" ? monarch : null);
+    const requests: WarmImage[] = [];
+    class WarmImage {
+      src = "";
+      complete = false;
+      naturalWidth = 0;
+      onload?: () => void;
+      onerror?: () => void;
+      constructor() { requests.push(this); }
+    }
+    vi.stubGlobal("Image", WarmImage);
+    const { browserOnline, forcedOffline } = useConnectivityStore.getState();
+    useConnectivityStore.setState({ browserOnline: true, forcedOffline: false });
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    const after = { ...before, monarch: 1 };
+    const crown = (): GameEvent => ({ type: "MonarchChanged", data: { player_id: 1 } });
+    const scene = () => <><Plate /><MomentCueLayer /></>;
+    commit(before, 1);
+    const mounted = render(scene());
+    try {
+      await waitFor(() => expect(requests).toHaveLength(1));
+      expect(localLookup).toHaveBeenCalledWith("The Monarch", "art_crop");
+      expect(requests[0].src).toBe(monarch);
+      expect(requests[0].onerror).toBeTypeOf("function");
+      requests[0].complete = true;
+      act(() => requests[0].onerror?.());
+
+      commit(after, 2, [crown()]);
+      drawFrame();
+      const first = label();
+      const firstEmblem = emblem();
+      expect(first).toBeVisible();
+      expect(firstEmblem).toHaveTextContent("👑");
+      expect(firstEmblem?.querySelector("img")).toBeNull();
+
+      act(() => useConnectivityStore.getState().setForcedOffline(true));
+      expect(requests).toHaveLength(1);
+      await act(async () => useConnectivityStore.getState().setForcedOffline(false));
+      expect(requests).toHaveLength(2);
+      expect(requests[1].src).toBe(monarch);
+      requests[1].complete = true;
+      requests[1].naturalWidth = 32;
+      act(() => requests[1].onload?.());
+      expect(loadedDesignationArt("monarch")).toBe(monarch);
+
+      // Repaint the same mounted cue after the retry succeeds, not a new cue that would take a new latch.
+      mounted.rerender(scene());
+      expect(label()).toBe(first);
+      expect(emblem()).toBe(firstEmblem);
+      expect(firstEmblem).toHaveTextContent("👑");
+      expect(firstEmblem?.querySelector("img")).toBeNull();
+
+      commit(before, 3);
+      expect(first).not.toBeInTheDocument();
+      commit(after, 4, [crown()]);
+      drawFrame();
+      expect(label()).toBeVisible();
+      expect(label()).not.toBe(first);
+      expect(emblem()?.querySelector("img")).toHaveAttribute("src", monarch);
+      expect(emblem()).not.toHaveTextContent("👑");
+    } finally {
+      mounted.unmount();
+      for (const request of requests) request.onerror?.();
+      localLookup.mockResolvedValue(null);
+      useConnectivityStore.setState({ browserOnline, forcedOffline });
+    }
+  });
+
   it("only flashes the badge when the local player is already choosing attackers", () => {
     useGameStore.setState({ gameMode: "local", waitingFor: {
       type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [7] },

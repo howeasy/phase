@@ -1,9 +1,17 @@
 import type { ParseKeys } from "i18next";
 
-import type { GameState, PlayerId } from "../adapter/types.ts";
+import type { GameEvent, GameState, PlayerId } from "../adapter/types.ts";
 
 export const MOMENT_KINDS = ["monarch", "initiative"] as const;
 export type Moment = (typeof MOMENT_KINDS)[number];
+
+/** Designation provenance for a board read ahead of its queued publication.
+ * The publication still owns the original delivery and general presentation. */
+export interface AdvancedMomentReceipt {
+  events: readonly GameEvent[];
+  presented: ReadonlySet<GameEvent>;
+  announced: readonly GameEvent[];
+}
 
 interface MomentSpec {
   event: "MonarchChanged" | "InitiativeTaken";

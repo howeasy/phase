@@ -11,6 +11,7 @@ interface GlowWatch {
   maxBeforeHoldOpacity: number;
   inHold: boolean;
   maxHoldOpacity: number;
+  heldPressOpacity: number;
 }
 
 interface StillSeat {
@@ -211,7 +212,9 @@ async function releaseHeldFrames(page: Page): Promise<void> {
 
 async function watchMomentGlow(page: Page, moment: string): Promise<void> {
   await page.evaluate((moment) => {
-    const watched: GlowWatch = { beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0 };
+    const watched: GlowWatch = {
+      beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0, heldPressOpacity: 0,
+    };
     window.__glowWatch = watched;
     const opacityOf = (node: Element) => {
       let value = 1;
@@ -234,12 +237,25 @@ async function watchMomentGlow(page: Page, moment: string): Promise<void> {
         watched.maxBeforeHoldOpacity = Math.max(watched.maxBeforeHoldOpacity, opacity);
       }
     }, 8);
-    window.__stopGlowWatch = () => window.clearInterval(timer);
+    const onPress = (event: PointerEvent) => {
+      if (!event.isTrusted || !(event.target instanceof Element)) return;
+      const hold = event.target.closest("[data-seat-hold]");
+      const group = hold?.querySelector('button[aria-label="Expand Grizzly Bears group"]')?.getBoundingClientRect();
+      if (!group || event.clientX < group.left || event.clientX > group.right
+        || event.clientY < group.top || event.clientY > group.bottom) return;
+      const ring = hold?.querySelector(`[data-moment-glow="${moment}"]`);
+      watched.heldPressOpacity = ring ? opacityOf(ring) : 0;
+    };
+    window.addEventListener("pointerdown", onPress, true);
+    window.__stopGlowWatch = () => {
+      window.clearInterval(timer);
+      window.removeEventListener("pointerdown", onPress, true);
+    };
   }, moment);
 }
 
 const readGlowWatch = (page: Page) => page.evaluate((): GlowWatch => window.__glowWatch ?? {
-  beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0,
+  beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0, heldPressOpacity: 0,
 });
 
 const readStillSeat = (page: Page) => page.evaluate((): StillSeat => {
@@ -266,15 +282,13 @@ async function holdViewerSeat(page: Page) {
   return hold;
 }
 
-async function queueGroupExpand(page: Page): Promise<{ x: number; y: number }> {
+async function groupExpandPoint(page: Page): Promise<{ x: number; y: number }> {
   const button = page.locator('[data-testid="player-area-0"] > [data-seat-hold] button[aria-label="Expand Grizzly Bears group"]');
   await expect(button).toBeVisible();
   const box = await button.boundingBox();
   expect(box, "the still seat draws its group control").not.toBeNull();
   if (!box) throw new Error("the still seat draws its group control");
-  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  await page.mouse.click(point.x, point.y);
-  return point;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
 const liveCollapsedGroup = '[data-testid="player-area-0"] > [data-tap-through] button[aria-label="Collapse Grizzly Bears group"]';
@@ -545,20 +559,30 @@ test.describe("the big moments on a desktop board", () => {
     const { deliver, state } = await openCrowdedViewer(page);
     await gateFramesWhileHeld(page);
     const hold = await holdViewerSeat(page);
+    const point = await groupExpandPoint(page);
     await watchMomentGlow(page, "monarch");
     deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
     await expect.poll(async () => {
       const watched = await readGlowWatch(page);
       return watched.inHold ? watched.maxHoldOpacity : 0;
     }, { message: "the ring paints on the held seat's still picture", timeout: 10_000 }).toBeGreaterThan(0.3);
+    // Press during the painted tail so the glow can finish naturally before fit's 400 ms replay deadline.
+    await page.waitForFunction(() => {
+      const glow = document.querySelector('[data-seat-hold] [data-moment-glow="monarch"]');
+      const animation = glow?.getAnimations()[0];
+      if (!animation?.effect || typeof animation.currentTime !== "number" || animation.playbackRate <= 0) return false;
+      const remaining = (Number(animation.effect.getComputedTiming().endTime) - animation.currentTime) / animation.playbackRate;
+      return remaining > 120 && remaining < 250;
+    }, undefined, { timeout: 5_000 });
+    await page.mouse.click(point.x, point.y);
+    expect((await readGlowWatch(page)).heldPressOpacity, "the trusted press hits the still control during the painted tail").toBeGreaterThan(0.015);
     await expect.poll(() => page.evaluate(() =>
       document.querySelectorAll('[data-moment-glow="monarch"], [data-moment-cue="monarch"], [data-moment-flight="monarch"]').length), {
-      message: "the flash finishes while the seat is still held", timeout: 10_000,
+      message: "the flash finishes while the seat is still held", timeout: 10_000, intervals: [16, 32, 50],
     }).toBe(0);
     expect(await readStillSeat(page), "no transient ring ink is left on the still picture").toEqual({
       hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
     });
-    const point = await queueGroupExpand(page);
     await expectQueuedTapExpandsLiveGroup(page, hold, point);
     await page.evaluate(() => window.__stopGlowWatch?.());
   });
@@ -583,7 +607,8 @@ test.describe("the big moments on a desktop board", () => {
     expect(await readStillSeat(page), "no transient ring ink is left on the still picture").toEqual({
       hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
     });
-    const point = await queueGroupExpand(page);
+    const point = await groupExpandPoint(page);
+    await page.mouse.click(point.x, point.y);
     await expectQueuedTapExpandsLiveGroup(page, hold, point);
     await page.evaluate(() => window.__stopGlowWatch?.());
   });

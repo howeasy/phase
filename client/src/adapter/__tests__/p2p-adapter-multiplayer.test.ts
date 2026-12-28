@@ -13,16 +13,20 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import i18n from "i18next";
 import deMultiplayer from "../../i18n/locales/de/multiplayer.json";
 import React from "react";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type Peer from "peerjs";
 import type { DataConnection } from "peerjs";
 
 import digChoiceFixture from "../../../../fixtures/adapter-contract/waiting_for_dig_choice.json";
+import { TurnBanner } from "../../components/animation/TurnBanner";
 import { ContestOverlay } from "../../components/contest/ContestOverlay";
+import { MomentAnnouncer } from "../../components/hud/MomentAnnouncer";
+import { startMomentCues, useMomentCues } from "../../animation/momentCues";
 import { useAppNotificationStore } from "../../stores/appToastStore";
 import { useContestStore } from "../../stores/contestStore";
 import { useGameStore } from "../../stores/gameStore";
 import { useMultiplayerStore } from "../../stores/multiplayerStore";
+import { useUiStore } from "../../stores/uiStore";
 import { buildGameState, buildPassOffer, buildStackEntry, gameStateFactory } from "../../test/factories/gameStateFactory";
 import { trackSeatActivations } from "../../components/board/seatActivation";
 import { abandonPendingDispatches, dispatchAction, dispatchActionWithOutcome, processRemoteUpdate } from "../../game/dispatch";
@@ -8088,6 +8092,113 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
       adapter.dispose();
     }
   });
+
+  it.each(["p2p-join", "draft-match"] as const)(
+    "presents an equal-sequence recovered guest frame once in %s",
+    async (gameMode) => {
+      const { adapter, conn } = await joinedGuest();
+      const store = useGameStore.getState();
+      const { activePlayerId, playerNames, isSpectator } = useMultiplayerStore.getState();
+      const { animationSpeedMultiplier } = usePreferencesStore.getState();
+      const { flashTurnBanner, resetTurnBanner } = useUiStore.getState();
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      const offered = {
+        ...gameStateFactory.withPlayers(0, 1).onTurn(3).activePlayer(1).priority(1).build(),
+        derived: buildPassOffer(),
+      };
+      const after = gameStateFactory.withPlayers(0, { id: 1, turns_taken: 2 }).onTurn(4).activePlayer(1).priority(1)
+        .build({ monarch: 1, derived: { turn: { owner: { type: "Individual", data: 1 } } } });
+      const events: GameEvent[] = [
+        { type: "TurnStarted", data: { player_id: 1, turn_number: 4 } },
+        { type: "MonarchChanged", data: { player_id: 1 } },
+      ];
+      const logEntries = [debugLogEntry("recovered guest turn")];
+      const commits: Array<{ seq: number; delivered: boolean }> = [];
+      const bannerAt: number[] = [];
+      const cueIds = new Set<number>();
+      const updates: Promise<void>[] = [];
+      store.reset();
+      resetTurnBanner();
+      const stop = startMomentCues();
+      const unwatch = useMomentCues.subscribe(({ cues }) => {
+        for (const cue of cues) if (cue.running && cue.slot === 1 && cue.moment === "monarch") cueIds.add(cue.id);
+      });
+      const uncommits = useGameStore.subscribe((next, previous) => {
+        if (next.engineCommitEpoch !== previous.engineCommitEpoch && next.gameState?.turn_number === 4) {
+          commits.push({ seq: next.lastCommittedSeq, delivered: next.events.some((event) => event.type === "TurnStarted") });
+        }
+      });
+      useUiStore.setState({ flashTurnBanner: (...args) => {
+        bannerAt.push(useGameStore.getState().lastCommittedSeq);
+        flashTurnBanner(...args);
+      } });
+      try {
+        useMultiplayerStore.setState({ activePlayerId: 1, playerNames: new Map([[1, "Ada"]]), isSpectator: false });
+        usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+        await conn.simulateData({
+          type: "state_update", revision: 3, state: offered,
+          events: [], legalActions: [{ type: "PassPriority" }], autoPassRecommended: false,
+        });
+        useGameStore.setState({ adapter, gameMode });
+        expect(store.commitEngineSnapshot(await adapter.getSnapshot())).toBe(true);
+        const unsubscribe = adapter.onEvent((event) => {
+          if (event.type === "stateChanged") updates.push(processRemoteUpdate(event.snapshot, event.events, event.logEntries));
+        });
+        try {
+          render(React.createElement(React.Fragment, null, React.createElement(TurnBanner), React.createElement(MomentAnnouncer)));
+          const run = dispatchActionWithOutcome({ type: "PassPriority" }, 1);
+          const requestId = await lastRequestId(conn, "interaction");
+          const frame: P2PMessage = {
+            type: "state_update", revision: 7, completedRequestId: requestId, state: after,
+            events, logEntries, legalActions: [], autoPassRecommended: false,
+          };
+          await act(async () => {
+            await conn.simulateData(frame);
+            await expect(run).resolves.toEqual({ status: "superseded", cause: "later-board" });
+          });
+          const recovered = await adapter.getSnapshot();
+          expect(updates).toHaveLength(1);
+          expect(useGameStore.getState().gameState, "the cached recovery board is already committed").toBe(recovered.state);
+          expect(recovered.state.monarch).toBe(1);
+          expect(screen.getAllByText("YOUR TURN"), "the remote path renders a real turn banner").toHaveLength(1);
+          expect(screen.getAllByText("Ada is now the monarch."), "the designation has one announcement").toHaveLength(1);
+          expect(cueIds.size, "the designation has one visual cue").toBe(1);
+
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(5_000);
+            await updates[0];
+            await conn.simulateData(frame);
+          });
+          expect(commits, "the frame's original delivery keeps its equal-sequence boundary").toEqual([
+            { seq: recovered.seq, delivered: false }, { seq: recovered.seq, delivered: true },
+          ]);
+          expect(bannerAt, "the banner starts once, after local acceptance of that same board").toEqual([recovered.seq]);
+          expect(cueIds.size).toBe(1);
+          expect(updates).toHaveLength(1);
+          expect(useGameStore.getState().eventHistory).toEqual(events);
+          expect(useGameStore.getState().logHistory).toEqual([expect.objectContaining({ segments: logEntries[0].segments })]);
+          expect(await conn.getSentMessages()).toContainEqual({ type: "state_ack", revision: 7, completedRequestId: requestId });
+        } finally {
+          unsubscribe();
+        }
+      } finally {
+        cleanup();
+        unwatch();
+        uncommits();
+        stop();
+        abandonPendingDispatches();
+        resetTurnBanner();
+        useUiStore.setState({ flashTurnBanner });
+        usePreferencesStore.setState({ animationSpeedMultiplier });
+        useMultiplayerStore.setState({ activePlayerId, playerNames, isSpectator });
+        store.reset();
+        adapter.dispose();
+        hidden.mockRestore();
+        visibility.mockRestore();
+      }
+    },
+  );
 
   it.each(["state_update", "state_withheld"] as const)(
     "receives %s recovery once, including stale receipts, without settling a successor",

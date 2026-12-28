@@ -282,7 +282,8 @@ function handleCommit(next: GameStore, previous: GameStore): void {
   const after = next.gameState;
   if (next.engineCommitEpoch === previous.engineCommitEpoch || !before || !after) return;
   const events = next.events === previous.events ? [] : next.events;
-  const { moves, follows } = readMoments(before, events, after);
+  const advance = next.advancedMoments;
+  const { moves, follows } = readMoments(before, advance?.events ?? events, after);
   const unread = moves.filter(({ event }) => !readEvents.has(event));
   for (const { event } of moves) readEvents.add(event);
   // The shown board already had these events (a P2P host with AI seats, an overtaken update): their cues are lost, as nobody knows who held what before.
@@ -293,11 +294,12 @@ function handleCommit(next: GameStore, previous: GameStore): void {
   }
   const closing = clearClosingSeats(events, after);
 
-  // Read all events for continuity, but only admit presented events to the queue.
-  const { announcedEvents, presentedEvents } = next;
-  const live = next.eventsPresented && presentedEvents && announcedEvents && !isHidden() && cuePace() > 0
+  // Read all designation events for continuity, but only admit presented events to the queue.
+  const presented = advance?.presented ?? next.presentedEvents;
+  const announced = advance?.announced ?? next.announcedEvents;
+  const live = next.eventsPresented && presented && announced && !isHidden() && cuePace() > 0
     && typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function"
-    ? unread.filter(({ event }) => presentedEvents.has(event) && announcedEvents.includes(event))
+    ? unread.filter(({ event }) => presented.has(event) && announced.includes(event))
     : [];
   if (live.length === 0) {
     startWaiting();

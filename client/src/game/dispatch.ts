@@ -1,3 +1,4 @@
+import { P2PHostAdapter } from "../adapter/p2p-adapter";
 import type { AiActionProposal, EngineAdapter, EngineSnapshot, GameAction, GameEvent, GameLogEntry, GameState, LocalCheckpoint, LocalGamePosition, LocalMutationResult, ObjectId, PersistedGameState, RewindOption, UndoOutcome, WaitingFor } from "../adapter/types";
 import type {
   InteractionPreview,
@@ -17,6 +18,7 @@ import { endTargetsIllegalHolds, targetsIllegalClearCount } from "../animation/t
 import { director } from "../animation/director";
 import { skipsDrawMotion } from "../animation/cardFlightTiming";
 import { momentUpdateStarts } from "../animation/momentCues";
+import type { AdvancedMomentReceipt } from "../animation/momentTable";
 import { commitPresentationTail, discardPresentationTail } from "../animation/presentationTail";
 import { SPECTATOR_PLAYER_ID } from "../constants/game";
 import { getPlayerId, waitingPlayer } from "../hooks/usePlayerId";
@@ -351,22 +353,42 @@ function isDocumentHidden(): boolean {
 }
 
 /**
- * Pending remote arrivals whose own snapshot revision the local read at `seq`
- * already includes. Entries whose winning snapshot is newer stay intact for
- * the queue, so an older arrival is never pulled out from under a newer board.
+ * Bind only designations to the first commit of this board. A host may read
+ * past its own action and several ordered AI publications; a guest's recovery
+ * receipt can prove only the exact cached frame. Neither takes the original
+ * deliveries, whose history and general presentation still belong to the queue.
  */
-function pendingRemoteArrivalsAtMost(seq: number): UpdateArrival[] {
-  const arrivals: UpdateArrival[] = [];
-  const seenEvents = new WeakSet<GameEvent[]>();
+function advancedMomentReceipt(
+  snapshot: EngineSnapshot,
+  floor: number,
+  own: EventArrival,
+  host: boolean,
+): AdvancedMomentReceipt | undefined {
+  type Eligibility = Map<GameEvent, boolean>;
+  const add = (moments: Eligibility | undefined, arrival: EventArrival, animate: boolean): Eligibility | undefined => {
+    if (arrival.stale) return moments;
+    for (const event of arrival.events) {
+      if (event.type !== "MonarchChanged" && event.type !== "InitiativeTaken") continue;
+      moments ??= new Map();
+      if (!moments.has(event)) moments.set(event, animate);
+    }
+    return moments;
+  };
+  let moments = host ? add(undefined, own, true) : undefined;
   for (const entry of pendingQueue) {
-    if (entry.kind !== "remote" || entry.snapshot.seq > seq) continue;
+    if (entry.kind !== "remote" || (host ? entry.snapshot.seq > snapshot.seq : entry.snapshot !== snapshot)) continue;
+    const mayAnimate = !entry.hiddenAtArrival && !entry.merged;
     for (const arrival of entry.arrivals) {
-      if (arrival.seq > seq || isDeliveryRecorded(arrival) || seenEvents.has(arrival.events)) continue;
-      seenEvents.add(arrival.events);
-      arrivals.push(arrival);
+      if (arrival.seq < floor || (host ? arrival.seq > snapshot.seq : arrival.seq !== snapshot.seq)
+        || arrival.events === own.events || isDeliveryRecorded(arrival)) continue;
+      moments = add(moments, arrival, mayAnimate && arrival.owesCues && !animatedBatches.has(arrival.events));
     }
   }
-  return arrivals;
+  if (!moments) return;
+  const events = [...moments.keys()];
+  const presented = new Set<GameEvent>();
+  for (const [event, animate] of moments) if (animate) presented.add(event);
+  return { events, presented, announced: announcedSince({ events }) };
 }
 
 /** Bind surviving cues to the occurrences on the board this batch publishes. */
@@ -1419,31 +1441,18 @@ async function runAction(
           ? { status: "superseded", cause: "later-board" }
           : { status: "applied" };
     const committedSeqBefore = useGameStore.getState().lastCommittedSeq;
-    // A host's AI follow-up can publish its board through the remote listener
-    // while this dispatch still holds the mutex. When this local read already
-    // includes those publications, their events belong to the board it commits:
-    // record them before the queued entry drains stale and loses its designation.
-    const advancedBoard = result.delivery === "advanced" && !result.stale;
-    const foldedArrivals = advancedBoard
-      ? pendingRemoteArrivalsAtMost(snapshotResult.seq).filter((pending) => pending.events !== events)
-      : [];
-    const deliveries = [
-      { events, logEntries: result.log_entries },
-      ...foldedArrivals.map(({ events: foldedEvents, logEntries }) => ({ events: foldedEvents, logEntries })),
-    ];
+    const advancedMoments = result.delivery === "advanced" && !result.stale && snapshotResult.seq > committedSeqBefore
+      ? advancedMomentReceipt(snapshotResult, committedSeqBefore, arrival,
+          gameMode === "p2p-host" || (gameMode === "draft-match" && adapter instanceof P2PHostAdapter))
+      : undefined;
     // The disposition is recorded at the store's commit boundary, before any
     // subscriber hears of the new board, so work a subscriber starts on it
     // (even synchronously) cannot settle an accepted board as abandoned.
     const committed = useGameStore.getState().commitEngineSnapshot(snapshotResult, {
-      deliveries,
-      // A host AI follow-up can advance the board without changing the new holder.
-      // Only designation cues can use that later board; readMoments checks continuity.
-      presentedEvents: shown.status === "applied" ? events
-        : advancedBoard
-          ? [...events, ...foldedArrivals.flatMap((folded) => folded.events)]
-              .filter((event) => event.type === "MonarchChanged" || event.type === "InitiativeTaken")
-          : undefined,
-      announcedEvents: announcedSince(arrival, ...foldedArrivals),
+      deliveries: [{ events, logEntries: result.log_entries }],
+      presentedEvents: shown.status === "applied" ? events : undefined,
+      announcedEvents: announcedSince(arrival),
+      advancedMoments,
       undoCheckpoint: checkpoint ?? undefined,
       turnCheckpoint: turnCheckpoint?.kind === "captured" ? turnCheckpoint : undefined,
       extraState: { restoredStackAutomation: null },
@@ -1983,12 +1992,8 @@ async function processRemoteUpdateInner(
   const events = arrivals.length === 1 ? arrivals[0].events : arrivals.flatMap((arrival) => arrival.events);
   const state = snapshot.state;
   const stale = snapshot.seq < useGameStore.getState().lastCommittedSeq;
-  // A local commit that answered this update already recorded these arrivals,
-  // so a later drain may only settle its board, never repeat cues or animation.
-  const alreadyDelivered = arrivals.length > 0 && arrivals.every((arrival) => isDeliveryRecorded(arrival));
   // Hidden and merged batches have no intermediate snapshots to present.
-  const skipAnimation = alreadyDelivered || isDocumentHidden() || queued?.hiddenAtArrival || queued?.merged
-    || stale || animatedBatches.has(events);
+  const skipAnimation = isDocumentHidden() || queued?.hiddenAtArrival || queued?.merged || stale || animatedBatches.has(events);
 
   // 1. Capture positions before updating state (for lookups during animation)
   currentSnapshot = useAnimationStore.getState().captureSnapshot();
@@ -1997,11 +2002,11 @@ async function processRemoteUpdateInner(
   // newer snapshot. Announce the turn that belongs to that snapshot.
   const turnEvent = events.find((event) => event.type === "TurnStarted"
     && event.data.turn_number === state.turn_number && event.data.player_id === state.active_player);
-  if (!stale && !alreadyDelivered && turnEvent?.type === "TurnStarted") flashTurnBanner(state, turnEvent.data);
+  if (!stale && turnEvent?.type === "TurnStarted") flashTurnBanner(state, turnEvent.data);
 
   // A catch-up or stale batch queues no per-event notices; history is retained.
   if (!skipAnimation) presentBatchOnce(events, events);
-  if (!stale && !alreadyDelivered) momentUpdateStarts(events, state);
+  if (!stale) momentUpdateStarts(events, state);
 
   // 3. Normalize events into animation steps
   const pacingMultipliers = usePreferencesStore.getState().pacingMultipliers;
@@ -2063,9 +2068,7 @@ async function processRemoteUpdateInner(
     presentedEvents: skipAnimation ? undefined : events,
     // Merged with a newer board, an update already overtaken by the shown one is
     // still only history, as it would be alone.
-    announcedEvents: alreadyDelivered
-      ? []
-      : announcedSince(...arrivals.filter((arrival) => arrival.seq >= committedSeqBefore)),
+    announcedEvents: announcedSince(...arrivals.filter((arrival) => arrival.seq >= committedSeqBefore)),
     extraState: { restoredStackAutomation: null },
   });
   // Written INSIDE the generation gate, alongside the snapshot it describes:

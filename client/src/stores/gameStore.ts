@@ -32,6 +32,7 @@ import type {
 } from "../adapter/types";
 import { actionRejectionError, AdapterError, AdapterErrorCode, LocalInstallationSuperseded, persistedGameStateView } from "../adapter/types";
 import type { ViewerInteraction } from "../adapter/generated/interaction";
+import type { AdvancedMomentReceipt } from "../animation/momentTable";
 import { MAX_UNDO_HISTORY, PLAYER_ID } from "../constants/game";
 import { presentBatchOnce } from "../game/batchPresentation";
 import { handleOwnedLocalEngineFailure, isEnginePanic } from "../game/engineRecovery";
@@ -414,6 +415,8 @@ interface GameStoreState {
   engineCommitEpoch: number;
   /** Presentation events explicitly paired with the last accepted snapshot, not its history. */
   presentedEvents: ReadonlySet<GameEvent> | null;
+  /** Designation-only receipt bound to this accepted commit, never to event history. */
+  advancedMoments: AdvancedMomentReceipt | null;
   /**
    * Engine-returned mana sources for the spell currently being dragged. This
    * display state is cleared with every accepted engine snapshot.
@@ -445,6 +448,7 @@ type CommitExtraState = Partial<Omit<GameStoreState,
   | "lastCommittedSeq"
   | "engineCommitEpoch"
   | "presentedEvents"
+  | "advancedMoments"
   | "manaPaymentPreviewSourceIds">>;
 
 interface GameStoreActions {
@@ -522,6 +526,8 @@ interface GameStoreActions {
       presentedEvents?: readonly GameEvent[];
       /** The part of `events` that may be announced as news; all of it when omitted. */
       announcedEvents?: readonly GameEvent[];
+      /** Designations only, when this read accepts their board before the remote delivery does. */
+      advancedMoments?: AdvancedMomentReceipt;
       /** Seq-stamped and appended to `logHistory`. Applied even when the pair is dropped. */
       logEntries?: GameLogEntry[];
       /**
@@ -1945,6 +1951,7 @@ const initialState: GameStoreState = {
   lastCommittedSeq: 0,
   engineCommitEpoch: 0,
   presentedEvents: null,
+  advancedMoments: null,
   manaPaymentPreviewSourceIds: [],
 };
 
@@ -2089,6 +2096,7 @@ export const useGameStore = create<GameStore>()(
                 // An init/resume/restore reset wins here just as it does for history.
                 announcedEvents: opts?.extraState?.events === undefined ? opts?.announcedEvents ?? opts?.events ?? null : null,
                 presentedEvents: opts?.presentedEvents?.length ? new Set(opts.presentedEvents) : null,
+                advancedMoments: opts?.advancedMoments ?? null,
                 manaPaymentPreviewSourceIds: [],
               }
             : {}),

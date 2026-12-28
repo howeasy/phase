@@ -94,4 +94,3 @@ export function boardState(scene: BoardScene): Json {
     ...extra,
   };
 }
-
