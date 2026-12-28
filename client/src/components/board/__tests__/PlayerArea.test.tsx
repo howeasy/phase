@@ -220,6 +220,61 @@ describe("PlayerArea", () => {
     }
   });
 
+  it("sizes online support only once the wire assigns a seat, keeping an unassigned final board at the other base", () => {
+    stubFinePointer();
+    const solRing = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
+    const arcaneSignet = gameObjectFactory.artifact().named("Arcane Signet").onBattlefield().ownedBy(1).withId(8).build();
+    const state = buildGameState({
+      players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
+      objects: buildObjectMap(solRing, arcaneSignet),
+      battlefield: [solRing.id, arcaneSignet.id],
+      next_object_id: 9,
+      active_player: 1,
+      waiting_for: { type: "GameOver", data: { winner: 0 } },
+    });
+    const previousGame = useGameStore.getState();
+    const previousActivePlayerId = useMultiplayerStore.getState().activePlayerId;
+    const previousIsSpectator = useMultiplayerStore.getState().isSpectator;
+    useGameStore.setState({
+      gameMode: "online",
+      gameState: state,
+      waitingFor: state.waiting_for,
+      legalActions: [],
+      spellCosts: {},
+    });
+    useMultiplayerStore.setState({ activePlayerId: null, isSpectator: false });
+    const landSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.82)";
+    const otherSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.92)";
+    try {
+      const { getByTestId } = render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+      const seatZero = getByTestId("player-area-0");
+      const seatOne = getByTestId("player-area-1");
+      expect(
+        seatZero.querySelector<HTMLElement>(`[data-battlefield-row="support"] [data-permanent-card="${solRing.id}"]`),
+        "the unassigned final board prints Sol Ring inline",
+      ).not.toBeNull();
+      expect(supportWidth(seatZero), "unassigned online seat 0 is not this client's seat").toBe(otherSupport);
+      expect(supportWidth(seatOne), "unassigned online seat 1 is not this client's seat").toBe(otherSupport);
+
+      act(() => {
+        useMultiplayerStore.setState({ activePlayerId: 0 });
+      });
+      expect(supportWidth(getByTestId("player-area-0")), "assigned seat 0").toBe(landSupport);
+      expect(supportWidth(getByTestId("player-area-1")), "other seat after seat 0 assignment").toBe(otherSupport);
+
+      act(() => {
+        useMultiplayerStore.setState({ activePlayerId: 1 });
+      });
+      expect(supportWidth(getByTestId("player-area-0")), "seat 0 after seat 1 assignment").toBe(otherSupport);
+      expect(supportWidth(getByTestId("player-area-1")), "assigned seat 1").toBe(landSupport);
+    } finally {
+      cleanup();
+      useGameStore.setState(previousGame, true);
+      useMultiplayerStore.setState({ activePlayerId: previousActivePlayerId, isSpectator: previousIsSpectator });
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     { viewer: "opponent", gameMode: "ai", playerId: 1, mode: "focused" },
     { viewer: "spectator", gameMode: "spectate", playerId: 0, mode: "full" },

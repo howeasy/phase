@@ -4,7 +4,8 @@ import { Reorder, useDragControls } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
-import { useGameStore } from "../../stores/gameStore.ts";
+import { seatSource, useGameStore, type GameMode } from "../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import {
   usePreferencesStore,
   DEFAULT_LAND_SUPPORT_RATIO,
@@ -71,6 +72,25 @@ function zoneStyle(scale: number): React.CSSProperties {
     "--card-w": `calc(var(--card-base) * var(--card-size-scale) * ${scale})`,
     "--card-h": `calc(var(--card-base) * var(--card-size-scale) * ${scale} * 1.4)`,
   } as React.CSSProperties;
+}
+
+/** The seat this client may size as its own. A wire-assigned game owns no
+ *  chair until the wire delivers its assignment — usePlayerId's seat-0
+ *  fallback is display-only — while solo modes are seat 0 by construction and
+ *  a spectator owns none. */
+function ownedLocalSeat(
+  gameMode: GameMode | null,
+  localPlayerId: PlayerId,
+  assignedPlayerId: PlayerId | null,
+): PlayerId | null {
+  switch (seatSource(gameMode)) {
+    case "wire-assigned":
+      return assignedPlayerId;
+    case "seat-zero":
+      return localPlayerId;
+    case "no-seat":
+      return null;
+  }
 }
 
 /** CellAlign → flexbox justify class. Literal strings so Tailwind's JIT keeps
@@ -409,14 +429,17 @@ export function PlayerArea({
 }: PlayerAreaProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
+  const gameMode = useGameStore((s) => s.gameMode);
   const isCompactHeight = useIsCompactHeight();
   const isPhone = useIsPhoneScreen();
   const finePointer = useMediaQuery("(pointer: fine)");
   const coarsePointer = useMediaQuery("(any-pointer: coarse)");
   const localPlayerId = usePlayerId();
+  const assignedPlayerId = useMultiplayerStore((s) => s.activePlayerId);
   const spectator = useSpectatorMode();
   const landBase = isCompactHeight ? LAND_BASE_SCALE_COMPACT : LAND_BASE_SCALE;
-  const supportBase = playerId === localPlayerId && !spectator && finePointer && !coarsePointer && !isPhone ? landBase
+  const ownSeat = ownedLocalSeat(gameMode, localPlayerId, assignedPlayerId);
+  const supportBase = playerId === ownSeat && !spectator && finePointer && !coarsePointer && !isPhone ? landBase
     : isCompactHeight ? OTHER_BASE_SCALE_COMPACT : OTHER_BASE_SCALE;
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
