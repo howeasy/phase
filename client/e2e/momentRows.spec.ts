@@ -782,8 +782,8 @@ test("the slim phase bar snaps its admission centring to keep the landing target
   const parkedBefore = await readBandSnapshot(page);
   const freeWidth = (cleared.strip + admitted.strip) / 2;
   const targetRight = parkedBefore.board.right - freeWidth;
-  const library = page.locator('[data-flex-zone="playerPiles"] [data-library-pile]');
-  const button = await library.boundingBox();
+  const libraryPile = page.locator('[data-flex-zone="playerPiles"] [data-library-pile]');
+  const button = await libraryPile.boundingBox();
   if (!button) throw new Error("The library pile has no layout editor handle");
   await drag(button.x + button.width / 2, button.y + button.height / 2,
     targetRight - parkedBefore.piles.right, parkedBefore.board.top + 32 - parkedBefore.piles.top);
