@@ -306,7 +306,7 @@ async function readTapGeometry(page: Page, point: { x: number; y: number }) {
       }))
       : [];
     return {
-      point,
+      point: { x, y },
       hold: hold !== null,
       zoom: content?.style.zoom || "1",
       atHold: box(hold?.querySelector('button[aria-label="Expand Grizzly Bears group"]') ?? null),
@@ -321,13 +321,14 @@ async function readTapGeometry(page: Page, point: { x: number; y: number }) {
 
 async function expectQueuedTapExpandsLiveGroup(page: Page, hold: Locator, point: { x: number; y: number }): Promise<void> {
   await expect(page.locator(liveCollapsedGroup)).toHaveCount(0);
+  const before = await readTapGeometry(page, point);
   await releaseHeldFrames(page);
   try {
     await expect(page.locator(liveCollapsedGroup)).toHaveCount(1);
     await expect(hold, "the refit ends after its queued tap is replayed").toHaveCount(0);
   } catch (error) {
     const geometry = await readTapGeometry(page, point);
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\nrefit tap geometry: ${JSON.stringify(geometry)}`);
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\nrefit tap geometry: ${JSON.stringify({ before, after: geometry })}`);
   }
 }
 
