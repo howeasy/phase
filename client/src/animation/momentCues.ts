@@ -296,6 +296,7 @@ function handleCommit(next: GameStore, previous: GameStore): void {
   // Read all events for continuity, but only admit presented events to the queue.
   const { announcedEvents, presentedEvents } = next;
   const live = next.eventsPresented && presentedEvents && announcedEvents && !isHidden() && cuePace() > 0
+    && typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function"
     ? unread.filter(({ event }) => presentedEvents.has(event) && announcedEvents.includes(event))
     : [];
   if (live.length === 0) {

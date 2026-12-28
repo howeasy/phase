@@ -158,7 +158,8 @@ describe("useRowGlide", () => {
     itemLefts = { tileC: 60, monarch: -70 };
     step(2);
     const entrances = animate.mock.calls.filter(([frames]) => frames[0].opacity === 0 && "translate" in frames[0]);
-    expect(entrances.map(([frames]) => frames[0].translate)).toEqual(["7px 0"]);
+    // Only tileC enters; it sits to the right of the row centre and starts 7px left.
+    expect(entrances.map(([frames]) => frames[0].translate)).toEqual(["-7px 0"]);
   });
 
   it("opens the band with a growing row at once, and closes it with a shrinking one", () => {

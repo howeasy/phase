@@ -602,6 +602,7 @@ export function PlayerBar({
                   ref={ref}
                   type="button"
                   data-testid="bar-more-badges"
+                  data-moment-landing={foldedPending ? pendingMoment : undefined}
                   data-moment-pending={chipPending ? "" : undefined}
                   aria-label={foldedBadgeLabel}
                   aria-expanded={open}

@@ -210,8 +210,10 @@ export interface MomentFoldTarget {
 export function momentFoldTarget(slot: PlayerId, moment: Moment, rest: MomentSpot, phone: boolean): MomentFoldTarget | null {
   const badge = momentBadge(slot, moment);
   if (!badge) return null;
-  const spot = badgeSpot(badge.box);
   const chip = badge.element.matches('[data-testid="bar-more-badges"]') ? badge.element : undefined;
+  // A +N chip is a landing only while it is reserving this moment's count. Otherwise it can only flash.
+  if (chip && chip.dataset.momentLanding !== moment) return null;
+  const spot = badgeSpot(badge.box);
   return momentRouteClears(spot, rest, slot, phone, undefined, chip) ? { element: badge.element, spot } : null;
 }
 

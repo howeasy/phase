@@ -1099,7 +1099,8 @@ describe("badge visibility", () => {
     ["joining spectator", () => useGameStore.setState({ gameState: null, gameMode: "spectate" })],
     ["speed zero", () => usePreferencesStore.setState({ animationSpeedMultiplier: 0 })],
     ["a hidden tab", () => { vi.spyOn(document, "hidden", "get").mockReturnValue(true); }],
-    ["no Web Animations API", () => { Reflect.deleteProperty(HTMLElement.prototype, "animate"); }],
+    // Deleting the fixture's override would expose Happy DOM's inherited Element.animate.
+    ["no Web Animations API", () => { Object.defineProperty(HTMLElement.prototype, "animate", { value: undefined, configurable: true, writable: true }); }],
   ] as const)("shows the badge on announcement with %s", (_name, prepare) => {
     const before = gameStateFactory.withPlayers(0, 1).build();
     commit(before, 1);
@@ -1107,6 +1108,8 @@ describe("badge visibility", () => {
     render(<><CommittedBadges /><MomentCueLayer /></>);
     commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
     expect(screen.getByRole("img", { name: "Monarch" })).toBeVisible();
+    settle();
+    expect(document.querySelector("[data-moment-overlay]")).toBeNull();
   });
 
   it.each(["before", "travel", "fold"] as const)("uses the still emblem and reveals the badge at Minimal VFX (%s)", async (when) => {
