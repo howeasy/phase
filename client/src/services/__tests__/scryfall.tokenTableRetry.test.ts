@@ -7,6 +7,7 @@ it("asks for the token table again after a failed read", async () => {
   const face = { art_crop: "https://img.example/undercity.jpg" };
   const fetchTable = vi.fn()
     .mockRejectedValueOnce(new TypeError("network"))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ error: "unavailable" }), { status: 503 }))
     .mockResolvedValue(new Response(JSON.stringify({
       [`scryfall:${ref.scryfall_id}`]: {
         name: "Undercity // The Initiative", oracle_id: "abc00000-0000-4000-8000-000000000002",
@@ -16,8 +17,9 @@ it("asks for the token table again after a failed read", async () => {
   vi.stubGlobal("fetch", fetchTable);
   try {
     expect(await fetchTokenImageAssetByRef(ref, "art_crop")).toBeNull();
+    expect(await fetchTokenImageAssetByRef(ref, "art_crop")).toBeNull();
     expect(await fetchTokenImageAssetByRef(ref, "art_crop")).toMatchObject({ src: face.art_crop });
-    expect(fetchTable).toHaveBeenCalledTimes(2);
+    expect(fetchTable).toHaveBeenCalledTimes(3);
   } finally {
     vi.unstubAllGlobals();
   }
