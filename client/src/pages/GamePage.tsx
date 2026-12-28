@@ -83,6 +83,7 @@ import { useAudioContext } from "../audio/useAudioContext.ts";
 import { AnimationOverlay } from "../components/animation/AnimationOverlay.tsx";
 import { TriggerTagLayer } from "../components/animation/TriggerTagLayer.tsx";
 import { MomentCueLayer } from "../components/animation/MomentCueLayer.tsx";
+import { MomentAnnouncer } from "../components/hud/MomentAnnouncer.tsx";
 import { CardTurnLayer } from "../components/animation/CardTurnLayer.tsx";
 import { MeldPictureProbes } from "../components/animation/MeldPictureProbes.tsx";
 import { TargetsIllegalAnnouncer } from "../components/stack/TargetsIllegalAnnouncer.tsx";
@@ -2790,6 +2791,7 @@ function GamePageContent({
           <TargetsIllegalNoticeLayer />
           <PreventionShieldLayer />
           <TargetsIllegalAnnouncer />
+          <MomentAnnouncer />
           {/* Multi-card top-of-library reveal (CR 701.20b), e.g. Lead the Stampede */}
           <RevealOverlay />
           <TurnBanner />

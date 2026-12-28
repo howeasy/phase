@@ -619,8 +619,10 @@
   "badges": {
     "hordeRulesAriaLabel": "Regole del mazzo dell'Orda",
     "monarch": "Monarca",
+    "monarchAnnouncement": "{{name}} diventa il monarca.",
     "monarchTooltip": "Il Monarca — pesca una carta extra a fine turno",
     "initiative": "Iniziativa",
+    "initiativeAnnouncement": "{{name}} ha l’iniziativa.",
     "initiativeTooltip": "Ha l'Iniziativa — si avventura nella Città Bassa all'inizio del mantenimento",
     "cityBlessing": "Benedizione della Città",
     "cityBlessingTooltip": "Benedizione della Città — controlla dieci o più permanenti (Ascendere)",

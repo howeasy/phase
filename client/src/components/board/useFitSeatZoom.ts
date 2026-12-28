@@ -165,6 +165,59 @@ function finishedClicks(finishedBy = Infinity): (before?: number) => void {
 /** Paint data kept by the still copy. Style card and control identities via classes instead. */
 const PAINTED_DATA = /^data-(tap-through|battlefield-row|tap-angle|card-foil|foil-motion|state-|pose|opponent-cards|player-cards|board-surface|zone-summary|split-summary|swing-original|(?:keyword-min-cells|status-fit|status-display)$)/;
 
+const BADGE_SLOT = "[data-moment-badge-slot]";
+
+function prepareSeatPicture(copy: Element): void {
+  // The copy is a picture, not a second board or a stop in the tab order.
+  for (const node of copy.querySelectorAll(COPIED_SURFACES)) node.setAttribute("data-board-surface", "");
+  for (const node of [copy, ...copy.querySelectorAll("*")]) {
+    for (const { name } of Array.from(node.attributes)) {
+      if (name === "id" || (name.startsWith("data-") && !PAINTED_DATA.test(name))) node.removeAttribute(name);
+    }
+  }
+  for (const image of copy.querySelectorAll("img")) image.loading = "eager";
+  for (const control of copy.querySelectorAll("a, button, input, select, textarea, [tabindex]")) control.setAttribute("tabindex", "-1");
+}
+
+/** Patch only the badge slots; no unrelated picture node (or press identity) is rebuilt. */
+function refreshBadgePicture(records: MutationRecord[], copies: WeakMap<Element, Element>): void {
+  for (const record of records) {
+    if (!(record.target instanceof HTMLElement)) continue;
+    if (record.type === "attributes") {
+      if (record.attributeName !== "data-moment-pending") continue;
+      const badge = copies.get(record.target);
+      const slot = record.target.closest<HTMLElement>(BADGE_SLOT);
+      const pictureSlot = slot && copies.get(slot);
+      if (badge instanceof HTMLElement) badge.style.opacity = record.target.style.opacity;
+      if (slot && pictureSlot instanceof HTMLElement) pictureSlot.style.pointerEvents = slot.style.pointerEvents;
+      continue;
+    }
+
+    const parent = copies.get(record.target);
+    if (!parent) continue;
+    for (const node of record.removedNodes) {
+      if (node instanceof Element && node.matches(BADGE_SLOT)) copies.get(node)?.remove();
+    }
+    for (const node of record.addedNodes) {
+      if (!(node instanceof HTMLElement) || !node.matches(BADGE_SLOT) || node.parentElement !== record.target) continue;
+      const copy = node.cloneNode(true) as HTMLElement;
+      prepareSeatPicture(copy);
+      copies.set(node, copy);
+      markPictured(copy, node);
+      const liveBadge = node.querySelector("[data-designation]");
+      const copyBadge = liveBadge && copy.querySelector('[role="img"]');
+      if (liveBadge && copyBadge) {
+        copies.set(liveBadge, copyBadge);
+        markPictured(copyBadge, liveBadge);
+      }
+      // Preserve the still row's order relative to its unchanged controls.
+      let next = node.nextElementSibling;
+      while (next && copies.get(next)?.parentElement !== parent) next = next.nextElementSibling;
+      parent.insertBefore(copy, next ? copies.get(next)! : null);
+    }
+  }
+}
+
 /**
  * Shrink a seat that does not fit its pane (many seats on a small screen), and only then: a seat that fits keeps its size.
  * Takes the largest zoom at which it fits.
@@ -240,6 +293,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     // and measures, unpainted and not taking pointers: what is under the finger is not what is shown. Any input ends the trial at
     // once and reaches the real control.
     let cover: HTMLElement | null = null;
+    let pictureNodes: WeakMap<Element, Element> | undefined;
     let endTimer = 0;
     // The press that armed the trial waits for the rows to settle back before the queued gesture is replayed.
     let settleTimer = 0;
@@ -375,6 +429,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       cancelAnimationFrame(settleFrame);
       cover?.remove();
       cover = null;
+      pictureNodes = undefined;
       content.removeAttribute("data-seat-held");
     };
     const hold = () => {
@@ -383,16 +438,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       const copy = content.cloneNode(true) as HTMLElement;
       const stillCurrent = seatAuthority(content, seat);
       untrackAuthority = trackPictureAuthority(stillCurrent);
-      // The copy is a picture, not a second board: no lookup of a card may find it.
-      for (const node of copy.querySelectorAll(COPIED_SURFACES)) node.setAttribute("data-board-surface", "");
-      for (const node of [copy, ...copy.querySelectorAll("*")]) {
-        for (const { name } of Array.from(node.attributes)) {
-          if (name === "id" || (name.startsWith("data-") && !PAINTED_DATA.test(name))) node.removeAttribute(name);
-        }
-      }
-      for (const image of copy.querySelectorAll("img")) image.loading = "eager";
-      // Focus belongs to the live controls: nothing in the picture can be tabbed to.
-      for (const control of copy.querySelectorAll("a, button, input, select, textarea, [tabindex]")) control.setAttribute("tabindex", "-1");
+      prepareSeatPicture(copy);
       const box = content.getBoundingClientRect();
       const outer = seat.getBoundingClientRect();
       cover = document.createElement("div");
@@ -407,8 +453,12 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       seat.append(cover);
       // A clone starts at the top of every scroller.
       const copies = copy.querySelectorAll("*");
+      const links = new WeakMap<Element, Element>();
+      pictureNodes = links;
+      links.set(content, copy);
       markPictured(copy, content);
       content.querySelectorAll("*").forEach((node, i) => {
+        links.set(node, copies[i]);
         markPictured(copies[i], node);
         if (node.matches(PRESS_TARGET)) {
           const origin = pressIdentity(node);
@@ -768,16 +818,8 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     // Expanding or regrouping a pile changes the footprint inside a pane that does not resize and renders nothing here. Cards
     // mounting, tapping or fanning out count: this hook's own zoom writes and hover decorations do not.
     const holdsCard = (node: Node) => node instanceof Element && (node.matches("[data-permanent-card]") || node.querySelector("[data-permanent-card]") !== null);
-    const holdsDesignation = (node: Node) => node instanceof Element
-      && (node.matches("[data-designation]") || node.querySelector("[data-designation]") !== null);
     const changed = new MutationObserver((records) => {
-      // A still picture must not retain a departed badge or cover a handoff.
-      if (cover && records.some((record) => record.type === "attributes"
-        ? record.attributeName === "data-moment-pending"
-        : [...record.addedNodes, ...record.removedNodes].some(holdsDesignation))) {
-        restore(cover.dataset.zoom ?? "");
-        abandon();
-      }
+      if (pictureNodes) refreshBadgePicture(records, pictureNodes);
       let kind: "tighten" | "relax" | null = null;
       for (const record of records) {
         if (record.type === "childList") {

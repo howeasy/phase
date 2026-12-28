@@ -156,6 +156,31 @@ test.describe("the big moments on a desktop board", () => {
     await expect(atSeat(0, "initiative")).toHaveCSS("opacity", "1");
   });
 
+  test("a resize during the monarch fold reveals the badge without landing at the old spot", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const before = boardState({ seats: 2, creatures: [] });
+    const { deliver } = await openOnlineFixture(page, before, {
+      database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
+    });
+    deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+    const emblem = page.locator('[data-moment-cue="monarch"][data-moment-phase="fold"] [data-moment-emblem]');
+    await expect(emblem).toBeVisible();
+    // Freeze a real in-flight transform: only a stale-destination check can now end the fold.
+    await emblem.evaluate((node) => {
+      const glide = node.getAnimations()[0]!;
+      glide.pause();
+      glide.currentTime = Number(glide.effect!.getComputedTiming().duration) / 2;
+    });
+    const badge = page.locator('[data-player-hud="0"] [data-designation="monarch"]');
+    await expect(badge).toHaveCSS("opacity", "0");
+    const oldBox = (await badge.boundingBox())!;
+
+    await page.setViewportSize({ width: 1440, height: 720 });
+    await expect.poll(async () => Math.abs(((await badge.boundingBox())?.x ?? oldBox.x) - oldBox.x)).toBeGreaterThan(8);
+    await expect(badge).toHaveCSS("opacity", "1");
+    await expect(emblem).toHaveCount(0);
+  });
+
   test("the monarch emblem moves in one calm movement, frame by frame", async ({ page }) => {
     test.setTimeout(120_000);
     // The engine answers in real time after the click; the stepped clock films only the cue.

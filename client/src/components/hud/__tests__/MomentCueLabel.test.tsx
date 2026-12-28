@@ -24,6 +24,7 @@ import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
 import { PlanechasePanel } from "../../board/PlanechasePanel.tsx";
 import { ColumnEdgeHandle } from "../../flexlayout/ColumnEdgeHandle.tsx";
 import { InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
+import { MomentAnnouncer } from "../MomentAnnouncer.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import { PlayerBar } from "../PlayerBar.tsx";
 import {
@@ -846,16 +847,24 @@ describe("the big emblem", () => {
       .toBe(`translate(${255 - rest.x}px, ${20 - rest.y}px) scale(${30 / rest.size})`);
   });
 
-  it("hands off to a badge that moved mid-glide without retaining a second symbol", () => {
+  it.each(["before a paint", "at WAAPI completion"])("reveals a moved badge and retires the stale glide %s", async (when) => {
     render(<><Plate /><MomentCueLayer /></>);
     show({ phase: "label" });
-    mount({ phase: "fold" });
+    await act(async () => { animationOn(label())!.finish(); });
     const glide = animationOn(emblem())!;
-    move("[data-designation='monarch']", "240 30 30 30");
-    mount({ phase: "fold", arrived: true });
-    expect(glide.cancel).not.toHaveBeenCalled();
-    expect(emblem()!.style.visibility).toBe("hidden");
-    expect(screen.queryByTestId("moment-cue-layer")).toBeNull();
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(badge).not.toBeVisible();
+    glide.currentTime = glide.duration / 2;
+    badge.setAttribute("data-box", "240 30 30 30");
+
+    if (when === "before a paint") drawFrame();
+    else await act(async () => { glide.finish(); });
+
+    expect(glide.cancel).toHaveBeenCalledOnce();
+    expect(badge).toBeVisible();
+    expect(momentSpot(1, "monarch")).toEqual({ x: 255, y: 45, size: 30 });
+    expect(emblem()).toBeNull();
+    expect(label()).toBeNull();
   });
 
   it("pauses the current glide transform when the designation is lost and fades in place", () => {
@@ -1148,6 +1157,63 @@ describe("badge visibility", () => {
     expect(momentSpot(1, "initiative")).toEqual({ x: 274, y: 20, size: 24 });
     fireEvent.click(chip);
     expect(chip).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it.each(["on", "reduced", "off"] as const)("announces committed holders with motion %s, without waiting for the visual queue", (motion) => {
+    const { playerNames } = useMultiplayerStore.getState();
+    useMultiplayerStore.setState({ playerNames: new Map([[1, "Ada"]]) });
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    reduced = motion === "reduced";
+    if (motion === "off") usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+    try {
+      render(<><button type="button">Other control</button><CommittedBadges /><MomentAnnouncer /><MomentCueLayer /></>);
+      const focus = screen.getByRole("button", { name: "Other control" });
+      focus.focus();
+      const status = screen.getByRole("status");
+      expect(status).toHaveAttribute("aria-live", "polite");
+      expect(status).toBeEmptyDOMElement();
+
+      commit({ ...before, monarch: 1, initiative: 1 }, 2, [
+        { type: "MonarchChanged", data: { player_id: 1 } },
+        { type: "InitiativeTaken", data: { player_id: 1 } },
+      ]);
+
+      expect(status).toHaveTextContent("Ada is now the monarch.");
+      expect(status).toHaveTextContent("Ada has the initiative.");
+      expect(focus).toHaveFocus();
+      expect(label()).toBeNull();
+      const badge = screen.getByRole("img", { name: "Monarch" });
+      if (motion === "on") expect(badge).not.toBeVisible();
+      else expect(badge).toBeVisible();
+    } finally {
+      useMultiplayerStore.setState({ playerNames });
+    }
+  });
+
+  it("announces the final holder from an unanimated receipt, but not an overtaken or history-only holder", () => {
+    const { playerNames } = useMultiplayerStore.getState();
+    useMultiplayerStore.setState({ playerNames: new Map([[0, "Ada"], [1, "Lin"]]) });
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    try {
+      render(<><MomentAnnouncer /><MomentCueLayer /></>);
+      const status = screen.getByRole("status");
+      const early = { type: "MonarchChanged", data: { player_id: 0 } } as const;
+      const final = { type: "MonarchChanged", data: { player_id: 1 } } as const;
+      act(() => useGameStore.getState().commitEngineSnapshot(
+        { state: { ...before, monarch: 1 }, seq: 2, legalResult: buildLegalActionsResult() },
+        { events: [early, final], announcedEvents: [early, final], presentEvents: false },
+      ));
+      expect(status).toHaveTextContent(/^Lin is now the monarch\.$/);
+      act(() => useGameStore.getState().commitEngineSnapshot(
+        { state: { ...before, monarch: 0 }, seq: 3, legalResult: buildLegalActionsResult() },
+        { events: [early], announcedEvents: [] },
+      ));
+      expect(status).toHaveTextContent(/^Lin is now the monarch\.$/);
+    } finally {
+      useMultiplayerStore.setState({ playerNames });
+    }
   });
 
   it.each([false, true])("only holds back the flying crown; initiative paints and then flashes (reduced at flash: %s)", async (reduceFlash) => {

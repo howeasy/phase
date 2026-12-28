@@ -575,7 +575,8 @@ const CONDITION_LABEL_KEY = {
 function BadgeTip({ text, touch, pending, children }: { text: string; pending?: boolean; children: ReactNode } & BadgeTouchProps) {
   const lines = text.split("\n");
   return (
-    <span className="group relative inline-flex" style={pending ? { pointerEvents: "none" } : undefined}>
+    <span data-moment-badge-slot={pending !== undefined ? "" : undefined}
+      className="group relative inline-flex" style={pending ? { pointerEvents: "none" } : undefined}>
       {children}
       <GameplayTooltip touch={touch} disabled={pending}>
         {lines.length === 1

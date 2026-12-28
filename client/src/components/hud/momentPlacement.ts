@@ -201,13 +201,27 @@ function badgeSpot(box: DOMRect): MomentSpot {
   return { x: box.left + box.width / 2, y: box.top + box.height / 2, size: Math.max(box.height, 20) };
 }
 
+export interface MomentFoldTarget {
+  element: HTMLElement;
+  spot: MomentSpot;
+}
+
 /** A fold must end on a real badge, never on the fallback seat/life anchor. */
-export function momentFoldTarget(slot: PlayerId, moment: Moment, rest: MomentSpot, phone: boolean): MomentSpot | null {
+export function momentFoldTarget(slot: PlayerId, moment: Moment, rest: MomentSpot, phone: boolean): MomentFoldTarget | null {
   const badge = momentBadge(slot, moment);
   if (!badge) return null;
   const spot = badgeSpot(badge.box);
   const chip = badge.element.matches('[data-testid="bar-more-badges"]') ? badge.element : undefined;
-  return momentRouteClears(spot, rest, slot, phone, undefined, chip) ? spot : null;
+  return momentRouteClears(spot, rest, slot, phone, undefined, chip) ? { element: badge.element, spot } : null;
+}
+
+/** Read only the fixed destination and its clip, not all HUDs and route obstacles. */
+export function momentFoldTargetStillAt({ element, spot }: MomentFoldTarget): boolean {
+  const box = element.isConnected ? clippedSurfaceRect(element, "anchor") : null;
+  if (!box) return false;
+  const current = badgeSpot(box);
+  return Math.abs(spot.x - current.x) <= 0.5 && Math.abs(spot.y - current.y) <= 0.5
+    && Math.abs(spot.size - current.size) <= 0.5;
 }
 
 const hitsKeep = (box: BigBox, keep: DOMRect) =>

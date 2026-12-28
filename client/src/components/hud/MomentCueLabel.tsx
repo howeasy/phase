@@ -18,9 +18,9 @@ import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { isClickThroughDialog } from "../../viewmodel/dialogPrompts.ts";
 import {
-  BIG_GAP_PX, boardControlsClear, momentFoldTarget, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
+  BIG_GAP_PX, boardControlsClear, momentFoldTarget, momentFoldTargetStillAt, momentKeepsOut, momentRestAnchor, momentSpot, momentTableKeepsOut,
   onBoard, placeBigMoment, placePhoneSeatMoment, pocketStillClear,
-  type BigPlacement, restTargets,
+  type BigPlacement, type MomentFoldTarget, restTargets,
 } from "./momentPlacement.ts";
 
 export function emblemStyle(size: number | undefined) {
@@ -87,7 +87,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const wordGone = useRef(false);
   const folding = phase === "fold";
   const reducedFold = folding && (cue.reducedFold ?? reduced);
-  const [glide, setGlide] = useState<Keyframe[] | null>(null);
+  const [glide, setGlide] = useState<{ frames: Keyframe[]; target: MomentFoldTarget } | null>(null);
   const [fade, setFade] = useState<{ duration: number; endDelay?: number; flashBadge?: true } | null>(null);
   const fadeWholeEmblem = reducedFold && !glide && !fade;
   const reducedAppearance = labelReduced.current ?? reduced;
@@ -108,6 +108,10 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   useEachFrame(() => {
     if (cue.badgeOnly || cue.arrived || (folding && !place)) return;
     if (glide) {
+      if (holds && !fade && !reducedFold && !momentFoldTargetStillAt(glide.target)) {
+        flushSync(() => finishCuePhase(id, "fold"));
+        return;
+      }
       // Only the fading word still occupies the pocket; the emblem has left it.
       const word = wordRef.current;
       if (!wordGone.current && place?.showName && word && !boardControlsClear(word.getBoundingClientRect(), phone)) {
@@ -204,13 +208,20 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     const entrance = travelled ? wordAnimation : outerAnimation;
     (entrance.current?.effect as KeyframeEffect | null)?.setKeyframes(REDUCED_IN);
   }, [cue.badgeOnly, labelling, reduced, reducedAppearance, travelled, wordAnimation, outerAnimation]);
-  const glideAnimation = useCueAnimation(emblemRef, glide, {
+  const glideAnimation = useCueAnimation(emblemRef, glide?.frames ?? null, {
     duration: BIG_EMBLEM_MS.glide, easing: EASE_GLIDE,
     // Freeze the current transform while a replacement opacity effect finishes.
     paused: fade !== null || cue.badgeOnly,
     onFinish: finishFold,
     onCancel: cancel,
-    arrival,
+    arrival: {
+      ...arrival,
+      // Layout may move after the last animation frame but before WAAPI finishes.
+      notify: () => {
+        if (glide && !momentFoldTargetStillAt(glide.target)) flushSync(finishFold);
+        else arrival.notify();
+      },
+    },
   });
   useCueAnimation(emblemRef, fade ? REDUCED_OUT : null, {
     paused: cue.badgeOnly,
@@ -234,16 +245,20 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       return;
     }
     const rest = { x: place.left + place.originX, y: place.top + place.originY, size: place.size };
-    const spot = cue.foldInPlace ? null : momentFoldTarget(slot, moment, rest, phone);
-    if (!spot) {
+    const target = cue.foldInPlace ? null : momentFoldTarget(slot, moment, rest, phone);
+    if (!target) {
       if (!cue.foldInPlace) foldCueInPlace(id);
       setFade({ duration: REDUCED_FADE_MS, flashBadge: true });
       return;
     }
-    setGlide([
-      { transform: "translate(0px, 0px) scale(1)" },
-      { transform: `translate(${spot.x - rest.x}px, ${spot.y - rest.y}px) scale(${spot.size / place.size})` },
-    ]);
+    const { spot } = target;
+    setGlide({
+      target,
+      frames: [
+        { transform: "translate(0px, 0px) scale(1)" },
+        { transform: `translate(${spot.x - rest.x}px, ${spot.y - rest.y}px) scale(${spot.size / place.size})` },
+      ],
+    });
   }, [folding, reducedFold, place, fade, cue.arrived, cue.badgeOnly, cue.foldInPlace, holds, glide, glideAnimation, id, slot, moment, phone]);
 
   return (

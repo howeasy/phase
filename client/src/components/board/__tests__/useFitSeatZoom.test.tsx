@@ -90,26 +90,49 @@ describe("useFitSeatZoom", () => {
     expect(copy?.hasAttribute("data-permanent-card")).toBe(false);
   });
 
-  it.each(["handoff", "transfer"] as const)("retires the still seat instead of retaining the wrong crown paint at %s", async (change) => {
-    const pending = change === "handoff";
-    const { container, rerender, getByTestId } = render(
-      <Seat strayLand><span data-designation="monarch" data-moment-pending={pending ? "" : undefined}
-        style={pending ? { opacity: 0 } : undefined}>Monarch</span></Seat>,
+  it.each([
+    ["adds a crown", "absent", "visible"],
+    ["removes a crown", "visible", "absent"],
+    ["reveals a crown on landing", "pending", "visible"],
+  ] as const)("updates the still picture and replays a queued tap when the HUD %s", async (_name, before, after) => {
+    const seat = (badge: "absent" | "pending" | "visible") => (
+      <Seat strayLand>
+        <button type="button">Grizzly Bears</button>
+        {badge !== "absent" && <span data-moment-badge-slot="">
+          <span role="img" aria-label="Monarch" data-designation="monarch"
+            data-moment-pending={badge === "pending" ? "" : undefined}
+            style={{ opacity: badge === "pending" ? 0 : 1 }}>Monarch</span>
+        </span>}
+      </Seat>
     );
+    const { container, rerender, getByTestId } = render(seat(before));
     await pass(5000);
     const content = getByTestId("content");
+    const button = content.querySelector("button")!;
+    const seen: string[] = [];
+    for (const type of ["pointerdown", "pointerup", "click"]) button.addEventListener(type, (event) => seen.push(event.type));
     content.querySelector('[data-battlefield-row="lands"]')!.setAttribute("data-expanded-groups", "1");
     await pass(910);
-    expect(container.querySelector("[data-seat-hold]")).toHaveTextContent("Monarch");
-    expect(content).toHaveAttribute("data-seat-held");
+    const hold = container.querySelector<HTMLElement>("[data-seat-hold]")!;
+    const picture = hold.querySelector("button")!;
+    vi.spyOn(document, "elementFromPoint").mockImplementation(() => (hold.style.display === "none" ? button : picture));
+    const pointer = { pointerId: 61, pointerType: "touch", isPrimary: true, button: 0, clientX: 5, clientY: 5 };
+    fireEvent.pointerDown(picture, pointer);
+    expect(seen).toEqual([]);
 
-    rerender(<Seat strayLand>{pending ? <span data-designation="monarch">Monarch</span> : null}</Seat>);
+    rerender(seat(after));
     await pass(0);
-    expect(container.querySelector("[data-seat-hold]")).toBeNull();
-    expect(content).not.toHaveAttribute("data-seat-held");
-    const badge = content.querySelector("[data-designation]");
-    if (pending) expect(badge).toBeVisible();
+    expect(container.querySelector("[data-seat-hold]")).toBe(hold);
+    expect(hold.querySelector("button")).toBe(picture);
+    const badge = hold.querySelector('[aria-label="Monarch"]');
+    if (after === "visible") expect(badge).toBeVisible();
     else expect(badge).toBeNull();
+
+    fireEvent.pointerUp(picture, pointer);
+    fireEvent.click(picture, { detail: 1, clientX: 5, clientY: 5 });
+    expect(seen).toEqual([]);
+    await pass(60);
+    expect(seen).toEqual(["pointerdown", "pointerup", "click"]);
   });
 
   it("keeps a held press when fitting is switched off and back on", async () => {
