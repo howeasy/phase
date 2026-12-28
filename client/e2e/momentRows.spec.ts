@@ -26,6 +26,14 @@ const LAYOUTS = [
   { name: "phone landscape", viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
 ] as const;
 
+/** Scenes whose fold route a real board control physically blocks, keyed by scene name: the cue must fade in
+ *  place and flash its badge. The value is that control's accessible name. */
+const BLOCKED_ROUTE_BLOCKERS: Record<string, string> = {
+  // Seat 0 takes the initiative from Seasoned Dungeoneer, so it ventures into Undercity and its HUD draws
+  // the dungeon badge button across the straight line from the label to the initiative badge.
+  "initiative-you": "Venturing in Undercity, Secret Entrance, room 1 of 9",
+};
+
 interface Point { x: number; y: number }
 
 function centerOf(box: Box): Point {
@@ -192,6 +200,10 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const restIndex = firstSteady(frames, label);
   const rest = frames[restIndex]!;
   const restCenter = centerOf(rest.emblem!.box);
+  const gate = frames.find((frame) => frame.foldGate)?.foldGate;
+  expect(gate, "the label's fold gate measured the glide route").toBeDefined();
+  expect(gate?.blockers, "a glide only runs when the route to the badge is clear").toEqual([]);
+  expect(gate?.reason, "the fold gate records a clear route").toMatch(/route clear at label snapshot$/);
 
   // The emblem's distance to the badge it lands in, frame by frame (the badge may still settle during the hold).
   // PlayerArea dims a non-active seat to 0.82. Its badge must still reach
@@ -251,6 +263,74 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const last = frames.at(-1)!;
   expect(last.badge, "the badge stays after the cue").not.toBeNull();
   expect(distance(centerOf(last.badge!.box), target), "the badge does not move").toBeLessThanOrEqual(2);
+}
+
+/** A blocked fold: the real board control stops the glide, so the emblem holds, fades in place and the badge flashes. */
+function expectStationaryFlash(frames: FrameSample[], expected: MomentExpectation, phone: boolean, blocker: string): void {
+  const label = labelledFrame(frames, expected);
+  const restIndex = firstSteady(frames, label, phone);
+  const rest = frames[restIndex]!;
+  const gate = frames.find((frame) => frame.foldGate)?.foldGate;
+  expect(gate, "the label's fold gate measured the blocked route").toBeDefined();
+  if (!gate) return;
+  expect(gate.reduced, "the stationary fold is the route block, not reduced motion").toBe(false);
+  const blocking = gate.blockers.find(({ surface }) => surface === blocker);
+  expect(blocking, `the real ${blocker} control blocks the fold route`).toBeDefined();
+  expect(blocking!.box.width, "the blocking control is drawn").toBeGreaterThan(0);
+  expect(blocking!.box.height, "the blocking control is drawn").toBeGreaterThan(0);
+  expect(gate.reason, "the fold gate names the blocking control").toContain(`route blocked by ${JSON.stringify(blocker)}`);
+
+  // The home badge is reserved while the art flies to its new holder, and paints once the blocked
+  // label is placed.
+  expect(gate.beforeLabel, "the incoming flight reserves the home badge").toEqual(expect.objectContaining({
+    phase: "travel", badgePending: true,
+  }));
+  const travel = frames.filter(({ placementPhase }) => placementPhase === "travel");
+  expect(travel.length, "the cue travels before its label").toBeGreaterThan(0);
+  for (const frame of travel) {
+    expect(frame.cue, "no label paints while the cue travels").toBe(false);
+    expect(frame.badge?.opacity ?? 0, "the home badge stays reserved while the cue travels").toBe(0);
+  }
+  const flights = frames.filter(({ flight }) => flight?.onScreen && flight.opacity > 0.9);
+  expect(flights.length, "the incoming transfer flight is drawn before the label").toBeGreaterThan(1);
+  for (const frame of flights) {
+    expect(frame.badge?.opacity ?? 0, "the home badge stays reserved while the transfer flight paints").toBe(0);
+  }
+  expect(rest.badge, "the home badge is laid out during the stationary cue").not.toBeNull();
+  expect(rest.badgeSeatOpacity).toBeGreaterThanOrEqual(0.82);
+  const steady = frames.find((frame, index) => index >= restIndex && frame.phase === "label" && frame.settled
+    && frame.emblem?.onScreen && (frame.word?.opacity ?? 0) >= 0.9) ?? rest;
+  expect(steady.badge, "the home badge is laid out during the stationary cue").not.toBeNull();
+  expect(steady.badge!.opacity, "the home badge already paints during a stationary cue")
+    .toBeGreaterThan(0.9 * steady.badgeSeatOpacity);
+  expect(gate.badge, "the fold gate sees the painted home badge").not.toBeNull();
+  expect(gate.badge!.pending, "the home badge is no longer reserved at the stationary label").toBe(false);
+
+  // The emblem stands still and fades in place, never gliding away.
+  const stillBox = steady.emblem!.box;
+  const held = frames.slice(frames.indexOf(steady)).filter((frame) => frame.emblem?.onScreen);
+  expect(held.length, "the emblem holds and fades in place").toBeGreaterThan(0);
+  for (const frame of held) {
+    expect(frame.emblem!.box, `the stationary emblem stays at its rest spot at ${frame.time.toFixed(0)}ms`)
+      .toEqual(stillBox);
+  }
+  const folds = frames.filter(({ phase, emblem }) => phase === "fold" && emblem?.onScreen);
+  expect(folds.length, "the cue folds in place rather than gliding").toBeGreaterThan(0);
+  expect(folds.some(({ emblem }) => (emblem?.opacity ?? 1) > 0 && (emblem?.opacity ?? 1) < 0.9),
+    "the stationary emblem fades out in place").toBe(true);
+  for (const frame of folds) {
+    expect(frame.emblem!.box, `the fading emblem stays put at ${frame.time.toFixed(0)}ms`).toEqual(stillBox);
+    expect(frame.badge?.opacity ?? 0, `the home badge paints under the fading emblem at ${frame.time.toFixed(0)}ms`)
+      .toBeGreaterThan(0.9 * frame.badgeSeatOpacity);
+  }
+
+  const lastFold = frames.lastIndexOf(folds[folds.length - 1]!);
+  const flashIndex = frames.findIndex(({ glow }) => glow?.onScreen && glow.opacity > 0.5);
+  expect(flashIndex, "the home badge flashes after the stationary fade").toBeGreaterThan(lastFold);
+  const flash = frames[flashIndex]!;
+  expect(flash.badge, "the glow paints on the painted home badge").not.toBeNull();
+  expect(flash.badge!.opacity, "the home badge is visible under its glow").toBeGreaterThan(0.9 * flash.badgeSeatOpacity);
+  expect(distance(centerOf(flash.badge!.box), centerOf(flash.glow!.box)), "the glow sits on the home badge").toBeLessThan(1);
 }
 
 /** Afterwards: no cue is left, and the row's home badge is drawn exactly once with the right accessible name. */
@@ -330,7 +410,12 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     }
     throw error;
   }
-  if (touch && scene.slot !== 0 && scene.board.seats > 2) {
+  const blocker = BLOCKED_ROUTE_BLOCKERS[scene.name];
+  if (blocker) {
+    await expect(page.getByRole("button", { name: blocker, exact: true }),
+      "the real board control that blocks the route is on the board").toBeVisible();
+    expectStationaryFlash(frames, expected, touch, blocker);
+  } else if (touch && scene.slot !== 0 && scene.board.seats > 2) {
     const folds = frames.filter(({ phase, emblem }) => phase === "fold" && emblem?.onScreen);
     expect(folds.length, "the emblem fades in place rather than gliding onto the tab").toBeGreaterThan(0);
     for (const frame of folds) expect(frame.emblem!.box).toEqual(rest.emblem!.box);

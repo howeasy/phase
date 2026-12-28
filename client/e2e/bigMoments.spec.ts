@@ -86,7 +86,12 @@ async function openCrowdedViewer(page: Page) {
   // Leave room for the live creature row after the split layout settles.
   // At 520px it shrank to a 2px scrollport, moving the control away from the tap.
   await page.setViewportSize({ width: 768, height: 704 });
-  const state = crowdedViewerState();
+  const state = {
+    ...crowdedViewerState(),
+    // The engine publishes the decision identity on the wire: the same Priority prompt and window keep these
+    // derived views across every StateUpdate, so a press taken on the seat picture stays authoritative.
+    derived: { waiting_for_identity: "priority-player-0", priority_window_identity: 0 },
+  };
   const opened = await openOnlineFixture(page, state, {
     database: bigMomentCards, playerCount: 3,
     preferences: {
