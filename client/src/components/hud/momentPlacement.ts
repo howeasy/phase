@@ -1,6 +1,7 @@
 import type { PlayerId } from "../../adapter/types.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { getCanActForWaitingState } from "../../hooks/usePlayerId.ts";
+import { coveredSeats, findPictured } from "../board/seatActivation.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { playerAnchorSelectors } from "../../utils/objectAnchorSelector.ts";
 import { scrollportRect } from "../../utils/visibleRect.ts";
@@ -174,21 +175,38 @@ function foldedBadgeChip(slot: PlayerId, selector: string) {
   return null;
 }
 
+/** The painted badge in a seat's still picture while a fit hold covers the live seat. */
+function picturedBadge(slot: PlayerId, selector: string): { element: HTMLElement; box: DOMRect } | null {
+  for (const covered of coveredSeats()) {
+    const hud = `[data-player-hud="${slot}"]`;
+    if (!covered.content.matches(hud) && !covered.content.querySelector(hud)
+      && !covered.content.closest(`[data-play-surface="${slot}"]`)) continue;
+    for (const { copy } of findPictured(covered, selector)) {
+      if (!(copy instanceof HTMLElement)) continue;
+      const box = clippedSurfaceRect(copy, "anchor");
+      if (box) return { element: copy, box };
+    }
+  }
+  return null;
+}
+
 /** The flash belongs to the actual badge or its folded +N chip, never a life-total proxy. */
 export function momentBadge(slot: PlayerId, moment: Moment, seat = visibleSeat(slot)) {
-  if (!seat) return null;
   const selector = `[data-designation="${MOMENTS[moment].home.designation}"]`;
-  return firstVisible(seat.element, selector, "anchor")
-    ?? firstVisible(document, `[data-player-hud="${slot}"] ${selector}`, "anchor")
-    ?? foldedBadgeChip(slot, selector);
+  const shown = seat
+    ? firstVisible(seat.element, selector, "anchor")
+      ?? firstVisible(document, `[data-player-hud="${slot}"] ${selector}`, "anchor")
+      ?? foldedBadgeChip(slot, selector)
+    : null;
+  return shown ?? picturedBadge(slot, selector);
 }
 
 export function momentSpot(slot: PlayerId, moment: Moment): MomentSpot | null {
   const seat = visibleSeat(slot);
-  if (!seat) return null;
-  const { element: plate, box: plateBox } = seat;
   const drawn = momentBadge(slot, moment, seat);
   if (drawn) return badgeSpot(drawn.box);
+  if (!seat) return null;
+  const { element: plate, box: plateBox } = seat;
   // Clipping changes the visible area, not the HUD's scale.
   const scale = plate.getBoundingClientRect().width / (plate.offsetWidth || 1);
   const life = firstVisible(plate, LIFE, "anchor")?.box;

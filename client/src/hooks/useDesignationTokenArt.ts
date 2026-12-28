@@ -106,8 +106,21 @@ export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): voi
         // Offline Mode may have been switched on while the lookup ran.
         if (!url || warmed.has(kind) || getEffectiveOffline()) return;
         const image = new Image();
-        image.src = url;
+        const evict = () => {
+          if (warmed.get(kind) === image) warmed.delete(kind);
+        };
+        image.onerror = evict;
+        image.onload = () => {
+          if (image.naturalWidth === 0) evict();
+        };
         warmed.set(kind, image);
+        image.src = url;
+        // A decode failure is a failed preload even when the request itself completed.
+        if (typeof image.decode === "function") {
+          void image.decode().then(() => {
+            if (image.naturalWidth === 0) evict();
+          }, evict);
+        }
       })
       .catch(() => undefined);
   }
