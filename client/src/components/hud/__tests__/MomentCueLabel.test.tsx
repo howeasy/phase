@@ -7,7 +7,7 @@ import {
   type Moment, type MomentCue,
 } from "../../../animation/momentCues.ts";
 import { GAME_Z_LAYER } from "../../../constants/ui.ts";
-import { loadedDesignationArt } from "../../../hooks/useDesignationTokenArt.ts";
+import { loadedDesignationArt, preloadDesignationArt } from "../../../hooks/useDesignationTokenArt.ts";
 import { cardsInMotion, isOverlayMutation } from "../../../hooks/useLiveElementRects.ts";
 import { SEAT_COLORS } from "../../../hooks/useSeatColor.ts";
 import * as scryfall from "../../../services/scryfall.ts";
@@ -280,6 +280,104 @@ describe("the big emblem", () => {
       expect(loadedDesignationArt("monarch")).toBe(monarch);
 
       // Repaint the same mounted cue after the retry succeeds, not a new cue that would take a new latch.
+      mounted.rerender(scene());
+      expect(label()).toBe(first);
+      expect(emblem()).toBe(firstEmblem);
+      expect(firstEmblem).toHaveTextContent("👑");
+      expect(firstEmblem?.querySelector("img")).toBeNull();
+
+      commit(before, 3);
+      expect(first).not.toBeInTheDocument();
+      commit(after, 4, [crown()]);
+      drawFrame();
+      expect(label()).toBeVisible();
+      expect(label()).not.toBe(first);
+      expect(emblem()?.querySelector("img")).toHaveAttribute("src", monarch);
+      expect(emblem()).not.toHaveTextContent("👑");
+    } finally {
+      mounted.unmount();
+      for (const request of requests) request.onerror?.();
+      localLookup.mockResolvedValue(null);
+      useConnectivityStore.setState({ browserOnline, forcedOffline });
+    }
+  });
+
+  it("keeps a cue on its glyph through a deferred token decode and retries after a rejected decode", async () => {
+    const monarch = "https://img.example/deferred-monarch.jpg";
+    const localLookup = vi.mocked(scryfall.fetchLocalTokenImageUrl);
+    localLookup.mockImplementation(async (name) => name === "The Monarch" ? monarch : null);
+    type DeferredRequest = {
+      src: string;
+      complete: boolean;
+      naturalWidth: number;
+      onload?: () => void;
+      onerror?: () => void;
+      decode: () => Promise<void>;
+    };
+    const requests: DeferredRequest[] = [];
+    const decodes: { resolve: () => void; reject: (reason: unknown) => void }[] = [];
+    class DeferredImage implements DeferredRequest {
+      src = "";
+      complete = false;
+      naturalWidth = 0;
+      onload?: () => void;
+      onerror?: () => void;
+      constructor() {
+        requests.push(this);
+      }
+      decode() {
+        const { promise, resolve, reject } = Promise.withResolvers<void>();
+        decodes.push({ resolve, reject });
+        return promise;
+      }
+    }
+    vi.stubGlobal("Image", DeferredImage);
+    const { browserOnline, forcedOffline } = useConnectivityStore.getState();
+    useConnectivityStore.setState({ browserOnline: true, forcedOffline: false });
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    const after = { ...before, monarch: 1 };
+    const crown = (): GameEvent => ({ type: "MonarchChanged", data: { player_id: 1 } });
+    const scene = () => <><Plate /><MomentCueLayer /></>;
+    commit(before, 1);
+    const mounted = render(scene());
+    try {
+      await waitFor(() => expect(requests).toHaveLength(1));
+      // The first decode rejects: the preloaded image must be evicted for a fresh try.
+      requests[0]!.complete = true;
+      requests[0]!.naturalWidth = 48;
+      act(() => requests[0]!.onload?.());
+      expect(decodes).toHaveLength(1);
+      await act(async () => {
+        decodes[0]!.reject(new Error("decode rejected"));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(loadedDesignationArt("monarch")).toBeNull();
+
+      act(() => preloadDesignationArt(["monarch"]));
+      await waitFor(() => expect(requests).toHaveLength(2));
+      requests[1]!.complete = true;
+      requests[1]!.naturalWidth = 48;
+      act(() => requests[1]!.onload?.());
+      expect(decodes).toHaveLength(2);
+
+      // complete + naturalWidth are already true, but the decode is still pending.
+      commit(after, 2, [crown()]);
+      drawFrame();
+      const first = label();
+      const firstEmblem = emblem();
+      expect(first).toBeVisible();
+      expect(firstEmblem).toHaveTextContent("👑");
+      expect(firstEmblem?.querySelector("img")).toBeNull();
+      expect(loadedDesignationArt("monarch")).toBeNull();
+
+      await act(async () => {
+        decodes[1]!.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(loadedDesignationArt("monarch")).toBe(monarch);
+      // The mounted cue keeps its glyph latch even after the decode settles.
       mounted.rerender(scene());
       expect(label()).toBe(first);
       expect(emblem()).toBe(firstEmblem);
@@ -2111,6 +2209,41 @@ describe("big emblem placement", () => {
     </div>`);
     expect(momentKeepsOut()).toEqual([]);
     expect(momentTableKeepsOut()).toEqual([new DOMRect(50, 160, 60, 20)]);
+  });
+
+  it("keeps a held seat's painted marker-stripped card out of the desktop resting pocket", () => {
+    const liveContent = el(`<div data-box="0 200 700 500">
+      <div class="permanent-card-face" data-permanent-card="7" data-object-id="7" data-box="230 580 160 100"></div>
+    </div>`);
+    const liveCard = liveContent.querySelector<HTMLElement>(".permanent-card-face")!;
+    const copy = liveContent.cloneNode(true) as HTMLElement;
+    const copyCard = copy.querySelector<HTMLElement>(".permanent-card-face")!;
+    copyCard.removeAttribute("data-permanent-card");
+    copyCard.removeAttribute("data-object-id");
+    const picture = document.createElement("div");
+    picture.setAttribute("data-seat-hold", "");
+    markPictured(copy, liveContent);
+    markPictured(copyCard, liveCard);
+    picture.append(copy);
+    document.body.append(picture);
+    liveContent.style.opacity = "0";
+    liveCard.remove();
+    expect(liveCard.isConnected).toBe(false);
+
+    const card = new DOMRect(230, 580, 160, 100);
+    const plate = new DOMRect(200, 680, 300, 40);
+    const name = { width: 80, height: 28 };
+    const spot = { x: 350, y: 700, size: 24 };
+    const overlaps = (place: { left: number; top: number; width: number; height: number }) =>
+      place.left < card.right && place.left + place.width > card.left
+      && place.top < card.bottom && place.top + place.height > card.top;
+    const free = placeBigMoment(spot, plate, name, [], [], "bottom");
+    expect(free).not.toBeNull();
+    expect(overlaps(free!)).toBe(true);
+    const placed = placeBigMoment(spot, plate, name, [], momentTableKeepsOut(), "bottom");
+    expect(placed).not.toBeNull();
+    expect(overlaps(placed!)).toBe(false);
+    expect(momentTableKeepsOut()).toEqual([card]);
   });
 
   it("prefers the rendered header on desktop and the tab for a phone's opponent rest pocket", () => {

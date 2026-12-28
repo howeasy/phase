@@ -64,8 +64,13 @@ function expectBoxClose(actual: Box | null, expected: Box, label: string, tolera
 function expectPhaseBarAdmission(
   frames: FrameSample[], scene: MomentScene,
   {
-    requireWidthGrowth = false, requireCentringDelta = false, preFoldBarMayRefit = false,
-  }: { requireWidthGrowth?: boolean; requireCentringDelta?: boolean; preFoldBarMayRefit?: boolean } = {},
+    requireWidthGrowth = false, requireCentringDelta = false, preFoldBarMayRefit = false, blockedReturn = false,
+  }: {
+    requireWidthGrowth?: boolean;
+    requireCentringDelta?: boolean;
+    preFoldBarMayRefit?: boolean;
+    blockedReturn?: boolean;
+  } = {},
 ): void {
   const firstFold = frames.findIndex((frame) => frame.phase === "fold");
   expect(firstFold, "the fold phase was recorded").toBeGreaterThan(-1);
@@ -119,6 +124,12 @@ function expectPhaseBarAdmission(
   }
   expect(fold.barDeferred, "the first fold frame released the deferred badge").toBe(false);
   expect(fold.badge, "the arriving badge is laid out on the first fold frame").not.toBeNull();
+  // The blocked route reveals the badge at fold and releases its reservation. The
+  // ordinary bar can then move while the emblem fades in place; there is no landing.
+  if (blockedReturn) {
+    expect(fold.badge?.opacity ?? 0, "the blocked fold paints its badge at admission").toBeGreaterThan(0.5);
+    return;
+  }
   const foldShift = fold.bandShift;
   if (requireCentringDelta) {
     expect(settledShift, "the deferred bar has a measured band-centre shift").not.toBeNull();
@@ -218,6 +229,33 @@ async function waitForSettledBoard(page: Page): Promise<void> {
       if (steady >= 6) return;
     }
     throw new Error(`the starting board did not settle: ${last ?? "missing bar"}`);
+  });
+}
+
+/** Paint bounds used to place the real piles widget between the two measured strip widths. */
+async function readBandSnapshot(page: Page) {
+  return page.evaluate(() => {
+    const box = (node: Element) => {
+      const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
+      return { left, right, top, bottom, width, height };
+    };
+    const board = document.querySelector("[data-game-board-column]");
+    const slot = document.querySelector("[data-player-bar-slot]");
+    const row = document.querySelector<HTMLElement>('[data-player-hud="0"] [data-two-mains]');
+    const piles = document.querySelector('[data-flex-zone="playerPiles"]');
+    const rail = document.querySelector('[data-flex-zone="actionRail"]');
+    if (!board || !slot || !row || !piles || !rail) throw new Error("The phase bar and its surrounding widgets must paint");
+    const strip = box(row);
+    const hand = document.querySelector("[data-slim-player-hand]");
+    const handTop = hand ? box(hand).top : box(slot).top;
+    const cards = hand ? Array.from(hand.querySelectorAll("[data-hand-card]"), box) : [];
+    const fanSpan = cards.length ? Math.max(...cards.map((card) => card.right)) - Math.min(...cards.map((card) => card.left)) : 0;
+    return {
+      board: box(board), piles: box(piles), rail: box(rail), density: row.dataset.density,
+      bandTop: Math.min(box(slot).top, handTop),
+      fan: Math.max(fanSpan, hand ? box(hand).width : 0),
+      strip: strip.width + 28 * strip.height / 30,
+    };
   });
 }
 
@@ -579,10 +617,11 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
   const deferredBar = !touch && scene.slot === 0;
+  const blocker = BLOCKED_ROUTE_BLOCKERS[scene.name];
   if (deferredBar) {
     expect(frames.some((frame) => frame.barDeferred), "the local slim phase bar deferred the arriving badge").toBe(true);
     // Taking the initiative also resolves a real venture, so its Dungeon badge can refit the bar during the hold.
-    expectPhaseBarAdmission(frames, scene, { preFoldBarMayRefit: scene.incomingFlight });
+    expectPhaseBarAdmission(frames, scene, { preFoldBarMayRefit: scene.incomingFlight, blockedReturn: blocker !== undefined });
     expect(frames.find((frame) => frame.foldGate)?.foldGate?.measuredAt,
       "the local slim phase bar measures its route once the first fold lays out the badge").toBe("fold");
   }
@@ -602,7 +641,6 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     }
     throw error;
   }
-  const blocker = BLOCKED_ROUTE_BLOCKERS[scene.name];
   if (blocker) {
     await expect(page.getByRole("button", { name: blocker, exact: true }),
       "the real board control that blocks the route is on the board").toBeVisible();
@@ -675,10 +713,7 @@ test("the slim phase bar expands at the first fold in a roomy pane", async ({ pa
 });
 
 test("the slim phase bar snaps its admission centring to keep the landing target still", async ({ page }) => {
-  // Height under 700px keeps the rail's 12px screen edge against the 16px
-  // corner reserve, so the admission centring changes the shift between the
-  // three-pile free room and the settled badge layout.
-  await page.setViewportSize({ width: 1280, height: 680 });
+  await page.setViewportSize({ width: 1600, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const base = boardState({ seats: 2, creatures: [] });
   const players = base.players as Record<string, unknown>[];
@@ -704,23 +739,82 @@ test("the slim phase bar snaps its admission centring to keep the landing target
   await expect(page.getByTestId("player-area-0")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('[data-exile-pile="0"]')).toBeVisible();
   await expect(page.locator('[data-graveyard-pile="0"]')).toBeVisible();
-  // The opening piles, hand and bar centring must rest before the admission
-  // measures its first-fold shift; a moving slot would look like admission drift.
-  await waitForSettledBoard(page);
   const scene = MOMENT_SCENES.monarch!;
   const expected = expectationOf(ROWS.find(({ kind }) => kind === "monarch")!);
+  const badge = page.locator('[data-player-hud="0"] [data-designation="monarch"]');
+
+  // Measure the real bar twice in the same fit and state, with no cue running:
+  // once after the badge has been admitted by a calibration cue, and once after
+  // that holder is cleared. Their difference is the real admission width.
+  await waitForSettledBoard(page);
+  const unadmitted = await readBandSnapshot(page);
+  deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+  await expect.poll(() => page.evaluate(() =>
+    !!document.querySelector('[data-moment-cue="monarch"], [data-moment-flight="monarch"], [data-moment-glow="monarch"]')),
+    { message: "the calibration monarch cue mounted", timeout: 15_000 }).toBe(true);
+  await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
+  await page.waitForTimeout(150);
+  await waitForSettledBoard(page);
+  const admitted = await readBandSnapshot(page);
+  deliver(state, []);
+  await expect(badge).toHaveCount(0);
+  await waitForSettledBoard(page);
+  const cleared = await readBandSnapshot(page);
+
+  expect(cleared.density, "clearing the calibration badge restores the original fit").toBe(unadmitted.density);
+  expect(admitted.density, "the calibration badge does not compact the bar").toBe(cleared.density);
+  expect(Math.abs(cleared.strip - unadmitted.strip), "the cleared bar returns to its original strip")
+    .toBeLessThanOrEqual(1);
+  expect(admitted.strip, "the admitted badge widens the actual strip").toBeGreaterThan(cleared.strip + 0.5);
+
+  // Raise both widgets out of the return path with the layout editor. The left pile still
+  // bounds the band horizontally. Leave a free width strictly between the two real strips.
+  await page.keyboard.press("Control+Shift+L");
+  await expect(page.locator("[data-flex-splitter='top']")).toBeVisible();
+  const drag = async (x: number, y: number, dx: number, dy: number) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 12 });
+    await page.mouse.up();
+  };
+  const rail = cleared.rail;
+  await drag((rail.left + rail.right) / 2, rail.bottom - 6, 0, cleared.bandTop - rail.bottom - 64);
+  const parkedBefore = await readBandSnapshot(page);
+  const freeWidth = (cleared.strip + admitted.strip) / 2;
+  const targetRight = parkedBefore.board.right - freeWidth;
+  const library = page.locator('[data-flex-zone="playerPiles"] [data-library-pile]');
+  const button = await library.boundingBox();
+  if (!button) throw new Error("The library pile has no layout editor handle");
+  await drag(button.x + button.width / 2, button.y + button.height / 2,
+    targetRight - parkedBefore.piles.right, parkedBefore.board.top + 32 - parkedBefore.piles.top);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-flex-splitter='top']")).toHaveCount(0);
+  await waitForSettledBoard(page);
+  const parked = await readBandSnapshot(page);
+  expect(parked.rail.bottom, "the actual rail does not overlap the band").toBeLessThan(parked.bandTop);
+  expect(parked.piles.bottom, "the raised pile stays above the band").toBeLessThan(parked.bandTop);
+  expect((parked.piles.left + parked.piles.right) / 2, "the parked widget still bounds the band from the left")
+    .toBeLessThan((parked.board.left + parked.board.right) / 2);
+  expect(parked.density, "the parked pile does not compact the deferred bar").toBe(cleared.density);
+  expect(parked.fan, "the bar controls the band's width").toBeLessThan(parked.strip);
+  const available = parked.board.right - parked.piles.right;
+  expect(available, JSON.stringify({ parked, admitted, cleared })).toBeGreaterThan(parked.strip + 0.5);
+  expect(available, "the same measured pocket is too narrow once the badge is admitted")
+    .toBeLessThan(admitted.strip - 0.5);
+
   await startRecording(page, {
     moment: "monarch", word: expected.word, slot: 0, designation: expected.designation, phone: false,
   });
+  await page.mouse.move(1, 1);
   deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
   await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some(({ cue, emblem }) =>
     cue && emblem?.onScreen && emblem.opacity > 0)),
-    { message: "the monarch cue drew its label beside three piles", timeout: 15_000 }).toBe(true);
+    { message: "the monarch cue drew its label beside the parked piles", timeout: 15_000 }).toBe(true);
   await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
   expect(frames.some((frame) => frame.barDeferred && frame.phase === "label"),
-    "the three-pile pane deferred the arriving badge").toBe(true);
+    "the roomy pane deferred the arriving badge").toBe(true);
   expectPhaseBarAdmission(frames, scene, { requireCentringDelta: true });
   expectGlide(frames, expected, true);
   await expectAfterwards(page, frames, scene, expected);

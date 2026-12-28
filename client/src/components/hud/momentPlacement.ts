@@ -132,9 +132,27 @@ export function momentKeepsOut(): DOMRect[] {
   return [...drawnBoxes(DESKTOP_CONTROLS), ...handKeepBoxes()];
 }
 
+/** Painted cards in a seat's fit-hold picture. The copy's live identity was stripped
+ *  at freeze time; `markPictured`/`picturedData` keep the captured data attributes,
+ *  so a card whose live source has since been removed is still recognized here. */
+function picturedTableBoxes(): DOMRect[] {
+  const boxes: DOMRect[] = [];
+  const grid = document.querySelector("[data-board-grid]");
+  if (!grid) return boxes;
+  for (const seat of coveredSeats()) {
+    for (const { copy } of findPictured(seat, TABLE_OBSTACLES)) {
+      if (!copy.isConnected || !grid.contains(copy)) continue;
+      const box = clippedSurfaceRect(copy);
+      if (!box) continue;
+      boxes.push(picturedData(copy)?.has("data-hand-card") ? liftedHandBox(box) : box);
+    }
+  }
+  return boxes;
+}
+
 /** The table's occupied card boxes. Hand cards carry their extra clearance. */
 export function momentTableKeepsOut(): DOMRect[] {
-  return drawnBoxes(TABLE_OBSTACLES);
+  return [...drawnBoxes(TABLE_OBSTACLES), ...picturedTableBoxes()];
 }
 
 /** Prefer the board header to the tab when both are visible. */

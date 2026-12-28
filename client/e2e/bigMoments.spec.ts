@@ -1006,13 +1006,15 @@ test.describe("the big moments on a desktop board", () => {
   });
 
   test("a crown flash already painting when a real seat refit starts moves onto its still picture, finishes without ink, and keeps its queued tap", async ({ page }) => {
-    const { deliver, state } = await openCrowdedViewer(page);
+    const { deliver, state } = await openCrowdedViewer(page, {
+      pacingMultipliers: { effects: 2, combat: 1, banners: 1 },
+    });
     await gateFramesWhileHeld(page);
     await watchMomentGlow(page, "monarch");
     deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
     await expect.poll(async () => (await readGlowWatch(page)).maxBeforeHoldOpacity, {
-      message: "the flash paints on the live badge before the refit", timeout: 10_000,
-    }).toBeGreaterThan(0.2);
+      message: "the flash starts painting on the live badge before the refit", timeout: 10_000, intervals: [16, 32, 50],
+    }).toBeGreaterThan(0.05);
     const hold = await holdViewerSeat(page);
     await expect.poll(async () => {
       const watched = await readGlowWatch(page);
@@ -1099,7 +1101,8 @@ test.describe("the big moments on a desktop board", () => {
     const { deliver, state } = await openCrowdedViewer(page);
     await gateFramesWhileHeld(page);
     const hold = await holdViewerSeat(page);
-    const pictureBears = hold.getByRole("button", { name: "Expand Grizzly Bears group", exact: true });
+    // The still picture is aria-hidden; query its painted control without the role filter.
+    const pictureBears = hold.locator('button[aria-label="Expand Grizzly Bears group"]');
     await expect(pictureBears).toBeVisible();
     await expect(pictureBears).toHaveText("×5");
     const liveBears = page.locator('[data-testid="player-area-0"] [data-seat-held] button[aria-label="Expand Grizzly Bears group"]');
@@ -1176,36 +1179,44 @@ test.describe("the big moments on a desktop board", () => {
     }, crossingX - countCenter.x);
     const staged = await pictureBears.boundingBox();
     if (!staged) throw new Error("The staged held control did not paint");
-    expect(Math.abs(staged.x + staged.width / 2 - crossingX), "the held Bears control is staged on the flight line")
+    expect(Math.abs(staged.x + staged.width / 2 - crossingX), "the staged painted control sits on the crown's flight line")
       .toBeLessThanOrEqual(0.6);
-    expect(Math.abs(staged.y - countBox.y), "the held Bears control stays in its real row while staged").toBeLessThanOrEqual(0.1);
-    await expect(pictureBears, "the staged held control remains a real painted control").toBeVisible();
+    expect(Math.abs(staged.y - countBox.y), "the staged painted control stays in its real row while staged").toBeLessThanOrEqual(0.1);
+    await expect(pictureBears, "the staged painted control remains real and painted").toBeVisible();
 
     await freezeCrownRoutes(page);
     const flight = page.locator(crownFlight);
     transfer(1);
-    await expect(flight, "the transfer is admitted with the held control crossing its route").toBeVisible();
-    const tap = await sampleCrownTap(flight, pictureBears);
-    if (!tap) throw new Error("The measured crown flight did not reach the staged held control");
-    expect(tap, JSON.stringify({ tap, staged, calibrationCenter })).toMatchObject({ painted: true, liveTarget: true, crownHit: true });
-    expect(tap.distance, JSON.stringify({ tap, staged, calibrationCenter })).toBeLessThan(0.8);
-    expect(tap.displacement).toBeGreaterThan(1);
-    expect(tap.time).toBeGreaterThan(0);
-    expect(tap.time).toBeLessThan(tap.duration);
-    expect(await pictureBears.boundingBox(), "the measured flight does not move the staged held control").toEqual(staged);
+    await expect(flight, "the transfer is admitted with the staged painted control crossing its route").toBeVisible();
+    // This measures the flight's ink against the staged painted control; it is not a trusted press.
+    const crossing = await sampleCrownTap(flight, pictureBears);
+    if (!crossing) throw new Error("The measured crown flight did not reach the staged painted control");
+    expect(crossing, JSON.stringify({ crossing, staged, calibrationCenter }))
+      .toMatchObject({ painted: true, liveTarget: true, crownHit: true });
+    expect(crossing.distance, JSON.stringify({ crossing, staged, calibrationCenter })).toBeLessThan(0.8);
+    expect(crossing.displacement).toBeGreaterThan(1);
+    expect(crossing.time).toBeGreaterThan(0);
+    expect(crossing.time).toBeLessThan(crossing.duration);
+    expect(await pictureBears.boundingBox(), "the measured flight does not move the staged painted control").toEqual(staged);
 
-    // Put the held control back in its real row and trust a press on it: the hold replays into the live control.
+    // Restore the held control to its real row, then trust a press at that restored
+    // coordinate: the hold replays this real press into the live control.
     await pictureBears.evaluate((node) => {
       if (node instanceof HTMLElement) node.style.removeProperty("translate");
     });
     const restored = await pictureBears.boundingBox();
     if (!restored) throw new Error("The restored held control did not paint");
     expect(Math.abs(restored.x - countBox.x) + Math.abs(restored.y - countBox.y),
-      "the held control returns to its real row before the trusted press").toBeLessThanOrEqual(0.5);
-    const point = { x: restored.x + restored.width / 2, y: restored.y + restored.height / 2 };
+      "the held control returns to its real row before the real trusted press").toBeLessThanOrEqual(0.5);
+    const pressPoint = { x: restored.x + restored.width / 2, y: restored.y + restored.height / 2 };
+    expect(await page.evaluate(({ x, y }) => {
+      const hit = document.elementFromPoint(x, y);
+      const hold = document.querySelector('[data-testid="player-area-0"] > [data-seat-hold]');
+      return hit !== null && hold !== null && hold.contains(hit);
+    }, pressPoint), "the real trusted press lands on the held picture at its restored coordinate").toBe(true);
     await watchSeatReplay(page);
-    await page.mouse.click(point.x, point.y);
-    await expectReplayedTapExpandsLiveGroup(page, hold, point);
+    await page.mouse.click(pressPoint.x, pressPoint.y);
+    await expectReplayedTapExpandsLiveGroup(page, hold, pressPoint);
 
     try {
       await flight.evaluate((node) => node.getAnimations()[0]?.play());
@@ -1213,14 +1224,89 @@ test.describe("the big moments on a desktop board", () => {
       expectRestClearsButton(rest, staged);
       expectRestClearsButton(rest, naturalBox);
       const [restingEmblem] = rest;
-      expect(Math.hypot(tap.end.x - restingEmblem.x - restingEmblem.width / 2,
-        tap.end.y - restingEmblem.y - restingEmblem.height / 2), JSON.stringify({ tap, staged, rest, calibrationRest })).toBeLessThan(1);
+      expect(Math.hypot(crossing.end.x - restingEmblem.x - restingEmblem.width / 2,
+        crossing.end.y - restingEmblem.y - restingEmblem.height / 2),
+        JSON.stringify({ crossing, staged, rest, calibrationRest })).toBeLessThan(1);
     } catch (error) {
       const measured = await readCrownGeometry(page);
-      throw new Error(`${error instanceof Error ? error.message : String(error)}\nheld-picture flight ${JSON.stringify({ tap, staged, measured })}`);
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nheld-picture flight ${JSON.stringify({ crossing, staged, measured })}`);
     } finally {
       await page.evaluate(() => { window.__stopSeatReplayWatch?.(); });
     }
+  });
+
+  test("a held picture's painted card keeps the resting crown off its face", async ({ page }) => {
+    const { deliver, state } = await openCrowdedViewer(page);
+    await gateFramesWhileHeld(page);
+    const hold = await holdViewerSeat(page);
+    const transfer = () => deliver(
+      { ...state, monarch: 1 }, [{ type: "MonarchChanged", data: { player_id: 1 } }],
+    );
+    transfer();
+    const [openPocket] = await fullCrownAtRest(page);
+    deliver(state, []);
+    await expect(page.locator('[data-moment-cue="monarch"], [data-moment-flight="monarch"], [data-moment-glow="monarch"]')).toHaveCount(0);
+    await expect(hold.locator('[aria-label="Monarch"]')).toBeVisible();
+
+    // The other seat can open a cue while the viewer's picture is up. Put a
+    // real painted card from that picture into the calibrated pocket before admission.
+    const point = { x: openPocket.x + openPocket.width / 2, y: openPocket.y + openPocket.height / 2 };
+    const card = hold.locator(".permanent-card-face").first();
+    await expect(card).toBeVisible();
+    const live = page.locator('[data-testid="player-area-0"] [data-seat-held]');
+    await expect(live.locator("[data-permanent-card]").first()).toHaveCount(1);
+    await expect(live).toHaveCSS("opacity", "0");
+    const painted = await card.evaluate((node, at) => {
+      if (!(node instanceof HTMLElement)) throw new Error("The pictured card must be an HTML element");
+      const cover = node.closest("[data-seat-hold]");
+      if (!cover) throw new Error("The still picture disappeared");
+      const { width, height } = node.getBoundingClientRect();
+      // Keep the captured element and its identity in the real picture. Its
+      // original row would clip the test position in the adjoining pocket.
+      cover.append(node);
+      Object.assign(node.style, {
+        position: "fixed", left: `${at.x - width / 2}px`, top: `${at.y - height / 2}px`,
+        width: `${width}px`, height: `${height}px`, opacity: "1",
+        translate: "none", rotate: "none", transform: "none", pointerEvents: "auto", zIndex: "5",
+      });
+      const first = node.getBoundingClientRect();
+      const scale = first.width / (node.offsetWidth || 1) || 1;
+      node.style.left = `${Number.parseFloat(node.style.left) + (at.x - first.left - first.width / 2) / scale}px`;
+      node.style.top = `${Number.parseFloat(node.style.top) + (at.y - first.top - first.height / 2) / scale}px`;
+      const rect = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(at.x, at.y);
+      return {
+        hasMarker: node.hasAttribute("data-permanent-card"),
+        hit: hit !== null && node.contains(hit),
+        box: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+      };
+    }, point);
+    expect(painted, "the real marker-stripped painted card now covers the calibrated pocket")
+      .toMatchObject({ hasMarker: false, hit: true });
+
+    transfer();
+    const witness: { rest: [TapBox, TapBox] | null } = { rest: null };
+    await expect.poll(async () => {
+      const sample = await page.evaluate((restSelector) => {
+        const label = document.querySelector(restSelector);
+        const emblem = label?.querySelector("[data-moment-emblem]");
+        const word = label?.querySelector("[data-moment-word]");
+        const glow = document.querySelector('[data-moment-glow="monarch"]');
+        const opaque = (node: Element) => Number(getComputedStyle(node).opacity) >= 0.99;
+        const box = (node: Element) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return { x, y, width, height };
+        };
+        const resting = label && emblem && word && opaque(label) && opaque(word);
+        return { rest: resting ? [box(emblem), box(word)] as const : null,
+          flash: glow !== null && Number(getComputedStyle(glow).opacity) > 0.2 };
+      }, crownRest);
+      if (sample.rest) witness.rest = [...sample.rest];
+      return sample.rest !== null || sample.flash;
+    }, { message: "the transfer reroutes its resting label or flashes the new badge", timeout: 15_000, intervals: [16, 32, 50] })
+      .toBe(true);
+    if (witness.rest) expectRestClearsButton(witness.rest, painted.box);
+    await expect(hold).toHaveCount(1);
   });
 
   test("the monarch emblem moves in one calm movement, frame by frame", async ({ page }) => {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { decodeCardImage } from "../components/card/DecodedCardImage.tsx";
 import { fetchLocalTokenImageUrl, fetchTokenImageAssetByRef, fetchTokenImageUrl } from "../services/scryfall.ts";
 import { getEffectiveOffline } from "../stores/connectivityStore.ts";
 
@@ -91,8 +92,10 @@ async function resolveDesignationArt(kind: DesignationArtKind, speculative = fal
   }
 }
 
-/** Keep the moment pictures warm independently of mounted HUD badges. */
+/** Keep the moment pictures warm independently of mounted HUD badges. An image is
+ *  usable for a cue only after its load and (when available) its decode have settled. */
 const warmed = new Map<DesignationArtKind, HTMLImageElement>();
+const decoded = new WeakSet<HTMLImageElement>();
 
 /**
  * Fetch these pictures before anything wants them, so a moment does not open on its glyph.
@@ -108,19 +111,41 @@ export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): voi
         const image = new Image();
         const evict = () => {
           if (warmed.get(kind) === image) warmed.delete(kind);
+          decoded.delete(image);
+        };
+        const markDecoded = () => {
+          if (image.naturalWidth === 0) {
+            evict();
+            return;
+          }
+          decoded.add(image);
+        };
+        const decode = () => {
+          // No-decode browsers (and the existing test doubles) are ready on load.
+          if (typeof image.decode !== "function") {
+            markDecoded();
+            return;
+          }
+          // Start on load: a detached image's currentSrc settles with the load, and
+          // decodeCardImage keys on it. A rejection evicts the image for a fresh try.
+          void decodeCardImage(image).promise.then((success) => {
+            if (warmed.get(kind) !== image) return;
+            if (!success) {
+              evict();
+              return;
+            }
+            markDecoded();
+          });
         };
         image.onerror = evict;
         image.onload = () => {
           if (image.naturalWidth === 0) evict();
+          else decode();
         };
         warmed.set(kind, image);
         image.src = url;
-        // A decode failure is a failed preload even when the request itself completed.
-        if (typeof image.decode === "function") {
-          void image.decode().then(() => {
-            if (image.naturalWidth === 0) evict();
-          }, evict);
-        }
+        // No-decode environments (and synchronous test doubles) may expose a loaded image without firing load.
+        if (typeof image.decode !== "function" && image.complete && image.naturalWidth > 0) markDecoded();
       })
       .catch(() => undefined);
   }
@@ -129,7 +154,7 @@ export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): voi
 /** A moment takes its picture once, at entrance, or keeps its glyph. */
 export function loadedDesignationArt(kind: DesignationArtKind): string | null {
   const image = warmed.get(kind);
-  return image?.complete && image.naturalWidth > 0 ? image.src : null;
+  return image?.complete && image.naturalWidth > 0 && decoded.has(image) ? image.src : null;
 }
 
 /**
