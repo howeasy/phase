@@ -54,27 +54,30 @@ function crowdedViewerState(): Record<string, unknown> {
   const support = Object.values(objects).find((object) => object.zone === "Stack");
   if (!land || !creature || !support) throw new Error("the staged viewer seat needs a land, a creature and a support card");
   let nextId = 700;
+  // Five Grizzly Bears collapse into the pile whose count badge expands the group, and the
+  // seven lands and four Court of Cunning copies keep the middle row tall enough to fit.
   for (let i = 0; i < 3; i += 1) {
     const id = nextId++;
-    objects[String(id)] = { ...land, id, card_id: id, counters: { charge: i + 1 }, tapped: false };
+    objects[String(id)] = { ...land, id, owner: 0, controller: 0, zone: "Battlefield", counters: {}, tapped: false };
     battlefield.push(id);
   }
-  for (let i = 0; i < 2; i += 1) {
+  for (let i = 0; i < 3; i += 1) {
     const id = nextId++;
-    objects[String(id)] = { ...creature, id, card_id: id, counters: { charge: 100 + i }, tapped: false };
+    objects[String(id)] = { ...creature, id, owner: 0, controller: 0, zone: "Battlefield", counters: {}, tapped: false };
     battlefield.push(id);
   }
   for (let i = 0; i < 4; i += 1) {
     const id = nextId++;
-    objects[String(id)] = { ...support, id, card_id: id, owner: 0, controller: 0, zone: "Battlefield", counters: { charge: i + 1 }, tapped: false };
+    objects[String(id)] = { ...support, id, owner: 0, controller: 0, zone: "Battlefield", counters: {}, tapped: false };
     battlefield.push(id);
   }
+  delete objects[String(support.id)];
   return { ...base, objects, battlefield, stack: [], next_object_id: nextId + 10, monarch: 0 };
 }
 
 async function openCrowdedViewer(page: Page) {
   // Below the slim-bar breakpoint, the viewer's stacked HUD sits inside the fitted seat subtree.
-  await page.setViewportSize({ width: 900, height: 800 });
+  await page.setViewportSize({ width: 768, height: 520 });
   const state = crowdedViewerState();
   const opened = await openOnlineFixture(page, state, {
     database: bigMomentCards, playerCount: 3,
@@ -176,7 +179,7 @@ const readStillSeat = (page: Page) => page.evaluate((): StillSeat => {
 });
 
 async function holdViewerSeat(page: Page) {
-  await page.setViewportSize({ width: 890, height: 800 });
+  await page.setViewportSize({ width: 772, height: 520 });
   const hold = page.locator('[data-testid="player-area-0"] > [data-seat-hold]');
   await expect(hold).toHaveCount(1, { timeout: 15_000 });
   await expect(hold.locator('[aria-label="Monarch"]')).toBeVisible();

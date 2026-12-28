@@ -57,6 +57,17 @@ const DESKTOP_CONTROLS = `${BOARD_CONTROLS}, ${NAME}, ${DOCKED_BAR}`;
 const TABLE_OBSTACLES = "[data-permanent-card], [data-hand-card], [data-opponent-hand-card]";
 const OPPONENT_TABS = "[data-opponent-strip] button[data-player-hud]";
 
+/** The box the cue actually paints inside: its clipped board column, intersected with the viewport. */
+function paintBounds(): DOMRect {
+  const board = document.querySelector<HTMLElement>("[data-game-board-column]");
+  const clip = board ? scrollportRect(board) : null;
+  const left = Math.max(0, clip?.left ?? 0);
+  const top = Math.max(0, clip?.top ?? 0);
+  const right = Math.min(window.innerWidth, clip?.right ?? window.innerWidth);
+  const bottom = Math.min(window.innerHeight, clip?.bottom ?? window.innerHeight);
+  return new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+}
+
 export const BIG_SCALE = 2.5;
 const BIG_PHONE_SCALE = 3;
 /** The full-size phone monarch is three times its 24px badge. */
@@ -425,12 +436,14 @@ function pocketBelongsToOwner({ left, top }: PocketPoint, edges: readonly Pocket
 }
 
 function opponentOrigin(plate: DOMRect, width: number): PocketPoint {
+  const bounds = paintBounds();
   const left = plate.left + (plate.width - width) / 2;
-  return { left: Math.max(0, Math.min(left, window.innerWidth - width)), top: plate.bottom + BIG_CLEAR_PX };
+  return { left: Math.max(bounds.left, Math.min(left, bounds.right - width)), top: plate.bottom + BIG_CLEAR_PX };
 }
 
-function pocketFits({ left, top, width, height }: BigPlacement): boolean {
-  return left >= 0 && top >= 0 && left + width <= window.innerWidth && top + height <= window.innerHeight;
+function pocketFits({ left, top, width, height }: PocketBox): boolean {
+  const bounds = paintBounds();
+  return left >= bounds.left && top >= bounds.top && left + width <= bounds.right && top + height <= bounds.bottom;
 }
 
 function withinOwnerReach(origin: PocketPoint, place: BigPlacement, edges: readonly PocketEdge[]): boolean {
@@ -441,7 +454,8 @@ function placePhoneOpponentMoment(fixed: BigPlacement, seat: PlayerId | undefine
   const keeps = drawnBoxes(BOARD_CONTROLS);
   const ownerEdges = opponentPocketEdges(fixed, seat);
   if (pocketFits(fixed) && pocketBelongsToOwner(fixed, ownerEdges) && !phoneBlockOverlaps(fixed, keeps)) return fixed;
-  const viewport = { left: 0, top: 0, right: window.innerWidth - fixed.width, bottom: window.innerHeight - fixed.height };
+  const bounds = paintBounds();
+  const viewport = { left: bounds.left, top: bounds.top, right: bounds.right - fixed.width, bottom: bounds.bottom - fixed.height };
   const place = nearestPhonePocket(fixed, viewport, keeps, ownerEdges);
   return place && withinOwnerReach(fixed, place, ownerEdges) ? place : null;
 }
@@ -517,9 +531,14 @@ function findBigMoment(
   spot: MomentSpot, plate: DOMRect, name: BigSize, obstacles: readonly DOMRect[],
   form: "named" | "clear-emblem", bottomLimit = Infinity,
 ): BigPlacement | null {
-  const viewW = window.innerWidth;
-  const viewH = window.innerHeight;
-  const viewBottom = Math.min(viewH - BIG_EDGE_PX, bottomLimit);
+  const bounds = paintBounds();
+  const viewW = bounds.width;
+  const viewH = bounds.height;
+  const leftEdge = bounds.left + BIG_EDGE_PX;
+  const rightEdge = bounds.right - BIG_EDGE_PX;
+  const topEdge = bounds.top + BIG_EDGE_PX;
+  const bottomEdge = bounds.bottom - BIG_EDGE_PX;
+  const viewBottom = Math.min(bottomEdge, bottomLimit);
   const size = spot.size * BIG_SCALE;
   const touched = (box: BigBox, list: readonly DOMRect[]) => list.some((keep) => hitsKeep(box, keep));
   const overPlate = (box: BigBox) => box.left < plate.right && box.right > plate.left && box.top < plate.bottom && box.bottom > plate.top;
@@ -533,7 +552,7 @@ function findBigMoment(
     const fit = (left: number, top: number): boolean => {
       const right = left + width;
       const bottom = top + height;
-      if (left < BIG_EDGE_PX || top < BIG_EDGE_PX || right > viewW - BIG_EDGE_PX || bottom > viewBottom) return false;
+      if (left < leftEdge || top < topEdge || right > rightEdge || bottom > viewBottom) return false;
       const box = { left, top, right, bottom };
       return !overPlate(box) && !touched(box, obstacles);
     };
@@ -541,8 +560,8 @@ function findBigMoment(
     const ys = new Set<number>();
     const addX = (value: number) => xs.add(Math.round(value));
     const addY = (value: number) => ys.add(Math.round(value));
-    addX(BIG_EDGE_PX);
-    addX(viewW - BIG_EDGE_PX - width);
+    addX(Math.ceil(leftEdge));
+    addX(Math.floor(rightEdge - width));
     addX(plate.left);
     addX(plate.right - width);
     addX(centerX - width / 2);
@@ -555,8 +574,8 @@ function findBigMoment(
       addX((keep.left + keep.right) / 2 - width / 2);
     }
     for (const ex of [spot.x, spot.x - size / 2, spot.x + size / 2, spot.x + size / 2 + BIG_GAP_PX]) addX(ex - originX);
-    addY(BIG_EDGE_PX);
-    addY(viewH - BIG_EDGE_PX - height);
+    addY(Math.ceil(topEdge));
+    addY(Math.floor(bottomEdge - height));
     addY(plate.top);
     addY(plate.bottom - height);
     addY(centerY - height / 2);
@@ -617,7 +636,9 @@ function findBigMoment(
 }
 
 /** Placement and landing check control bounds separately. Is the emblem still over the board? */
-export function onBoard({ left, top, originX, originY }: BigPlacement): boolean {
+export function onBoard(place: BigPlacement): boolean {
+  if (!pocketFits(place)) return false;
+  const { left, top, originX, originY } = place;
   const board = document.querySelector("[data-board-grid]")?.getBoundingClientRect();
   return !!board && left + originX >= board.left && left + originX < board.right
     && top + originY >= board.top && top + originY < board.bottom;

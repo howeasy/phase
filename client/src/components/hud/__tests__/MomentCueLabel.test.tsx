@@ -1891,6 +1891,23 @@ describe("big emblem placement", () => {
     expect(document.querySelector("[data-moment-glow]")?.parentElement).toHaveAttribute("data-box", "940 8 24 24");
   });
 
+  it("keeps the whole desktop cue inside the board column and drops it when that clip narrows", async () => {
+    vi.stubGlobal("innerWidth", 960);
+    vi.stubGlobal("innerHeight", 720);
+    const column = el('<div data-game-board-column data-box="0 0 640 720"></div>');
+    el(`<div data-player-hud="1" data-box="520 0 110 40">
+      <span data-designation="monarch" data-box="590 8 24 24"></span>
+    </div>`);
+    render(<MomentCueLayer />);
+    show({});
+    const big = label()!;
+    expect(big).toBeVisible();
+    expect(parseFloat(big.style.left) + parseFloat(big.style.width)).toBeLessThanOrEqual(640);
+    column.setAttribute("data-box", "0 0 200 720");
+    await expectInterruptedLabel();
+    expect(document.querySelector("[data-moment-glow]")?.parentElement).toHaveAttribute("data-box", "590 8 24 24");
+  });
+
   it.each([
     // The word ends at x=240. A half-pixel overlap misses even the outermost sample.
     '<div data-library-pile="1"><button data-library-top-cast="true" data-box="239.5 590 60 84">Play</button></div>',
