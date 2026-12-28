@@ -12,8 +12,9 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { ManaUnit, Phase, PlayerId } from "../../adapter/types.ts";
-import { pendingMomentBadge, useMomentCues } from "../../animation/momentCues.ts";
+import { pendingMomentBadge, reservedMomentBadge, reservedMomentCueId, useMomentCues } from "../../animation/momentCues.ts";
 import { MOMENT_KINDS, MOMENTS } from "../../animation/momentTable.ts";
+import { centreBandWithHand } from "../../hooks/useBandCentring.ts";
 import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
@@ -30,6 +31,9 @@ import {
   type HudTone,
 } from "./HudPlate.tsx";
 import type { TurnStepText } from "./turnStepText.ts";
+import {
+  claimMomentPhaseBar, MomentPhaseBarContext, publishMomentPhaseBarLayout, useMomentPhaseBarSettled,
+} from "./momentPhaseBar.ts";
 import { useRowGlide } from "./useRowGlide.ts";
 
 /** Badges shown in the row before the rest moves behind "+N", widest first. */
@@ -212,10 +216,18 @@ export function PlayerBar({
   const [foldedMoments, setFoldedMoments] = useState(0);
   const badgeCap = BADGE_CAPS[capStep];
   const hiddenBadges = Math.max(0, badgeCount - badgeCap);
+  // The arriving badge owns real bar layout only from its first fold paint; travel and
+  // the label hold stay visually identical to the arrangement before the designation.
+  // Pending paint still drives rerenders when a fallback reveals the badge before the fold.
   const pendingMoment = useMomentCues((state) => pendingMomentBadge(state, playerId));
-  const foldedPending = pendingMoment !== undefined && (foldedMoments & (1 << MOMENT_KINDS.indexOf(pendingMoment))) !== 0;
+  const reservedMoment = useMomentCues((state) => reservedMomentBadge(state, playerId));
+  const reservedCueId = useMomentCues((state) => reservedMomentCueId(state, playerId));
+  const reservedLayoutReady = useMomentPhaseBarSettled(playerId, reservedCueId);
+  const foldedPending = pendingMoment !== undefined && reservedMoment === pendingMoment
+    && (foldedMoments & (1 << MOMENT_KINDS.indexOf(pendingMoment))) !== 0;
   const shownHiddenBadges = Math.max(0, hiddenBadges - Number(foldedPending));
   const chipPending = shownHiddenBadges === 0;
+  useLayoutEffect(() => claimMomentPhaseBar(playerId), [playerId]);
   const detailsLabel = t("playerBar.detailsTitle");
   const foldedBadgeLabel = hiddenBadges > 0 ? [
     shownHiddenBadges > 0 ? `${detailsLabel} +${shownHiddenBadges}` : detailsLabel,
@@ -329,20 +341,27 @@ export function PlayerBar({
       return;
     }
     const overflowing = rowOverflows(content);
-    const badges = badgesRef.current?.children;
-    const count = badges?.length ?? badgeCount;
-    if (count !== badgeCount) setBadgeCount(count);
-    let folded = 0;
-    if (badges) {
-      for (let i = badgeCap; i < badges.length; i++) {
-        const badge = badges[i];
-        const kind = badge.getAttribute("data-designation")
-          ?? badge.querySelector("[data-designation]")?.getAttribute("data-designation");
-        const index = MOMENT_KINDS.findIndex((moment) => moment === kind);
-        if (index !== -1) folded |= 1 << index;
-      }
+    // A deferred badge is out of layout, gaps and cap order until the first fold.
+    const badges = Array.from(badgesRef.current?.children ?? [])
+      .filter((child) => !child.hasAttribute("data-moment-bar-deferred"));
+    const count = badgesRef.current ? badges.length : badgeCount;
+    let stateChanged = false;
+    if (count !== badgeCount) {
+      setBadgeCount(count);
+      stateChanged = true;
     }
-    if (folded !== foldedMoments) setFoldedMoments(folded);
+    let folded = 0;
+    for (let i = badgeCap; i < badges.length; i++) {
+      const badge = badges[i]!;
+      const kind = badge.getAttribute("data-designation")
+        ?? badge.querySelector("[data-designation]")?.getAttribute("data-designation");
+      const index = MOMENT_KINDS.findIndex((moment) => moment === kind);
+      if (index !== -1) folded |= 1 << index;
+    }
+    if (folded !== foldedMoments) {
+      setFoldedMoments(folded);
+      stateChanged = true;
+    }
     if (overflowing && density < STRIP_MAX_DENSITY) {
       setDensity(density + 1);
       return;
@@ -371,11 +390,19 @@ export function PlayerBar({
       setTiny(true);
       return;
     }
+    if (stateChanged) return;
     if (pendingStepFocusRef.current !== null) {
       const phase = pendingStepFocusRef.current;
       pendingStepFocusRef.current = null;
       const control = stepControlForPhase(phase);
       if (control !== null && document.activeElement !== control) control.focus();
+    }
+    if (reservedCueId !== undefined && !reservedLayoutReady) {
+      // Complete the ordinary band centring before the fold locks its landing.
+      // Later layout changes still invalidate the target through the normal guard.
+      frameRef.current?.getAnimations?.().forEach((animation) => animation.cancel());
+      centreBandWithHand();
+      publishMomentPhaseBarLayout(playerId, reservedCueId);
     }
   });
 
@@ -488,11 +515,13 @@ export function PlayerBar({
   }, []);
 
   return (
+    <MomentPhaseBarContext.Provider value={true}>
     <div
       ref={frameRef}
       data-two-mains=""
       data-turn-mine={turnActive ? "" : undefined}
       data-density={density}
+      data-moment-bar-reserve={reservedCueId}
       className="relative inline-flex w-max min-w-0 max-w-full justify-center"
       style={{ "--turn": seatColor ?? "#2dd4bf" } as CSSProperties}
     >
@@ -602,7 +631,7 @@ export function PlayerBar({
                   ref={ref}
                   type="button"
                   data-testid="bar-more-badges"
-                  data-moment-landing={foldedPending ? pendingMoment : undefined}
+                  data-moment-landing={foldedPending ? reservedMoment : undefined}
                   data-moment-pending={chipPending ? "" : undefined}
                   aria-label={foldedBadgeLabel}
                   aria-expanded={open}
@@ -652,5 +681,6 @@ export function PlayerBar({
         </div>
       </div>
     </div>
+    </MomentPhaseBarContext.Provider>
   );
 }

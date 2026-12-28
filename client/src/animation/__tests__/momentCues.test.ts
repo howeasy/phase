@@ -6,8 +6,9 @@ import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { buildGameState, buildLegalActionsResult, buildPlayer } from "../../test/factories/gameStateFactory.ts";
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, finishCuePhase, momentUpdateStarts,
-  readMoments, reportCuePocket, skipCueTravel, startMomentCues, travelStart, useMomentCues,
+  BIG_CUE_MS, BIG_EMBLEM_MS, CUE_PHASE_MS, REDUCED_FADE_MS, deferredMomentBadge, finishCuePhase, momentUpdateStarts,
+  pendingMomentBadge, readMoments, reportCuePocket, reservedMomentBadge, reservedMomentCueId, skipCueTravel,
+  startMomentCues, travelStart, useMomentCues,
 } from "../momentCues.ts";
 import { finishCueTravel, placeCueGlow, placeCueLabel, startTestCueRenderer } from "./momentCueTestRenderer.ts";
 
@@ -110,6 +111,22 @@ describe("reading a batch", () => {
     expect(readMoments(before, [], { ...before, next_timestamp: 39 }).follows).toBe(false);
     expect(readMoments(before, [], { ...before, turn_number: 4 }).follows).toBe(false);
   });
+
+  it("reads only the proven rows of an independent receipt but keeps the absolute board checks", () => {
+    const before = board({ monarch: 0, initiative: 0 });
+    const after = board({ monarch: 1, initiative: 1 });
+    // Ordinary commits still need both designations to follow from their events.
+    expect(readMoments(before, [monarch(1)], after).follows).toBe(false);
+    expect(readMoments(before, [initiative(1)], after).follows).toBe(false);
+    // An exact receipt's own row is proven even when the other designation changed unproven on the board.
+    expect(readMoments(before, [monarch(1)], after, true).follows).toBe(true);
+    expect(readMoments(before, [initiative(1)], after, true).follows).toBe(true);
+    expect(readMoments(before, [monarch(1), initiative(1)], after, true).follows).toBe(true);
+    // Absolute board checks and the proven row's own holder still reject.
+    expect(readMoments(before, [monarch(1)], { ...after, monarch: 2 }, true).follows).toBe(false);
+    expect(readMoments(before, [monarch(1)], { ...before, initiative: 1, next_timestamp: 0 }, true).follows).toBe(false);
+    expect(readMoments(before, [monarch(1)], { ...after, turn_number: 0 }, true).follows).toBe(false);
+  });
 });
 
 describe("one cue", () => {
@@ -198,6 +215,61 @@ describe("one cue", () => {
     expect(cues()).toEqual([]);
     skipCueTravel(id);
     expect(cues()).toEqual([]);
+  });
+});
+
+describe("bar layout reservation", () => {
+  it("defers travel and the label hold, reserves the first fold, and releases after arrival", () => {
+    commit(board({ monarch: 0 }), []);
+    play([monarch(1)], { monarch: 1 });
+    const { id } = cues()[0];
+    expect(shown()).toEqual([[1, "monarch", "travel"]]);
+    expect(pendingMomentBadge(useMomentCues.getState(), 1)).toBe("monarch");
+    expect(deferredMomentBadge(useMomentCues.getState(), 1)).toBe("monarch");
+    expect(reservedMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+    expect(reservedMomentCueId(useMomentCues.getState(), 1)).toBeUndefined();
+
+    finishCueTravel(id);
+    expect(shown()).toEqual([[1, "monarch", "label"]]);
+    expect(deferredMomentBadge(useMomentCues.getState(), 1)).toBe("monarch");
+    expect(reservedMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+
+    placeLabels();
+    vi.advanceTimersByTime(BIG_CUE_MS.label);
+    expect(shown()).toEqual([[1, "monarch", "fold"]]);
+    expect(deferredMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+    expect(reservedMomentBadge(useMomentCues.getState(), 1)).toBe("monarch");
+    expect(reservedMomentCueId(useMomentCues.getState(), 1)).toBe(id);
+
+    vi.advanceTimersByTime(BIG_EMBLEM_MS.glide);
+    expect(pendingMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+    expect(reservedMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+  });
+
+  it("never claims bar layout for reduced, badge-only, or queued cues", () => {
+    reduced = true;
+    play([monarch(1)], { monarch: 1 });
+    expect(cues()[0]).toMatchObject({ foldInPlace: true });
+    expect(pendingMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+    expect(deferredMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+
+    reduced = false;
+    play([initiative(1)], { initiative: 1 });
+    const waiting = cues().find((cue) => cue.moment === "initiative")!;
+    expect(waiting.running).toBe(false);
+    expect(pendingMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+    expect(deferredMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+  });
+
+  it("drops the reservation when a label falls back to the badge", () => {
+    play([monarch(1)], { monarch: 1 });
+    const { id } = cues()[0];
+    placeLabels();
+    reportCuePocket(id, "label", false);
+    expect(shown()).toEqual([[1, "monarch", "glow"]]);
+    expect(pendingMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+    expect(deferredMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
+    expect(reservedMomentBadge(useMomentCues.getState(), 1)).toBeUndefined();
   });
 });
 

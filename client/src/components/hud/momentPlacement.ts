@@ -169,14 +169,16 @@ export function momentRestAnchor(slot: PlayerId, phone: boolean): RestAnchor | n
   };
 }
 
-/** PlayerBar folds direct children after the cap, including any tooltip wrapper. */
+/** PlayerBar folds direct children after the cap, including any tooltip wrapper. A
+ *  deferred badge is not in bar layout or cap order until the first fold. */
 function foldedBadgeChip(slot: PlayerId, selector: string) {
   const rows = document.querySelectorAll<HTMLElement>(`[data-player-hud="${slot}"] [data-plate-badges][data-badge-cap]`);
   for (const row of rows) {
     const parent = row.parentElement;
     if (!parent) continue;
-    for (let i = Number(row.dataset.badgeCap); i < row.children.length; i++) {
-      const child = row.children[i];
+    const children = Array.from(row.children).filter((child) => !child.hasAttribute("data-moment-bar-deferred"));
+    for (let i = Number(row.dataset.badgeCap); i < children.length; i++) {
+      const child = children[i]!;
       if (!child.matches(selector) && !child.querySelector(selector)) continue;
       const chip = firstVisible(parent, '[data-testid="bar-more-badges"]', "anchor");
       if (chip) return chip;

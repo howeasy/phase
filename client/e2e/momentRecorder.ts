@@ -29,7 +29,10 @@ export interface WordSample extends Drawn {
 }
 
 export interface FoldGate {
-  /** Why momentFoldTarget rejects the fold at this label frame. */
+  /** When the gate measured the real landing layout. A deferred local phase-bar slot is
+   *  measured at its first fold paint; every other host at the label frame. */
+  measuredAt: "label" | "fold";
+  /** Why momentFoldTarget rejects the fold at this snapshot. */
   reason: string;
   seat: { selector: string; box: Box } | null;
   /** The travel-time rest spot the label layout effect passed to momentFoldTarget. */
@@ -64,6 +67,12 @@ export interface FrameSample {
   arrivalLayers: { cue: number; card: number; surface: "emblem" | "word" | "transfer"; overlaps: boolean }[];
   /** The rendered seat plate on the other side of the cue's resting gap. */
   plate: Box | null;
+  /** The local slim phase bar's frame; null on hosts without a phase bar. */
+  phaseBar: Box | null;
+  /** The phase bar's fit arrangement: density, compaction and badge cap. */
+  phaseBarState: string | null;
+  /** The home badge is deliberately out of the local phase bar until its first fold. */
+  barDeferred: boolean;
   opponentTabs?: { seat: number; box: Box }[];
   /** The browser found a target underneath the emblem, outside the cue subtree. */
   hitsUnderEmblem: boolean;
@@ -75,7 +84,7 @@ export interface FrameSample {
   /** Home badges drawn visibly on screen this frame. */
   badges: number;
   unrelatedDesignations: number;
-  /** Gate inputs sampled on the first label frame, including the reason a fold is stationary. */
+  /** Gate inputs sampled at the first safe layout snapshot, including a stationary fold's blocker. */
   foldGate?: FoldGate;
 }
 
@@ -107,6 +116,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
     let running = true;
     let sampledPocket = false;
     let sampledFoldGate = false;
+    let sawDeferredLabel = false;
     let lastPrelabel: FoldGate["beforeLabel"] = null;
     const boxOf = (node: Element): Box => {
       const box = node.getBoundingClientRect();
@@ -249,6 +259,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       cue: HTMLElement, emblemNode: HTMLElement | null, beforeLabel: FoldGate["beforeLabel"],
     ): FoldGate => {
       const phone = spec.phone;
+      const measuredAt = cue.dataset.momentPhase === "fold" ? "fold" : "label";
       const hud = `[data-player-hud="${spec.slot}"]`;
       const badgeSelector = `[data-designation="${spec.designation}"]`;
       const control = "button, a[href], [role='button'], [role='slider'], input, select";
@@ -305,8 +316,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       for (const row of Array.from(document.querySelectorAll<HTMLElement>(`${hud} [data-plate-badges][data-badge-cap]`))) {
         const parent = row.parentElement;
         if (!parent) continue;
-        for (let i = Number(row.dataset.badgeCap); i < row.children.length; i++) {
-          const child = row.children[i];
+        const children = Array.from(row.children).filter((child) => !child.hasAttribute("data-moment-bar-deferred"));
+        for (let i = Number(row.dataset.badgeCap); i < children.length; i++) {
+          const child = children[i];
           if (!child || (!child.matches(badgeSelector) && !child.querySelector(badgeSelector))) continue;
           foldedChip = Array.from(parent.querySelectorAll<HTMLElement>('[data-testid="bar-more-badges"]'))
             .find((node) => surfaceBoxOf(node, true) !== null) ?? null;
@@ -385,14 +397,14 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
           ? `+N chip does not reserve ${spec.moment}: data-moment-landing=${landing ?? "missing"}`
           : blockers.length > 0
             ? `route blocked by ${blockers.map(({ surface }) => JSON.stringify(surface)).join(", ")}`
-            : "route clear at label snapshot";
+            : `route clear at ${measuredAt} snapshot`;
       } else if (blockers.length > 0) {
         reason = `route blocked by ${blockers.map(({ surface }) => JSON.stringify(surface)).join(", ")}`;
       } else {
-        reason = "badge visible and route clear at label snapshot";
+        reason = `badge visible and route clear at ${measuredAt} snapshot`;
       }
       return {
-        reason, seat, rest, badge, candidates, chips, beforeLabel, blockers,
+        measuredAt, reason, seat, rest, badge, candidates, chips, beforeLabel, blockers,
         reduced: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       };
     };
@@ -428,6 +440,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const homeNodes = badgeNodes();
       const drawnBadges = drawn(homeNodes);
       const badgeNode = drawnBadges[0] ?? homeNodes.find((node) => laidOut(node) && intersectsViewport(boxOf(node))) ?? null;
+      const barDeferred = Array.from(document.querySelectorAll<HTMLElement>(
+        `[data-player-hud="${spec.slot}"] [data-moment-badge-slot][data-moment-bar-deferred]`,
+      )).some((slot) => slot.querySelector(`[data-designation="${spec.designation}"]`) !== null);
       if (!cue && placementPhase !== null && placementPhase !== "label") {
         const pending = Array.from(document.querySelectorAll<HTMLElement>(`[data-player-hud="${spec.slot}"] [data-moment-pending]`));
         const chip = document.querySelector<HTMLElement>(`[data-player-hud="${spec.slot}"] [data-testid="bar-more-badges"]`);
@@ -444,6 +459,16 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const seat = tab ?? plates.find((node) => node.tagName === "DIV") ?? plates[0];
       const plate = spec.phone ? seat?.querySelector("[data-hud-plate]") ?? seat : seat;
       const phase = cue?.dataset.momentPhase ?? null;
+      const phaseBar = document.querySelector<HTMLElement>(`[data-player-hud="${spec.slot}"] [data-two-mains]`);
+      const barLayout = phaseBar?.querySelector<HTMLElement>("[data-player-bar-layout]");
+      const barBadges = phaseBar?.querySelector<HTMLElement>("[data-plate-badges]");
+      const phaseBarState = phaseBar ? JSON.stringify({
+        density: phaseBar.dataset.density ?? null,
+        bare: barLayout?.hasAttribute("data-bare") ?? false,
+        tiny: barLayout?.hasAttribute("data-tiny") ?? false,
+        gathered: Boolean(barLayout?.querySelector("[data-gathered]")),
+        badgeCap: barBadges?.getAttribute("data-badge-cap") ?? null,
+      }) : null;
       const hit = spec.phone && emblem?.onScreen ? document.elementFromPoint(
         emblem.box.left + emblem.box.width / 2, emblem.box.top + emblem.box.height / 2,
       ) : null;
@@ -506,6 +531,9 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         arrivalLayers,
         // A wide plate can extend off the phone. Only the visible part anchors the cue.
         plate: plate ? (spec.phone ? clippedBoxOf(plate) : boxOf(plate)) : null,
+        phaseBar: phaseBar ? boxOf(phaseBar) : null,
+        phaseBarState,
+        barDeferred,
         opponentTabs,
         hitsUnderEmblem: hit !== null && !cue?.contains(hit),
         pocketSurfaces,
@@ -514,7 +542,12 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         badges: drawnBadges.length,
         unrelatedDesignations: designations.filter((node) => node.dataset.designation !== spec.designation).length,
       };
-      if (!sampledFoldGate && cue && phase === "label") {
+      // A deferred slim bar cannot expose a route during its label: measure the
+      // actual layout at the first fold paint, when the real badge is laid out.
+      if (phase === "label" && barDeferred) sawDeferredLabel = true;
+      const gateAt = phase === "label" && !barDeferred ? "label"
+        : phase === "fold" && sawDeferredLabel && !barDeferred ? "fold" : null;
+      if (!sampledFoldGate && cue && gateAt !== null) {
         sampledFoldGate = true;
         frame.foldGate = sampleFoldGate(cue, emblemNode, lastPrelabel);
       }

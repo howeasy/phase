@@ -77,16 +77,53 @@ export function useStillMomentMotion(): boolean {
 const isHidden = () => typeof document !== "undefined" && document.hidden;
 const isGameOver = (state: { type: string } | null | undefined) => state?.type === "GameOver";
 
-/** A queued cue, flash or tail never owns the badge. Opacity alone follows this selection. */
-export function pendingMomentBadge(state: MomentCueState, slot: PlayerId | undefined): Moment | undefined {
+/** The one running cue that still owns its badge's paint, if any. */
+function pendingCue(state: MomentCueState, slot: PlayerId | undefined): MomentCue | undefined {
   const cue = state.cues[0];
   if (cue?.running && cue.slot === slot && cue.phase !== "glow" && !cue.badgeOnly
     && !cue.arrived && !cue.foldInPlace && !cue.reducedFold && !stillMomentMotion()
-    && typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function") return cue.moment;
+    && typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function") return cue;
+}
+
+/** A queued cue, flash or tail never owns the badge. Opacity alone follows this selection. */
+export function pendingMomentBadge(state: MomentCueState, slot: PlayerId | undefined): Moment | undefined {
+  return pendingCue(state, slot)?.moment;
+}
+
+/**
+ * The local slim phase bar's layout claim for an arriving badge, kept separate from
+ * the paint opacity above. `deferred` holds through travel and the regular label
+ * hold: the badge takes no bar space yet. `reserved` starts at the first fold paint,
+ * when real layout must account for it before the landing target is measured.
+ */
+export function deferredMomentBadge(state: MomentCueState, slot: PlayerId | undefined): Moment | undefined {
+  const cue = pendingCue(state, slot);
+  return cue && (cue.phase === "travel" || cue.phase === "label") ? cue.moment : undefined;
+}
+
+/** A pending badge whose real bar layout starts with the first fold paint. */
+export function reservedMomentBadge(state: MomentCueState, slot: PlayerId | undefined): Moment | undefined {
+  const cue = pendingCue(state, slot);
+  return cue?.phase === "fold" ? cue.moment : undefined;
+}
+
+/** The cue whose first fold paint owns real bar space, or undefined. */
+export function reservedMomentCueId(state: MomentCueState, slot: PlayerId | undefined): number | undefined {
+  const cue = pendingCue(state, slot);
+  return cue?.phase === "fold" ? cue.id : undefined;
 }
 
 export function usePendingMomentBadge(slot: PlayerId | undefined, moment: Moment): boolean {
   return useMomentCues((state) => pendingMomentBadge(state, slot) === moment);
+}
+
+/** Whether the arriving badge is deferred from this host's layout until its first fold paint. */
+export function useDeferredMomentBadge(
+  slot: PlayerId | undefined,
+  moment: Moment,
+  enabled = true,
+): boolean {
+  return useMomentCues((state) => enabled && deferredMomentBadge(state, slot) === moment);
 }
 
 /** A stationary fade may keep its label, but it no longer owns the badge. */
@@ -246,11 +283,15 @@ export interface MomentMove {
  * `follows` is false when those events do not lead to `after`: the board was
  * replaced rather than played on. A spectator gets no other word of a takeback
  * than such a board; an ordinary update without events changes no designation.
+ * An exact advanced receipt proves only the rows its own events name: with
+ * `independent`, another designation may have changed on the board without
+ * proving anything, while the board's absolute timestamp/turn must still grow.
  */
 export function readMoments(
   before: GameState,
   events: readonly GameEvent[],
   after: GameState,
+  independent = false,
 ): { moves: MomentMove[]; follows: boolean } {
   const view = { monarch: MOMENTS.monarch.holder(before), initiative: MOMENTS.initiative.holder(before) };
   const moves: MomentMove[] = [];
@@ -263,7 +304,11 @@ export function readMoments(
     moves.push({ event, slot, moment, from: again ? null : view[moment], again });
     view[moment] = slot;
   }
-  const follows = MOMENT_KINDS.every((moment) => view[moment] === MOMENTS[moment].holder(after))
+  const proven = independent
+    ? MOMENT_KINDS.filter((moment) => events.some((event) => event.type === MOMENTS[moment].event))
+    : [];
+  const rows = proven.length > 0 ? proven : MOMENT_KINDS;
+  const follows = rows.every((moment) => view[moment] === MOMENTS[moment].holder(after))
     // Both only ever grow while a game is played on.
     && !(after.next_timestamp < before.next_timestamp) && !(after.turn_number < before.turn_number);
   return { moves, follows };
@@ -283,7 +328,7 @@ function handleCommit(next: GameStore, previous: GameStore): void {
   if (next.engineCommitEpoch === previous.engineCommitEpoch || !before || !after) return;
   const events = next.events === previous.events ? [] : next.events;
   const advance = next.advancedMoments;
-  const { moves, follows } = readMoments(before, advance?.events ?? events, after);
+  const { moves, follows } = readMoments(before, advance?.events ?? events, after, Boolean(advance));
   const presented = advance?.presented ?? next.presentedEvents;
   const announced = advance?.announced ?? next.announcedEvents;
   const canPresent = moves.length > 0 && next.lastCommittedSeq !== previous.lastCommittedSeq

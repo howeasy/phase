@@ -44,7 +44,72 @@ function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-async function loadScene(page: Page, scene: MomentScene): Promise<void> {
+function expectBoxClose(actual: Box | null, expected: Box, label: string, tolerance = 0.5): void {
+  expect(actual, label).not.toBeNull();
+  if (!actual) return;
+  expect(Math.abs(actual.left - expected.left), `${label} left`).toBeLessThanOrEqual(tolerance);
+  expect(Math.abs(actual.top - expected.top), `${label} top`).toBeLessThanOrEqual(tolerance);
+  expect(Math.abs(actual.width - expected.width), `${label} width`).toBeLessThanOrEqual(tolerance);
+  expect(Math.abs(actual.height - expected.height), `${label} height`).toBeLessThanOrEqual(tolerance);
+}
+
+/**
+ * The local slim phase bar keeps its previous geometry through travel and the
+ * label hold, expands once at the first fold paint, and then keeps the actual
+ * landing badge still and unpainted until arrival.
+ */
+function expectPhaseBarAdmission(frames: FrameSample[], scene: MomentScene): void {
+  const firstFold = frames.findIndex((frame) => frame.phase === "fold");
+  expect(firstFold, "the fold phase was recorded").toBeGreaterThan(-1);
+  if (firstFold < 0) return;
+  const firstCue = frames.findIndex((frame) => frame.barDeferred || frame.phase === "label" || frame.placementPhase === "travel");
+  const baselineIndex = Math.max(0, firstCue);
+  const baseline = frames[baselineIndex]?.phaseBar;
+  const baselineState = frames[baselineIndex]?.phaseBarState;
+  expect(baseline, "the local slim phase bar was laid out while the badge was deferred").not.toBeNull();
+  if (!baseline) return;
+  expect(baseline.width, "the deferred bar arrangement has a measured width").toBeGreaterThan(0);
+
+  const beforeFold = frames.slice(0, firstFold);
+  for (const frame of beforeFold.slice(baselineIndex)) {
+    expectBoxClose(frame.phaseBar, baseline, `the deferred bar arrangement at ${frame.time.toFixed(0)}ms`);
+    expect(frame.phaseBarState, `the deferred fit arrangement at ${frame.time.toFixed(0)}ms`).toBe(baselineState);
+  }
+  const deferredLabel = beforeFold.filter((frame) => frame.barDeferred && frame.phase === "label");
+  expect(deferredLabel.length, "the label hold actually deferred the arriving badge").toBeGreaterThan(0);
+  if (scene.incomingFlight) {
+    const deferredTravel = beforeFold.filter((frame) => frame.barDeferred && frame.placementPhase === "travel");
+    expect(deferredTravel.length, "the incoming travel actually deferred the arriving badge").toBeGreaterThan(0);
+  }
+  for (const frame of beforeFold.filter((entry) => entry.barDeferred || entry.phase === "label" || entry.placementPhase === "travel")) {
+    expect(frame.badge, "no arriving badge is laid out before the first fold").toBeNull();
+  }
+
+  const fold = frames[firstFold]!;
+  expect(fold.phaseBar, "the phase bar is laid out on the first fold frame").not.toBeNull();
+  if (!fold.phaseBar) return;
+  expect(fold.phaseBar.width, "the phase bar expands only at the first fold frame").toBeGreaterThan(baseline.width + 0.5);
+  expect(fold.barDeferred, "the first fold frame released the deferred badge").toBe(false);
+  for (const frame of frames.slice(firstFold)) {
+    expectBoxClose(frame.phaseBar, fold.phaseBar, `the expanded bar geometry at ${frame.time.toFixed(0)}ms`);
+    expect(frame.phaseBarState, `the expanded fit arrangement at ${frame.time.toFixed(0)}ms`).toBe(fold.phaseBarState);
+  }
+
+  const laidOut = frames.slice(firstFold).filter((frame) => frame.badge !== null);
+  expect(laidOut.length, "the actual landing badge is laid out by the fold").toBeGreaterThan(0);
+  const target = laidOut[0]!.badge!.box;
+  for (const frame of laidOut) {
+    expectBoxClose(frame.badge!.box, target, `the actual landing badge position at ${frame.time.toFixed(0)}ms`);
+  }
+  const painted = frames.findIndex((frame, index) => index >= firstFold
+    && frame.badge !== null && frame.badge.opacity > 0.9 * frame.badgeSeatOpacity);
+  expect(painted, "the badge paints in the fold").toBeGreaterThanOrEqual(firstFold);
+  for (const frame of frames.slice(firstFold, painted)) {
+    expect(frame.badge?.opacity ?? 0, `the badge stays unpainted before arrival at ${frame.time.toFixed(0)}ms`).toBe(0);
+  }
+}
+
+async function loadScene(page: Page, scene: MomentScene, speed = ANIMATION_SPEED): Promise<void> {
   // The designation pictures preload as the board opens: wait for both sidecars and for the bytes themselves.
   const sidecars = Promise.all([
     page.waitForResponse((response) => response.url().endsWith("/scryfall-data.json"), { timeout: 60_000 }),
@@ -52,7 +117,7 @@ async function loadScene(page: Page, scene: MomentScene): Promise<void> {
   ]);
   await openSave(page, JSON.stringify(scene.state), "auto",
     {
-      animationSpeedMultiplier: ANIMATION_SPEED, spellPaymentMode: "auto",
+      animationSpeedMultiplier: speed, spellPaymentMode: "auto",
       ...(scene.slot !== 0 ? { followActiveOpponent: false } : {}),
     }, bigMomentCards, MOMENT_ART);
   await sidecars;
@@ -182,8 +247,8 @@ function expectIncomingFlight(frames: FrameSample[], rest: FrameSample): void {
 
 function foldGateDiagnosis(frames: FrameSample[]): string {
   const gate = frames.find((frame) => frame.foldGate !== undefined)?.foldGate;
-  if (!gate) return "no label-start fold-gate snapshot";
-  return `label-start fold gate: ${JSON.stringify({
+  if (!gate) return "no fold-gate snapshot";
+  return `${gate.measuredAt} fold gate: ${JSON.stringify({
     reason: gate.reason,
     seat: gate.seat?.selector ?? null,
     rest: gate.rest,
@@ -195,15 +260,17 @@ function foldGateDiagnosis(frames: FrameSample[]): string {
   })}`;
 }
 
-function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
+function expectGlide(frames: FrameSample[], expected: MomentExpectation, deferredBar = false): void {
   const label = labelledFrame(frames, expected);
   const restIndex = firstSteady(frames, label);
   const rest = frames[restIndex]!;
   const restCenter = centerOf(rest.emblem!.box);
   const gate = frames.find((frame) => frame.foldGate)?.foldGate;
-  expect(gate, "the label's fold gate measured the glide route").toBeDefined();
+  expect(gate, "the fold gate measured the glide route").toBeDefined();
   expect(gate?.blockers, "a glide only runs when the route to the badge is clear").toEqual([]);
-  expect(gate?.reason, "the fold gate records a clear route").toMatch(/route clear at label snapshot$/);
+  expect(gate?.reason, "the fold gate records a clear route").toMatch(/route clear at (label|fold) snapshot$/);
+  expect(gate?.measuredAt, "the fold gate measures after the bar has admitted a deferred badge")
+    .toBe(deferredBar ? "fold" : "label");
 
   // The emblem's distance to the badge it lands in, frame by frame (the badge may still settle during the hold).
   // PlayerArea dims a non-active seat to 0.82. Its badge must still reach
@@ -227,12 +294,16 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const target = centerOf(arrivalBadge.box);
   const badgeSize = Math.max(arrivalBadge.box.height, 20);
   const restBadge = rest.badge;
-  expect(restBadge, "the home badge is laid out while the emblem rests").not.toBeNull();
-  if (!restBadge) return;
+  if (deferredBar) {
+    expect(restBadge, "the label hold keeps the arriving badge out of bar layout").toBeNull();
+  } else {
+    expect(restBadge, "the home badge is laid out while the emblem rests").not.toBeNull();
+    if (!restBadge) return;
+    expect(restBadge.opacity, "the badge is not painted while the emblem rests").toBe(0);
+  }
   const restDistance = distance(restCenter, target);
   expect(rest.emblem!.box.width, "the resting emblem is the big one").toBeGreaterThan(badgeSize * 1.5);
   expect(restDistance, "the emblem rests off the badge").toBeGreaterThan(5);
-  expect(restBadge.opacity, "the badge is not painted while the emblem rests").toBe(0);
   expect(distance(arrival.center, target), "the emblem lands on the badge's centre").toBeLessThanOrEqual(3);
   expect(Math.abs(arrival.frame.emblem!.box.height - badgeSize), "the emblem lands at the badge's height").toBeLessThanOrEqual(3.5);
 
@@ -254,7 +325,7 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   }).length, "the emblem glides through the space between its rest spot and the badge").toBeGreaterThan(0);
 
   for (const frame of frames.slice(restIndex, landingIndex)) {
-    expect(frame.badge?.opacity, `the badge does not paint before landing at ${frame.time.toFixed(0)}ms`).toBe(0);
+    expect(frame.badge?.opacity ?? 0, `the badge does not paint before landing at ${frame.time.toFixed(0)}ms`).toBe(0);
   }
   for (const frame of frames.slice(landingIndex)) {
     expect(frame.badgeSeatOpacity).toBeGreaterThanOrEqual(0.82);
@@ -266,13 +337,17 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
 }
 
 /** A blocked fold: the real board control stops the glide, so the emblem holds, fades in place and the badge flashes. */
-function expectStationaryFlash(frames: FrameSample[], expected: MomentExpectation, phone: boolean, blocker: string): void {
+function expectStationaryFlash(
+  frames: FrameSample[], expected: MomentExpectation, phone: boolean, blocker: string, deferredBar = false,
+): void {
   const label = labelledFrame(frames, expected);
   const restIndex = firstSteady(frames, label, phone);
   const rest = frames[restIndex]!;
   const gate = frames.find((frame) => frame.foldGate)?.foldGate;
-  expect(gate, "the label's fold gate measured the blocked route").toBeDefined();
+  expect(gate, "the fold gate measured the blocked route").toBeDefined();
   if (!gate) return;
+  expect(gate.measuredAt, "a deferred bar measures the blocked route at its first fold")
+    .toBe(deferredBar ? "fold" : "label");
   expect(gate.reduced, "the stationary fold is the route block, not reduced motion").toBe(false);
   const blocking = gate.blockers.find(({ surface }) => surface === blocker);
   expect(blocking, `the real ${blocker} control blocks the fold route`).toBeDefined();
@@ -280,8 +355,7 @@ function expectStationaryFlash(frames: FrameSample[], expected: MomentExpectatio
   expect(blocking!.box.height, "the blocking control is drawn").toBeGreaterThan(0);
   expect(gate.reason, "the fold gate names the blocking control").toContain(`route blocked by ${JSON.stringify(blocker)}`);
 
-  // The home badge is reserved while the art flies to its new holder, and paints once the blocked
-  // label is placed.
+  // The home badge is reserved while the art flies to its new holder.
   expect(gate.beforeLabel, "the incoming flight reserves the home badge").toEqual(expect.objectContaining({
     phase: "travel", badgePending: true,
   }));
@@ -296,15 +370,23 @@ function expectStationaryFlash(frames: FrameSample[], expected: MomentExpectatio
   for (const frame of flights) {
     expect(frame.badge?.opacity ?? 0, "the home badge stays reserved while the transfer flight paints").toBe(0);
   }
-  expect(rest.badge, "the home badge is laid out during the stationary cue").not.toBeNull();
   expect(rest.badgeSeatOpacity).toBeGreaterThanOrEqual(0.82);
   const steady = frames.find((frame, index) => index >= restIndex && frame.phase === "label" && frame.settled
     && frame.emblem?.onScreen && (frame.word?.opacity ?? 0) >= 0.9) ?? rest;
-  expect(steady.badge, "the home badge is laid out during the stationary cue").not.toBeNull();
-  expect(steady.badge!.opacity, "the home badge already paints during a stationary cue")
-    .toBeGreaterThan(0.9 * steady.badgeSeatOpacity);
-  expect(gate.badge, "the fold gate sees the painted home badge").not.toBeNull();
-  expect(gate.badge!.pending, "the home badge is no longer reserved at the stationary label").toBe(false);
+  if (deferredBar) {
+    expect(rest.badge, "the label hold keeps the arriving badge out of bar layout").toBeNull();
+    expect(steady.badge, "the stationary label hold never lays out the arriving badge").toBeNull();
+    expect(gate.badge, "the fold gate sees the revealed home badge").not.toBeNull();
+    expect(gate.badge!.pending, "the blocked fold reveals the badge as soon as layout confirms the block").toBe(false);
+    expect(gate.badge!.opacity, "the revealed badge paints before the stationary fade").toBeGreaterThan(0.5);
+  } else {
+    expect(rest.badge, "the home badge is laid out during the stationary cue").not.toBeNull();
+    expect(steady.badge, "the home badge is laid out during the stationary cue").not.toBeNull();
+    expect(steady.badge!.opacity, "the home badge already paints during a stationary cue")
+      .toBeGreaterThan(0.9 * steady.badgeSeatOpacity);
+    expect(gate.badge, "the fold gate sees the painted home badge").not.toBeNull();
+    expect(gate.badge!.pending, "the home badge is no longer reserved at the stationary label").toBe(false);
+  }
 
   // The emblem stands still and fades in place, never gliding away.
   const stillBox = steady.emblem!.box;
@@ -394,6 +476,13 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   await page.waitForTimeout(150);
   const frames = await stopRecording(page);
   expect(frames.length, "frames were recorded").toBeGreaterThan(0);
+  const deferredBar = !touch && scene.slot === 0;
+  if (deferredBar) {
+    expect(frames.some((frame) => frame.barDeferred), "the local slim phase bar deferred the arriving badge").toBe(true);
+    expectPhaseBarAdmission(frames, scene);
+    expect(frames.find((frame) => frame.foldGate)?.foldGate?.measuredAt,
+      "the local slim phase bar measures its route once the first fold lays out the badge").toBe("fold");
+  }
   const rest = frames[firstSteady(frames, labelledFrame(frames, expected), touch)]!;
   try {
     if (touch) {
@@ -414,7 +503,7 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
   if (blocker) {
     await expect(page.getByRole("button", { name: blocker, exact: true }),
       "the real board control that blocks the route is on the board").toBeVisible();
-    expectStationaryFlash(frames, expected, touch, blocker);
+    expectStationaryFlash(frames, expected, touch, blocker, deferredBar);
   } else if (touch && scene.slot !== 0 && scene.board.seats > 2) {
     const folds = frames.filter(({ phase, emblem }) => phase === "fold" && emblem?.onScreen);
     expect(folds.length, "the emblem fades in place rather than gliding onto the tab").toBeGreaterThan(0);
@@ -424,10 +513,37 @@ async function runRow(page: Page, row: TableRow, touch: boolean, scene: MomentSc
     expect(flash?.badge, "the tab badge flashes after the fade").toBeTruthy();
     expect(distance(centerOf(flash!.badge!.box), centerOf(flash!.glow!.box))).toBeLessThan(1);
   } else {
-    expectGlide(frames, expected);
+    expectGlide(frames, expected, deferredBar);
   }
   await expectAfterwards(page, frames, scene, expected);
   if (inactiveTab) await expect(page.getByTestId(`player-area-${scene.slot}`)).toHaveCount(0);
+}
+
+for (const speed of [0.5, 2] as const) {
+  test(`the slim phase bar expands only at the first fold at speed ${speed}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const row = ROWS.find(({ kind }) => kind === "monarch")!;
+    const scene = MOMENT_SCENES.monarch!;
+    const expected = expectationOf(row);
+    await loadScene(page, scene, speed);
+    await startRecording(page, {
+      moment: row.kind, word: expected.word, slot: scene.slot, designation: expected.designation, phone: false,
+    });
+    await page.mouse.move(1, 1);
+    await resolveMomentScene(page, scene);
+    await expect.poll(() => page.evaluate(() => window.__momentFrames?.frames.some(({ cue, emblem }) =>
+      cue && emblem?.onScreen && emblem.opacity > 0)),
+      { message: `the monarch cue drew its label at speed ${speed}`, timeout: 15_000 }).toBe(true);
+    await expect(page.locator(CUE)).toHaveCount(0, { timeout: 25_000 });
+    await page.waitForTimeout(150);
+    const frames = await stopRecording(page);
+    expect(frames.some((frame) => frame.barDeferred && frame.phase === "label"),
+      "the label hold deferred the arriving badge").toBe(true);
+    expectPhaseBarAdmission(frames, scene);
+    expectGlide(frames, expected, true);
+    await expectAfterwards(page, frames, scene, expected);
+  });
 }
 
 for (const layout of LAYOUTS) {

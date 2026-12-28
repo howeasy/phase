@@ -1442,7 +1442,10 @@ async function runAction(
     const committedSeqBefore = useGameStore.getState().lastCommittedSeq;
     const orderedAdvance = result.delivery === "advanced" && !result.stale
       && adapter.queuedMomentPublication === "ordered-authority";
-    const advancedMoments = shown.status === "superseded" && snapshotResult.seq > committedSeqBefore
+    // A superseded disposition keeps the queued publication's designation receipt; an applied
+    // reply with no delivery marker can too, but only its independently proven exact cached frame.
+    const advancedMoments = (shown.status === "superseded" || shown.status === "applied")
+      && snapshotResult.seq > committedSeqBefore
       ? advancedMomentReceipt(snapshotResult, committedSeqBefore, arrival, orderedAdvance)
       : undefined;
     // The disposition is recorded at the store's commit boundary, before any

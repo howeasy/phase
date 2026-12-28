@@ -8,6 +8,10 @@ interface CueAnimationOptions {
   easing?: string;
   endDelay?: number;
   paused?: boolean;
+  /** Resume from this many milliseconds of animation time and record the played time here while
+   *  mounted, so an element replaced mid-animation continues the same clock. Omitted, every
+   *  animation starts at zero and leaves the caller's state untouched. */
+  resume?: { current: number };
   onFinish?: () => void;
   onCancel?: () => void;
   arrival?: { tail: number; notify: () => void };
@@ -22,7 +26,7 @@ interface CueAnimationOptions {
 export function useCueAnimation(
   ref: RefObject<HTMLElement | null>,
   keyframes: Keyframe[] | null,
-  { duration, easing = "linear", endDelay = 0, paused = false, onFinish, onCancel, arrival }: CueAnimationOptions,
+  { duration, easing = "linear", endDelay = 0, paused = false, resume, onFinish, onCancel, arrival }: CueAnimationOptions,
 ): RefObject<Animation | null> {
   const current = useRef<Animation | null>(null);
   const pausedHere = useRef<Animation | null>(null);
@@ -47,6 +51,12 @@ export function useCueAnimation(
     current.current = animation;
     const pace = cuePace();
     if (pace > 0) animation.playbackRate = 1 / pace;
+    const end = duration + endDelay;
+    const resumeAt = resume ? Math.min(end, Math.max(0, resume.current)) : 0;
+    if (resumeAt > 0) {
+      animation.currentTime = resumeAt;
+      if (reportsCompletion && resumeAt >= end) animation.finish();
+    }
     const stop = usePreferencesStore.subscribe((next, previous) => {
       const nextPace = cuePace(next);
       if (nextPace > 0 && nextPace !== cuePace(previous)) animation.updatePlaybackRate(1 / nextPace);
@@ -71,11 +81,14 @@ export function useCueAnimation(
     }, cancelled);
     return () => {
       stop();
+      if (resume && typeof animation.currentTime === "number" && Number.isFinite(animation.currentTime)) {
+        resume.current = Math.min(end, Math.max(0, animation.currentTime));
+      }
       if (pausedHere.current === animation) pausedHere.current = null;
       current.current = null;
       animation.cancel();
     };
-  }, [ref, keyframes, duration, easing, endDelay, reportsCompletion]);
+  }, [ref, keyframes, duration, easing, endDelay, reportsCompletion, resume]);
   useLayoutEffect(() => {
     const animation = current.current;
     if (paused && animation) {

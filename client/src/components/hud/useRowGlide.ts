@@ -86,6 +86,7 @@ export function useRowGlide(frameRef: RefObject<HTMLElement | null>, snapRef?: R
     // snaps: a glide it started would be read by the next fit pass as the row still moving.
     const advanced = before !== null && (before.turn !== turn || before.steps !== steps);
     const animate = moved && advanced && pace > 0 && !reducedMotion && !document.hidden && snapRef?.current !== true
+      && !frame.hasAttribute("data-moment-bar-reserve")
       && typeof frame.animate === "function";
 
     const origin = frame.getBoundingClientRect();
@@ -176,6 +177,9 @@ export function useRowGlide(frameRef: RefObject<HTMLElement | null>, snapRef?: R
       last = box.left;
       lastWidth = box.width;
       lastViewport = viewport;
+      // A moment badge entering the bar at its first fold expands once, in place:
+      // the fold locks the actual landing target from this settled layout.
+      if (frame.hasAttribute("data-moment-bar-reserve")) return;
       // A resized window re-lays everything out: that snaps, like the rest of the row.
       if (!same || pace <= 0 || reducedMotion || document.hidden) return;
       const scale = box.width / (frame.offsetWidth || 1) || 1;

@@ -3996,9 +3996,10 @@ describe("WebSocketAdapter", () => {
     afterEach(() => subject.dispose());
 
     it.each([
-      { release: "stale correlated frame", cause: "later-board" },
-      { release: "ActionNoOp", cause: "no-op" },
-    ])("presents the exact queued WebSocket frame after $release", async ({ cause }) => {
+      { release: "stale correlated frame", outcome: { status: "superseded", cause: "later-board" } as const },
+      { release: "ActionNoOp", outcome: { status: "superseded", cause: "no-op" } as const },
+      { release: "stale correlated StateWithheld", outcome: { status: "applied" } as const },
+    ])("presents the exact queued WebSocket frame after $release", async ({ outcome }) => {
       const [
         { useGameStore }, { useMultiplayerStore }, { usePreferencesStore }, { useUiStore },
         { abandonPendingDispatches, dispatchActionWithOutcome, processRemoteUpdate },
@@ -4073,12 +4074,20 @@ describe("WebSocketAdapter", () => {
             stateUpdate(4, after, [turn, monarch], [liveLog, diagnostic]);
             expect(updates).toHaveLength(1);
             expect(useGameStore.getState().gameState?.turn_number).toBe(1);
-            if (cause === "later-board") {
+            if (outcome.status === "superseded" && outcome.cause === "later-board") {
               stateUpdate(3, { ...before, monarch: 0 }, [staleMonarch], [staleLog], commandId);
-            } else {
+            } else if (outcome.status === "superseded") {
               socket.dispatchSynthetic("message", JSON.stringify({ type: "ActionNoOp", command_id: commandId }));
+            } else {
+              socket.dispatchSynthetic("message", JSON.stringify({
+                type: "StateWithheld", command_id: commandId,
+                data: {
+                  full_key: REPLY_OWNERSHIP_FULL_KEY, state_revision: 3, withheld: { type: "StateUpdate" },
+                  reason: "The game state after this action is too large to send.",
+                },
+              }));
             }
-            await expect(run).resolves.toEqual({ status: "superseded", cause });
+            await expect(run).resolves.toEqual(outcome);
             await Promise.all(updates.map(({ drain }) => drain));
           });
 
@@ -4098,8 +4107,9 @@ describe("WebSocketAdapter", () => {
           ]);
           expect(view.queryAllByText("YOUR TURN")).toHaveLength(1);
           expect(flashBanner).toHaveBeenCalledTimes(1);
-          expect(useGameStore.getState().eventHistory).toEqual(cause === "later-board" ? [staleMonarch, turn, monarch] : [turn, monarch]);
-          const expectedLogs = cause === "later-board" ? [staleLog, liveLog, diagnostic] : [liveLog, diagnostic];
+          const stale = outcome.status === "superseded" && outcome.cause === "later-board";
+          expect(useGameStore.getState().eventHistory).toEqual(stale ? [staleMonarch, turn, monarch] : [turn, monarch]);
+          const expectedLogs = stale ? [staleLog, liveLog, diagnostic] : [liveLog, diagnostic];
           const fixtureText = ["live crown", "live transport diagnostic", "stale reply diagnostic"];
           const deliveredLogs = useGameStore.getState().logHistory
             .filter(({ segments }) => segments.some((segment) => segment.type === "Text" && fixtureText.includes(segment.value)))
@@ -4117,6 +4127,90 @@ describe("WebSocketAdapter", () => {
         resetTurnBanner();
         flashBanner.mockRestore();
         useUiStore.setState({ flashTurnBanner });
+        usePreferencesStore.setState({ animationSpeedMultiplier, pacingMultipliers });
+        useMultiplayerStore.setState({ activePlayerId, playerNames, isSpectator });
+        store.reset();
+        hidden.mockRestore();
+        visible.mockRestore();
+      }
+    });
+
+    it.each([
+      { proven: "initiative", event: { type: "InitiativeTaken", data: { player_id: 1 } } as GameEvent,
+        announcement: "Ada has the initiative.", other: "Ada is now the monarch." },
+      { proven: "monarch", event: { type: "MonarchChanged", data: { player_id: 1 } } as GameEvent,
+        announcement: "Ada is now the monarch.", other: "Ada has the initiative." },
+    ])("shows the exact queued frame's proven $proven designation without the unproven other", async ({ proven, event, announcement, other }) => {
+      const [
+        { useGameStore }, { useMultiplayerStore }, { usePreferencesStore },
+        { abandonPendingDispatches, dispatchActionWithOutcome, processRemoteUpdate },
+        { startMomentCues, useMomentCues }, { MomentAnnouncer },
+      ] = await Promise.all([
+        import("../../stores/gameStore"), import("../../stores/multiplayerStore"),
+        import("../../stores/preferencesStore"), import("../../game/dispatch"),
+        import("../../animation/momentCues"), import("../../components/hud/MomentAnnouncer"),
+      ]);
+      const store = useGameStore.getState();
+      const { activePlayerId, playerNames, isSpectator } = useMultiplayerStore.getState();
+      const { animationSpeedMultiplier, pacingMultipliers } = usePreferencesStore.getState();
+      const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      const before = gameStateFactory.withPlayers(0, 1).priority(0).build({ derived: buildPassOffer() });
+      const after = gameStateFactory.withPlayers(0, 1).priority(0)
+        .build({ monarch: 1, initiative: 1, derived: buildPassOffer() });
+      const updates: Promise<void>[] = [];
+      const starts = new Map<number, string>();
+      store.reset();
+      const stop = startMomentCues();
+      const unwatch = useMomentCues.subscribe(({ cues }) => {
+        for (const cue of cues) if (cue.running) starts.set(cue.id, `${cue.slot} ${cue.moment}`);
+      });
+      try {
+        useMultiplayerStore.setState({ activePlayerId: 0, playerNames: new Map([[0, "Bea"], [1, "Ada"]]), isSpectator: false });
+        usePreferencesStore.setState({ animationSpeedMultiplier: 1, pacingMultipliers: { ...pacingMultipliers, effects: 1, banners: 1 } });
+        const stateUpdate = (state_revision: number, state: GameState, events: GameEvent[], command_id?: unknown) =>
+          socket.dispatchSynthetic("message", JSON.stringify({
+            type: "StateUpdate", command_id,
+            data: { full_key: REPLY_OWNERSHIP_FULL_KEY, state_revision, state, events, log_entries: [] },
+          }));
+        stateUpdate(2, before, []);
+        useGameStore.setState({ adapter: subject, gameMode: "online" });
+        const initial = await subject.getSnapshot();
+        expect(store.commitEngineSnapshot(initial)).toBe(true);
+        const unsubscribe = subject.onEvent((frame) => {
+          if (frame.type === "stateChanged") {
+            updates.push(processRemoteUpdate(frame.snapshot, frame.events, frame.logEntries, frame.rewindTargets));
+          }
+        });
+        try {
+          const view = render(React.createElement(MomentAnnouncer));
+          const run = dispatchActionWithOutcome({ type: "PassPriority" }, 0);
+          await waitFor(() => expect(submissionTypes(socket)).toEqual(["Interaction"]));
+          const commandId = lastSubmissionCommandId(socket);
+          await act(async () => {
+            stateUpdate(4, after, [event]);
+            expect(updates).toHaveLength(1);
+            expect(useGameStore.getState().lastCommittedSeq).toBe(initial.seq);
+            socket.dispatchSynthetic("message", JSON.stringify({ type: "ActionNoOp", command_id: commandId }));
+            await expect(run).resolves.toEqual({ status: "superseded", cause: "no-op" });
+            await Promise.all(updates);
+          });
+          expect(view.getByRole("status").textContent, "only the proven designation is announced").toBe(announcement);
+          expect(view.queryAllByText(other)).toHaveLength(0);
+          expect([...starts.values()], "only the proven designation cues").toEqual([`1 ${proven}`]);
+          const cached = await subject.getSnapshot();
+          expect(useGameStore.getState().gameState).toBe(cached.state);
+          expect(cached.state.monarch).toBe(1);
+          expect(cached.state.initiative).toBe(1);
+          expect(useGameStore.getState().eventHistory).toEqual([event]);
+        } finally {
+          unsubscribe();
+        }
+      } finally {
+        cleanup();
+        unwatch();
+        stop();
+        abandonPendingDispatches();
         usePreferencesStore.setState({ animationSpeedMultiplier, pacingMultipliers });
         useMultiplayerStore.setState({ activePlayerId, playerNames, isSpectator });
         store.reset();

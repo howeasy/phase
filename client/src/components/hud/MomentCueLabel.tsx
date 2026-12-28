@@ -3,8 +3,8 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import {
-  BIG_CUE_MS, BIG_EMBLEM_MS, REDUCED_FADE_MS, cancelCuePhase, finishCuePhase, foldCueInPlace,
-  markCueArrived, reportCuePocket, useMomentCues, useStillMomentMotion, type MomentCue,
+  BIG_CUE_MS, BIG_EMBLEM_MS, REDUCED_FADE_MS, cancelCuePhase, deferredMomentBadge, finishCuePhase, foldCueInPlace,
+  markCueArrived, reportCuePocket, reservedMomentCueId, useMomentCues, useStillMomentMotion, type MomentCue,
 } from "../../animation/momentCues.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
 import { GAME_Z_LAYER } from "../../constants/ui.ts";
@@ -21,6 +21,7 @@ import {
   onBoard, placeBigMoment, placePhoneSeatMoment, pocketStillClear,
   type BigPlacement, type MomentFoldTarget, restTargets,
 } from "./momentPlacement.ts";
+import { useMomentPhaseBarOwned, useMomentPhaseBarSettled } from "./momentPhaseBar.ts";
 
 export function emblemStyle(size: number | undefined) {
   return { width: size, height: size, fontSize: size === undefined ? 24 : Math.round(size / 2), lineHeight: 1 };
@@ -72,6 +73,10 @@ function BigMoment({ cue }: { cue: MomentCue }) {
   const { id, slot, moment, phase } = cue;
   const phone = useIsPhoneScreen();
   const reduced = useStillMomentMotion();
+  const phaseBarOwned = useMomentPhaseBarOwned(slot);
+  const phaseBarSettled = useMomentPhaseBarSettled(slot, id);
+  const barDeferred = useMomentCues((state) => phaseBarOwned && deferredMomentBadge(state, slot) === moment);
+  const barReserved = useMomentCues((state) => reservedMomentCueId(state, slot) === id);
   const seatColor = useSeatColor(slot);
   const holds = useGameStore((state) => {
     const game = state.gameState;
@@ -158,7 +163,9 @@ function BigMoment({ cue }: { cue: MomentCue }) {
     // The first measured pocket tells us if the badge will ever receive a glide. A traveling cue
     // decides only once its label is authorized: travel measures the flight's destination, not
     // the settled board a fold will use.
-    const stationary = phase === "label" && !cue.foldInPlace && !reduced
+    // A bar-deferred slot is deliberately unlaid during the label: it is not a
+    // blocked route. The fold measures its actual DOM target once layout is ready.
+    const stationary = phase === "label" && !cue.foldInPlace && !reduced && !barDeferred
       && !momentFoldTarget(slot, moment, rest, phone);
     if (phase === "label") stationaryChecked.current = true;
     flushSync(() => {
@@ -174,10 +181,10 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       if (!stationaryChecked.current) {
         stationaryChecked.current = true;
         const rest = { x: place.left + place.originX, y: place.top + place.originY, size: place.size };
-        if (!cue.foldInPlace && !reduced && !momentFoldTarget(slot, moment, rest, phone)) foldCueInPlace(id);
+        if (!cue.foldInPlace && !reduced && !barDeferred && !momentFoldTarget(slot, moment, rest, phone)) foldCueInPlace(id);
       }
     }
-  }, [place, phase, id, cue.running, reduced, cue.foldInPlace, slot, moment, phone]);
+  }, [place, phase, id, cue.running, reduced, cue.foldInPlace, barDeferred, slot, moment, phone]);
 
   const visible = cue.running && place !== null && phase !== "travel";
   const labelling = phase === "label";
@@ -253,6 +260,9 @@ function BigMoment({ cue }: { cue: MomentCue }) {
       setFade({ duration, endDelay: left - duration });
       return;
     }
+    // The local phase bar admits the badge at the first fold paint and publishes
+    // its settled layout. Lock the measured DOM target once, never before.
+    if (phaseBarOwned && barReserved && !cue.foldInPlace && phaseBarSettled === 0) return;
     const rest = { x: place.left + place.originX, y: place.top + place.originY, size: place.size };
     const target = cue.foldInPlace ? null : momentFoldTarget(slot, moment, rest, phone);
     if (!target) {
@@ -268,7 +278,7 @@ function BigMoment({ cue }: { cue: MomentCue }) {
         { transform: `translate(${spot.x - rest.x}px, ${spot.y - rest.y}px) scale(${spot.size / place.size})` },
       ],
     });
-  }, [folding, reducedFold, place, fade, cue.arrived, cue.badgeOnly, cue.foldInPlace, holds, glide, glideAnimation, id, slot, moment, phone]);
+  }, [folding, reducedFold, place, fade, cue.arrived, cue.badgeOnly, cue.foldInPlace, holds, glide, glideAnimation, id, slot, moment, phone, phaseBarOwned, barReserved, phaseBarSettled]);
 
   return (
         <div

@@ -20,7 +20,17 @@ interface GlowWatch {
 interface SeatReplay {
   type: string;
   control: string | null;
+  owner: string | null;
   inHold: boolean;
+}
+
+interface GlowSample {
+  at: number;
+  held: boolean;
+  live: boolean;
+  opacity: number;
+  time: number | null;
+  rate: number | null;
 }
 
 interface StillSeat {
@@ -41,6 +51,8 @@ declare global {
     __stopGlowWatch?: () => void;
     __seatReplays?: SeatReplay[];
     __stopSeatReplayWatch?: () => void;
+    __glowSamples?: GlowSample[];
+    __stopGlowSample?: () => void;
   }
 }
 
@@ -273,26 +285,70 @@ const readGlowWatch = (page: Page) => page.evaluate((): GlowWatch => window.__gl
   heldPressOnGroup: false,
 });
 
-/** Records untrusted events that reach the live seat wrapper, so the queued press's replay is seen at the real control. */
+/** Samples the real glow ring's painted opacity and WAAPI clock wherever it currently lives. */
+async function watchGlowClock(page: Page, moment: string): Promise<void> {
+  await page.evaluate((moment) => {
+    const samples: GlowSample[] = [];
+    window.__glowSamples = samples;
+    const started = performance.now();
+    const opacityOf = (node: Element) => {
+      let value = 1;
+      for (let current: Element | null = node; current; current = current.parentElement) {
+        const style = getComputedStyle(current);
+        if (style.display === "none" || style.visibility === "hidden") return 0;
+        value *= Number(style.opacity);
+      }
+      return value;
+    };
+    const timer = window.setInterval(() => {
+      const ring = document.querySelector<HTMLElement>(`[data-moment-glow="${moment}"]`);
+      const at = performance.now() - started;
+      if (!ring) {
+        if (samples.length > 0 && samples.at(-1)!.time !== null) {
+          samples.push({ at, held: false, live: false, opacity: 0, time: null, rate: null });
+        }
+        return;
+      }
+      const animation = ring.getAnimations()[0];
+      const held = ring.closest("[data-seat-hold]") !== null;
+      samples.push({
+        at,
+        held,
+        live: !held && ring.closest('[data-testid="player-area-0"]') !== null,
+        opacity: opacityOf(ring),
+        time: typeof animation?.currentTime === "number" ? animation.currentTime : null,
+        rate: animation?.playbackRate ?? null,
+      });
+    }, 16);
+    window.__stopGlowSample = () => window.clearInterval(timer);
+  }, moment);
+}
+const readGlowSamples = (page: Page) => page.evaluate((): GlowSample[] => window.__glowSamples ?? []);
+
+/**
+ * Census every untrusted replay event across the whole seat owner, held picture and live content alike:
+ * extra moves/cancellations and events aimed at another control or outside the seat are counted, not hidden.
+ */
 async function watchSeatReplay(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const wrapper = document.querySelector<HTMLElement>(
-      '[data-testid="player-area-0"] > [data-tap-through], [data-testid="player-area-0"] > .flex-col');
-    if (!wrapper) throw new Error("the live seat wrapper is present to witness the replay");
+    const types = ["pointerdown", "pointermove", "pointerup", "pointercancel", "click", "contextmenu", "mousedown", "mouseup"];
     const seen: SeatReplay[] = [];
     window.__seatReplays = seen;
     const record = (event: Event) => {
       if (event.isTrusted) return;
       const target = event.target instanceof Element ? event.target : null;
+      const control = target?.closest("button, a[href], [role='button']");
+      const owner = target?.closest('[data-testid^="player-area-"]');
       seen.push({
         type: event.type,
-        control: target?.closest("button")?.getAttribute("aria-label") ?? null,
+        control: control?.getAttribute("aria-label") ?? control?.textContent?.trim() ?? null,
+        owner: owner?.getAttribute("data-testid") ?? null,
         inHold: !!target?.closest("[data-seat-hold]"),
       });
     };
-    for (const type of ["pointerdown", "pointerup", "click"]) wrapper.addEventListener(type, record, true);
+    for (const type of types) document.addEventListener(type, record, true);
     window.__stopSeatReplayWatch = () => {
-      for (const type of ["pointerdown", "pointerup", "click"]) wrapper.removeEventListener(type, record, true);
+      for (const type of types) document.removeEventListener(type, record, true);
     };
   });
 }
@@ -373,19 +429,6 @@ async function readTapGeometry(page: Page, point: { x: number; y: number }) {
   }, point);
 }
 
-async function expectQueuedTapExpandsLiveGroup(page: Page, hold: Locator, point: { x: number; y: number }): Promise<void> {
-  await expect(page.locator(liveCollapsedGroup)).toHaveCount(0);
-  const before = await readTapGeometry(page, point);
-  await releaseHeldFrames(page);
-  try {
-    await expect(page.locator(liveCollapsedGroup)).toHaveCount(1);
-    await expect(hold, "the refit ends after its queued tap is replayed").toHaveCount(0);
-  } catch (error) {
-    const geometry = await readTapGeometry(page, point);
-    throw new Error(`${error instanceof Error ? error.message : String(error)}\nrefit tap geometry: ${JSON.stringify({ before, after: geometry })}`);
-  }
-}
-
 /** After a press whose refit may replay independently while the still picture is up: witness the one live replay and the persisted state. */
 async function expectReplayedTapExpandsLiveGroup(page: Page, hold: Locator, point: { x: number; y: number }): Promise<void> {
   try {
@@ -401,7 +444,9 @@ async function expectReplayedTapExpandsLiveGroup(page: Page, hold: Locator, poin
     await expect(collapse, "the live expanded group persists after the refit settles").toBeVisible();
     const replay = await page.evaluate((): SeatReplay[] => window.__seatReplays ?? []);
     expect(replay, "the entire settled replay is a single sequence into the live group control").toEqual(
-      ["pointerdown", "pointerup", "click"].map((type) => ({ type, control: "Expand Grizzly Bears group", inHold: false })),
+      ["pointerdown", "pointerup", "click"].map((type) => ({
+        type, control: "Expand Grizzly Bears group", owner: "player-area-0", inHold: false,
+      })),
     );
   } catch (error) {
     const geometry = await readTapGeometry(page, point);
@@ -449,7 +494,34 @@ function expectRestClearsButton([emblem, word]: [TapBox, TapBox], button: TapBox
     x: Math.max(0, Math.min(box.x + box.width, button.x + button.width) - Math.max(box.x, button.x)),
     y: Math.max(0, Math.min(box.y + box.height, button.y + button.height) - Math.max(box.y, button.y)),
   }));
-  expect(overlaps.map(({ x, y }) => x * y)).toEqual([0, 0]);
+  expect(overlaps.map(({ x, y }) => x * y), JSON.stringify({ emblem, word, button })).toEqual([0, 0]);
+}
+
+async function readCrownGeometry(page: Page) {
+  return page.evaluate(() => {
+    const box = (node: Element | null) => {
+      if (!node) return null;
+      const rect = node.getBoundingClientRect();
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    };
+    const flight = document.querySelector<HTMLElement>('[data-moment-flight="monarch"]');
+    const animation = flight?.getAnimations()[0];
+    const cue = document.querySelector<HTMLElement>('[data-moment-cue="monarch"]');
+    return {
+      flight: box(flight),
+      emblem: box(document.querySelector("[data-moment-emblem]")),
+      word: box(document.querySelector("[data-moment-word]")),
+      phase: cue?.dataset.momentPhase ?? null,
+      animation: animation ? {
+        playState: animation.playState,
+        currentTime: animation.currentTime,
+        duration: Number(animation.effect?.getComputedTiming().duration ?? Number.NaN),
+      } : null,
+      buttons: Array.from(document.querySelectorAll('[data-testid="player-area-0"] button'), (node) => ({
+        label: node.getAttribute("aria-label"), box: box(node),
+      })),
+    };
+  });
 }
 
 /**
@@ -472,6 +544,11 @@ async function sampleCrownTap(crown: Locator, control: Locator, staging?: "fligh
     const start = node.getBoundingClientRect();
     motion.currentTime = duration * 0.999;
     const end = node.getBoundingClientRect();
+    /** Distance from the button centre to the ink centre as a fraction of the painted circle's radius. */
+    const circularDistance = (ink: DOMRect, x: number, y: number) => {
+      const radius = Math.min(ink.width, ink.height) / 2;
+      return radius > 0 ? Math.hypot(x - ink.x - ink.width / 2, y - ink.y - ink.height / 2) / radius : Infinity;
+    };
     let best = { time: 0, distance: Infinity, translate: "" };
     for (let step = 1; step < 100; step++) {
       const time = duration * step / 100;
@@ -490,7 +567,7 @@ async function sampleCrownTap(crown: Locator, control: Locator, staging?: "fligh
       if (!target.contains(document.elementFromPoint(x, y))) continue;
       if (Array.isArray(staging) && staging.some((rest) => button.left < rest.x + rest.width && rest.x < button.right
         && button.top < rest.y + rest.height && rest.y < button.bottom)) continue;
-      const distance = Math.hypot((x - cx) / (ink.width / 2), (y - cy) / (ink.height / 2));
+      const distance = circularDistance(ink, x, y);
       if (distance < best.distance) best = { time, distance, translate: target.style.translate };
       // On return the first clear point with the button centered in the ink suffices.
       if (Array.isArray(staging) && distance < 0.1) break;
@@ -501,13 +578,26 @@ async function sampleCrownTap(crown: Locator, control: Locator, staging?: "fligh
     const ink = node.getBoundingClientRect();
     const x = button.x + button.width / 2;
     const y = button.y + button.height / 2;
+    const liveTarget = target.contains(document.elementFromPoint(x, y));
+    // Paint-order witness: make only the real crown ink targetable for this probe, prove it is the
+    // topmost painted element at the crossing (not behind the control), then restore its inline style.
+    const priorPointerEvents = node.style.pointerEvents;
+    let crownHit = false;
+    try {
+      node.style.pointerEvents = "auto";
+      const hit = document.elementFromPoint(x, y);
+      crownHit = !!hit && (hit === node || node.contains(hit));
+    } finally {
+      if (priorPointerEvents) node.style.pointerEvents = priorPointerEvents;
+      else node.style.removeProperty("pointer-events");
+    }
     return {
-      x, y, distance: best.distance,
+      x, y, distance: circularDistance(ink, x, y), time: best.time, duration,
       end: { x: end.x + end.width / 2, y: end.y + end.height / 2 },
       displacement: Math.hypot(ink.x + ink.width / 2 - start.x - start.width / 2,
         ink.y + ink.height / 2 - start.y - start.height / 2),
       painted: node.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
-      liveTarget: target.contains(document.elementFromPoint(x, y)),
+      liveTarget, crownHit,
       translate: target.style.translate,
     };
   }, { target, staging });
@@ -532,34 +622,37 @@ test.describe("touch during a transfer", () => {
     const flight = page.locator(crownFlight);
     const transfer = () => deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
     transfer();
-    const calibration = await sampleCrownTap(flight, count, "flight");
-    expect(calibration?.distance).toBeLessThan(0.8);
+    // Stage at the crossing while this same flight is still frozen at its origin: the measured
+    // flight is the one that is tapped and the one whose own resting emblem/word is checked.
+    const tap = await sampleCrownTap(flight, count, "flight");
+    if (!tap) throw new Error("The measured flight did not reach the staged pile count");
+    expect(tap, JSON.stringify(tap)).toMatchObject({ painted: true, liveTarget: true, crownHit: true });
+    expect(tap.distance, JSON.stringify(tap)).toBeLessThan(0.8);
+    expect(tap.displacement).toBeGreaterThan(1);
+    expect(tap.time).toBeGreaterThan(0);
+    expect(tap.time).toBeLessThan(tap.duration);
     const staged = await count.boundingBox();
-    if (!staged) throw new Error("The calibrated pile count did not paint");
-    // Let the calibrated route land with the pile still collapsed; the measured tap below expands it.
-    await flight.evaluate((node) => node.getAnimations()[0]?.play());
-    const rest = await fullCrownAtRest(page);
-    expectRestClearsButton(rest, staged);
-    deliver(before, []);
-    await expect(source).toBeVisible();
-    await expect(flight).toHaveCount(0);
+    if (!staged) throw new Error("The staged pile count did not paint");
     expect(await count.boundingBox()).toEqual(staged);
 
-    // The control is already in place when the measured route is computed.
-    transfer();
-    const tap = await sampleCrownTap(flight, count);
-    expect(tap).toMatchObject({ painted: true, liveTarget: true, translate: calibration?.translate });
-    expect(tap?.distance).toBeLessThan(0.8);
-    expect(tap?.displacement).toBeGreaterThan(1);
-    expect(await count.boundingBox()).toEqual(staged);
-    if (!tap) throw new Error("The launch did not reach the staged pile count");
-    const [restingEmblem] = rest;
-    expect(Math.hypot(tap.end.x - restingEmblem.x - restingEmblem.width / 2,
-      tap.end.y - restingEmblem.y - restingEmblem.height / 2)).toBeLessThan(1);
     const actionsBeforeTap = actions.length;
     await page.touchscreen.tap(tap.x, tap.y);
     await expect(area.getByRole("button", { name: "Collapse Grizzly Bears group", exact: true })).toBeVisible();
     expect(actions).toHaveLength(actionsBeforeTap);
+
+    // Follow the measured flight to its own resting emblem and word for clearance; the tap already
+    // happened, so a layout change cannot be mistaken for the prior take's rest.
+    try {
+      await flight.evaluate((node) => node.getAnimations()[0]?.play());
+      const rest = await fullCrownAtRest(page);
+      expectRestClearsButton(rest, staged);
+      const [restingEmblem] = rest;
+      expect(Math.hypot(tap.end.x - restingEmblem.x - restingEmblem.width / 2,
+        tap.end.y - restingEmblem.y - restingEmblem.height / 2), JSON.stringify({ tap, staged, rest })).toBeLessThan(1);
+    } catch (error) {
+      const measured = await readCrownGeometry(page);
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nmeasured flight ${JSON.stringify({ tap, staged, measured })}`);
+    }
   });
 
   for (const control of ["slim bar's +N Details", "battlefield ×2 pile"] as const) {
@@ -595,30 +688,47 @@ test.describe("touch during a transfer", () => {
       await freezeCrownRoutes(page);
       const emblem = page.locator(crownFold);
       const takeCrown = () => deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+      let staged: TapBox;
       if (pile) {
         takeCrown();
         const rest = await fullCrownAtRest(page);
         const calibration = await sampleCrownTap(emblem, button, rest);
-        expect(calibration?.distance).toBeLessThan(0.8);
+        expect(calibration?.distance, JSON.stringify(calibration)).toBeLessThan(0.8);
         deliver(before, []);
         await expect(page.locator('[data-moment-cue="monarch"]')).toHaveCount(0);
+        const box = await button.boundingBox();
+        if (!box) throw new Error("The fold's stationary control did not paint");
+        staged = box;
+        takeCrown();
+        expectRestClearsButton(await fullCrownAtRest(page), staged);
+      } else {
+        // The +N chip is the landing destination and may lay out on designation; freeze the
+        // position where the real fold begins, then check paint order and the tap within that fold.
+        takeCrown();
+        const rest = await fullCrownAtRest(page);
+        await expect(emblem).toBeVisible();
+        const box = await button.boundingBox();
+        if (!box) throw new Error("The fold's stationary control did not paint");
+        staged = box;
+        expectRestClearsButton(rest, staged);
       }
-      const staged = await button.boundingBox();
-      if (!staged) throw new Error("The fold's stationary control did not paint");
-      takeCrown();
-      expectRestClearsButton(await fullCrownAtRest(page), staged);
       const tap = await sampleCrownTap(emblem, button);
-      expect(tap).toMatchObject({ painted: true, liveTarget: true });
-      expect(tap?.distance).toBeLessThan(0.95);
-      expect(tap?.displacement).toBeGreaterThan(1);
-      expect(await button.boundingBox()).toEqual(staged);
       if (!tap) throw new Error("The fold did not reach the stationary control");
+      expect(tap, JSON.stringify(tap)).toMatchObject({ painted: true, liveTarget: true, crownHit: true });
+      expect(tap.distance, JSON.stringify(tap)).toBeLessThan(0.95);
+      expect(tap.displacement).toBeGreaterThan(1);
+      expect(await button.boundingBox(), JSON.stringify({ tap, staged })).toEqual(staged);
       const actionsBeforeTap = actions.length;
-      await page.touchscreen.tap(tap.x, tap.y);
-      if (pile) await expect(area.getByRole("button", { name: "Collapse Grizzly Bears group", exact: true })).toBeVisible();
-      else {
-        await expect(chip).toHaveAttribute("aria-expanded", "true");
-        await expect(page.getByRole("dialog", { name: "Bar details" })).toBeVisible();
+      try {
+        await page.touchscreen.tap(tap.x, tap.y);
+        if (pile) await expect(area.getByRole("button", { name: "Collapse Grizzly Bears group", exact: true })).toBeVisible();
+        else {
+          await expect(chip).toHaveAttribute("aria-expanded", "true");
+          await expect(page.getByRole("dialog", { name: "Bar details" })).toBeVisible();
+        }
+      } catch (error) {
+        const measured = await readCrownGeometry(page);
+        throw new Error(`${error instanceof Error ? error.message : String(error)}\nfold crossing ${JSON.stringify({ tap, staged, measured })}`);
       }
       expect(actions).toHaveLength(actionsBeforeTap);
     });
@@ -853,9 +963,68 @@ test.describe("the big moments on a desktop board", () => {
       hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
     });
     const point = await groupExpandPoint(page);
+    await watchSeatReplay(page);
+    await expect(page.locator(liveCollapsedGroup), "the live group is collapsed before the trusted press").toHaveCount(0);
     await page.mouse.click(point.x, point.y);
-    await expectQueuedTapExpandsLiveGroup(page, hold, point);
-    await page.evaluate(() => window.__stopGlowWatch?.());
+    const press = await readGlowWatch(page);
+    expect(press.heldPressOnGroup, "the trusted press lands on the real still group control").toBe(true);
+    await expectReplayedTapExpandsLiveGroup(page, hold, point);
+    await page.evaluate(() => {
+      window.__stopGlowWatch?.();
+      window.__stopSeatReplayWatch?.();
+    });
+  });
+
+  test("a crown flash already painting keeps one clock across a real seat refit and back onto the live badge", async ({ page }) => {
+    const { deliver, state } = await openCrowdedViewer(page);
+    await gateFramesWhileHeld(page);
+    await watchMomentGlow(page, "monarch");
+    await watchGlowClock(page, "monarch");
+    deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+    await expect.poll(async () => (await readGlowWatch(page)).maxBeforeHoldOpacity, {
+      message: "the flash paints on the live badge before the refit", timeout: 10_000,
+    }).toBeGreaterThan(0.2);
+    const hold = await holdViewerSeat(page);
+    await expect.poll(async () => (await readGlowSamples(page)).some(({ held, opacity }) => held && opacity > 0.05), {
+      message: "the running flash paints on the held seat's still picture", timeout: 10_000,
+    }).toBe(true);
+    await releaseHeldFrames(page);
+    await expect(hold, "the refit ends while the flash is still painting").toHaveCount(0);
+    await expect.poll(async () => (await readGlowSamples(page)).some(({ live, opacity }) => live && opacity > 0.05), {
+      message: "the running flash returns to the live badge", timeout: 2_000,
+    }).toBe(true);
+    await expect(page.locator('[data-moment-glow="monarch"]')).toHaveCount(0, { timeout: 10_000 });
+    await page.evaluate(() => {
+      window.__stopGlowSample?.();
+      window.__stopGlowWatch?.();
+    });
+    const samples = await readGlowSamples(page);
+    const first = samples.findIndex(({ opacity }) => opacity > 0.01);
+    const heldAt = samples.findIndex(({ held, opacity }) => held && opacity > 0.05);
+    const liveAfter = samples.findIndex((sample, index) => index > heldAt && sample.live && sample.opacity > 0.05);
+    let last = -1;
+    for (let index = samples.length - 1; index >= 0; index -= 1) {
+      if (samples[index]!.opacity > 0.01) {
+        last = index;
+        break;
+      }
+    }
+    expect(first, JSON.stringify(samples)).toBeGreaterThanOrEqual(0);
+    expect(heldAt, JSON.stringify(samples)).toBeGreaterThan(first);
+    expect(liveAfter, JSON.stringify(samples)).toBeGreaterThan(heldAt);
+    const end = samples[last + 1]?.at ?? samples[last]!.at;
+    const elapsed = end - samples[first]!.at;
+    const timed = samples.filter(({ time }) => time !== null);
+    for (let index = 1; index < timed.length; index += 1) {
+      expect(timed[index]!.time!, `the glow clock never restarts at ${Math.round(timed[index]!.at)} ms`)
+        .toBeGreaterThanOrEqual(timed[index - 1]!.time! - 20);
+    }
+    const rate = timed[0]!.rate ?? 1;
+    const played = (timed.at(-1)!.time! - timed[0]!.time!) / rate;
+    expect(elapsed, `the flash does not extend its clock: ${JSON.stringify({ first, heldAt, liveAfter, last, samples })}`)
+      .toBeLessThanOrEqual(played + 250);
+    expect(elapsed).toBeGreaterThan(1_400);
+    expect(elapsed, JSON.stringify(samples)).toBeLessThan(2_300);
   });
 
   test("the monarch emblem moves in one calm movement, frame by frame", async ({ page }) => {
@@ -932,6 +1101,7 @@ test.describe("the big moments on a desktop board", () => {
     interface Sample {
       time: number;
       cue: boolean;
+      phase: string | null;
       emblem: (Box & { opacity: number }) | null;
       word: (Box & { opacity: number }) | null;
       badge: (Box & { opacity: number }) | null;
@@ -964,6 +1134,7 @@ test.describe("the big moments on a desktop board", () => {
         const badge = plate?.querySelector<HTMLElement>('[data-designation="monarch"]');
         return {
           cue: !!cue,
+          phase: cue?.dataset.momentPhase ?? null,
           emblem: emblem ? { ...boxOf(emblem)!, opacity: round(effectiveOpacity(emblem)) } : null,
           word: word ? { ...boxOf(word)!, opacity: round(effectiveOpacity(word)) } : null,
           badge: badge ? { ...boxOf(badge)!, opacity: round(effectiveOpacity(badge)) } : null,
@@ -1044,14 +1215,37 @@ test.describe("the big moments on a desktop board", () => {
       expect(delta, `grow opacity step at ${growSamples[index]!.time}`).toBeLessThanOrEqual(0.15);
     }
 
-    // Stands completely still: no drop, no squash, and the plate does not bump.
+    // The label holds still without the arriving badge in bar layout, then the phase
+    // bar expands once at the first fold frame and stays settled through landing.
+    const foldStart = samples.findIndex((item) => item.phase === "fold");
+    expect(foldStart, "the fold starts after the label hold").toBeGreaterThan(samples.indexOf(grown));
     const plateAtStart = growStart.plate!;
-    for (const item of samples.slice(first)) {
+    for (const item of samples.slice(first, foldStart)) {
       expect(item.plate, `plate at ${item.time}`).not.toBeNull();
       expect(Math.abs(item.plate!.left - plateAtStart.left), `plate left at ${item.time}`).toBeLessThanOrEqual(0.5);
       expect(Math.abs(item.plate!.top - plateAtStart.top), `plate top at ${item.time}`).toBeLessThanOrEqual(0.5);
       expect(Math.abs(item.plate!.width - plateAtStart.width), `plate width at ${item.time}`).toBeLessThanOrEqual(0.5);
       expect(Math.abs(item.plate!.height - plateAtStart.height), `plate height at ${item.time}`).toBeLessThanOrEqual(0.5);
+    }
+    const plateAtFold = samples[foldStart]!.plate!;
+    expect(plateAtFold.width, "the phase bar expands at the first fold frame").toBeGreaterThan(plateAtStart.width + 0.5);
+    for (const item of samples.slice(foldStart)) {
+      expect(item.plate, `plate at ${item.time}`).not.toBeNull();
+      expect(Math.abs(item.plate!.left - plateAtFold.left), `plate left at ${item.time}`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(item.plate!.top - plateAtFold.top), `plate top at ${item.time}`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(item.plate!.width - plateAtFold.width), `plate width at ${item.time}`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(item.plate!.height - plateAtFold.height), `plate height at ${item.time}`).toBeLessThanOrEqual(0.5);
+    }
+    const foldBadge = samples.slice(foldStart).find((item) => item.badge !== null)?.badge;
+    expect(foldBadge, "the landing badge is laid out at the first fold").toBeDefined();
+    if (foldBadge) {
+      for (const item of samples.slice(foldStart)) {
+        if (!item.badge) continue;
+        expect(Math.abs(item.badge.left - foldBadge.left), `landing badge left at ${item.time}`).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(item.badge.top - foldBadge.top), `landing badge top at ${item.time}`).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(item.badge.width - foldBadge.width), `landing badge width at ${item.time}`).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(item.badge.height - foldBadge.height), `landing badge height at ${item.time}`).toBeLessThanOrEqual(0.5);
+      }
     }
     for (const item of samples.slice(first, samples.indexOf(glideStart))) {
       if (!item.emblem) continue;
@@ -1090,7 +1284,7 @@ test.describe("the big moments on a desktop board", () => {
     expect(Math.abs(arrived.emblem!.height - arrived.badge!.height)).toBeLessThanOrEqual(2);
 
     const committed = samples.findIndex(({ badge }) => badge !== null);
-    expect(committed, "the badge reserves room before the emblem grows").toBeLessThanOrEqual(first);
+    expect(committed, "the badge element exists as a pending slot from commit").toBeLessThanOrEqual(first);
     expect(committed).toBeGreaterThanOrEqual(0);
     for (const item of samples.slice(committed, samples.indexOf(arrived))) {
       expect(item.badge?.opacity, `no painted badge before landing at ${item.time}`).toBe(0);

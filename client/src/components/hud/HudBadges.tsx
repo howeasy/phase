@@ -21,7 +21,8 @@ import type {
   RuleSummaryLine,
   UnboundedFamily,
 } from "../../adapter/types.ts";
-import { usePendingMomentBadge } from "../../animation/momentCues.ts";
+import { useDeferredMomentBadge, usePendingMomentBadge } from "../../animation/momentCues.ts";
+import { useInMomentPhaseBar } from "./momentPhaseBar.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useBoundedLoopRepetitions } from "../../hooks/usePlayerDesignations.ts";
 import {
@@ -110,8 +111,10 @@ export function DesignationArt({
 export function MonarchBadge({ touch, playerId }: BadgeTouchProps & { playerId?: PlayerId }) {
   const { t } = useTranslation("game");
   const pending = usePendingMomentBadge(playerId, "monarch");
+  const inPhaseBar = useInMomentPhaseBar();
+  const deferred = useDeferredMomentBadge(playerId, "monarch", inPhaseBar);
   return (
-    <BadgeTip text={t("badges.monarchTooltip")} touch={touch} pending={pending}>
+    <BadgeTip text={t("badges.monarchTooltip")} touch={touch} pending={pending} deferred={deferred}>
       <span
         role="img"
         data-designation="monarch"
@@ -142,8 +145,10 @@ export function MonarchBadge({ touch, playerId }: BadgeTouchProps & { playerId?:
 export function InitiativeBadge({ touch, playerId }: BadgeTouchProps & { playerId?: PlayerId }) {
   const { t } = useTranslation("game");
   const pending = usePendingMomentBadge(playerId, "initiative");
+  const inPhaseBar = useInMomentPhaseBar();
+  const deferred = useDeferredMomentBadge(playerId, "initiative", inPhaseBar);
   return (
-    <BadgeTip text={t("badges.initiativeTooltip")} touch={touch} pending={pending}>
+    <BadgeTip text={t("badges.initiativeTooltip")} touch={touch} pending={pending} deferred={deferred}>
       <span
         role="img"
         data-designation="initiative"
@@ -572,11 +577,20 @@ const CONDITION_LABEL_KEY = {
  * escapes the badge's own rounded `overflow-hidden` clip. Newline-separated text
  * becomes stacked rows (native `title` line breaks have no inline-HTML analog).
  */
-function BadgeTip({ text, touch, pending, children }: { text: string; pending?: boolean; children: ReactNode } & BadgeTouchProps) {
+function BadgeTip({
+  text, touch, pending, deferred, children,
+}: { text: string; pending?: boolean; deferred?: boolean; children: ReactNode } & BadgeTouchProps) {
   const lines = text.split("\n");
   return (
-    <span data-moment-badge-slot={pending !== undefined ? "" : undefined}
-      className="group relative inline-flex" style={pending ? { pointerEvents: "none" } : undefined}>
+    <span
+      data-moment-badge-slot={pending !== undefined ? "" : undefined}
+      data-moment-bar-deferred={deferred ? "" : undefined}
+      className="group relative inline-flex"
+      style={{
+        ...(pending ? { pointerEvents: "none" } : {}),
+        ...(deferred ? { display: "none" } : {}),
+      }}
+    >
       {children}
       <GameplayTooltip touch={touch} disabled={pending}>
         {lines.length === 1

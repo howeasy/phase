@@ -126,6 +126,10 @@ const STILL_GLOW: Keyframe[] = [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { o
 /** A ring of light for a short cue, including one that waited behind another. */
 function CueGlow({ cue }: { cue: MomentCue }) {
   const [home, setHome] = useState<HTMLElement | null>(null);
+  // The ring's portal target moves from the live badge to a seat's still picture and back
+  // while this cue plays. Keep its elapsed animation time on this cue's glow instance so the
+  // replacement ring continues one clock instead of entering again.
+  const elapsed = useRef(0);
   useLayoutEffect(() => {
     setHome(momentBadge(cue.slot, cue.moment)?.element ?? null);
   }, [cue.slot, cue.moment]);
@@ -135,14 +139,14 @@ function CueGlow({ cue }: { cue: MomentCue }) {
     else if (next !== home) flushSync(() => setHome(next));
   });
   // Stay inside the badge's stacking context even when a picker raises the entire grid.
-  return home && createPortal(<BadgeRing cue={cue} />, home);
+  return home && createPortal(<BadgeRing cue={cue} elapsed={elapsed} />, home);
 }
 
-function BadgeRing({ cue }: { cue: MomentCue }) {
+function BadgeRing({ cue, elapsed }: { cue: MomentCue; elapsed: { current: number } }) {
   const ref = useRef<HTMLSpanElement>(null);
   const reduced = useStillMomentMotion();
   const playback = useCueAnimation(ref, BADGE_GLOW, {
-    duration: CUE_PHASE_MS.glow, easing: "ease-out",
+    duration: CUE_PHASE_MS.glow, easing: "ease-out", resume: elapsed,
     onFinish: () => finishCuePhase(cue.id, "glow"), onCancel: () => cancelCuePhase(cue.id, "glow"),
   });
   useLayoutEffect(() => {

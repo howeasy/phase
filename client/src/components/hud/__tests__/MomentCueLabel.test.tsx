@@ -26,10 +26,12 @@ import { ArchenemyPanel } from "../../board/ArchenemyPanel.tsx";
 import { OpponentSeatHeader } from "../../board/OpponentSeatHeader.tsx";
 import { PlanechasePanel } from "../../board/PlanechasePanel.tsx";
 import { ColumnEdgeHandle } from "../../flexlayout/ColumnEdgeHandle.tsx";
+import { markPictured } from "../../board/seatActivation.ts";
 import { InitiativeBadge, MonarchBadge } from "../HudBadges.tsx";
 import { MomentAnnouncer } from "../MomentAnnouncer.tsx";
 import { OpponentHud } from "../OpponentHud.tsx";
 import { PlayerBar } from "../PlayerBar.tsx";
+import { useMomentPhaseBarLayout } from "../momentPhaseBar.ts";
 import {
   HAND_GAP_PX, HAND_HOVER_ALLOWANCE_PX, boardControlsClear, momentKeepsOut, momentTableKeepsOut,
   momentBadge, momentRestAnchor, momentRouteClears, momentSpot, placeBigMoment, placePhoneSeatMoment, restTargets, seatPlate,
@@ -90,6 +92,7 @@ beforeEach(() => {
     if (drawn) return drawn.split(" ").map(Number);
     if (element.matches("[data-moment-word]")) return [0, 0, 90, 28];
     if (element.matches("[data-test-moment-plate] [data-designation]")) return [220, 8, 24, 24];
+    if (element.matches('[data-testid="bar-more-badges"]')) return [260, 8, 28, 24];
     return [0, 0, 0, 0];
   };
   Element.prototype.getBoundingClientRect = function drawn(this: Element) {
@@ -146,6 +149,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   cancelMomentCues();
+  useMomentPhaseBarLayout.setState({ owners: {}, settled: {}, revision: 0 });
   document.body.replaceChildren();
   const { abandonedSnapshotSeq, presentationCancellationGeneration } = useAnimationStore.getInitialState();
   useAnimationStore.setState({ abandonedSnapshotSeq, presentationCancellationGeneration });
@@ -203,6 +207,19 @@ function Plate({ onTarget, as: Tag = "div" }: { onTarget?: () => void; as?: "div
       <span data-life-total="1" data-box="180 8 30 24">20</span>
       <MonarchBadge playerId={1} touch="toggle" />
     </Tag>
+  );
+}
+
+/** The local slim phase bar with the crown badge as its trailing arrival. */
+function MonarchPhaseBar({ playerId = 1, box = "100 0 300 40" }: { playerId?: number; box?: string }) {
+  const holds = useGameStore((state) => state.gameState?.monarch === playerId);
+  return (
+    <div data-player-hud={playerId} data-box={box}>
+      <PlayerBar playerId={playerId} label="Seat 1" tone="neutral" active={false} underAttack={false}
+        step={{ step: "", phase: undefined, turn: "", tone: "text-slate-300" }} mana={null} nextUp={null}
+        trailing={holds ? <MonarchBadge playerId={playerId} touch="toggle" /> : null}
+      />
+    </div>
   );
 }
 
@@ -999,6 +1016,8 @@ describe("the big emblem", () => {
     const badge = screen.getByRole("img", { name: "Monarch" });
     expect(badge).not.toBeVisible();
     expect(badge.parentElement).toHaveStyle({ pointerEvents: "none" });
+    expect(badge.closest("[data-moment-badge-slot]")).not.toHaveAttribute("data-moment-bar-deferred");
+    expect(badge.closest("[data-moment-badge-slot]")).not.toHaveStyle({ display: "none" });
     fireEvent.pointerMove(badge, { pointerType: "mouse" });
     expect(screen.queryByRole("tooltip")).toBeNull();
     const box = badge.getBoundingClientRect();
@@ -1234,7 +1253,7 @@ describe("badge visibility", () => {
     }
   });
 
-  it.each([false, true])("folds into the reserved +N chip, counting initiative only on landing (existing overflow: %s)", async (overflow) => {
+  it.each([false, true])("defers the arriving initiative out of the +N chip until the first fold, counting it only on landing (existing overflow: %s)", async (overflow) => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(100);
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
       const row = this.querySelector("[data-plate-badges]");
@@ -1259,21 +1278,36 @@ describe("badge visibility", () => {
     commit(before, 1);
     render(<><Bar /><MomentCueLayer /></>);
     commit({ ...before, initiative: 1 }, 2, [{ type: "InitiativeTaken", data: { player_id: 1 } }]);
-    const chip = screen.getByTestId("bar-more-badges");
-    chip.setAttribute("data-box", "260 8 28 24");
-    expect(chip).toHaveAccessibleName(overflow ? "Bar details +1, Monarch, Initiative" : "Bar details, Initiative");
-    if (overflow) expect(chip).toBeVisible();
-    else {
-      expect(chip).not.toBeVisible();
-      fireEvent.click(chip);
-      expect(chip).toHaveAttribute("aria-expanded", "false");
+    const initiative = document.querySelector<HTMLElement>('[data-designation="initiative"]')!;
+    const wrapper = initiative.closest("[data-moment-badge-slot]")!;
+    expect(wrapper).toHaveAttribute("data-moment-bar-deferred");
+    expect(wrapper).toHaveStyle({ display: "none" });
+    expect(initiative).toHaveAttribute("data-moment-pending");
+    const labelChip = screen.queryByTestId("bar-more-badges");
+    if (overflow) {
+      expect(labelChip).toBeVisible();
+      expect(labelChip).toHaveTextContent("+1");
+      expect(labelChip).toHaveAccessibleName("Bar details +1, Monarch");
+      expect(labelChip).not.toHaveAttribute("data-moment-landing");
+      expect(labelChip?.querySelector(".invisible")).toBeNull();
+    } else {
+      expect(labelChip).toBeNull();
     }
-    expect(momentSpot(1, "initiative")).toEqual({ x: 274, y: 20, size: 24 });
     settle();
     await act(async () => { animationOn(label())!.finish(); });
+    const chip = screen.getByTestId("bar-more-badges");
+    chip.setAttribute("data-box", "260 8 28 24");
+    expect(wrapper).not.toHaveAttribute("data-moment-bar-deferred");
+    expect(wrapper).not.toHaveStyle({ display: "none" });
+    expect(initiative).toHaveAttribute("data-moment-pending");
+    expect(chip).toHaveAttribute("data-moment-landing", "initiative");
+    expect(chip).toHaveAccessibleName(overflow ? "Bar details +1, Monarch, Initiative" : "Bar details, Initiative");
+    expect(chip.querySelector(".invisible")?.textContent).toBe(overflow ? "+2" : "+1");
+    expect(chip).toHaveTextContent(overflow ? "+1" : "+0");
+    if (!overflow) expect(chip).not.toBeVisible();
     const glide = animationOn(emblem())!;
     expect(glide.frames[0]?.transform).toBeDefined();
-    expect(chip).toHaveAccessibleName(overflow ? "Bar details +1, Monarch, Initiative" : "Bar details, Initiative");
+    expect(momentSpot(1, "initiative")).toEqual({ x: 274, y: 20, size: 24 });
 
     await act(async () => { glide.finish(); });
     expect(emblem()).not.toBeVisible();
@@ -1283,6 +1317,141 @@ describe("badge visibility", () => {
     fireEvent.click(chip);
     expect(chip).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("defers a local phase bar badge through the label hold, admits it at the first fold, and reveals it only on arrival", async () => {
+    const { playerNames } = useMultiplayerStore.getState();
+    useMultiplayerStore.setState({ playerNames: new Map([[1, "Ada"]]) });
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    try {
+      render(<><MonarchPhaseBar /><MomentAnnouncer /><MomentCueLayer /></>);
+      commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+      expect(screen.getByRole("status")).toHaveTextContent("Ada is now the monarch.");
+      const badge = document.querySelector<HTMLElement>('[data-designation="monarch"]')!;
+      const wrapper = badge.closest<HTMLElement>("[data-moment-badge-slot]")!;
+      expect(wrapper).toHaveAttribute("data-moment-bar-deferred");
+      expect(wrapper).toHaveStyle({ display: "none", pointerEvents: "none" });
+      expect(badge).toHaveAttribute("data-moment-pending", "");
+      expect(badge.style.opacity).toBe("0");
+      fireEvent.pointerMove(badge, { pointerType: "mouse" });
+      expect(screen.queryByRole("tooltip")).toBeNull();
+
+      settle();
+      expect(label()).toHaveAttribute("data-moment-phase", "label");
+      expect(wrapper).toHaveAttribute("data-moment-bar-deferred");
+      expect(wrapper).toHaveStyle({ display: "none" });
+      move('[data-player-hud="1"] [data-designation="monarch"]', "220 8 24 24");
+
+      await act(async () => { animationOn(label())!.finish(); });
+      expect(label()).toHaveAttribute("data-moment-phase", "fold");
+      expect(wrapper).not.toHaveAttribute("data-moment-bar-deferred");
+      expect(wrapper).not.toHaveStyle({ display: "none" });
+      expect(badge).toHaveAttribute("data-moment-pending", "");
+      expect(badge.style.opacity).toBe("0");
+      const glide = animationOn(emblem())!;
+      const rest = momentRestTarget(1)!;
+      expect(glide.frames.at(-1)!.transform)
+        .toBe(`translate(${232 - rest.x}px, ${20 - rest.y}px) scale(${24 / rest.size})`);
+      fireEvent.pointerMove(badge, { pointerType: "mouse" });
+      expect(screen.queryByRole("tooltip")).toBeNull();
+
+      await act(async () => { glide.finish(); });
+      expect(badge).not.toHaveAttribute("data-moment-pending");
+      expect(badge).toBeVisible();
+      expect(wrapper).not.toHaveStyle({ pointerEvents: "none" });
+      fireEvent.pointerMove(badge, { pointerType: "mouse" });
+      expect(screen.getByRole("tooltip")).toBeVisible();
+    } finally {
+      useMultiplayerStore.setState({ playerNames });
+    }
+  });
+
+  it("does not treat the deferred label slot as blocked, then reveals the badge when the fold route is blocked", async () => {
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    render(<><MonarchPhaseBar /><MomentCueLayer /></>);
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    move('[data-player-hud="1"] [data-designation="monarch"]', "220 8 24 24");
+    settle();
+    const badge = document.querySelector<HTMLElement>('[data-designation="monarch"]')!;
+    const wrapper = badge.closest<HTMLElement>("[data-moment-badge-slot]")!;
+    expect(wrapper).toHaveAttribute("data-moment-bar-deferred");
+    const rest = momentRestTarget(1)!;
+    const middleX = (rest.x + 232) / 2;
+    const middleY = (rest.y + 20) / 2;
+    el(`<div data-moment-obstacle data-box="${middleX - 16} ${middleY - 12} 32 24"></div>`);
+    await act(async () => { animationOn(label())!.finish(); });
+    expect(label()).toHaveAttribute("data-moment-phase", "fold");
+    expect(wrapper).not.toHaveAttribute("data-moment-bar-deferred");
+    expect(badge).not.toHaveAttribute("data-moment-pending");
+    expect(badge).toBeVisible();
+    expect(animationOn(emblem())?.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+  });
+
+  it("keeps the measured phase bar target locked until arrival and falls back when the badge moves", async () => {
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    render(<><MonarchPhaseBar /><MomentCueLayer /></>);
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    move('[data-player-hud="1"] [data-designation="monarch"]', "220 8 24 24");
+    settle();
+    await act(async () => { animationOn(label())!.finish(); });
+    const glide = animationOn(emblem())!;
+    expect(glide.frames[0]).toHaveProperty("transform");
+    move('[data-player-hud="1"] [data-designation="monarch"]', "260 8 24 24");
+    drawFrame();
+    expect(emblem()).toBeNull();
+    expect(label()).toBeNull();
+    expect(screen.getByRole("img", { name: "Monarch" })).toBeVisible();
+  });
+
+  it.each(["interrupted", "cancelled"] as const)("releases the deferred phase bar badge when the label is %s", async (reason) => {
+    useGameStore.setState({ gameMode: "local" });
+    const before = gameStateFactory.withPlayers(0, 1).build();
+    commit(before, 1);
+    render(<><MonarchPhaseBar /><MomentCueLayer /></>);
+    commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    settle();
+    const badge = document.querySelector<HTMLElement>('[data-designation="monarch"]')!;
+    const wrapper = badge.closest<HTMLElement>("[data-moment-badge-slot]")!;
+    expect(wrapper).toHaveAttribute("data-moment-bar-deferred");
+    act(() => {
+      if (reason === "interrupted") {
+        useGameStore.setState({ waitingFor: {
+          type: "DeclareAttackers", data: { player: 0, valid_attacker_ids: [7] },
+        } });
+      } else {
+        cancelMomentCues();
+      }
+    });
+    expect(wrapper).not.toHaveAttribute("data-moment-bar-deferred");
+    expect(wrapper).not.toHaveStyle({ display: "none" });
+    expect(badge).not.toHaveAttribute("data-moment-pending");
+    expect(badge).toBeVisible();
+  });
+
+  it.each(["instant", "no WAAPI", "reduced", "minimal", "offboard"] as const)(
+    "never defers a local phase bar badge behind unavailable flight: %s", (mode) => {
+      const before = gameStateFactory.withPlayers(0, 1).build();
+      commit(before, 1);
+      if (mode === "instant") usePreferencesStore.setState({ animationSpeedMultiplier: 0 });
+      if (mode === "reduced") reduced = true;
+      if (mode === "minimal") usePreferencesStore.setState({ vfxQuality: "minimal" });
+      if (mode === "no WAAPI") {
+        Object.defineProperty(HTMLElement.prototype, "animate", { value: undefined, configurable: true, writable: true });
+      }
+      if (mode === "offboard") delete document.body.dataset.boardGrid;
+      render(<><MonarchPhaseBar /><MomentCueLayer /></>);
+      commit({ ...before, monarch: 1 }, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+      settle();
+      const badge = screen.getByRole("img", { name: "Monarch", hidden: true });
+      const wrapper = badge.closest<HTMLElement>("[data-moment-badge-slot]")!;
+      expect(wrapper).not.toHaveAttribute("data-moment-bar-deferred");
+      expect(wrapper).not.toHaveStyle({ display: "none" });
+      expect(badge).not.toHaveAttribute("data-moment-pending");
+      expect(badge).toBeVisible();
+    },
+  );
 
   it.each(["on", "reduced", "off"] as const)("announces committed holders with motion %s, without waiting for the visual queue", (motion) => {
     const { playerNames } = useMultiplayerStore.getState();
@@ -1799,6 +1968,53 @@ describe("a travelling cue", () => {
     expect(label()).toBeNull();
     await act(async () => { animationOn(glow)!.finish(); });
     expect(glow.isConnected).toBe(false);
+  });
+
+  it("continues the same glow clock across a still seat picture and back onto the live badge", async () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    const live = screen.getByRole("img", { name: "Monarch" });
+    live.setAttribute("data-box", "220 8 24 24");
+    show({ phase: "glow", badgeOnly: true });
+    const firstGlow = document.querySelector<HTMLElement>("[data-moment-glow='monarch']");
+    expect(firstGlow?.parentElement).toBe(live);
+    const first = animationOn(firstGlow)!;
+    first.currentTime = 300;
+
+    // The seat's hold paints a still copy of the live content; the ring moves into the pictured badge.
+    const seat = live.closest<HTMLElement>('[data-player-hud="1"]')!;
+    const picture = document.createElement("div");
+    picture.setAttribute("data-seat-hold", "");
+    const copy = seat.cloneNode(true) as HTMLElement;
+    const copyBadge = copy.querySelector<HTMLElement>('[data-designation="monarch"]')!;
+    copyBadge.setAttribute("data-box", "320 8 24 24");
+    picture.append(copy);
+    markPictured(copy, seat);
+    markPictured(copyBadge, live);
+    document.body.append(picture);
+    live.setAttribute("data-box", "0 0 0 0");
+    settle();
+    const stillGlow = document.querySelector<HTMLElement>("[data-moment-glow='monarch']");
+    expect(stillGlow?.parentElement).toBe(copyBadge);
+    const stillAnimation = animationOn(stillGlow)!;
+    expect(stillAnimation.currentTime).toBe(300);
+
+    // Returning to the live badge keeps the same clock, including a rate change made while covered.
+    stillAnimation.currentTime = 520;
+    act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 2 }));
+    expect(stillAnimation.playbackRate).toBe(0.5);
+    picture.remove();
+    live.setAttribute("data-box", "220 8 24 24");
+    settle();
+    const liveGlow = document.querySelector<HTMLElement>("[data-moment-glow='monarch']");
+    expect(liveGlow?.parentElement).toBe(live);
+    const resumed = animationOn(liveGlow)!;
+    expect(resumed.currentTime).toBe(520);
+    expect(resumed.playbackRate).toBe(0.5);
+
+    // The resumed ring finishes the cue exactly once.
+    await act(async () => { resumed.finish(); });
+    expect(useMomentCues.getState().cues).toEqual([]);
+    expect(document.querySelector("[data-moment-glow]")).toBeNull();
   });
 });
 
