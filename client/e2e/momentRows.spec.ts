@@ -12,6 +12,7 @@ import {
   expectationOf, MOMENT_ART, MOMENT_ART_URLS, MOMENT_ROWS as ROWS, MOMENT_SCENES, PHONE_OPPONENT_SCENES,
   type MomentExpectation, type MomentScene, type TableRow,
 } from "./momentScenes";
+import { openOnlineFixture } from "./onlineGameFixture";
 import { openSave, savedGame } from "./phoneLayoutState";
 
 // The slowest pace the app offers: the label, fold and glow last twice as long, so frames land on every part.
@@ -569,6 +570,96 @@ test("arrival sampling records the visible emblem and word independently", async
     { cue: 39, card: 46, surface: "emblem", overlaps: true },
     { cue: 39, card: 46, surface: "word", overlaps: true },
   ]);
+});
+
+test("a docked log keeps a right-edge desktop cue's emblem and word inside the board column", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const base = boardState({ seats: 4, creatures: [] });
+  const state: Record<string, unknown> = {
+    ...base,
+    monarch: null,
+    initiative: null,
+    objects: {},
+    battlefield: [],
+    stack: [],
+    players: (base.players as Record<string, unknown>[]).map((player) => ({
+      ...player, hand: [], library: [], graveyard: [],
+    })),
+  };
+  const { deliver } = await openOnlineFixture(page, state, {
+    database: bigMomentCards,
+    playerCount: 4,
+    preferences: {
+      animationSpeedMultiplier: 2, logPanelLastChoice: "open", multiplayerBoardLayout: "focused",
+      opponentHudDensity: "compact", dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true,
+    },
+  });
+  await expect(page.locator("[data-opponent-strip] button[data-player-hud]")).toHaveCount(3, { timeout: 30_000 });
+  await expect.poll(() => page.evaluate(() => {
+    const column = document.querySelector("[data-game-board-column]")?.getBoundingClientRect();
+    return column ? Math.round(window.innerWidth - column.right) : 0;
+  })).toBeGreaterThanOrEqual(300);
+  const staged = await page.evaluate(() => {
+    const column = document.querySelector("[data-game-board-column]")!.getBoundingClientRect();
+    const tab = document.querySelector<HTMLElement>('[data-opponent-strip] button[data-player-hud="3"]')!;
+    tab.style.flex = "0 0 120px";
+    tab.style.width = "120px";
+    tab.style.maxWidth = "120px";
+    tab.style.minWidth = "0";
+    const before = tab.getBoundingClientRect();
+    tab.style.translate = `${column.right - 2 - before.right}px 0px`;
+    const moved = tab.getBoundingClientRect();
+    return { columnRight: column.right, innerWidth: window.innerWidth, tabLeft: moved.left, tabRight: moved.right };
+  });
+  expect(staged.columnRight, "the open log docks beside the board").toBeLessThan(staged.innerWidth - 300);
+  expect(staged.tabLeft, "the staged seat sits inside the board").toBeGreaterThan(0);
+  expect(staged.tabRight).toBeLessThanOrEqual(staged.columnRight + 0.5);
+
+  deliver({ ...state, monarch: 3 }, [{ type: "MonarchChanged", data: { player_id: 3 } }]);
+  const badge = page.locator('button[data-player-hud="3"] [data-designation="monarch"]');
+  await expect(badge).toHaveCount(1);
+  const badgeBox = await badge.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    return { left: rect.left, right: rect.right };
+  });
+  expect(badgeBox.right).toBeLessThanOrEqual(staged.columnRight + 0.5);
+  expect(staged.columnRight - badgeBox.right, "the seat badge sits near the column's right edge").toBeLessThan(40);
+
+  const snapshot = () => page.evaluate(() => {
+    const board = document.querySelector("[data-game-board-column]")!.getBoundingClientRect();
+    const cue = document.querySelector<HTMLElement>('[data-moment-cue="monarch"][data-form="big"]');
+    const emblem = cue?.querySelector<HTMLElement>("[data-moment-emblem]");
+    const word = cue?.querySelector<HTMLElement>("[data-moment-word]");
+    if (!cue || !emblem || !word) return null;
+    const opacity = (node: Element) => {
+      let value = 1;
+      for (let current: Element | null = node; current; current = current.parentElement) {
+        const style = getComputedStyle(current);
+        if (style.display === "none" || style.visibility === "hidden") return 0;
+        value *= Number(style.opacity);
+      }
+      return value;
+    };
+    const box = (node: Element) => {
+      const rect = node.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    };
+    return {
+      column: { left: board.left, right: board.right },
+      emblem: { ...box(emblem), opacity: opacity(emblem) },
+      word: { ...box(word), opacity: opacity(word), text: (word.textContent ?? "").trim() },
+    };
+  });
+  await expect.poll(async () => {
+    const seen = await snapshot();
+    return seen && seen.emblem.opacity >= 0.99 && seen.word.opacity >= 0.9 ? seen : null;
+  }, { message: "the full cue reaches its hold beside the docked log", timeout: 10_000 }).not.toBeNull();
+  const cue = (await snapshot())!;
+  expect(cue.word.text).toBe("Monarch");
+  for (const ink of [cue.emblem, cue.word]) {
+    expect(ink.left, "inside the board column's left paint edge").toBeGreaterThanOrEqual(cue.column.left - 0.5);
+    expect(ink.right, "inside the board column's right paint edge").toBeLessThanOrEqual(cue.column.right + 0.5);
+  }
 });
 
 test("every row of the moment table has a scene", () => {

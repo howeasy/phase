@@ -149,6 +149,30 @@ describe("useFitSeatZoom", () => {
     expect(seen).toEqual(["pointerdown", "pointerup", "click"]);
   });
 
+  it("leaves a running moment ring out of the still picture and keeps it on the live badge", async () => {
+    const seat = (
+      <Seat strayLand>
+        <button type="button">Grizzly Bears</button>
+        <span data-moment-badge-slot="">
+          <span role="img" aria-label="Monarch" data-designation="monarch">
+            <span data-moment-overlay="" data-moment-glow="monarch" aria-hidden style={{ boxShadow: "inset 0 0 6px 2px #fbbf24" }} />
+          </span>
+        </span>
+      </Seat>
+    );
+    const { container } = render(seat);
+    await pass(5000);
+    container.querySelector('[data-battlefield-row="lands"]')!.setAttribute("data-expanded-groups", "1");
+    await pass(910);
+    const hold = container.querySelector<HTMLElement>("[data-seat-hold]")!;
+    expect(hold).not.toBeNull();
+    const badge = hold.querySelector('[aria-label="Monarch"]')!;
+    expect(badge).not.toBeNull();
+    expect([...badge.querySelectorAll<HTMLElement>("*")].filter((node) => node.style.boxShadow.includes("inset"))).toEqual([]);
+    expect(hold.querySelector("[data-moment-glow], [data-moment-overlay]")).toBeNull();
+    expect(container.querySelector('[data-seat-held] [data-moment-glow="monarch"]')).not.toBeNull();
+  });
+
   it("keeps a held press when fitting is switched off and back on", async () => {
     const { getByTestId, rerender } = render(<Seat strayLand={false} enabled />);
     await pass(5000);

@@ -6,12 +6,193 @@ import { MOMENT_SCENES, type MomentScene } from "./momentScenes";
 import { openOnlineFixture } from "./onlineGameFixture";
 import { openSave } from "./phoneLayoutState";
 
+interface GlowWatch {
+  beforeHold: boolean;
+  maxBeforeHoldOpacity: number;
+  inHold: boolean;
+  maxHoldOpacity: number;
+}
+
+interface StillSeat {
+  hold: boolean;
+  badge: boolean;
+  residue: number;
+  overlays: number;
+  rings: number;
+  cues: number;
+}
+
 declare global {
   interface Window {
     __filmStart?: () => void;
     __filmAdvance?: (deltaMs: number) => void;
+    __seatHoldGate?: { release: () => void };
+    __glowWatch?: GlowWatch;
+    __stopGlowWatch?: () => void;
   }
 }
+
+const hasCoreType = (object: Record<string, unknown>, core: string): boolean => {
+  const cardTypes = object.card_types;
+  if (!cardTypes || typeof cardTypes !== "object" || !("core_types" in cardTypes)) return false;
+  const coreTypes = cardTypes.core_types;
+  return Array.isArray(coreTypes) && coreTypes.includes(core);
+};
+
+/** A split board whose viewer seat needs a smaller fit zoom, with the viewer already holding the crown. */
+function crowdedViewerState(): Record<string, unknown> {
+  const base = boardState({ seats: 3, stack: [0, "court of cunning"] });
+  const boardObjects = base.objects;
+  if (!boardObjects || typeof boardObjects !== "object" || Array.isArray(boardObjects)) {
+    throw new Error("the staged board has no objects map");
+  }
+  const objects = { ...boardObjects as Record<string, Record<string, unknown>> };
+  const battlefield = [...(base.battlefield as number[])];
+  const seatCards = Object.values(objects).filter((object) => object.owner === 0 && object.zone === "Battlefield");
+  const land = seatCards.find((object) => hasCoreType(object, "Land"));
+  const creature = seatCards.find((object) => hasCoreType(object, "Creature"));
+  const support = Object.values(objects).find((object) => object.zone === "Stack");
+  if (!land || !creature || !support) throw new Error("the staged viewer seat needs a land, a creature and a support card");
+  let nextId = 700;
+  for (let i = 0; i < 3; i += 1) {
+    const id = nextId++;
+    objects[String(id)] = { ...land, id, card_id: id, counters: { charge: i + 1 }, tapped: false };
+    battlefield.push(id);
+  }
+  for (let i = 0; i < 2; i += 1) {
+    const id = nextId++;
+    objects[String(id)] = { ...creature, id, card_id: id, counters: { charge: 100 + i }, tapped: false };
+    battlefield.push(id);
+  }
+  for (let i = 0; i < 4; i += 1) {
+    const id = nextId++;
+    objects[String(id)] = { ...support, id, card_id: id, owner: 0, controller: 0, zone: "Battlefield", counters: { charge: i + 1 }, tapped: false };
+    battlefield.push(id);
+  }
+  return { ...base, objects, battlefield, stack: [], next_object_id: nextId + 10, monarch: 0 };
+}
+
+async function openCrowdedViewer(page: Page) {
+  // Below the slim-bar breakpoint, the viewer's stacked HUD sits inside the fitted seat subtree.
+  await page.setViewportSize({ width: 900, height: 800 });
+  const state = crowdedViewerState();
+  const opened = await openOnlineFixture(page, state, {
+    database: bigMomentCards, playerCount: 3,
+    preferences: {
+      animationSpeedMultiplier: 2, multiplayerBoardLayout: "split", battlefieldCardDisplay: "full_card", cardSize: "large",
+      dismissedFlowHelpNudge: true, dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true,
+    },
+  });
+  const seat = page.getByTestId("player-area-0");
+  await expect(seat).toBeVisible({ timeout: 30_000 });
+  const seatZoom = () => seat.evaluate((area) => Number(area.querySelector<HTMLElement>(":scope > [style*='zoom']")?.style.zoom) || 1);
+  await expect.poll(seatZoom, { message: "the crowded viewer seat fits smaller than full size" }).toBeLessThan(0.95);
+  return { ...opened, state };
+}
+
+/** Queues every animation frame once the seat's still picture exists, so the real fit hold stays up until released. */
+async function gateFramesWhileHeld(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const realRequest = window.requestAnimationFrame.bind(window);
+    const realCancel = window.cancelAnimationFrame.bind(window);
+    const waiting = new Map<number, FrameRequestCallback>();
+    let next = -1;
+    const gate = {
+      release() {
+        window.requestAnimationFrame = realRequest;
+        window.cancelAnimationFrame = realCancel;
+        const queued = Array.from(waiting.values());
+        waiting.clear();
+        for (const callback of queued) realRequest(callback);
+      },
+    };
+    window.__seatHoldGate = gate;
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) => {
+      if (document.querySelector("[data-seat-hold]")) {
+        const id = next--;
+        waiting.set(id, callback);
+        return id;
+      }
+      return realRequest(callback);
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((id: number) => {
+      if (waiting.delete(id)) return;
+      realCancel(id);
+    }) as typeof window.cancelAnimationFrame;
+  });
+}
+
+async function releaseHeldFrames(page: Page): Promise<void> {
+  await page.evaluate(() => window.__seatHoldGate?.release());
+}
+
+async function watchMomentGlow(page: Page, moment: string): Promise<void> {
+  await page.evaluate((moment) => {
+    const watched: GlowWatch = { beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0 };
+    window.__glowWatch = watched;
+    const opacityOf = (node: Element) => {
+      let value = 1;
+      for (let current: Element | null = node; current; current = current.parentElement) {
+        const style = getComputedStyle(current);
+        if (style.display === "none" || style.visibility === "hidden") return 0;
+        value *= Number(style.opacity);
+      }
+      return value;
+    };
+    const timer = window.setInterval(() => {
+      const ring = document.querySelector<HTMLElement>(`[data-moment-glow="${moment}"]`);
+      if (!ring) return;
+      const opacity = opacityOf(ring);
+      if (document.querySelector("[data-seat-hold]")) {
+        watched.inHold = true;
+        watched.maxHoldOpacity = Math.max(watched.maxHoldOpacity, opacity);
+      } else {
+        watched.beforeHold = true;
+        watched.maxBeforeHoldOpacity = Math.max(watched.maxBeforeHoldOpacity, opacity);
+      }
+    }, 8);
+    window.__stopGlowWatch = () => window.clearInterval(timer);
+  }, moment);
+}
+
+const readGlowWatch = (page: Page) => page.evaluate((): GlowWatch => window.__glowWatch ?? {
+  beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0,
+});
+
+const readStillSeat = (page: Page) => page.evaluate((): StillSeat => {
+  const hold = document.querySelector<HTMLElement>("[data-seat-hold]");
+  const badge = hold?.querySelector<HTMLElement>('[role="img"][aria-label="Monarch"], [aria-label="Monarch"]') ?? null;
+  const residue = badge
+    ? Array.from(badge.querySelectorAll<HTMLElement>("*")).filter((node) => /inset/.test(getComputedStyle(node).boxShadow)).length
+    : 0;
+  return {
+    hold: hold !== null,
+    badge: badge !== null,
+    residue,
+    overlays: hold?.querySelectorAll("[data-moment-glow], [data-moment-overlay]").length ?? 0,
+    rings: document.querySelectorAll('[data-moment-glow="monarch"]').length,
+    cues: document.querySelectorAll('[data-moment-cue="monarch"], [data-moment-flight="monarch"]').length,
+  };
+});
+
+async function holdViewerSeat(page: Page) {
+  await page.setViewportSize({ width: 890, height: 800 });
+  const hold = page.locator('[data-testid="player-area-0"] > [data-seat-hold]');
+  await expect(hold).toHaveCount(1, { timeout: 15_000 });
+  await expect(hold.locator('[aria-label="Monarch"]')).toBeVisible();
+  return hold;
+}
+
+async function queueGroupExpand(page: Page): Promise<void> {
+  const button = page.locator('[data-testid="player-area-0"] > [data-seat-hold] button[aria-label="Expand Grizzly Bears group"]');
+  await expect(button).toBeVisible();
+  const box = await button.boundingBox();
+  expect(box, "the still seat draws its group control").not.toBeNull();
+  if (!box) return;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+const liveCollapsedGroup = '[data-testid="player-area-0"] > [data-tap-through] button[aria-label="Collapse Grizzly Bears group"]';
 
 test.describe("touch during a transfer", () => {
   test.use({ viewport: { width: 1280, height: 720 }, hasTouch: true, isMobile: false, deviceScaleFactor: 1 });
@@ -220,6 +401,59 @@ test.describe("the big moments on a desktop board", () => {
     await expect.poll(async () => Math.abs(((await badge.boundingBox())?.x ?? oldBox.x) - oldBox.x)).toBeGreaterThan(8);
     await expect(badge).toHaveCSS("opacity", "1");
     await expect(emblem).toHaveCount(0);
+  });
+
+  test("a crown flash admitted during a real seat refit paints on its still picture, finishes without ink, and keeps its queued tap", async ({ page }) => {
+    const { deliver, state } = await openCrowdedViewer(page);
+    await gateFramesWhileHeld(page);
+    const hold = await holdViewerSeat(page);
+    await watchMomentGlow(page, "monarch");
+    deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+    await expect.poll(async () => {
+      const watched = await readGlowWatch(page);
+      return watched.inHold ? watched.maxHoldOpacity : 0;
+    }, { message: "the ring paints on the held seat's still picture", timeout: 10_000 }).toBeGreaterThan(0.3);
+    await expect.poll(() => page.evaluate(() =>
+      document.querySelectorAll('[data-moment-glow="monarch"], [data-moment-cue="monarch"], [data-moment-flight="monarch"]').length), {
+      message: "the flash finishes while the seat is still held", timeout: 10_000,
+    }).toBe(0);
+    expect(await readStillSeat(page), "no transient ring ink is left on the still picture").toEqual({
+      hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
+    });
+    await queueGroupExpand(page);
+    await expect(page.locator(liveCollapsedGroup)).toHaveCount(0);
+    await releaseHeldFrames(page);
+    await expect(page.locator(liveCollapsedGroup)).toHaveCount(1);
+    await expect(hold, "the refit ends after its queued tap is replayed").toHaveCount(0);
+    await page.evaluate(() => window.__stopGlowWatch?.());
+  });
+
+  test("a crown flash already painting when a real seat refit starts moves onto its still picture, finishes without ink, and keeps its queued tap", async ({ page }) => {
+    const { deliver, state } = await openCrowdedViewer(page);
+    await gateFramesWhileHeld(page);
+    await watchMomentGlow(page, "monarch");
+    deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+    await expect.poll(async () => (await readGlowWatch(page)).maxBeforeHoldOpacity, {
+      message: "the flash paints on the live badge before the refit", timeout: 10_000,
+    }).toBeGreaterThan(0.2);
+    const hold = await holdViewerSeat(page);
+    await expect.poll(async () => {
+      const watched = await readGlowWatch(page);
+      return watched.inHold ? watched.maxHoldOpacity : 0;
+    }, { message: "the running ring is visible on the held seat's still picture", timeout: 10_000 }).toBeGreaterThan(0.3);
+    await expect.poll(() => page.evaluate(() =>
+      document.querySelectorAll('[data-moment-glow="monarch"], [data-moment-cue="monarch"], [data-moment-flight="monarch"]').length), {
+      message: "the flash finishes while the seat is still held", timeout: 10_000,
+    }).toBe(0);
+    expect(await readStillSeat(page), "no transient ring ink is left on the still picture").toEqual({
+      hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
+    });
+    await queueGroupExpand(page);
+    await expect(page.locator(liveCollapsedGroup)).toHaveCount(0);
+    await releaseHeldFrames(page);
+    await expect(page.locator(liveCollapsedGroup)).toHaveCount(1);
+    await expect(hold, "the refit ends after its queued tap is replayed").toHaveCount(0);
+    await page.evaluate(() => window.__stopGlowWatch?.());
   });
 
   test("the monarch emblem moves in one calm movement, frame by frame", async ({ page }) => {

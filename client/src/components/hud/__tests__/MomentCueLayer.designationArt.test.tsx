@@ -1,7 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
-import { preloadDesignationArt } from "../../../hooks/useDesignationTokenArt.ts";
+import { loadedDesignationArt, preloadDesignationArt } from "../../../hooks/useDesignationTokenArt.ts";
 import * as scryfall from "../../../services/scryfall.ts";
 import { useConnectivityStore } from "../../../stores/connectivityStore.ts";
 import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
@@ -64,6 +64,66 @@ it("requests no picture when Offline Mode is switched on while the lookup runs",
     expect(requestImage).not.toHaveBeenCalled();
   } finally {
     useConnectivityStore.setState({ forcedOffline });
+    vi.unstubAllGlobals();
+  }
+});
+
+it("loads a designation picture again after its first attempt failed", async () => {
+  const radiation = "https://img.example/radiation.jpg";
+  vi.mocked(scryfall.fetchLocalTokenImageUrl).mockResolvedValue(radiation);
+  let attempts = 0;
+  class ImageAttempt {
+    complete = false;
+    naturalWidth = 0;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    private source = "";
+    private readonly attempt = ++attempts;
+    private readonly listeners = new Map<string, Set<() => void>>();
+    get src() { return this.source; }
+    set src(url: string) {
+      this.source = url;
+      queueMicrotask(() => {
+        this.complete = true;
+        this.naturalWidth = this.attempt === 1 ? 0 : 1;
+        const event = this.attempt === 1 ? "error" : "load";
+        if (event === "error") this.onerror?.();
+        else this.onload?.();
+        for (const listener of this.listeners.get(event) ?? []) listener();
+      });
+    }
+    addEventListener(type: string, listener: () => void) {
+      const set = this.listeners.get(type) ?? new Set();
+      set.add(listener);
+      this.listeners.set(type, set);
+    }
+    removeEventListener(type: string, listener: () => void) {
+      this.listeners.get(type)?.delete(listener);
+    }
+    decode() {
+      return this.attempt === 1 ? Promise.reject(new Error("decode failed")) : Promise.resolve();
+    }
+  }
+  const { browserOnline, forcedOffline } = useConnectivityStore.getState();
+  useConnectivityStore.setState({ browserOnline: true, forcedOffline: false });
+  vi.stubGlobal("Image", ImageAttempt);
+  const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  try {
+    await act(async () => {
+      preloadDesignationArt(["radiation"]);
+      await settle();
+    });
+    expect(attempts).toBe(1);
+    expect(loadedDesignationArt("radiation")).toBeNull();
+
+    await act(async () => {
+      preloadDesignationArt(["radiation"]);
+      await settle();
+    });
+    expect(attempts).toBe(2);
+    expect(loadedDesignationArt("radiation")).toBe(radiation);
+  } finally {
+    useConnectivityStore.setState({ browserOnline, forcedOffline });
     vi.unstubAllGlobals();
   }
 });
