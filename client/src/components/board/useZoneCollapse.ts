@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
@@ -39,11 +39,14 @@ export interface ZoneCollapseDecision {
  * caller that also needs to know whether a zone paints inline cards (e.g. the
  * seat fit's support-sizing key) owns this hook and passes its returned
  * decision down to the row, so rendering and refit read the same history.
+ * For a lifted caller, rowKey tracks which row subtree is mounted (null
+ * when absent). Row-local callers keep the default for their whole mount.
  */
 export function useZoneCollapse(
   zone: "lands" | "support" | "creatures",
   groupCount: number,
   splitOverview: boolean,
+  rowKey: string | null = "mounted",
 ): ZoneCollapseDecision {
   const isMobile = useIsMobile();
   const isCompactHeight = useIsCompactHeight();
@@ -66,22 +69,22 @@ export function useZoneCollapse(
   // re-expands only after the count falls back under the bound by
   // COLLAPSE_HYSTERESIS_GROUPS. A bound change itself (resize, viewport)
   // re-decides from scratch — those are deliberate, not jitter.
-  const collapsedRef = useRef(false);
-  const prevThresholdRef = useRef<number | null>(null);
-  const thresholdChanged =
-    prevThresholdRef.current === null || prevThresholdRef.current !== threshold;
-  prevThresholdRef.current = threshold;
-  if (collapseMode === "on") {
-    collapsedRef.current = true;
-  } else if (collapseMode === "off") {
-    collapsedRef.current = false;
-  } else {
-    collapsedRef.current = exceedsWithHysteresis(
-      collapsedRef.current,
+  const history = useRef<{ rowKey: string; threshold: number; collapsed: boolean } | null>(null);
+  const last = history.current;
+  const previous = last?.rowKey === rowKey ? last : null;
+  const collapsed = rowKey !== null && (
+    collapseMode === "on" ||
+    (collapseMode === "auto" && exceedsWithHysteresis(
+      previous?.collapsed ?? false,
       groupCount,
       threshold,
-      thresholdChanged,
-    );
-  }
-  return { threshold, collapsed: zone !== "creatures" && collapsedRef.current };
+      previous?.threshold !== threshold,
+    ))
+  );
+  // Only a committed row can carry history. An absent commit clears it rather
+  // than letting group counts or preference changes seed an unmounted row.
+  useLayoutEffect(() => {
+    history.current = rowKey === null ? null : { rowKey, threshold, collapsed };
+  }, [rowKey, threshold, collapsed]);
+  return { threshold, collapsed: zone !== "creatures" && collapsed };
 }

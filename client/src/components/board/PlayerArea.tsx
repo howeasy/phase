@@ -457,11 +457,22 @@ export function PlayerArea({
     () => [...(battlefieldView?.support ?? []), ...(battlefieldView?.planeswalkers ?? [])],
     [battlefieldView?.support, battlefieldView?.planeswalkers],
   );
-  // Support's base size is only painted by inline cards; an empty or collapsed
-  // support cell paints no card at all, so a pointer-only base change must not
-  // make the seat try full size again. This decision is passed to the support
-  // row so its rendering and the quiet key share one hysteresis history.
-  const supportCollapse = useZoneCollapse("support", supportGroups.length, splitOverview);
+  const showsBattlefield = gameState !== null && mode !== "compact";
+  const isMirrored = mode === "focused";
+  const constrainOpponentRows = isMirrored && !splitOverview;
+  // Only the viewer's own area exposes the lands↔support boundary to the layout editor.
+  const isOwnArea = mode === "full";
+  const editsMiddleRow = isOwnArea && flexEditMode;
+  // The support component remounts when its middle-row wrapper changes or
+  // disappears. Give the lifted collapse history the same lifetime.
+  const supportRow = !showsBattlefield ? null
+    : constrainOpponentRows ? "opponent-scroller"
+    : isMirrored ? "opponent"
+    : editsMiddleRow ? "reorder"
+    : "own";
+  // Only inline cards paint at supportBase. Rendering and the seat's quiet
+  // key share the same collapse decision, including the mounted row's history.
+  const supportCollapse = useZoneCollapse("support", supportGroups.length, splitOverview, supportRow);
 
   // A split pane's lands and support cells never go narrower than one of their cards, so neither paints into the other, and they stay
   // side by side: stacking them would take the creatures' height. A cell showing its summary button shares the width as when focused, and never gets less than that button
@@ -488,10 +499,9 @@ export function PlayerArea({
   // CR 500.8), so a seat a misread look left small does not stay small for the rest of the game. Both counts are the engine's:
   // the turn, and how many end of combat steps have begun in it. A combat an effect ends early has no such step (CR 725.2e):
   // the next turn retries. An inline support size change also retries without needing a pane resize or card mutation.
-  const inlineSupportBase = supportGroups.length > 0 && !supportCollapse.collapsed ? supportBase : "";
+  const inlineSupportBase = showsBattlefield && supportGroups.length > 0 && !supportCollapse.collapsed ? supportBase : "";
   const quietAt = gameState ? `${gameState.turn_number}:${gameState.steps_started_this_turn?.EndCombat ?? 0}:${inlineSupportBase}` : "";
-  // The seat's element exists only once there is a game and the area is not the compact strip.
-  useFitSeatZoom(seatContentRef, (splitOverview || fitSeat) && Boolean(gameState) && mode !== "compact", seatIds, quietAt);
+  useFitSeatZoom(seatContentRef, (splitOverview || fitSeat) && showsBattlefield, seatIds, quietAt);
   const defaultFlexLayout = usePreferencesStore(({ flexLayout }) => {
     const offset = flexLayout.widgets.actionRail;
     return flexLayout.activePreset === "default" && !offset?.dx && !offset?.dy &&
@@ -525,8 +535,6 @@ export function PlayerArea({
   // to mirror the engine-side exclusion (targeting/damage/attack/SBA). Use
   // the same visual treatment as elimination for consistency.
   const isPhasedOut = player?.status?.type === "PhasedOut";
-  const isMirrored = mode === "focused";
-  const constrainOpponentRows = isMirrored && !splitOverview;
   // Reserve the largest painted bounds during BOTH tap and untap, not just
   // the resting pose. Resolve dimensions inside each row's own CSS context.
   const tapAngle = permanentTapAngle(isCompactHeight, tapRotation);
@@ -577,10 +585,6 @@ export function PlayerArea({
   // the dock's width and a gap clear on top of its own tap clearance.
   const commandDockReserve = commandReserve != null && commandReserve.w > 0 ? commandReserve.w + 8 : 0;
   const otherPaintStyle = constrainOpponentRows ? tapPadding(battlefieldView?.other ?? []) : undefined;
-  // The viewer's own area (mode "full"). Only this area exposes the lands↔support
-  // boundary markers so the editor grabs a single, predictable divider — the
-  // ratio it sets is global, so every area reflows in step.
-  const isOwnArea = mode === "full";
   const partitioned = battlefieldView;
 
   const creatures = creatureOverride ?? partitioned?.creatures ?? [];
@@ -715,7 +719,7 @@ export function PlayerArea({
   // render below). Framer's Reorder distinguishes a drag from a tap, so cards
   // stay tappable.
   const middleRow =
-    isOwnArea && flexEditMode ? (
+    editsMiddleRow ? (
       <Reorder.Group
         as="div"
         axis="x"

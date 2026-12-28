@@ -206,81 +206,96 @@ describe("useFitSeatZoom", () => {
     }
   });
 
-  it("ties support hysteresis, child remount and pointer refit to one collapse decision", async () => {
+  it("preserves mounted support hysteresis but starts fresh after compact or no-game", async () => {
     const toggleHybrid = stubHybridPointer();
     const descriptors = ["innerWidth", "innerHeight"].map((key) => [key, Object.getOwnPropertyDescriptor(window, key)] as const);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
-    const stateWith = (count: number) => gameStateFactory.withPlayers(0, 1, 2, 3)
-      .withObjects(...Array.from({ length: count }, (_, index) =>
-        gameObjectFactory.artifact().named(`Signet ${index + 1}`).onBattlefield().ownedBy(0).withId(8 + index).build()))
+    const land = gameObjectFactory.land().named("Forest").onBattlefield().ownedBy(0).withId(7).build();
+    const support = Array.from({ length: 9 }, (_, index) =>
+      gameObjectFactory.artifact().named(`Signet ${index + 1}`).onBattlefield().ownedBy(0).withId(8 + index).build());
+    const stateWith = (count: number, includeLand: boolean) => gameStateFactory.withPlayers(0, 1, 2, 3)
+      .withObjects(...support.slice(0, count), ...(includeLand ? [land] : []))
       .priority(0).build();
-    const states = { 9: stateWith(9), 7: stateWith(7), 6: stateWith(6) };
+    const crowded = stateWith(9, true);
+    const retained = stateWith(7, true);
+    const cleared = stateWith(6, false);
+    const remounted = stateWith(7, false);
     const original = useGameStore.getState();
-    const { collapseSupport: previousCollapseSupport } = usePreferencesStore.getState();
-    useGameStore.setState({ gameMode: "ai", gameState: states[9] });
-    usePreferencesStore.setState({ collapseSupport: "auto" });
-    // Six support groups shrink to ~65px on a fine pointer and ~73px on a
-    // hybrid one; a 70px pane fits the first and zooms for the second.
+    const { collapseLands, collapseSupport } = usePreferencesStore.getState();
+    useGameStore.setState({ gameMode: "ai", gameState: crowded });
+    usePreferencesStore.setState({ collapseSupport: "auto", collapseLands: "off" });
+    // The land zooms the crowded seat, so an unwanted full-size retry is
+    // observable. Without it the 65px pane fits seven fine-pointer support
+    // cards (~61px each), but not the hybrid equivalents (~69px each).
+    let fullSizeLandReads = 0;
     vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
-      if (this.matches('[data-flex-zone="support-col"] [data-permanent-card]')) {
+      if (this.matches("[data-permanent-card]")) {
         const content = this.closest<HTMLElement>('[data-play-surface] > [data-tap-through]')!;
+        const zoom = Number(content.style.zoom || 1);
+        if (this.matches('[data-permanent-card="7"]')) {
+          if (zoom === 1) fullSizeLandReads++;
+          return new DOMRect(0, 0, 100 * zoom, 100);
+        }
         const cell = this.closest<HTMLElement>('[data-flex-zone="support-col"]')!;
         const width = cell.style.getPropertyValue("--card-w");
         const scale = Number(width.slice(width.lastIndexOf(" ") + 1, -1));
-        return new DOMRect(0, 0, 100 * scale * Number(content.style.zoom || 1), 100);
+        return new DOMRect(0, 0, 100 * scale * zoom, 100);
       }
-      return new DOMRect(0, 0, 70, 200);
+      return new DOMRect(0, 0, 65, 200);
     });
 
     try {
-      const { container, getByTestId, rerender } = render(<LocalSeat mode="full" />);
+      const { container, getByTestId, queryByTestId, rerender } = render(<LocalSeat mode="full" />);
       const content = () => getByTestId("player-area-0").querySelector<HTMLElement>(":scope > [data-tap-through]")!;
       const inlineSupport = () => container.querySelectorAll('[data-flex-zone="support-col"] [data-permanent-card]');
-      const show = (count: 9 | 7 | 6, mode: "full" | "compact" = "full") => {
-        act(() => { useGameStore.setState({ gameState: states[count] }); });
-        rerender(<LocalSeat mode={mode} />);
-      };
+      const summary = () => container.querySelector('[data-flex-zone="support-col"] [data-zone-summary]');
+      const show = (gameState: typeof crowded | null) => act(() => { useGameStore.setState({ gameState }); });
       await pass(5000);
-      expect(inlineSupport(), "nine support stacks exceed the desktop threshold").toHaveLength(0);
-      show(7);
+      expect(summary(), "nine support stacks exceed the desktop threshold").not.toBeNull();
+      show(retained);
       await pass(5000);
-      expect(inlineSupport(), "seven stacks stay collapsed through hysteresis").toHaveLength(0);
+      expect(summary(), "seven stacks stay collapsed while mounted").not.toBeNull();
+      expect(inlineSupport()).toHaveLength(0);
 
-      show(7, "compact");
-      await pass(5000);
-      show(7);
-      await pass(5000);
-      expect(inlineSupport(), "the remounted row keeps the parent's collapsed decision").toHaveLength(0);
       const collapsedZoom = content().style.zoom;
+      expect(Number(collapsedZoom || 1)).toBeLessThan(1);
       for (const next of [true, false] as const) {
+        const readsBefore = fullSizeLandReads;
         toggleHybrid(next);
         await pass(5000);
-        expect(content().hasAttribute("data-seat-held") || container.querySelector("[data-seat-hold]") !== null,
-          `${next ? "hybrid" : "fine"} pointer with collapsed support`).toBe(false);
+        expect(fullSizeLandReads, "pointer changes must not retry full size with collapsed support").toBe(readsBefore);
         expect(content().style.zoom).toBe(collapsedZoom);
       }
+      show(cleared);
+      expect(inlineSupport(), "six stacks clear mounted hysteresis").toHaveLength(6);
 
-      show(6);
+      show(crowded);
+      expect(summary()).not.toBeNull();
+      rerender(<LocalSeat mode="compact" />);
+      expect(container.querySelector('[data-flex-zone="support-col"]')).toBeNull();
+      show(remounted);
+      rerender(<LocalSeat mode="full" />);
       await pass(5000);
-      expect(inlineSupport(), "six stacks clear the hysteresis and paint inline").toHaveLength(6);
+      expect(inlineSupport(), "seven stacks start inline after compact mode").toHaveLength(7);
       expect(content().style.zoom).toBe("");
-      const firstInline = inlineSupport()[0];
-      show(6, "compact");
-      await pass(5000);
-      show(6);
-      await pass(5000);
-      expect(inlineSupport(), "the remounted row paints the parent's inline support").toHaveLength(6);
-      expect(inlineSupport()[0], "compact mode remounted the support row").not.toBe(firstInline);
       toggleHybrid(true);
       await pass(5000);
       expect(Number(content().style.zoom || 1), "hybrid pointer refits inline support").toBeLessThan(1);
       toggleHybrid(false);
       await pass(5000);
       expect(content().style.zoom, "fine pointer returns inline support to full size").toBe("");
+
+      show(crowded);
+      expect(summary()).not.toBeNull();
+      show(null);
+      expect(queryByTestId("player-area-0")).toBeNull();
+      show(remounted);
+      await pass(5000);
+      expect(inlineSupport(), "seven stacks start inline when the game returns").toHaveLength(7);
     } finally {
       cleanup();
-      usePreferencesStore.setState({ collapseSupport: previousCollapseSupport });
+      usePreferencesStore.setState({ collapseLands, collapseSupport });
       useGameStore.setState(original, true);
       for (const [key, descriptor] of descriptors) {
         if (descriptor) Object.defineProperty(window, key, descriptor);
