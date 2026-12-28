@@ -1,8 +1,10 @@
 import type { PlayerId } from "../../adapter/types.ts";
 import { MOMENTS, type Moment } from "../../animation/momentTable.ts";
+import { getCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { playerAnchorSelectors } from "../../utils/objectAnchorSelector.ts";
 import { scrollportRect } from "../../utils/visibleRect.ts";
+import { getWaitingForObjectChoiceIds } from "../../viewmodel/gameStateView.ts";
 
 /** A badge's place on the screen: its centre and drawn height, in viewport px. */
 export interface MomentSpot {
@@ -267,6 +269,36 @@ function routeClears(from: MomentSpot, to: MomentSpot, keeps: readonly DOMRect[]
   });
 }
 
+/** Ordinary hand cards allow overflight; protect only the cards offered by a live choice. */
+function addHandChoiceBoxes(controls: DOMRect[]): void {
+  const { waitingFor } = useGameStore.getState();
+  if (!waitingFor || waitingFor.type === "Priority" || !getCanActForWaitingState()) return;
+  const ids = (() => {
+    switch (waitingFor.type) {
+      case "ConniveDiscard":
+      case "DiscardChoice":
+      case "DiscardToHandSize":
+      case "WardDiscardChoice":
+      case "ChooseFromZoneChoice":
+      case "EffectZoneChoice":
+        return waitingFor.data.cards;
+      case "PayCost":
+        return waitingFor.data.choices;
+      default:
+        return getWaitingForObjectChoiceIds(waitingFor);
+    }
+  })();
+  if (ids.length === 0) return;
+  for (const card of document.querySelectorAll(
+    "[data-board-grid] :is([data-hand-card][data-object-id], [data-opponent-hand-card])",
+  )) {
+    const id = Number(card.getAttribute("data-object-id") ?? card.getAttribute("data-opponent-hand-card"));
+    if (!ids.includes(id)) continue;
+    const box = clippedSurfaceRect(card);
+    if (box) controls.push(box);
+  }
+}
+
 /** Read the live keep-outs once before moving; a blocked straight line gets no replacement route. */
 export function momentRouteClears(
   badge: MomentSpot, rest: MomentSpot, seat: PlayerId, phone: boolean, middle?: MomentSpot,
@@ -282,13 +314,14 @@ export function momentRouteClears(
   const passThrough = (node: Element, box: DOMRect) => {
     // Only in transit. Pile counts can be siblings of the permanent rather than children.
     if (node.matches("[data-battlefield-row] button[data-permanent-count], [data-battlefield-row] [data-permanent-card] button")) return true;
-    if (departure && node.matches(`${NAME}, ${LIFE}`) && node.closest(hud) && !node.matches(CONTROL)
-      && hitsKeep(departure, box)) {
-      departureOnly.push(box);
-      return true;
+    if (!node.matches(`${CONTROL}, [data-moment-obstacle]`)) {
+      // The hand's tap-through strip and the bar's full-width alignment box
+      // are not painted surfaces. The badge's own passive plate chrome is safe.
+      if (node.matches('[data-hand-raise-target][aria-hidden="true"], [data-player-bar-slot]')) return true;
+      if (node.matches(`${NAME}, ${LIFE}`) && node.closest(hud)) return true;
+      if (node.matches(DOCKED_BAR) && (node.closest(hud) || node.querySelector(hud))) return true;
     }
     if (badge.x < box.left || badge.x > box.right || badge.y < box.top || badge.y > box.bottom) return false;
-    if (node.matches(DOCKED_BAR)) return !!node.closest(hud) || !!node.querySelector(hud);
     // Only the outgoing leg may leave through the old holder's tab or target button.
     if (!departure || !node.closest(hud) || !node.matches(CONTROL)) return false;
     if (!node.matches(`${hud}, ${hud} > [data-hud-target], [data-hud-plate]`)
@@ -296,30 +329,10 @@ export function momentRouteClears(
     departureOnly.push(box);
     return true;
   };
-  const selector = phone ? BOARD_CONTROLS : DESKTOP_CONTROLS;
-  const controls = drawnBoxes(selector, passThrough);
-  const hand = phone ? [] : handKeepBoxes();
-  if (!phone) controls.push(...hand);
+  const controls = drawnBoxes(phone ? BOARD_CONTROLS : DESKTOP_CONTROLS, passThrough);
+  addHandChoiceBoxes(controls);
   const gap = phone ? 0 : BIG_KEEP_PX;
-  if (!middle) {
-    const clear = routeClears(badge, rest, controls, gap);
-    if (!clear) {
-      const blockers: unknown[] = hand.filter((box) => !routeClears(badge, rest, [box], gap))
-        .map((box) => ({ source: "hand clearance", box: box.toJSON() }));
-      drawnBoxes(selector, (node, box) => {
-        if (!passThrough(node, box) && !routeClears(badge, rest, [box], gap)) {
-          blockers.push({
-            source: node.localName,
-            attributes: Array.from(node.attributes, ({ name, value }) => [name, value]),
-            box: box.toJSON(),
-          });
-        }
-        return true;
-      });
-      console.info("[moment fold blockers]", JSON.stringify({ badge, rest, blockers }));
-    }
-    return clear;
-  }
+  if (!middle) return routeClears(badge, rest, controls, gap);
   return routeClears(badge, middle, controls, gap) && routeClears(middle, rest, controls, gap)
     && routeClears(middle, rest, departureOnly, gap);
 }

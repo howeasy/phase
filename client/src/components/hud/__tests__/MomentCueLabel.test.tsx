@@ -363,6 +363,88 @@ describe("the big emblem", () => {
     expect(momentRouteClears(badge, rest, 1, true)).toBe(false);
   });
 
+  it("glides both ways between the local badge and rest over the hand and passive bar chrome", () => {
+    el(`<div data-player-bar-slot data-box="0 675 800 45">
+      <div data-player-hud="0" data-box="168 690 640 30">
+        <div data-two-mains data-box="168 690 640 30">
+          <span data-designation="monarch" data-box="325 695 20 20"></span>
+          <span class="two-mains-who" data-testid="bar-turn-owner" data-box="350 685 90 30">Your turn</span>
+        </div>
+      </div>
+    </div>`);
+    el('<div data-hand-card data-object-id="11" data-box="455 585 85 105"></div>');
+    el('<div data-hand-card data-object-id="12" data-box="620 585 85 105"></div>');
+    el('<div data-hand-raise-target aria-hidden="true" data-box="380 640 165 55"></div>');
+    const badge = momentSpot(0, "monarch")!;
+    const rest = { x: 592, y: 507, size: 50 };
+    const middle = { x: (badge.x + rest.x) / 2, y: (badge.y + rest.y) / 2, size: 62.5 };
+    const foldClears = () => momentRouteClears(badge, rest, 0, false);
+    const travelClears = () => momentRouteClears(badge, rest, 0, false, middle);
+    expect(foldClears()).toBe(true);
+    expect(travelClears()).toBe(true);
+
+    const button = el('<button class="two-mains-who" data-box="350 685 90 30">Undo</button>');
+    document.querySelector('[data-player-hud="0"]')!.append(button);
+    expect(foldClears()).toBe(false);
+    expect(travelClears()).toBe(false);
+    button.remove();
+
+    useGameStore.setState({ gameMode: "local", waitingFor: {
+      type: "DiscardToHandSize", data: { player: 0, count: 1, cards: [12] },
+    } });
+    expect(foldClears()).toBe(true);
+    expect(travelClears()).toBe(true);
+    useGameStore.setState({ waitingFor: {
+      type: "DiscardToHandSize", data: { player: 0, count: 1, cards: [11, 12] },
+    } });
+    expect(foldClears()).toBe(false);
+    expect(travelClears()).toBe(false);
+  });
+
+  it.each([
+    { name: "two-player plate", seats: [0, 1], slot: 1 },
+    { name: "four-player split header", seats: [0, 1, 2, 3], slot: 3 },
+  ])("can leave and land at the $name past passive chrome and hand cards", ({ seats, slot }) => {
+    useGameStore.setState({ gameState: gameStateFactory.withPlayers(...seats).build() });
+    const name = seats.length === 2
+      ? '<div data-hud-name-row><span title="Opponent" data-box="343 45 60 34">Opponent</span></div>'
+      : '<span title="Opponent" data-box="343 45 60 34">Opponent</span>';
+    el(`<div data-player-hud="${slot}" data-box="250 25 200 58">
+      ${name}
+      <span data-life-total="${slot}" data-box="320 55 27 25">20</span>
+      <span data-designation="monarch" data-box="323 38 24 24"></span>
+    </div>`);
+    el('<div data-opponent-hand-card="21" data-box="315 80 55 40"></div>');
+    el('<div data-hand-card data-object-id="11" data-box="320 540 85 105"></div>');
+    el(`<div data-player-bar-slot data-box="0 610 800 70">
+      <div data-player-hud="0" data-box="490 610 300 70">
+        <div data-two-mains data-box="490 610 300 70"></div>
+      </div>
+    </div>`);
+    const badge = momentSpot(slot, "monarch")!;
+    expect(momentRouteClears(badge, { x: 360, y: 150, size: 60 }, slot, false)).toBe(true);
+
+    const rest = { x: 350, y: 655, size: 60 };
+    const middle = { x: (badge.x + rest.x) / 2, y: (badge.y + rest.y) / 2, size: 75 };
+    expect(momentRouteClears(badge, rest, slot, false, middle)).toBe(true);
+    el('<button data-box="325 615 45 22">Resolve</button>');
+    expect(momentRouteClears(badge, rest, slot, false, middle)).toBe(false);
+  });
+
+  it("can leave a four-player opponent tab but cannot fold onto its button", () => {
+    useGameStore.setState({ gameState: gameStateFactory.withPlayers(0, 1, 2, 3).build() });
+    el(`<div data-opponent-strip>
+      <button data-player-hud="3" data-box="290 20 100 44">
+        <span data-opponent-tab-name data-box="342 35 35 25">Opponent</span>
+        <span data-designation="monarch" data-box="323 30 24 24"></span>
+      </button>
+    </div>`);
+    const badge = momentSpot(3, "monarch")!;
+    const rest = { x: 350, y: 260, size: 60 };
+    expect(momentRouteClears(badge, rest, 3, false, { x: 342.5, y: 151, size: 75 })).toBe(true);
+    expect(momentRouteClears(badge, rest, 3, false)).toBe(false);
+  });
+
   it("keeps the resting emblem and its flight clear of the lands/support resize grip", () => {
     render(<ColumnEdgeHandle onResizeStart={vi.fn()} onResizeEnd={vi.fn()} />);
     screen.getByRole("separator").setAttribute("data-box", "92 150 16 100");
