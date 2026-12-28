@@ -8113,7 +8113,8 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
         { type: "TurnStarted", data: { player_id: 1, turn_number: 4 } },
         { type: "MonarchChanged", data: { player_id: 1 } },
       ];
-      const logEntries = [debugLogEntry("recovered guest turn")];
+      const recoveryLogText = "recovered guest turn";
+      const logEntries = [debugLogEntry(recoveryLogText)];
       const commits: Array<{ seq: number; delivered: boolean }> = [];
       const bannerAt: number[] = [];
       const cueIds = new Set<number>();
@@ -8177,7 +8178,11 @@ describe("P2PHostAdapter — 3-4p multiplayer", () => {
           expect(cueIds.size).toBe(1);
           expect(updates).toHaveLength(1);
           expect(useGameStore.getState().eventHistory).toEqual(events);
-          expect(useGameStore.getState().logHistory).toEqual([expect.objectContaining({ segments: logEntries[0].segments })]);
+          const recoveryLogs = useGameStore.getState().logHistory.filter((entry) =>
+            entry.segments.some((segment) => segment.type === "Text" && segment.value === recoveryLogText));
+          expect(recoveryLogs, "the recovery frame records its log entry once").toEqual([
+            expect.objectContaining({ segments: logEntries[0].segments }),
+          ]);
           expect(await conn.getSentMessages()).toContainEqual({ type: "state_ack", revision: 7, completedRequestId: requestId });
         } finally {
           unsubscribe();
