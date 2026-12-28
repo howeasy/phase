@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { fetchTokenImageAssetByRef, fetchTokenImageUrl } from "../services/scryfall.ts";
+import { getEffectiveOffline } from "../stores/connectivityStore.ts";
 
 /**
  * Player/game designations with official Scryfall token art. Single-face
@@ -99,7 +100,8 @@ export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): voi
     if (warmed.has(kind)) continue;
     void resolveDesignationArt(kind)
       .then((url) => {
-        if (!url || warmed.has(kind)) return;
+        // Offline Mode may have been switched on while the lookup ran.
+        if (!url || warmed.has(kind) || getEffectiveOffline()) return;
         const image = new Image();
         image.src = url;
         warmed.set(kind, image);

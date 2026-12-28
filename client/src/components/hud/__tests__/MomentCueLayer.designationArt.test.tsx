@@ -1,6 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
+import { preloadDesignationArt } from "../../../hooks/useDesignationTokenArt.ts";
 import * as scryfall from "../../../services/scryfall.ts";
 import { useConnectivityStore } from "../../../stores/connectivityStore.ts";
 import { MomentCueLayer } from "../../animation/MomentCueLayer.tsx";
@@ -40,6 +41,26 @@ it("requests no emblem art on an offline mount and preloads it when connectivity
   } finally {
     layer.unmount();
     useConnectivityStore.setState({ browserOnline, forcedOffline });
+    vi.unstubAllGlobals();
+  }
+});
+
+it("requests no picture when Offline Mode is switched on while the lookup runs", async () => {
+  let finish!: (url: string) => void;
+  vi.mocked(scryfall.fetchTokenImageUrl).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  const requestImage = vi.fn();
+  vi.stubGlobal("Image", class {
+    set src(url: string) { requestImage(url); }
+  });
+  const { forcedOffline } = useConnectivityStore.getState();
+  useConnectivityStore.setState({ forcedOffline: false });
+  try {
+    preloadDesignationArt(["cityBlessing"]);
+    useConnectivityStore.setState({ forcedOffline: true });
+    await act(async () => finish("https://img.example/blessing.jpg"));
+    expect(requestImage).not.toHaveBeenCalled();
+  } finally {
+    useConnectivityStore.setState({ forcedOffline });
     vi.unstubAllGlobals();
   }
 });
