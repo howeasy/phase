@@ -23,12 +23,14 @@ import {
 // renders while loading, and what survives a failure — rather than about
 // image loading.
 const fetchTokenImageUrl = vi.fn();
+const fetchLocalTokenImageUrl = vi.fn();
 const fetchTokenImageAssetByRef = vi.fn();
 const fetchCardImageAssetByOracleId = vi.fn();
 const fetchTokenImageByRef = vi.fn();
 
 vi.mock("../../../services/scryfall.ts", () => ({
   fetchTokenImageUrl: (...args: unknown[]) => fetchTokenImageUrl(...args),
+  fetchLocalTokenImageUrl: (...args: unknown[]) => fetchLocalTokenImageUrl(...args),
   fetchTokenImageAssetByRef: (...args: unknown[]) =>
     fetchTokenImageAssetByRef(...args),
   fetchCardImageAssetByOracleId: (...args: unknown[]) =>
@@ -130,6 +132,7 @@ describe("HudBadges designation art", () => {
       src = "";
     });
     try {
+      fetchLocalTokenImageUrl.mockResolvedValue("https://img.example/token/The Monarch.jpg");
       await act(async () => { preloadDesignationArt(["monarch"]); });
       const moment = render(<MomentArt moment="monarch" />);
       expect(moment.container.querySelector("img")).toHaveAttribute("src", "https://img.example/token/The Monarch.jpg");

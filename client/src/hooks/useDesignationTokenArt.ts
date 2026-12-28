@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { fetchTokenImageAssetByRef, fetchTokenImageUrl } from "../services/scryfall.ts";
+import { fetchLocalTokenImageUrl, fetchTokenImageAssetByRef, fetchTokenImageUrl } from "../services/scryfall.ts";
 import { getEffectiveOffline } from "../stores/connectivityStore.ts";
 
 /**
@@ -66,11 +66,14 @@ const REF_LOOKUPS: Partial<Record<DesignationArtKind, TokenRefLookup>> = {
   },
 };
 
-async function resolveDesignationArt(kind: DesignationArtKind): Promise<string | null> {
+async function resolveDesignationArt(
+  kind: DesignationArtKind,
+  lookupName: (name: string, size: "art_crop") => Promise<string | null> = fetchTokenImageUrl,
+): Promise<string | null> {
   const name = NAME_LOOKUPS[kind];
   if (name !== undefined) {
     try {
-      return await fetchTokenImageUrl(name, "art_crop");
+      return await lookupName(name, "art_crop");
     } catch {
       return null;
     }
@@ -94,11 +97,14 @@ async function resolveDesignationArt(kind: DesignationArtKind): Promise<string |
 /** Keep the moment pictures warm independently of mounted HUD badges. */
 const warmed = new Map<DesignationArtKind, HTMLImageElement>();
 
-/** Fetch these pictures before anything wants them, so a moment does not open on its glyph. */
+/**
+ * Fetch these pictures before anything wants them, so a moment does not open on its glyph.
+ * Speculative, so it reads the local tables only: a game may never show the moment.
+ */
 export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): void {
   for (const kind of kinds) {
     if (warmed.has(kind)) continue;
-    void resolveDesignationArt(kind)
+    void resolveDesignationArt(kind, fetchLocalTokenImageUrl)
       .then((url) => {
         // Offline Mode may have been switched on while the lookup ran.
         if (!url || warmed.has(kind) || getEffectiveOffline()) return;

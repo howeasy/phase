@@ -1800,6 +1800,11 @@ export async function fetchTokenImageByRef(
   return (await fetchTokenImageAssetByRef(ref, size))?.src ?? null;
 }
 
+/** The local token table only, never the live search: for lookups nothing on screen has asked for yet. */
+export async function fetchLocalTokenImageUrl(name: string, size: ImageSize = "normal"): Promise<string | null> {
+  return fetchTokenImageFromLocal(name, size);
+}
+
 async function fetchTokenImageFromLocal(
   tokenName: string,
   size: ImageSize,
