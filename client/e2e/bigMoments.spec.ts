@@ -290,13 +290,7 @@ async function readTapGeometry(page: Page, point: { x: number; y: number }) {
     const area = document.querySelector<HTMLElement>('[data-testid="player-area-0"]');
     const hold = area?.querySelector<HTMLElement>(":scope > [data-seat-hold]") ?? null;
     const content = area?.querySelector<HTMLElement>(":scope > [data-tap-through], :scope > .flex-col") ?? null;
-    let hit = describe(document.elementFromPoint(x, y));
-    if (hold) {
-      const shown = hold.style.display;
-      hold.style.display = "none";
-      hit = describe(document.elementFromPoint(x, y));
-      hold.style.display = shown;
-    }
+    const hit = describe(document.elementsFromPoint(x, y).find((node) => !hold?.contains(node)) ?? null);
     const rows = content
       ? Array.from(content.querySelectorAll<HTMLElement>("[data-battlefield-row]"), (row) => ({
         row: row.getAttribute("data-battlefield-row"),
