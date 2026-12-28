@@ -54,6 +54,22 @@ function Pane({ splitOverview = true }: { splitOverview?: boolean } = {}) {
   return <PlayerArea playerId={1} mode="focused" splitOverview={splitOverview} battlefieldView={buildPlayerBattlefieldView(gameState, 1, false)} />;
 }
 
+/** The local seat's pane as the board mounts it, with the live store's battlefield view. */
+function LocalSeat({ mode }: { mode: "full" | "compact" }) {
+  const gameState = useGameStore((s) => s.gameState);
+  return <PlayerArea playerId={0} mode={mode} fitSeat battlefieldView={buildPlayerBattlefieldView(gameState, 0, false)} />;
+}
+
+/** A fine-only pointer that can switch to a hybrid (fine + any-coarse) screen. */
+function stubHybridPointer() {
+  let hybrid = false;
+  const coarse = Object.defineProperty(new EventTarget(), "matches", { get: () => hybrid });
+  vi.stubGlobal("matchMedia", (query: string) => query === "(any-pointer: coarse)" ? coarse : {
+    matches: query === "(pointer: fine)", addEventListener() {}, removeEventListener() {},
+  });
+  return (next: boolean) => act(() => { hybrid = next; coarse.dispatchEvent(new Event("change")); });
+}
+
 /** The engine's turn and its tally of steps begun that turn (`steps_started_this_turn`). */
 type Moment = { turn: number; steps: Partial<Record<Phase, number>> };
 
@@ -93,11 +109,7 @@ describe("useFitSeatZoom", () => {
   });
 
   it("refits the local split seat as the pointer changes between fine-only and hybrid", async () => {
-    let hybrid = false;
-    const coarse = Object.defineProperty(new EventTarget(), "matches", { get: () => hybrid });
-    vi.stubGlobal("matchMedia", (query: string) => query === "(any-pointer: coarse)" ? coarse : {
-      matches: query === "(pointer: fine)", addEventListener() {}, removeEventListener() {},
-    });
+    const toggleHybrid = stubHybridPointer();
 
     const support = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
     const state = gameStateFactory.withPlayers(0, 1, 2, 3).withObjects(support).priority(0).build();
@@ -122,7 +134,7 @@ describe("useFitSeatZoom", () => {
       const { getByTestId } = render(<PlayerArea playerId={0} mode="full" fitSeat battlefieldView={view} />);
       const content = getByTestId("player-area-0").querySelector<HTMLElement>(":scope > [data-tap-through]")!;
       const setHybrid = async (next: boolean) => {
-        act(() => { hybrid = next; coarse.dispatchEvent(new Event("change")); });
+        toggleHybrid(next);
         await pass(5000);
       };
       await pass(5000);
@@ -136,6 +148,144 @@ describe("useFitSeatZoom", () => {
       cleanup();
       usePreferencesStore.setState({ collapseSupport });
       useGameStore.setState(original, true);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { name: "empty support", collapseSupport: "off" as const, supportCount: 0 },
+    { name: "collapsed support", collapseSupport: "on" as const, supportCount: 1 },
+    { name: "auto-collapsed support", collapseSupport: "auto" as const, supportCount: 9 },
+  ])("keeps a zoomed seat still when the pointer changes with $name", async ({ collapseSupport, supportCount }) => {
+    const toggleHybrid = stubHybridPointer();
+    const cards = [
+      gameObjectFactory.land().named("Forest").onBattlefield().ownedBy(0).withId(7).build(),
+      ...Array.from({ length: supportCount }, (_, index) =>
+        gameObjectFactory.artifact().named(`Signet ${index + 1}`).onBattlefield().ownedBy(0).withId(8 + index).build()),
+    ];
+    const state = gameStateFactory.withPlayers(0, 1, 2, 3).withObjects(...cards).priority(0).build();
+    const original = useGameStore.getState();
+    const { collapseSupport: previousCollapseSupport } = usePreferencesStore.getState();
+    useGameStore.setState({ gameMode: "ai", gameState: state });
+    usePreferencesStore.setState({ collapseSupport });
+    // Something other than support zooms the seat: a 100px card in an 87px pane.
+    // Without inline support cards the pointer's 0.82 -> 0.92 base change paints
+    // nothing in the support cell, so it must not schedule a refit trial.
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      if (this.matches("[data-permanent-card]")) {
+        const content = this.closest<HTMLElement>("[data-play-surface] > [data-tap-through]")!;
+        const zoom = Number(content.style.zoom || 1);
+        return new DOMRect(0, 0, 100 * zoom, 100);
+      }
+      return new DOMRect(0, 0, 87, 200);
+    });
+
+    try {
+      const view = buildPlayerBattlefieldView(state, 0, false);
+      const { container, getByTestId } = render(<PlayerArea playerId={0} mode="full" fitSeat battlefieldView={view} />);
+      const content = getByTestId("player-area-0").querySelector<HTMLElement>(":scope > [data-tap-through]")!;
+      await pass(5000);
+      const zoom = content.style.zoom;
+      expect(Number(zoom || 1)).toBeLessThan(1);
+      expect(container.querySelector('[data-flex-zone="support-col"] [data-permanent-card]')).toBeNull();
+      for (const next of [true, false] as const) {
+        toggleHybrid(next);
+        await pass(910);
+        expect(content.hasAttribute("data-seat-held") || container.querySelector("[data-seat-hold]") !== null,
+          `${next ? "hybrid" : "fine"} pointer with no inline support`).toBe(false);
+        expect(content.style.zoom).toBe(zoom);
+        await pass(5000);
+        expect(content.hasAttribute("data-seat-held") || container.querySelector("[data-seat-hold]") !== null).toBe(false);
+        expect(content.style.zoom).toBe(zoom);
+      }
+    } finally {
+      cleanup();
+      usePreferencesStore.setState({ collapseSupport: previousCollapseSupport });
+      useGameStore.setState(original, true);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ties support hysteresis, child remount and pointer refit to one collapse decision", async () => {
+    const toggleHybrid = stubHybridPointer();
+    const descriptors = ["innerWidth", "innerHeight"].map((key) => [key, Object.getOwnPropertyDescriptor(window, key)] as const);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    const stateWith = (count: number) => gameStateFactory.withPlayers(0, 1, 2, 3)
+      .withObjects(...Array.from({ length: count }, (_, index) =>
+        gameObjectFactory.artifact().named(`Signet ${index + 1}`).onBattlefield().ownedBy(0).withId(8 + index).build()))
+      .priority(0).build();
+    const states = { 9: stateWith(9), 7: stateWith(7), 6: stateWith(6) };
+    const original = useGameStore.getState();
+    const { collapseSupport: previousCollapseSupport } = usePreferencesStore.getState();
+    useGameStore.setState({ gameMode: "ai", gameState: states[9] });
+    usePreferencesStore.setState({ collapseSupport: "auto" });
+    // Six support groups shrink to ~65px on a fine pointer and ~73px on a
+    // hybrid one; a 70px pane fits the first and zooms for the second.
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      if (this.matches('[data-flex-zone="support-col"] [data-permanent-card]')) {
+        const content = this.closest<HTMLElement>('[data-play-surface] > [data-tap-through]')!;
+        const cell = this.closest<HTMLElement>('[data-flex-zone="support-col"]')!;
+        const width = cell.style.getPropertyValue("--card-w");
+        const scale = Number(width.slice(width.lastIndexOf(" ") + 1, -1));
+        return new DOMRect(0, 0, 100 * scale * Number(content.style.zoom || 1), 100);
+      }
+      return new DOMRect(0, 0, 70, 200);
+    });
+
+    try {
+      const { container, getByTestId, rerender } = render(<LocalSeat mode="full" />);
+      const content = () => getByTestId("player-area-0").querySelector<HTMLElement>(":scope > [data-tap-through]")!;
+      const inlineSupport = () => container.querySelectorAll('[data-flex-zone="support-col"] [data-permanent-card]');
+      const show = (count: 9 | 7 | 6, mode: "full" | "compact" = "full") => {
+        act(() => { useGameStore.setState({ gameState: states[count] }); });
+        rerender(<LocalSeat mode={mode} />);
+      };
+      await pass(5000);
+      expect(inlineSupport(), "nine support stacks exceed the desktop threshold").toHaveLength(0);
+      show(7);
+      await pass(5000);
+      expect(inlineSupport(), "seven stacks stay collapsed through hysteresis").toHaveLength(0);
+
+      show(7, "compact");
+      await pass(5000);
+      show(7);
+      await pass(5000);
+      expect(inlineSupport(), "the remounted row keeps the parent's collapsed decision").toHaveLength(0);
+      const collapsedZoom = content().style.zoom;
+      for (const next of [true, false] as const) {
+        toggleHybrid(next);
+        await pass(5000);
+        expect(content().hasAttribute("data-seat-held") || container.querySelector("[data-seat-hold]") !== null,
+          `${next ? "hybrid" : "fine"} pointer with collapsed support`).toBe(false);
+        expect(content().style.zoom).toBe(collapsedZoom);
+      }
+
+      show(6);
+      await pass(5000);
+      expect(inlineSupport(), "six stacks clear the hysteresis and paint inline").toHaveLength(6);
+      expect(content().style.zoom).toBe("");
+      const firstInline = inlineSupport()[0];
+      show(6, "compact");
+      await pass(5000);
+      show(6);
+      await pass(5000);
+      expect(inlineSupport(), "the remounted row paints the parent's inline support").toHaveLength(6);
+      expect(inlineSupport()[0], "compact mode remounted the support row").not.toBe(firstInline);
+      toggleHybrid(true);
+      await pass(5000);
+      expect(Number(content().style.zoom || 1), "hybrid pointer refits inline support").toBeLessThan(1);
+      toggleHybrid(false);
+      await pass(5000);
+      expect(content().style.zoom, "fine pointer returns inline support to full size").toBe("");
+    } finally {
+      cleanup();
+      usePreferencesStore.setState({ collapseSupport: previousCollapseSupport });
+      useGameStore.setState(original, true);
+      for (const [key, descriptor] of descriptors) {
+        if (descriptor) Object.defineProperty(window, key, descriptor);
+        else Reflect.deleteProperty(window, key);
+      }
       vi.unstubAllGlobals();
     }
   });

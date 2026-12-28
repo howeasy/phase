@@ -145,7 +145,7 @@ async function loadBoard(page: Page, seats: number, display: "full_card" | "art_
         logPanelLastChoice: "closed", dismissedFlowHelpNudge: true,
         dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true,
         ...(railScale === 1 && !supportLeft && !railOffset ? {} : { flexLayout: {
-          activePreset: "custom", widgets: railOffset ? { actionRail: railOffset } : {}, opponentHudByTableSize: {}, scales: { actionRail: railScale }, cellAlign: supportLeft ? { support: "left" } : {},
+          activePreset: "custom", widgets: railOffset ? { actionRail: railOffset } : {}, opponentHudByTableSize: {}, scales: { actionRail: railScale }, cellAlign: supportLeft ? { support: "start" } : {},
         } }),
       },
     }));

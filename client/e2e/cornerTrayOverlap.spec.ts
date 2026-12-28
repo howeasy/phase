@@ -127,7 +127,7 @@ async function loadBoard(page: Page, seats: number, display: "full_card" | "art_
         logPanelLastChoice: "closed", dismissedFlowHelpNudge: true,
         dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true,
         ...(railScale === 1 && !supportLeft && !railOffset ? {} : { flexLayout: {
-          activePreset: "custom", widgets: railOffset ? { actionRail: railOffset } : {}, opponentHudByTableSize: {}, scales: { actionRail: railScale }, cellAlign: supportLeft ? { support: "left" } : {},
+          activePreset: "custom", widgets: railOffset ? { actionRail: railOffset } : {}, opponentHudByTableSize: {}, scales: { actionRail: railScale }, cellAlign: supportLeft ? { support: "start" } : {},
         } }),
       },
     }));
@@ -1844,6 +1844,20 @@ test.describe("live band fit at 1366x768", () => {
     // Keep the support cards on the left (the existing cell alignment option), clear of the rail's
     // docked corner, so the fixture gives the enlargement room instead of pinning it at 1x.
     const saved = await parkBarWithRailAbove(page, { supportLeft: true });
+    const supportPlacement = await page.evaluate(() => {
+      const cell = document.querySelector<HTMLElement>("[data-testid='player-area-0'] [data-flex-zone='support-col']");
+      if (!cell) return null;
+      const box = cell.getBoundingClientRect();
+      const cards = Array.from(cell.querySelectorAll<HTMLElement>("[data-permanent-card]"), (card) => card.getBoundingClientRect())
+        .filter((card) => card.width > 0 && card.height > 0);
+      return cards.length === 0 ? null : {
+        cards: cards.length,
+        startGap: Math.min(...cards.map((card) => card.left)) - box.left,
+        endGap: box.right - Math.max(...cards.map((card) => card.right)),
+      };
+    });
+    expect(supportPlacement, "visible support cards are present before resizing").not.toBeNull();
+    expect(supportPlacement!.startGap, "the visible support cards occupy the start side").toBeLessThan(supportPlacement!.endGap);
     const rail = railWidget(page);
     await editLayout(page);
     const width = (await rail.boundingBox())!.width;

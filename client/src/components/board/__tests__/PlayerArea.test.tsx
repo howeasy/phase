@@ -1,18 +1,20 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { usePerspectivePlayerId } from "../../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import {
   buildCommanderGameObject,
   buildObjectMap,
+  gameObjectFactory,
 } from "../../../test/factories/gameObjectFactory.ts";
 import {
   buildCommanderFormatConfig,
   buildFormatConfig,
   buildGameState,
   buildPlayer,
+  buildPlayers,
 } from "../../../test/factories/gameStateFactory.ts";
+import { GameBoard } from "../GameBoard.tsx";
 import { PlayerArea } from "../PlayerArea.tsx";
 
 vi.mock("../../../hooks/useCardImage", () => ({
@@ -89,40 +91,63 @@ describe("PlayerArea", () => {
     expect(own.style.boxShadow).toBe("");
   });
 
-  it("keeps the opponent's support size when their controlled turn puts them at the bottom", () => {
+  it("keeps each seat's support base and remounts both seats on the controlled-turn perspective switch", () => {
     stubFinePointer();
-    const state = useGameStore.getState();
-    const opponentTurn = { ...state.gameState!, active_player: 1, turn_decision_controller: null };
-    useGameStore.setState({ gameMode: "ai", gameState: opponentTurn });
-
-    function Board() {
-      const bottomSeat = usePerspectivePlayerId();
-      return (
-        <>
-          <PlayerArea playerId={1 - bottomSeat} mode="focused" />
-          <PlayerArea playerId={bottomSeat} mode="full" />
-        </>
-      );
-    }
-
+    const ownSupport = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
+    const opponentSupport = gameObjectFactory.artifact().named("Arcane Signet").onBattlefield().ownedBy(1).withId(8).build();
+    const state = buildGameState({
+      players: buildPlayers([{ id: 0, life: 40 }, { id: 1, life: 40 }]),
+      objects: buildObjectMap(ownSupport, opponentSupport),
+      battlefield: [ownSupport.id, opponentSupport.id],
+      next_object_id: 9,
+      active_player: 1,
+      turn_decision_controller: null,
+    });
+    const previous = useGameStore.getState();
+    useGameStore.setState({
+      gameMode: "ai",
+      gameState: state,
+      waitingFor: state.waiting_for,
+      legalActions: [],
+      spellCosts: {},
+    });
+    const landSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.82)";
+    const otherSupport = "calc(var(--card-base) * var(--card-size-scale) * 0.92)";
+    const supportCard = (area: HTMLElement, id: number) => {
+      const found = area.querySelector<HTMLElement>(`[data-flex-zone="support-col"] [data-permanent-card="${id}"]`);
+      expect(found, `support card ${id} in ${area.dataset.testid}`).not.toBeNull();
+      return found!;
+    };
     try {
-      const { getByTestId } = render(<Board />);
-      expect(getByTestId("player-area-0")).toHaveAttribute("data-tap-through");
-      expect(getByTestId("player-area-1")).not.toHaveAttribute("data-tap-through");
-      const opponentWidth = supportWidth(getByTestId("player-area-1"));
-      expect(opponentWidth).not.toBe("");
+      const { getByTestId } = render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+      const opponentTop = getByTestId("player-area-1");
+      const localBottom = getByTestId("player-area-0");
+      expect(opponentTop.compareDocumentPosition(localBottom) & Node.DOCUMENT_POSITION_FOLLOWING,
+        "the opponent's seat sits above the viewer's").toBeTruthy();
+      expect(localBottom).toHaveAttribute("data-tap-through");
+      expect(opponentTop).not.toHaveAttribute("data-tap-through");
+      const localCardBefore = supportCard(localBottom, ownSupport.id);
+      const opponentCardBefore = supportCard(opponentTop, opponentSupport.id);
+      expect(supportWidth(localBottom), "local seat in full mode").toBe(landSupport);
+      expect(supportWidth(opponentTop), "opponent in focused mode").toBe(otherSupport);
 
       act(() => {
-        useGameStore.setState({ gameState: { ...opponentTurn, turn_decision_controller: 0 } });
+        useGameStore.setState({ gameState: { ...state, turn_decision_controller: 0 } });
       });
 
-      expect(getByTestId("player-area-0")).not.toHaveAttribute("data-tap-through");
-      const bottom = getByTestId("player-area-1");
-      expect(bottom).toHaveAttribute("data-tap-through");
-      expect(supportWidth(bottom)).toBe(opponentWidth);
+      const localTop = getByTestId("player-area-0");
+      const opponentBottom = getByTestId("player-area-1");
+      expect(localTop.compareDocumentPosition(opponentBottom) & Node.DOCUMENT_POSITION_FOLLOWING,
+        "the local seat moves above the controlled seat").toBeTruthy();
+      expect(localTop).not.toHaveAttribute("data-tap-through");
+      expect(opponentBottom).toHaveAttribute("data-tap-through");
+      expect(supportCard(localTop, ownSupport.id), "the local support card remounts in the focused seat").not.toBe(localCardBefore);
+      expect(supportCard(opponentBottom, opponentSupport.id), "the opponent support card remounts in the full seat").not.toBe(opponentCardBefore);
+      expect(supportWidth(localTop), "local support keeps the land base in focused mode").toBe(landSupport);
+      expect(supportWidth(opponentBottom), "opponent support keeps the other base in full mode").toBe(otherSupport);
     } finally {
       cleanup();
-      useGameStore.setState({ gameMode: state.gameMode, gameState: state.gameState });
+      useGameStore.setState(previous, true);
       vi.unstubAllGlobals();
     }
   });

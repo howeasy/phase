@@ -36,6 +36,7 @@ import type { DraggableTarget } from "../../hooks/useDraggableWidget.ts";
 import { groupCardScale } from "./groupRenderMode.ts";
 import { permanentPaintEnvelope, permanentTapAngle, tapSweepClearance } from "./tapGeometry.ts";
 import { useFitSeatZoom } from "./useFitSeatZoom.ts";
+import { useZoneCollapse } from "./useZoneCollapse.ts";
 import type { MeasuredBox } from "../../hooks/useMeasuredChild.ts";
 import { DockedRailReserveContext, useDockedRailReserve, useRailFootprintReserve } from "../../hooks/useRailFootprintReserve.ts";
 
@@ -456,6 +457,11 @@ export function PlayerArea({
     () => [...(battlefieldView?.support ?? []), ...(battlefieldView?.planeswalkers ?? [])],
     [battlefieldView?.support, battlefieldView?.planeswalkers],
   );
+  // Support's base size is only painted by inline cards; an empty or collapsed
+  // support cell paints no card at all, so a pointer-only base change must not
+  // make the seat try full size again. This decision is passed to the support
+  // row so its rendering and the quiet key share one hysteresis history.
+  const supportCollapse = useZoneCollapse("support", supportGroups.length, splitOverview);
 
   // A split pane's lands and support cells never go narrower than one of their cards, so neither paints into the other, and they stay
   // side by side: stacking them would take the creatures' height. A cell showing its summary button shares the width as when focused, and never gets less than that button
@@ -481,8 +487,9 @@ export function PlayerArea({
   // The fit tries full size again as each turn begins and as each end of combat step begins, an added combat's too (CR 511.1,
   // CR 500.8), so a seat a misread look left small does not stay small for the rest of the game. Both counts are the engine's:
   // the turn, and how many end of combat steps have begun in it. A combat an effect ends early has no such step (CR 725.2e):
-  // the next turn retries. A support size change also retries without needing a pane resize or card mutation.
-  const quietAt = gameState ? `${gameState.turn_number}:${gameState.steps_started_this_turn?.EndCombat ?? 0}:${supportBase}` : "";
+  // the next turn retries. An inline support size change also retries without needing a pane resize or card mutation.
+  const inlineSupportBase = supportGroups.length > 0 && !supportCollapse.collapsed ? supportBase : "";
+  const quietAt = gameState ? `${gameState.turn_number}:${gameState.steps_started_this_turn?.EndCombat ?? 0}:${inlineSupportBase}` : "";
   // The seat's element exists only once there is a game and the area is not the compact strip.
   useFitSeatZoom(seatContentRef, (splitOverview || fitSeat) && Boolean(gameState) && mode !== "compact", seatIds, quietAt);
   const defaultFlexLayout = usePreferencesStore(({ flexLayout }) => {
@@ -657,6 +664,7 @@ export function PlayerArea({
           className="justify-end px-0"
           showCollapseControl={isOwnArea}
           splitOverview={splitOverview}
+          collapse={supportCollapse}
           renderInlineRow={constrainOpponentRows && supportCount > 0 ? (row) => (
             <OpponentPaintRow row="support" style={tapPadding(supportGroups)} heightFraction={opponentRowsHeightFraction} fitActual>
               {row}
