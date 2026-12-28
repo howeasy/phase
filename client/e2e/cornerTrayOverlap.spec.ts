@@ -859,7 +859,7 @@ test("a melded creature's extra width is counted in the one-line size beside the
 });
 
 // Howard, 2026-12-18: the commander's home is above the action buttons, part of the button column, never in the board's row. Approved frames: audit/series/commander-home/r2/c-narrow (prototype dcf628b304).
-/** Main's own board cards before Undo, by object id (width x height, e19c9d1f6e): the commander's home never shrinks one. */
+/** Main's own board cards before Undo, by object id (width x height, e19c9d1f6e). On mouse, support now matches lands. */
 const MAIN_OWN_CARDS: Record<string, Record<string, [number, number]>> = {
   "mouse 1024x768 2p log closed": {"1":[151.2,113.4],"2":[84.2,71.5],"3":[94.4,80.3],"4":[94.4,80.3]},
   "mouse 1024x768 2p log open": {"1":[151.2,113.4],"2":[84.2,71.5],"3":[94.4,80.3],"4":[94.4,80.3]},
@@ -1023,10 +1023,16 @@ function checkHome(state: HomeState, label: string, key: string) {
   }
   const expected = MAIN_OWN_CARDS[key];
   if (expected) {
-    // Each card against its own size on main, so one card shrinking fails even if another grows.
     expect(Object.keys(state.own).sort(), `${where}: own board cards`).toEqual(Object.keys(expected).sort());
     for (const [id, [wantWidth, wantHeight]] of Object.entries(expected)) {
       const [width, height] = state.own[id] ?? [0, 0];
+      if (key.startsWith("mouse ") && (id === "3" || id === "4")) {
+        // This fixture has one Forest (2), a Pithing Needle (3), and Sorin (4).
+        const [landWidth, landHeight] = state.own["2"];
+        expect(Math.abs(width - landWidth), `${where}: support ${id} width matches lands`).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(height - landHeight), `${where}: support ${id} height matches lands`).toBeLessThanOrEqual(0.5);
+        continue;
+      }
       // Never smaller than main's (a card may grow into the cell the commander left).
       expect(width, `${where}: own board card ${id} width`).toBeGreaterThanOrEqual(wantWidth - 0.5);
       expect(height, `${where}: own board card ${id} height`).toBeGreaterThanOrEqual(wantHeight - 0.5);
@@ -1547,6 +1553,12 @@ test.describe("live band fit at 1366x768", () => {
     return saved?.state?.flexLayout?.widgets?.[key] ?? null;
   }, key);
 
+  const savedWidgetScale = (page: Page, key: "actionRail" | "playerPiles" = "actionRail") => page.evaluate((key) => {
+    const saved = JSON.parse(localStorage.getItem("phase-preferences") ?? "null") as
+      { state?: { flexLayout?: { scales?: Record<string, number> } } } | null;
+    return saved?.state?.flexLayout?.scales?.[key] ?? null;
+  }, key);
+
   async function parkBarRight(page: Page) {
     const hud = page.locator("[data-player-bar-slot] [data-flex-zone='playerHud']");
     await expect(hud.locator("[data-two-mains]")).toBeVisible();
@@ -1591,7 +1603,7 @@ test.describe("live band fit at 1366x768", () => {
     expect(await savedWidgetOffset(page)).toEqual(saved);
   }
 
-  async function parkBarWithRailAbove(page: Page, options: { preservePreferences?: boolean; zonePiles?: boolean } = {}) {
+  async function parkBarWithRailAbove(page: Page, options: { preservePreferences?: boolean; zonePiles?: boolean; supportLeft?: boolean } = {}) {
     await loadBoard(page, 2, "art_crop", options);
     await openLog(page);
     await editLayout(page);
@@ -1828,13 +1840,19 @@ test.describe("live band fit at 1366x768", () => {
   });
 
   test("fits the parked bar when the raised rail scales up", async ({ page }) => {
-    const saved = await parkBarWithRailAbove(page);
+    // With the log open at 1366x768 the narrow rail's growth is capped at the player's own cards.
+    // Keep the support cards on the left (the existing cell alignment option), clear of the rail's
+    // docked corner, so the fixture gives the enlargement room instead of pinning it at 1x.
+    const saved = await parkBarWithRailAbove(page, { supportLeft: true });
     const rail = railWidget(page);
     await editLayout(page);
     const width = (await rail.boundingBox())!.width;
     await dragFrom(page, rail.getByRole("slider", { name: "Resize", exact: true }), -60);
     await leaveEditor(page);
-    await expect.poll(async () => (await rail.boundingBox())!.width).toBeGreaterThan(width);
+    await expect.poll(async () => (await savedWidgetScale(page, "actionRail")) ?? 0, "the resize drag saved a larger rail scale").toBeGreaterThan(1);
+    const requested = (await savedWidgetScale(page, "actionRail"))!;
+    await expect.poll(async () => (await rail.boundingBox())!.width, "the painted rail grew").toBeGreaterThan(width);
+    await expect.poll(async () => (await rail.boundingBox())!.width / width, "the painted rail shows the saved scale").toBeCloseTo(requested, 1);
     await expectRailAboveBand(page);
     await expectParkedBand(page, saved);
   });

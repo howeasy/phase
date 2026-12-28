@@ -1190,21 +1190,21 @@ for (const [name, viewport] of sampled(Object.entries(sizes), (entry) => entry[0
   });
 }
 
-// "Shrink only if needed to fit": on every board where main's layout already fits (no overlap, nothing cut or outside), each card keeps
-// main's size. mainCardSizes.json holds main's measurements of exactly those boards (measured with this spec's setup; the 89 boards measure the same on bcfea3314e).
+// Where main already fits, keep its card sizes except for the documented creature allowances and the viewer's fine-only
+// desktop support. mainCardSizes.json records main's measurements with this spec's setup.
 const cardSizes = (page: Page) => page.evaluate(() => Array.from(document.querySelectorAll('[data-testid^="player-area-"]')).map((area) => ({
   seat: area.getAttribute("data-testid"),
   cards: Array.from(area.querySelectorAll("[data-permanent-card]")).filter((card) => card.getBoundingClientRect().width > 0 && !card.parentElement?.closest("[data-permanent-card]")).map((card) => {
     let zoom = 1;
     for (let node: Element | null = card; node; node = node.parentElement) zoom *= Number(getComputedStyle(node).zoom) || 1;
     const css = getComputedStyle(card);
-    return [(card.textContent ?? "").slice(0, 8), parseFloat(css.width) * zoom, parseFloat(css.height) * zoom, card.closest('[data-battlefield-row="creatures"]') !== null] as const;
+    return [(card.textContent ?? "").slice(0, 8), parseFloat(css.width) * zoom, parseFloat(css.height) * zoom, card.closest("[data-battlefield-row]")?.getAttribute("data-battlefield-row")] as const;
   }),
 })));
 const tableViewports: Record<string, { width: number; height: number }> = { p390: { width: 390, height: 844 }, p768: { width: 768, height: 1024 }, p1440: { width: 1440, height: 900 }, p2560: { width: 2560, height: 1440 } };
 const mainSizes = JSON.parse(readFileSync(new URL("./mainCardSizes.json", import.meta.url), "utf8")) as Record<string, { seat: string; cards: [string, number, number][] }[]>;
 // Boards that give up a little size so a creature row can keep a turned card's corner on its own side of the line: the share of main's
-// size each creature card keeps at least. Every other card, and every other board, keeps main's size.
+// size each creature card keeps at least.
 const ACCEPTED_SHRINK: Record<string, number> = {
   "p1440-2p-full_card-1c-none": 0.955,
   "p1440-2p-full_card-1c-none-split": 0.955,
@@ -1228,18 +1228,29 @@ const ACCEPTED_SHRINK: Record<string, number> = {
   "p390-4p-full_card-1c-none": 0.99,
 };
 for (const [name, expected] of sampled(Object.entries(mainSizes), (entry) => entry[0], ["p1440-2p-art_crop-8c-none", "p1440-4p-art_crop-4c-none-split"])) {
-  test(`${name}: a board main already fits keeps main's card size, or the accepted share of it`, async ({ page }) => {
+  test(`${name}: a board main already fits preserves card sizes, with local support sized like lands on desktop`, async ({ page }) => {
     const [viewportName, seats, display, creatures, tapped, layout = "focused"] = name.split("-");
     await page.setViewportSize(tableViewports[viewportName]);
     await loadBoard(page, { seats: parseInt(seats, 10), layout: layout as Layout, display: display as Setup["display"], tapRotation: "mtga", creatures: parseInt(creatures, 10), tapped: tapped as "none" | "alternate" });
     const actual = await cardSizes(page);
+    const useLandSize = await page.evaluate(() => innerWidth >= 600 && innerHeight >= 500
+      && matchMedia("(pointer: fine)").matches && !matchMedia("(any-pointer: coarse)").matches);
     expect(actual.map((seat) => seat.seat)).toEqual(expected.map((seat) => seat.seat));
     for (const [index, seat] of expected.entries()) {
-      expect(actual[index].cards.map((card) => card[0]), `${seat.seat} cards`).toEqual(seat.cards.map((card) => card[0]));
+      const { cards } = actual[index];
+      expect(cards.map((card) => card[0]), `${seat.seat} cards`).toEqual(seat.cards.map((card) => card[0]));
       for (const [position, [label, width, height]] of seat.cards.entries()) {
-        const keep = actual[index].cards[position][3] ? ACCEPTED_SHRINK[name] ?? 1 : 1;
-        expect(width * keep - actual[index].cards[position][1], `${seat.seat} ${label} narrower than main`).toBeLessThanOrEqual(0.5);
-        expect(height * keep - actual[index].cards[position][2], `${seat.seat} ${label} shorter than main`).toBeLessThanOrEqual(0.5);
+        const [, actualWidth, actualHeight, row] = cards[position];
+        if (useLandSize && seat.seat === "player-area-0" && row === "support") {
+          const land = cards.find((card) => card[3] === "lands");
+          expect(land, "a visible local land to compare with support").toBeDefined();
+          expect(Math.abs(actualWidth - land![1]), `${label} width matches lands`).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(actualHeight - land![2]), `${label} height matches lands`).toBeLessThanOrEqual(0.5);
+          continue;
+        }
+        const keep = row === "creatures" ? ACCEPTED_SHRINK[name] ?? 1 : 1;
+        expect(width * keep - actualWidth, `${seat.seat} ${label} narrower than main`).toBeLessThanOrEqual(0.5);
+        expect(height * keep - actualHeight, `${seat.seat} ${label} shorter than main`).toBeLessThanOrEqual(0.5);
       }
     }
   });

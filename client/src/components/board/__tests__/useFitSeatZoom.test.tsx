@@ -92,6 +92,54 @@ describe("useFitSeatZoom", () => {
     expect(container.querySelector("[data-seat-hold]")).not.toBeNull();
   });
 
+  it("refits the local split seat as the pointer changes between fine-only and hybrid", async () => {
+    let hybrid = false;
+    const coarse = Object.defineProperty(new EventTarget(), "matches", { get: () => hybrid });
+    vi.stubGlobal("matchMedia", (query: string) => query === "(any-pointer: coarse)" ? coarse : {
+      matches: query === "(pointer: fine)", addEventListener() {}, removeEventListener() {},
+    });
+
+    const support = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
+    const state = gameStateFactory.withPlayers(0, 1, 2, 3).withObjects(support).priority(0).build();
+    const original = useGameStore.getState();
+    const { collapseSupport } = usePreferencesStore.getState();
+    useGameStore.setState({ gameMode: "ai", gameState: state });
+    usePreferencesStore.setState({ collapseSupport: "off" });
+    // At full size the pane fits land-sized support (82px), but not the standard 92px support.
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      if (this.matches('[data-permanent-card="7"]')) {
+        const content = this.closest<HTMLElement>('[data-play-surface] > [data-tap-through]')!;
+        const cell = this.closest<HTMLElement>('[data-flex-zone="support-col"]')!;
+        const width = cell.style.getPropertyValue("--card-w");
+        const scale = Number(width.slice(width.lastIndexOf(" ") + 1, -1));
+        return new DOMRect(0, 0, 100 * scale * Number(content.style.zoom || 1), 100);
+      }
+      return new DOMRect(0, 0, 87, 200);
+    });
+
+    try {
+      const view = buildPlayerBattlefieldView(state, 0, false);
+      const { getByTestId } = render(<PlayerArea playerId={0} mode="full" fitSeat battlefieldView={view} />);
+      const content = getByTestId("player-area-0").querySelector<HTMLElement>(":scope > [data-tap-through]")!;
+      const setHybrid = async (next: boolean) => {
+        act(() => { hybrid = next; coarse.dispatchEvent(new Event("change")); });
+        await pass(5000);
+      };
+      await pass(5000);
+      expect(content.style.zoom).toBe("");
+      await setHybrid(true);
+      expect(Number(content.style.zoom || 1)).toBeLessThan(1);
+      expect(content.querySelector('[data-permanent-card="7"]')!.getBoundingClientRect().right).toBeLessThanOrEqual(87.5);
+      await setHybrid(false);
+      expect(content.style.zoom).toBe("");
+    } finally {
+      cleanup();
+      usePreferencesStore.setState({ collapseSupport });
+      useGameStore.setState(original, true);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps a lifted card's original hidden in the still seat", async () => {
     const { container } = render(<Seat strayLand />);
     await pass(5000);

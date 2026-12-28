@@ -608,7 +608,7 @@ async function loadBoard(page: Page, {
   layout = "focused", cardSize = "medium", seats = 4, bands, withBattle = false, scene,
   display = "full_card", tapRotation = "mtga", motion = "reduced", auraCount = 0,
   attachmentZone = "lands", collapsedZone, summaryScale, railScale, widgets, opponentHudByTableSize, dismissedHints = [], commandZoneDisplay, restoredState, startAt = "board",
-  logPanelLastChoice, licidCount, companion = false, language = "en", allHints = false,
+  logPanelLastChoice, licidCount, companion = false, language = "en", allHints = false, beforeRestoreCss,
 }: {
   layout?: "focused" | "split"; cardSize?: CardSizePreference; seats?: 2 | 3 | 4 | 6 | 8; bands?: GridBands; withBattle?: boolean;
   scene?: ReviewScene;
@@ -631,6 +631,7 @@ async function loadBoard(page: Page, {
   allHints?: boolean;
   restoredState?: object;
   startAt?: "menu" | "board";
+  beforeRestoreCss?: string;
 } = {}) {
   // These tests follow one hint: the first not named as dismissed. A hint with no room is passed over for the next one,
   // so the later ones are dismissed too.
@@ -669,6 +670,7 @@ async function loadBoard(page: Page, {
     }));
   }, { layout, cardSize, bands, scene, display, tapRotation, motion, collapsedZone, summaryScale, railScale, widgets, opponentHudByTableSize, dismissedHints, commandZoneDisplay, logPanelLastChoice, language });
   await page.goto("/");
+  if (beforeRestoreCss) await page.addStyleTag({ content: beforeRestoreCss });
   if (startAt === "menu") return;
   await page.getByRole("button", { name: language === "de" ? "Spielzustand laden" : "Load Game State", exact: true }).click();
   const restored = restoredState ?? (scene === "linked-exile" ? linkedSave : scene === "dock-badges" ? dockSave : null);
@@ -691,6 +693,201 @@ async function changeCardSize(page: Page, cardSize: CardSizePreference) {
   await expect.poll(() => page.evaluate(() =>
     Number(document.documentElement.style.getPropertyValue("--card-size-scale")),
   )).toBe(cardSize === "small" ? 0.8 : cardSize === "large" ? 1.25 : 1);
+}
+
+function supportBoardState(seats: 2 | 4) {
+  const state = boardState(seats);
+  for (const card of [boardObject("forest", 110, 0), boardObject("sol ring", 120, 0)]) {
+    state.objects[card.id] = card;
+    state.battlefield.push(card.id);
+  }
+  return state;
+}
+
+function supportFaceSelector(id: number, display: "full_card" | "art_crop") {
+  const face = display === "full_card" ? '[class*="h-[var(--card-h)]"]' : "[data-painted-face]";
+  return `[data-permanent-card="${id}"] ${face}`;
+}
+
+function oldSupportCss(height: number) {
+  // Base uses the "other" scale for one to three support groups.
+  const scale = height < 500 ? 0.42 : 0.92;
+  return `[data-flex-zone="support-col"] {
+    --card-w: calc(var(--card-base) * var(--card-size-scale) * ${scale}) !important;
+    --card-h: calc(var(--card-w) * 1.4) !important;
+    --art-crop-w: calc(var(--art-crop-base) * var(--card-size-scale) * ${scale}) !important;
+    --art-crop-h: calc(var(--art-crop-w) * 0.85) !important;
+  }`;
+}
+
+async function settledSupportBoardSizes(page: Page, selectors: string[]) {
+  for (const selector of selectors) await expect(page.locator(selector).first()).toBeVisible();
+  await page.evaluate(async () => { await document.fonts.ready; });
+  const read = () => page.evaluate((selectors) => {
+    if (document.querySelector("[data-seat-held]")) return null;
+    return selectors.map(selector => {
+      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+  }, selectors);
+  let sizes: { x: number; y: number; width: number; height: number }[] = [];
+  let last = "";
+  let changedAt = Date.now();
+  // A frame or two of stillness can precede the seat's 900ms refit.
+  await expect.poll(async () => {
+    const sample = await read();
+    const key = JSON.stringify(sample);
+    if (key !== last) {
+      last = key;
+      changedAt = Date.now();
+    }
+    if (!sample || Date.now() - changedAt < 1100) return false;
+    sizes = sample;
+    return true;
+  }, { intervals: [100] }).toBe(true);
+  return sizes;
+}
+
+/** The support card's own hit box, its inner painted face, and what each probe one pixel around the former hits. */
+async function probeCardHits(page: Page, id: number) {
+  return page.evaluate((cardId) => {
+    const selector = `[data-permanent-card="${cardId}"]`;
+    const card = document.querySelector<HTMLElement>(selector);
+    if (!card) throw new Error(`No permanent card ${cardId} on the page`);
+    const face = card.querySelector<HTMLElement>('[class*="h-[var(--card-h)]"]') ?? card;
+    const box = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    const describe = (element: Element | null) => {
+      if (!element) return null;
+      return {
+        tag: element.tagName.toLowerCase(),
+        attributes: Object.fromEntries(["id", "class", "data-permanent-card", "data-testid", "data-rail-nudge", "aria-label"]
+          .map((name) => [name, element.getAttribute(name)] as const).filter(([, value]) => value !== null)),
+        box: box(element),
+      };
+    };
+    const { x, y, width, height } = box(card);
+    const [cx, cy] = [x + width / 2, y + height / 2];
+    const probes = [
+      ["left", x - 1, cy], ["left inside", x + 1, cy],
+      ["right inside", x + width - 1, cy], ["right", x + width + 1, cy],
+      ["top", cx, y - 1], ["top inside", cx, y + 1],
+      ["bottom inside", cx, y + height - 1], ["bottom", cx, y + height + 1],
+    ] as const;
+    return {
+      card: box(card),
+      face: box(face),
+      probes: probes.map(([at, px, py]) => {
+        const hit = document.elementFromPoint(px, py);
+        return { at, x: px, y: py, card: Boolean(hit?.closest(selector)), element: describe(hit) };
+      }),
+    };
+  }, id);
+}
+
+for (const [seats, layout, width, height, display, pointer, isMobile] of [
+  [2, "focused", 1920, 1080, "art_crop", "fine", false],
+  [4, "split", 1920, 1080, "full_card", "fine", false],
+  [2, "focused", 700, 700, "full_card", "fine", false],
+  [2, "focused", 500, 844, "full_card", "fine", false],
+  [2, "focused", 1366, 1024, "full_card", "hybrid", false],
+  [2, "focused", 1366, 1024, "full_card", "coarse", false],
+  [2, "focused", 1024, 1366, "full_card", "coarse", false],
+  [2, "focused", 844, 390, "full_card", "coarse", true],
+] as const) {
+  const hasTouch = pointer === "coarse";
+  const anyCoarse = pointer !== "fine";
+  const phoneLayout = width < 600 || height < 500;
+  const useLandSize = !anyCoarse && !phoneLayout;
+  test.describe(`support size: ${seats} seats, ${layout}, ${width}x${height}, ${pointer} pointer`, () => {
+    test.use({ viewport: { width, height }, hasTouch, isMobile });
+
+    test("compares painted sizes with the base layout from a fresh mount", async ({ page, context }) => {
+      if (pointer === "hybrid") {
+        // Playwright's touch emulation changes the primary pointer to coarse.
+        // Keep Chromium's mouse and add the touchscreen's secondary capability.
+        await context.addInitScript(() => {
+          const nativeMatch = window.matchMedia.bind(window);
+          window.matchMedia = (query) => {
+            const result = nativeMatch(query);
+            if (query === "(any-pointer: coarse)") Object.defineProperty(result, "matches", { value: true });
+            return result;
+          };
+        });
+      }
+      const face = (id: number) => supportFaceSelector(id, display);
+      const creatures = useLandSize ? Array.from({ length: seats }, (_, seat) => face(101 + seat)) : [];
+      const selectors = [face(120), face(110), ...creatures];
+      const cardSize: CardSizePreference = !useLandSize || width === 700 ? "small" : "medium";
+      // A settled board has its first-run onboarding dismissed: the Flow help nudge is allowed to sit
+      // over the viewer's own cards when it has no free spot (a tap on it dismisses), so leaving it up
+      // would measure the nudge instead of the support card's reach.
+      const options = {
+        seats, layout, display, cardSize, restoredState: supportBoardState(seats),
+        dismissedHints: ["flow", "sandbox", "report"] as const,
+      };
+      await loadBoard(page, options);
+      expect(await page.evaluate(() => ({
+        fine: matchMedia("(pointer: fine)").matches,
+        anyCoarse: matchMedia("(any-pointer: coarse)").matches,
+      }))).toEqual({ fine: !hasTouch, anyCoarse });
+      const [support, land, ...current] = await settledSupportBoardSizes(page, selectors);
+
+      const baseline = await context.newPage();
+      await loadBoard(baseline, { ...options, beforeRestoreCss: oldSupportCss(height) });
+      const [baseSupport, baseLand, ...previous] = await settledSupportBoardSizes(baseline, selectors);
+      const baseHits = anyCoarse ? await probeCardHits(baseline, 120) : null;
+      await baseline.close();
+      expect(baseSupport.height / baseLand.height).toBeCloseTo(height < 500 ? 1 : 0.92 / 0.82, 2);
+
+      if (!useLandSize) {
+        expect(support.width).toBeCloseTo(baseSupport.width, 1);
+        expect(support.height).toBeCloseTo(baseSupport.height, 1);
+      }
+      if (anyCoarse) {
+        // A single untapped card inherits the base hit area: its own box, not the gap around it.
+        // Probe the live geometry after the baseline page has closed, and compare the fresh
+        // baseline so an existing card box is not mistaken for an added hit area.
+        const expected = [false, true, true, false, false, true, true, false];
+        const hits = await probeCardHits(page, 120);
+        const report = JSON.stringify({
+          support,
+          live: hits,
+          baseline: { card: baseHits!.card, face: baseHits!.face, probes: baseHits!.probes.map(({ at, card }) => ({ at, card })) },
+        });
+        expect(hits.probes.map(({ card }) => card), `support card hit area: ${report}`).toEqual(expected);
+        expect(baseHits!.probes.map(({ card }) => card), `base layout hit area: ${report}`).toEqual(expected);
+        // The root owns the tap and the probes move with its box: an enlarged wrapper keeps
+        // every probe at its own edge while the painted face keeps the base layout's size.
+        // Compare all four root edges, and how far each sits outside the painted face, with
+        // the fresh baseline, allowing only subpixel rounding. A coarse phone whose baseline
+        // root overhangs the face is the baseline's own geometry, not a 0.5px face gap.
+        const edges = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }) =>
+          ({ left: x, top: y, right: x + width, bottom: y + height });
+        const [liveEdges, baseEdges, faceEdges, baseFaceEdges] = [edges(hits.card), edges(baseHits!.card), edges(hits.face), edges(baseHits!.face)];
+        for (const edge of ["left", "top", "right", "bottom"] as const) {
+          expect(Math.abs(liveEdges[edge] - baseEdges[edge]), `support tap owner ${edge} edge from baseline: ${report}`).toBeLessThanOrEqual(0.5);
+          const liveOffset = edge === "left" || edge === "top" ? faceEdges[edge] - liveEdges[edge] : liveEdges[edge] - faceEdges[edge];
+          const baseOffset = edge === "left" || edge === "top" ? baseFaceEdges[edge] - baseEdges[edge] : baseEdges[edge] - baseFaceEdges[edge];
+          expect(
+            Math.abs(liveOffset - baseOffset),
+            `support tap owner ${edge} edge offset from painted face changed from baseline: ${report}`,
+          ).toBeLessThanOrEqual(0.5);
+        }
+      }
+      if (useLandSize) {
+        expect(support.width).toBeCloseTo(land.width, 1);
+        expect(support.height).toBeCloseTo(land.height, 1);
+        if (width === 700) await page.locator(face(120)).first().click({ trial: true });
+        for (const [seat, size] of previous.entries()) {
+          expect(current[seat].width, `seat ${seat}`).toBeGreaterThanOrEqual(size.width - 0.5);
+          expect(current[seat].height, `seat ${seat}`).toBeGreaterThanOrEqual(size.height - 0.5);
+        }
+      }
+    });
+  });
 }
 
 for (const layout of ["focused", "split"] as const) {

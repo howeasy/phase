@@ -581,7 +581,9 @@ function declareAttack(state: CombatTableFixture, attacker: number, target: { ty
 
 // Red proof: CardImage.tsx marking the strip along the top of every image.
 test("full_card: lines are see-through over the whole name of an attacked battle, and over the names of a Room and a flip card", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // The viewer's three full-card rows need real vertical room; at 900px the creature row
+  // was clipped to 9px and Akki Lavarunner's lower name could not be masked.
+  await page.setViewportSize({ width: 1440, height: 1400 });
   // Measured on Scryfall's images of these cards.
   const images: Record<string, PrintedImage> = {
     "Grizzly Bears": { layout: "normal", orientation: "portrait", names: [[44, 40, 200, 68]] },
@@ -613,54 +615,115 @@ test("full_card: lines are see-through over the whole name of an attacked battle
   }, { images });
   const line = page.locator(`[data-arrow-key="${BEARS}->o${BATTLE}"]`);
   await expect(line).toHaveCount(1);
-  // The battle to the right of the Bears and a little above, so that the line comes in over its left edge.
+  // The battle to the right of the Bears and high enough above them that the line comes in over
+  // the left edge of its name strip, whatever bow the arrow layer chooses (the tapped Bears are
+  // wider than they are tall, so their centre sits lower than a portrait card's would).
   await page.evaluate(([bears, battle]) => {
     const [from, to] = [bears, battle].map((id) => document.querySelector<HTMLElement>(`[data-permanent-card="${id}"]`)!);
     const [a, b] = [from, to].map((element) => element.getBoundingClientRect());
     const zoom = b.width / to.offsetWidth;
-    to.style.translate = `${(a.right + b.width - b.left) / zoom}px ${(a.top - b.height * 0.3 - b.top) / zoom}px`;
+    to.style.translate = `${(a.right + b.width - b.left) / zoom}px ${(a.top - b.height * 0.8 - b.top) / zoom}px`;
     window.dispatchEvent(new Event("resize"));
   }, [BEARS, BATTLE]);
   await settle(page);
-  const names = await page.evaluate((cards) => {
+  // The line must have followed the moved battle before its path is measured.
+  await expectArc(page, "attack", card(page, BEARS), card(page, BATTLE));
+  const measured = await line.evaluate((arrow, cards) => {
     const cuts = document.querySelectorAll('[data-arrow-overlay] mask path[fill="#2a2a2a"]');
     if (cuts.length !== 1) throw new Error(`${cuts.length} paths cut the names out, not one`);
-    const outline = new Path2D(cuts[0].getAttribute("d") ?? "");
+    const d = cuts[0].getAttribute("d") ?? "";
+    const outline = new Path2D(d);
     const canvas = document.createElement("canvas").getContext("2d")!;
-    const lines = Array.from(document.querySelectorAll<SVGPathElement>("[data-arrow-line]"));
-    const drawn = lines.flatMap((path) => Array.from({ length: 401 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 400)));
-    return cards.flatMap(({ id, names }) => {
+    const path = arrow.querySelector<SVGPathElement>("[data-arrow-line]");
+    if (!path) throw new Error("The intended arrow has no path");
+    const drawn = Array.from({ length: 401 }, (_, i) => path.getPointAtLength(path.getTotalLength() * i / 400));
+    const round = (value: number) => Number(value.toFixed(2));
+    const rectOf = (box: DOMRect | undefined) => (box ? [box.left, box.top, box.right, box.bottom].map(round) : null);
+    const cardsInfo = cards.map(({ id, names }) => {
       const card = document.querySelector<HTMLElement>(`[data-permanent-card="${id}"]`)!;
       const image = Array.from(card.querySelectorAll("img")).find((img) => img.src.includes("cards.scryfall.io"));
       // The image, not its card: the card reaches a little below it.
       const face = image ?? card;
       const bounds = face.getBoundingClientRect();
+      const clips: { tag: string; data: string; overflow: [string, string]; box: number[] }[] = [];
+      const clipRects: [number, number, number, number][] = [];
+      for (let node = card.parentElement; node && node !== document.body; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        const scrollport = node.matches("[data-card-swing-clip], [data-opponent-rows-scroller], [data-split-seats], [data-battlefield-row], [data-seat-rows-scroller], [data-board-scrollport]");
+        if (!scrollport && style.overflowX === "visible" && style.overflowY === "visible") continue;
+        const box = node.getBoundingClientRect();
+        if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+          clipRects.push([box.left, box.top, box.right, box.bottom]);
+        }
+        clips.push({
+          tag: node.tagName.toLowerCase(),
+          data: Array.from(node.attributes).filter(({ name }) => name.startsWith("data-")).map(({ name }) => name).join(","),
+          overflow: [style.overflowX, style.overflowY],
+          box: [box.left, box.top, box.right, box.bottom].map(round),
+        });
+      }
+      const diagnostic = {
+        id,
+        card: rectOf(card.getBoundingClientRect()),
+        image: rectOf(image?.getBoundingClientRect()),
+        labels: Array.from(card.querySelectorAll<HTMLElement>("[data-card-label]")).map((label) => ({
+          kind: label.getAttribute("data-card-label"),
+          box: rectOf(label.getBoundingClientRect()),
+        })),
+        clips,
+      };
+      return { id, names, card, image, face, bounds, diagnostic, clipRects };
+    });
+    const names = cardsInfo.flatMap(({ id, names, card, image, face, bounds, clipRects }) => {
       const { a, b } = new DOMMatrixReadOnly(getComputedStyle(card).transform);
       const angle = Math.atan2(b, a);
       const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
       const zoom = bounds.width / (face.offsetWidth * Math.abs(cos) + face.offsetHeight * Math.abs(sin));
       const [width, height] = [face.offsetWidth * zoom, face.offsetHeight * zoom];
       const [x, y] = [bounds.left + bounds.width / 2, bounds.top + bounds.height / 2];
-      return names.map(([x0, y0, x1, y1]) => {
+      return names.map(([x0, y0, x1, y1], faceIndex) => {
         const spots = [0, 0.25, 0.5, 0.75, 1].flatMap((u) => [0, 0.25, 0.5, 0.75, 1].map((v) => {
-          const [dx, dy] = [((x0 + u * (x1 - x0)) / 488 - 0.5) * width, ((y0 + v * (y1 - y0)) / 680 - 0.5) * height];
-          return [x + dx * cos - dy * sin, y + dx * sin + dy * cos];
+          const imageX = x0 + u * (x1 - x0);
+          const imageY = y0 + v * (y1 - y0);
+          const [dx, dy] = [((imageX) / 488 - 0.5) * width, ((imageY) / 680 - 0.5) * height];
+          const sx = x + dx * cos - dy * sin;
+          const sy = y + dx * sin + dy * cos;
+          const visible = sx >= 0 && sy >= 0 && sx <= innerWidth && sy <= innerHeight
+            && clipRects.every(([left, top, right, bottom]) => sx >= left && sx <= right && sy >= top && sy <= bottom);
+          return { u, v, imageX, imageY, sx, sy, visible, onMask: canvas.isPointInPath(outline, sx, sy) };
         }));
         const crossings = drawn.filter((point) => {
           const [dx, dy] = [(point.x - x) * cos + (point.y - y) * sin, (point.y - y) * cos - (point.x - x) * sin];
           const [px, py] = [(dx / width + 0.5) * 488, (dy / height + 0.5) * 680];
           return px >= x0 && px <= x1 && py >= y0 && py <= y1;
         }).length;
-        return { id, loaded: (image?.naturalWidth ?? 0) > 0, turned: Math.abs(sin) > 0.05, crossings, clear: spots.every(([sx, sy]) => canvas.isPointInPath(outline, sx, sy)) };
+        const visibleSpots = spots.filter(({ visible }) => visible);
+        const missing = visibleSpots.filter(({ onMask }) => !onMask).map(({ u, v, imageX, imageY, sx, sy }) => ({
+          u, v, image: [round(imageX), round(imageY)], screen: [round(sx), round(sy)],
+        }));
+        return {
+          id, face: faceIndex, rect: [x0, y0, x1, y1],
+          loaded: (image?.naturalWidth ?? 0) > 0, turned: Math.abs(sin) > 0.05,
+          crossings, anchors: spots.length, visible: visibleSpots.length,
+          clear: visibleSpots.length === spots.length && missing.length === 0, missing,
+        };
       });
     });
+    return {
+      names,
+      mask: d,
+      cards: cardsInfo.map(({ diagnostic }) => diagnostic),
+      viewport: [innerWidth, innerHeight],
+    };
   }, [[BEARS, "Grizzly Bears"], [BATTLE, "Invasion of Zendikar"], [ROOM, "Bottomless Pool"], [FLIP, "Akki Lavarunner"]].map(([id, name]) => ({ id, names: images[name].names })));
-  const report = JSON.stringify(names);
+  const names = measured.names;
+  const report = JSON.stringify({ battle: await box(card(page, BATTLE)), ends: await arrowEnds(line), names, mask: measured.mask, cards: measured.cards, viewport: measured.viewport });
   expect(names, report).toHaveLength(6);
   expect(names.filter(({ loaded }) => !loaded), "premise: every card shows its image").toEqual([]);
+  expect(names.filter(({ anchors, visible }) => visible !== anchors), `premise: every name lies inside its clip: ${report}`).toEqual([]);
   expect(names.find(({ id }) => id === BATTLE)!.crossings, `premise: the line crosses the battle's name: ${report}`).toBeGreaterThan(0);
   expect(names.find(({ id }) => id === ROOM)!.turned, "premise: the tapped Room lies turned").toBe(true);
-  expect(names.filter(({ clear }) => !clear)).toEqual([]);
+  expect(names.filter(({ clear }) => !clear), report).toEqual([]);
 });
 
 // Red proof: alongEdge in arrowGeometry.ts given the tab's middle for a side edge.

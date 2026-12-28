@@ -1,6 +1,7 @@
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { usePerspectivePlayerId } from "../../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import {
   buildCommanderGameObject,
@@ -17,6 +18,19 @@ import { PlayerArea } from "../PlayerArea.tsx";
 vi.mock("../../../hooks/useCardImage", () => ({
   useCardImage: () => ({ src: null, isLoading: false }),
 }));
+
+function stubFinePointer() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(pointer: fine)",
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+}
+
+function supportWidth(area: HTMLElement) {
+  return area.querySelector<HTMLElement>('[data-debug-label="Support"]')!
+    .style.getPropertyValue("--card-w");
+}
 
 describe("PlayerArea", () => {
   beforeEach(() => {
@@ -73,6 +87,62 @@ describe("PlayerArea", () => {
     const own = document.querySelector<HTMLElement>('[data-testid="player-area-0"]')!;
     expect(own).toHaveAttribute("data-turn-active", "true");
     expect(own.style.boxShadow).toBe("");
+  });
+
+  it("keeps the opponent's support size when their controlled turn puts them at the bottom", () => {
+    stubFinePointer();
+    const state = useGameStore.getState();
+    const opponentTurn = { ...state.gameState!, active_player: 1, turn_decision_controller: null };
+    useGameStore.setState({ gameMode: "ai", gameState: opponentTurn });
+
+    function Board() {
+      const bottomSeat = usePerspectivePlayerId();
+      return (
+        <>
+          <PlayerArea playerId={1 - bottomSeat} mode="focused" />
+          <PlayerArea playerId={bottomSeat} mode="full" />
+        </>
+      );
+    }
+
+    try {
+      const { getByTestId } = render(<Board />);
+      expect(getByTestId("player-area-0")).toHaveAttribute("data-tap-through");
+      expect(getByTestId("player-area-1")).not.toHaveAttribute("data-tap-through");
+      const opponentWidth = supportWidth(getByTestId("player-area-1"));
+      expect(opponentWidth).not.toBe("");
+
+      act(() => {
+        useGameStore.setState({ gameState: { ...opponentTurn, turn_decision_controller: 0 } });
+      });
+
+      expect(getByTestId("player-area-0")).not.toHaveAttribute("data-tap-through");
+      const bottom = getByTestId("player-area-1");
+      expect(bottom).toHaveAttribute("data-tap-through");
+      expect(supportWidth(bottom)).toBe(opponentWidth);
+    } finally {
+      cleanup();
+      useGameStore.setState({ gameMode: state.gameMode, gameState: state.gameState });
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { viewer: "opponent", gameMode: "ai", playerId: 1, mode: "focused" },
+    { viewer: "spectator", gameMode: "spectate", playerId: 0, mode: "full" },
+  ] as const)("keeps the base support size for the $viewer view on a fine pointer", ({ gameMode, playerId, mode }) => {
+    stubFinePointer();
+    const { gameMode: previousMode } = useGameStore.getState();
+    useGameStore.setState({ gameMode });
+    try {
+      const { getByTestId } = render(<PlayerArea playerId={playerId} mode={mode} />);
+      expect(supportWidth(getByTestId(`player-area-${playerId}`)))
+        .toBe("calc(var(--card-base) * var(--card-size-scale) * 0.92)");
+    } finally {
+      cleanup();
+      useGameStore.setState({ gameMode: previousMode });
+      vi.unstubAllGlobals();
+    }
   });
 
   it("dims nothing before the first turn", () => {

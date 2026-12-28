@@ -16,7 +16,10 @@ import {
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
+import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
+import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
@@ -407,6 +410,13 @@ export function PlayerArea({
   const gameState = useGameStore((s) => s.gameState);
   const isCompactHeight = useIsCompactHeight();
   const isPhone = useIsPhoneScreen();
+  const finePointer = useMediaQuery("(pointer: fine)");
+  const coarsePointer = useMediaQuery("(any-pointer: coarse)");
+  const localPlayerId = usePlayerId();
+  const spectator = useSpectatorMode();
+  const landBase = isCompactHeight ? LAND_BASE_SCALE_COMPACT : LAND_BASE_SCALE;
+  const supportBase = playerId === localPlayerId && !spectator && finePointer && !coarsePointer && !isPhone ? landBase
+    : isCompactHeight ? OTHER_BASE_SCALE_COMPACT : OTHER_BASE_SCALE;
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const showKeywordStrip = usePreferencesStore((s) => s.showKeywordStrip) ?? true;
@@ -471,8 +481,8 @@ export function PlayerArea({
   // The fit tries full size again as each turn begins and as each end of combat step begins, an added combat's too (CR 511.1,
   // CR 500.8), so a seat a misread look left small does not stay small for the rest of the game. Both counts are the engine's:
   // the turn, and how many end of combat steps have begun in it. A combat an effect ends early has no such step (CR 725.2e):
-  // the next turn retries.
-  const quietAt = gameState ? `${gameState.turn_number}:${gameState.steps_started_this_turn?.EndCombat ?? 0}` : "";
+  // the next turn retries. A support size change also retries without needing a pane resize or card mutation.
+  const quietAt = gameState ? `${gameState.turn_number}:${gameState.steps_started_this_turn?.EndCombat ?? 0}:${supportBase}` : "";
   // The seat's element exists only once there is a game and the area is not the compact strip.
   useFitSeatZoom(seatContentRef, (splitOverview || fitSeat) && Boolean(gameState) && mode !== "compact", seatIds, quietAt);
   const defaultFlexLayout = usePreferencesStore(({ flexLayout }) => {
@@ -592,8 +602,6 @@ export function PlayerArea({
   // Divider sits at the enchantment/artifact → planeswalker boundary within the
   // single combined support row, but only when both sub-clusters are present.
   const supportDividerIndex = supportLen > 0 && planeswalkerLen > 0 ? supportLen : undefined;
-  const landBase = isCompactHeight ? LAND_BASE_SCALE_COMPACT : LAND_BASE_SCALE;
-  const supportBase = isCompactHeight ? OTHER_BASE_SCALE_COMPACT : OTHER_BASE_SCALE;
   const landStyle = zoneStyle(zoneScale(landBase, landCount));
   const supportStyle = zoneStyle(zoneScale(supportBase, supportCount));
 
