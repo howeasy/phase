@@ -264,12 +264,13 @@ test.describe("touch during a transfer", () => {
     const source = page.locator('[data-player-hud="1"] [data-designation="monarch"]').filter({ visible: true });
     await expect(source).toBeVisible();
 
-    // Measure where the crown crosses this row, then stage the pile there BEFORE the tested transfer.
+    // Stage the pile before the transfer. Placement can change once the pile moves,
+    // so measure the crossing again on the flight that actually receives the tap.
     const flight = page.locator('[data-moment-flight="monarch"]');
     const transfer = () => deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
     transfer();
     await expect(flight).toBeVisible();
-    const time = await flight.evaluate((crown, button) => {
+    const crossPile = async () => flight.evaluate((crown, button) => {
       const animation = crown.getAnimations()[0]!;
       animation.pause();
       const box = button.getBoundingClientRect();
@@ -287,20 +288,17 @@ test.describe("touch during a transfer", () => {
       const dx = rect.left + rect.width / 2 - box.left - box.width / 2;
       const pile = button.closest<HTMLElement>("[data-group-shell], [data-staggered-group]")!;
       const scale = pile.getBoundingClientRect().width / pile.offsetWidth;
-      pile.style.translate = `${dx / scale}px 0`;
-      return high;
+      const previous = Number.parseFloat(pile.style.translate) || 0;
+      pile.style.translate = `${previous + dx / scale}px 0`;
     }, await count.elementHandle());
+    await crossPile();
     deliver(before, []);
     await expect(source).toBeVisible();
     await expect(flight).toHaveCount(0);
 
     transfer();
     await expect(flight).toBeVisible();
-    await flight.evaluate((crown, ms) => {
-      const animation = crown.getAnimations()[0]!;
-      animation.pause();
-      animation.currentTime = ms;
-    }, time);
+    await crossPile();
     const box = (await count.boundingBox())!;
     const crown = (await flight.boundingBox())!;
     const x = box.x + box.width / 2;
@@ -320,7 +318,7 @@ test.describe("touch during a transfer", () => {
       } : player),
     };
     const { deliver } = await openOnlineFixture(page, before, {
-      database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 0.5, vfxQuality: "full" },
+      database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2, vfxQuality: "full" },
     });
     await expect(page.getByTestId("bar-life")).toBeVisible();
     // Widen the badge row, not the HUD: the real fit ladder will put every badge behind +N.
@@ -439,6 +437,7 @@ test.describe("the big moments on a desktop board", () => {
     const { deliver } = await openOnlineFixture(page, before, {
       database: bigMomentCards, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
     });
+    await expect(page.getByTestId("bar-life")).toBeVisible();
     deliver({ ...before, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
     const emblem = page.locator('[data-moment-cue="monarch"][data-moment-phase="fold"] [data-moment-emblem]');
     await expect(emblem).toBeVisible();

@@ -51,6 +51,7 @@ export interface FrameSample {
   pocketSurfaces?: { surface: string; box: Box }[];
   /** The row's home badge, when one is laid out. */
   badge: Drawn | null;
+  badgeSeatOpacity: number;
   /** Home badges drawn visibly on screen this frame. */
   badges: number;
   unrelatedDesignations: number;
@@ -191,6 +192,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
       const homeNodes = badgeNodes();
       const drawnBadges = drawn(homeNodes);
       const badgeNode = drawnBadges[0] ?? homeNodes.find((node) => laidOut(node) && intersectsViewport(boxOf(node))) ?? null;
+      const badgeSeat = badgeNode?.closest("[data-play-surface]");
       const plateNodes = Array.from(document.querySelectorAll<HTMLElement>(`[data-player-hud="${spec.slot}"]`));
       const plates = plateNodes.filter((node) => laidOut(node) && opacityOf(node) > 0 && intersectsViewport(boxOf(node)));
       const tab = spec.phone ? plates.find((node) => node.matches("[data-opponent-strip] button")) : undefined;
@@ -262,6 +264,7 @@ export async function startRecording(page: Page, spec: RecordSpec): Promise<void
         hitsUnderEmblem: hit !== null && !cue?.contains(hit),
         pocketSurfaces,
         badge: badgeNode ? sampleDrawn(badgeNode) : null,
+        badgeSeatOpacity: badgeSeat ? Number(getComputedStyle(badgeSeat).opacity) : 1,
         badges: drawnBadges.length,
         unrelatedDesignations: designations.filter((node) => node.dataset.designation !== spec.designation).length,
       };

@@ -14,20 +14,15 @@ export async function resolveUntilLabel(page: Page, moment: string) {
   return label;
 }
 
-/** Clicks the visible Resolve button in the action column; false when there is none. */
-async function clickResolve(page: Page): Promise<boolean> {
-  return page.evaluate(() => {
-    const button = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-testid=action-column] button"))
-      .find((node) => node.getBoundingClientRect().width > 0 && /^Resolve$/.test((node.textContent ?? "").trim()));
-    if (!button || button.disabled) return false;
-    button.click();
-    return true;
-  });
-}
-
 /** Drive the known stack steps once so a delayed cue cannot trigger another Resolve press. */
 export async function resolveMomentScene(page: Page, scene: MomentScene): Promise<void> {
-  const resolve = (step: string) => expect.poll(() => clickResolve(page), { message: step, timeout: 15_000 }).toBe(true);
+  // The previous offer can remain visible with aria-disabled during a transition.
+  // Wait for the live button and use the same pointer sequence as the player.
+  const resolve = async (step: string) => {
+    const button = page.getByTestId("action-column").getByRole("button", { name: "Resolve", exact: true });
+    await expect(button, step).toBeEnabled({ timeout: 15_000 });
+    await button.click();
+  };
   await resolve("Resolve the scene's spell or ability");
   if (scene.followUp) {
     await expect(page.getByTestId("stack-panel").getByRole("group", { name: scene.followUp })).toBeVisible();

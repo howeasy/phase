@@ -178,7 +178,9 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
   const restCenter = centerOf(rest.emblem!.box);
 
   // The emblem's distance to the badge it lands in, frame by frame (the badge may still settle during the hold).
-  const landingIndex = frames.findIndex((frame) => (frame.badge?.opacity ?? 0) > 0.9);
+  // PlayerArea dims a non-active seat to 0.82. Its badge must still reach
+  // the seat's full brightness, and may never appear before landing.
+  const landingIndex = frames.findIndex((frame) => (frame.badge?.opacity ?? 0) > 0.9 * frame.badgeSeatOpacity);
   expect(landingIndex, "the badge only paints after the hold").toBeGreaterThan(restIndex);
   const landed = frames[landingIndex]!;
   expect(landed.phase, "the badge appears in the fold, not after the tail").toBe("fold");
@@ -226,7 +228,8 @@ function expectGlide(frames: FrameSample[], expected: MomentExpectation): void {
     expect(frame.badge?.opacity, `the badge does not paint before landing at ${frame.time.toFixed(0)}ms`).toBe(0);
   }
   for (const frame of frames.slice(landingIndex)) {
-    expect(frame.badge?.opacity, `the landed badge never blinks at ${frame.time.toFixed(0)}ms`).toBeGreaterThan(0.9);
+    expect(frame.badgeSeatOpacity).toBeGreaterThanOrEqual(0.82);
+    expect(frame.badge?.opacity, `the landed badge never blinks at ${frame.time.toFixed(0)}ms`).toBeGreaterThan(0.9 * frame.badgeSeatOpacity);
   }
   const last = frames.at(-1)!;
   expect(last.badge, "the badge stays after the cue").not.toBeNull();
