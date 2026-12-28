@@ -1523,6 +1523,54 @@ describe("a travelling cue", () => {
     expect(label()).toBeNull();
   });
 
+  it("defers the stationary decision until the travelling label, keeping the badge reserved to the glide", async () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    // A transient control blocks the fold route during travel only.
+    const obstacle = el('<div data-moment-obstacle data-box="0 40 1024 20"></div>');
+    show({ phase: "travel", from: departure({ x: 50, y: 200, size: 24 }), queuedAt: performance.now() });
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(label()).toBeNull();
+    expect(badge).not.toBeVisible();
+    expect(useMomentCues.getState().cues[0].foldInPlace).toBeFalsy();
+
+    obstacle.remove();
+    const flight = document.querySelector<HTMLElement>("[data-moment-flight='monarch']")!;
+    await act(async () => { animationOn(flight)!.finish(); });
+    drawFrame();
+    drawFrame();
+    expect(label()).toHaveAttribute("data-moment-cue", "monarch");
+    expect(badge).not.toBeVisible();
+
+    await act(async () => { animationOn(word())!.finish(); });
+    const glide = animationOn(emblem())!;
+    expect(glide.frames[0]).toHaveProperty("transform");
+    expect(badge).not.toBeVisible();
+    await act(async () => { glide.finish(); });
+    expect(badge).toBeVisible();
+    expect(emblem()).not.toBeVisible();
+  });
+
+  it("still settles a blocked travelling fold into a stationary flash once the label is ready", async () => {
+    render(<><Plate /><MomentCueLayer /></>);
+    move('[data-designation="monarch"]', "220 8 24 24");
+    el('<div data-moment-obstacle data-box="0 40 1024 20"></div>');
+    show({ phase: "travel", from: departure({ x: 50, y: 200, size: 24 }), queuedAt: performance.now() });
+    const badge = screen.getByRole("img", { name: "Monarch" });
+    expect(badge).not.toBeVisible();
+
+    const flight = document.querySelector<HTMLElement>("[data-moment-flight='monarch']")!;
+    await act(async () => { animationOn(flight)!.finish(); });
+    drawFrame();
+    drawFrame();
+    expect(label()).toBeVisible();
+    expect(badge).toBeVisible();
+    expect(useMomentCues.getState().cues[0].foldInPlace).toBe(true);
+
+    await act(async () => { animationOn(word())!.finish(); });
+    expect(animationOn(emblem())?.frames).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+  });
+
   it("paints the incoming initiative endpoint before handing off to the label", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const before = buildGameState({ players: [buildPlayer({ id: 0 }), buildPlayer({ id: 1 })], seat_order: [0, 1], initiative: 0 });
