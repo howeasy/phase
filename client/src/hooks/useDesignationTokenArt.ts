@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 
-import { decodeCardImage } from "../components/card/DecodedCardImage.tsx";
 import { fetchLocalTokenImageUrl, fetchTokenImageAssetByRef, fetchTokenImageUrl } from "../services/scryfall.ts";
 import { getEffectiveOffline } from "../stores/connectivityStore.ts";
 
@@ -114,6 +113,7 @@ export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): voi
           decoded.delete(image);
         };
         const markDecoded = () => {
+          if (warmed.get(kind) !== image) return;
           if (image.naturalWidth === 0) {
             evict();
             return;
@@ -126,16 +126,9 @@ export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): voi
             markDecoded();
             return;
           }
-          // Start on load: a detached image's currentSrc settles with the load, and
-          // decodeCardImage keys on it. A rejection evicts the image for a fresh try.
-          void decodeCardImage(image).promise.then((success) => {
-            if (warmed.get(kind) !== image) return;
-            if (!success) {
-              evict();
-              return;
-            }
-            markDecoded();
-          });
+          // Each preload has one immutable source. A rejection evicts it so a
+          // later attempt can fetch and decode a fresh image.
+          void image.decode().then(markDecoded, evict);
         };
         image.onerror = evict;
         image.onload = () => {
