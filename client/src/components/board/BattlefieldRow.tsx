@@ -483,6 +483,12 @@ export function BattlefieldRow({
 
     const rowGap = CREATURE_ROW_GAP_PX;
     const wrapFloor = creatureWrapFloor(cw, besideRail);
+    // A short full desktop lane can borrow vertical room for one line, but not inline room.
+    if (!fitted && !isPhone && !isCompactHeight && !splitOverview && ch < wrapFloor
+      && wrapFloor * slotsPerHeight + rowGaps * gap + pilePx + totalVisibleStagger
+        + 2 * tappedFaces * overhangFixedPx + fanPx + dividerPx <= cw) {
+      return { height: wrapFloor, wraps: false, scrolls: false, exact: false, tapRoom: false, railTargets: false };
+    }
     let bestH = wrapFloor;
     let bestRows = 4;
     let bestGap = gap;
@@ -566,9 +572,7 @@ export function BattlefieldRow({
     // as one piece, which the wrapped-room check packs like any other.
     if (anyTapped && !tapRoom && tapAngleNow <= 45 && tapGapPx !== null) columnGap = tapGapPx;
   } else if (rowType === "creatures" && !fitted) {
-    // The full desktop lane is a min-h-0 flex band: its siblings set the space left over, not the cards drawn inside it.
-    if (containerSize && containerSize.height > 0 && (isPhone || isCompactHeight || splitOverview
-      || containerSize.height >= creatureWrapFloor(containerSize.width, containerSize.besideRail))) {
+    if (containerSize && containerSize.height > 0) {
       // Measure-based sizing: fill available space
       const solved = solveCreatureRow(containerSize.width, containerSize.height, containerSize.besideRail);
       creatureWrap = solved.wraps;
@@ -583,7 +587,7 @@ export function BattlefieldRow({
         "--card-h": `${solved.height}px`,
       } as React.CSSProperties;
     } else {
-      // Before measurement, or when a full desktop lane can't show even the smallest solved card.
+      // Fallback before measurement.
       const creatureScale = getCreatureScale(Math.ceil(totalVisibleSlotWidth), battlefieldCardDisplay);
       rowStyle = {
         "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * ${creatureScale})`,

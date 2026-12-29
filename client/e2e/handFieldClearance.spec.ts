@@ -176,17 +176,18 @@ const SIZES = [[768, 1024, true], [1024, 768, true], [1366, 1024, true], [1024, 
 async function open(page: Page, seats: number, cards: number, log: boolean,
   motion: { reduced: boolean; speed: number } = { reduced: true, speed: 0 },
   crowdedViewer = false, nudges = false, bands: { top: { pct: number; pxCap: number }; bottom: { pct: number; pxCap: number } } | null = null,
-  cardDisplay: "art_crop" | "full_card" = "art_crop") {
+  cardDisplay: "art_crop" | "full_card" = "art_crop",
+  fixture?: { cardSize: "large"; serializedState: () => string }) {
   handCount = cards;
   await page.emulateMedia({ reducedMotion: motion.reduced ? "reduce" : "no-preference" });
   await page.route("**/card-data.json", (route) => route.fulfill({ json: database }));
   await page.route("**/scryfall-data.json", (route) => route.fulfill({ json: {} }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
-  await page.addInitScript(({ choice, speed, nudges, bands, cardDisplay }) => {
+  await page.addInitScript(({ choice, speed, nudges, bands, cardDisplay, cardSize }) => {
     localStorage.setItem("phase-preferences", JSON.stringify({
       version: 43,
       state: {
-        language: "en", cardSize: "medium", multiplayerBoardLayout: "focused", multiplayerSplitLayoutNudgeDismissed: true,
+        language: "en", cardSize, multiplayerBoardLayout: "focused", multiplayerSplitLayoutNudgeDismissed: true,
         // A new player sees the rail's first-run hints; the default legs run as a player who dismissed them.
         dismissedFlowHelpNudge: !nudges, dismissedSandboxToolsNudge: !nudges, dismissedReportCardNudge: !nudges,
         animationSpeedMultiplier: speed, battlefieldCardDisplay: cardDisplay, cardPreviewMode: "side", boardBackground: "none",
@@ -195,10 +196,10 @@ async function open(page: Page, seats: number, cards: number, log: boolean,
         ...(bands ? { flexLayout: { gridBands: bands } } : {}),
       },
     }));
-  }, { choice: log ? "open" : "closed", speed: motion.speed, nudges, bands, cardDisplay });
+  }, { choice: log ? "open" : "closed", speed: motion.speed, nudges, bands, cardDisplay, cardSize: fixture?.cardSize ?? "medium" });
   await page.goto("/");
   await page.getByRole("button", { name: "Load Game State", exact: true }).click();
-  await page.getByRole("textbox").fill(JSON.stringify(handState(seats, crowdedViewer)));
+  await page.getByRole("textbox").fill(fixture?.serializedState() ?? JSON.stringify(handState(seats, crowdedViewer)));
   await page.getByRole("button", { name: "Load", exact: true }).click();
   await expect(page.locator("[data-hand-card]")).toHaveCount(cards);
   await expect(page.getByTestId("player-area-0").locator("[data-permanent-card]").first()).toBeVisible();
@@ -435,6 +436,71 @@ test.describe("the viewer's creatures on a short window", () => {
     // The card takes the hit itself near its top and near its bottom edge: nothing covers it and no row cuts it off.
     const hits = await page.evaluate(([x, top, bottom]) => [top + 3, (top + bottom) / 2, bottom - 3].map((y) => document.elementFromPoint(x, y)?.closest("[data-permanent-card]")?.getAttribute("data-permanent-card") ?? ""), [box.x + box.width / 2, box.y, box.y + box.height]);
     expect(hits).toEqual([id, id, id]);
+  });
+
+  test("a crowded flat creature row scrolls to the last card and back to the first", async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await open(page, 2, 7, true, undefined, false, false,
+      { top: { pct: 12, pxCap: 92 }, bottom: { pct: 25, pxCap: 192 } }, "art_crop", {
+        cardSize: "large",
+        serializedState: () => {
+          const state = boardState(2, 12, 1);
+          state.battlefield = state.battlefield.filter((id) => {
+            const card = state.objects[id];
+            if (card.controller === 0 && card.card_types.core_types.includes("Creature")) {
+              card.tapped = false;
+              card.is_commander = false;
+              return true;
+            }
+            if (card.card_types.core_types.includes("Land")) return true;
+            delete state.objects[id];
+            return false;
+          });
+          return JSON.stringify(state);
+        },
+      });
+
+    const lane = page.getByTestId("player-area-0").locator('[data-debug-label="Creatures"]');
+    const row = lane.locator('[data-battlefield-row="creatures"]');
+    const cards = row.locator("[data-permanent-card]");
+    await expect(cards).toHaveCount(12);
+    await expect.poll(() => lane.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThan(44);
+
+    await page.keyboard.press("Control+Shift+L");
+    const top = page.locator('[data-flex-splitter="top"]');
+    await expect(top).toBeVisible();
+    const start = (await top.boundingBox())!;
+    const x = start.x + start.width / 2, y = start.y + start.height / 2;
+    // The two focused seats share the lost space when the top band grows.
+    const delta = 2 * ((await lane.evaluate((el) => el.getBoundingClientRect().height)) - 35);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + delta, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.press("Escape");
+    await expect(top).toHaveCount(0);
+    await expect.poll(() => lane.evaluate((el) => {
+      const { width, height } = el.getBoundingClientRect();
+      // This fixture exercises the 44px floor, not the narrower floor beside the rail.
+      return height > 28 && height < 44 && width < 12 * (44 * 4 / 3) + 11 * 8 && !el.closest("[data-rail-padded]");
+    }), "the lane is below its wrap floor and cannot hold one floor-sized line").toBe(true);
+    await expect(row).toHaveCSS("overflow-y", "auto");
+
+    for (const edge of ["last", "first"] as const) {
+      const atEnd = edge === "last";
+      const scrollTop = await row.evaluate((el, end) => {
+        el.scrollTop = end ? el.scrollHeight : 0;
+        return el.scrollTop;
+      }, atEnd);
+      expect(scrollTop > 0, `scrolled toward the ${edge} creature`).toBe(atEnd);
+      const card = atEnd ? cards.last() : cards.first();
+      const id = await card.getAttribute("data-permanent-card");
+      await expect.poll(() => card.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2)
+          ?.closest("[data-permanent-card]")?.getAttribute("data-permanent-card");
+      }), `the ${edge} creature takes the hit at its center`).toBe(id);
+    }
   });
 });
 
