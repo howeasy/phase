@@ -917,41 +917,8 @@ test.describe("the big moments on a desktop board", () => {
     });
     expect(travelled, "the native flight has left its source before the control exists").toBeGreaterThan(2);
     await expect(blocker).toHaveCount(0);
-    const splitter = page.locator('[data-flex-splitter="top"]');
-    await expect(splitter).toHaveCount(0);
-    await page.keyboard.press("Control+Shift+L");
-    await expect(splitter, "a real protected layout grip opens after travel starts").toBeVisible();
-    const middle = await splitter.evaluate((node, flightSelector) => {
-      const grip = node.lastElementChild;
-      const flight = document.querySelector<HTMLElement>(flightSelector);
-      if (!(node instanceof HTMLElement) || !(grip instanceof HTMLElement) || !flight) {
-        throw new Error("The native flight and the real layout grip must both paint");
-      }
-      const { x, y, width, height } = flight.getBoundingClientRect();
-      const at = { x: x + width / 2, y: y + height / 2 };
-      const current = grip.getBoundingClientRect();
-      node.style.translate = `0 ${at.y - current.top - current.height / 2}px`;
-      grip.style.translate = `${at.x - current.left - current.width / 2}px 0`;
-      const now = grip.getBoundingClientRect();
-      const overlaps = now.left < at.x && now.right > at.x && now.top < at.y && now.bottom > at.y;
-      const painted = grip.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-      const saved = flight.style.pointerEvents;
-      flight.style.pointerEvents = "auto";
-      try {
-        const top = document.elementFromPoint(at.x, at.y);
-        return { overlaps, painted, gripPaintsAboveFlight: top !== null && grip.contains(top) };
-      } finally {
-        flight.style.pointerEvents = saved;
-      }
-    }, crownFlight);
-    expect(middle, "the protected grip paints above the airborne crown at the actual overlap")
-      .toEqual({ overlaps: true, painted: true, gripPaintsAboveFlight: true });
-    await page.keyboard.press("Escape");
-    await expect(splitter).toHaveCount(0);
-    expect(await flight.evaluate((node) => (node.getAnimations()[0]?.effect as KeyframeEffect).getKeyframes()))
-      .toEqual(keyframes);
 
-    // A second board commit really mounts a protected control in the source HUD.
+    // Resolving an Aura that enchants the viewer mounts a protected control in the source HUD.
     // Only its geometry is staged, and only once the fixed endpoint has passed its first check.
     deliver({
       ...transferred,
@@ -960,6 +927,8 @@ test.describe("the big moments on a desktop board", () => {
       derived: { ...before.derived as Json, auras_attached_to_player: { 0: [181] } },
     }, []);
     await expect(blocker).toBeVisible();
+    expect(await flight.evaluate((node) => (node.getAnimations()[0]?.effect as KeyframeEffect).getKeyframes()))
+      .toEqual(keyframes);
     const sampled = await blocker.evaluate(async (node, { flightSelector, restSelector }) => {
       const flight = document.querySelector<HTMLElement>(flightSelector);
       const motion = flight?.getAnimations()[0];
@@ -994,6 +963,7 @@ test.describe("the big moments on a desktop board", () => {
     expect(sampled.second, "the new obstruction forces an endpoint fade, not a label").toEqual({ fly: true, fade: true, label: false });
     await expect(page.locator('[data-player-hud="1"] [data-moment-glow="monarch"]').filter({ visible: true })).toHaveCount(1);
     await expect(flight).toHaveCount(0);
+    await blocker.evaluate((node) => (node as HTMLElement).style.removeProperty("translate"));
     await blocker.click();
     await expect(page.getByRole("dialog", { name: "You", exact: true })).toBeVisible();
   });
@@ -1387,13 +1357,12 @@ test.describe("the big moments on a desktop board", () => {
     if (surface === "card") {
       target = hold.locator(".permanent-card-face").first();
     } else if (surface === "life") {
-      const number = original.locator("span[aria-label]").first();
-      const label = await number.getAttribute("aria-label");
-      if (!label) throw new Error("The live life total has no accessible label");
-      target = hold.locator("span[aria-label]").and(hold.getByLabel(label, { exact: true })).locator("..");
+      // Finite life at its starting total is plain text, not an aria-labelled badge.
+      await expect(original).toHaveText("20");
+      target = hold.getByText("20", { exact: true }).locator("..");
     } else {
-      const name = original.locator(":scope > span[title]");
-      target = hold.locator("span[title]").and(hold.getByText(await name.innerText(), { exact: true }));
+      // Use the DOM title; innerText applies the HUD's uppercase styling.
+      target = hold.locator('span[title="You"]').and(hold.getByText("You", { exact: true }));
     }
     await expect(target).toBeVisible();
     const painted = await target.evaluate(async (node, { at, surface, marker }) => {

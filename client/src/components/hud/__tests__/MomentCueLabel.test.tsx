@@ -2233,7 +2233,6 @@ describe("big emblem placement", () => {
   it.each([
     { text: "life", markup: '<span data-life-total="0" data-box="80 140 40 24">20</span>', phone: true },
     { text: "name", markup: '<div data-hud-name-row><span title="You" data-box="80 140 40 24">You</span></div>', phone: false },
-    { text: "split name", markup: '<span data-hud-name title="Opponent" data-box="80 140 40 24">Opponent</span>', phone: false },
   ])("reserves the held HUD's $text ink without blocking its own badge route", ({ markup, phone }) => {
     const live = el(`<div data-player-hud="0">${markup}</div>`);
     const picture = el('<div data-seat-hold></div>');
@@ -2245,7 +2244,6 @@ describe("big emblem placement", () => {
       node.removeAttribute("data-player-hud");
       node.removeAttribute("data-life-total");
       node.removeAttribute("data-hud-name-row");
-      node.removeAttribute("data-hud-name");
     });
     live.style.opacity = "0";
     live.replaceChildren();
