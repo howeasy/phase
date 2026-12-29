@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router";
 
 import type { EngineSnapshot, GameLogEntry } from "../../../adapter/types.ts";
 import { useAltToggle } from "../../../hooks/useAltToggle.ts";
+import { useCardImage } from "../../../hooks/useCardImage.ts";
 import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
@@ -21,6 +22,7 @@ import {
 } from "../../../test/factories/gameStateFactory.ts";
 import { buildGameObject, buildObjectMap } from "../../../test/factories/gameObjectFactory.ts";
 import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
+import { stubIntersectionObserver, type IntersectionObserverStub } from "../../../test/helpers/intersectionObserver.ts";
 import { GameCardPreview } from "../../card/GameCardPreview.tsx";
 import { GameMenu } from "../../chrome/GameMenu.tsx";
 import { ConcedeDialog } from "../../multiplayer/ConcedeDialog.tsx";
@@ -28,7 +30,7 @@ import { GameLogPanel } from "../GameLogPanel.tsx";
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardBackImage: () => ({ src: "card-back.png", isLoading: false }),
-  useCardImage: () => ({ src: "card.png", isLoading: false, isRotated: false, isFlip: false }),
+  useCardImage: vi.fn(() => ({ src: "card.png", isLoading: false, isRotated: false, isFlip: false })),
 }));
 
 vi.mock("../../../hooks/useEngineCardData.ts", () => ({
@@ -88,6 +90,8 @@ function setViewportWidth(width: number) {
   window.dispatchEvent(new Event("log-layout-change"));
 }
 
+let intersection: IntersectionObserverStub;
+
 function snapshot(seq: number): EngineSnapshot {
   return {
     state: useGameStore.getState().gameState!,
@@ -98,6 +102,8 @@ function snapshot(seq: number): EngineSnapshot {
 
 describe("GameLogPanel", () => {
   beforeEach(() => {
+    intersection = stubIntersectionObserver();
+    vi.mocked(useCardImage).mockClear();
     vi.stubGlobal("matchMedia", (media: string) => ({
       media,
       matches: media === "(width < 64rem)" && window.innerWidth < 1024,
@@ -1196,6 +1202,28 @@ describe("GameLogPanel", () => {
     await user.click(screen.getByRole("button", { name: "Search game log" }));
     await user.type(screen.getByRole("searchbox"), "Draw");
     expect(rowTexts()).toHaveLength(2);
+  });
+
+  it("looks up the picture of a log row only when the row comes into view", () => {
+    setGameStoreForTest({
+      logHistory: Array.from({ length: 2000 }, (_, index) => entry(index, "", {
+        segments: [{ type: "CardName", value: { object_id: index + 1, name: `Card ${index}` } }],
+      })),
+    });
+    render(<GameLogPanel />);
+
+    expect(useCardImage).not.toHaveBeenCalled();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(2000);
+    const chosen = [0, 1, 750, 1999];
+    act(() => intersection.reveal(...chosen.map((index) => rows[index].querySelector("[data-log-art]")!)));
+    expect(vi.mocked(useCardImage).mock.calls.map(([name]) => name)).toEqual(chosen.map((index) => `Card ${index}`));
+    expect(rows[chosen[0]].querySelector("img")).toHaveAttribute("src", "card.png");
+
+    const untouched = rows[2].querySelector<HTMLElement>("[data-log-art]")!;
+    expect(untouched).toHaveAttribute("aria-hidden", "true");
+    expect(untouched).not.toHaveAttribute("src");
+    expect(untouched).toHaveClass("h-9", "w-11", "shrink-0");
   });
 
   it("keeps the search through sideboarding and drops it when the next game starts", async () => {

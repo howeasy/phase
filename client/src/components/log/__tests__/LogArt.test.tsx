@@ -1,4 +1,5 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameLogEntry, LogSegment, TokenImageRef } from "../../../adapter/types.ts";
@@ -11,6 +12,7 @@ import { LogEntry } from "../LogEntry.tsx";
 import { logRuns } from "../../../viewmodel/logFormatting.ts";
 import { filterLogEntries } from "../../../viewmodel/logSearch.ts";
 import { setSyntheticViewerName } from "../../../viewmodel/playerNames.ts";
+import { stubIntersectionObserver, type IntersectionObserverStub } from "../../../test/helpers/intersectionObserver.ts";
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardImage: vi.fn((name: string) => ({
@@ -35,16 +37,27 @@ function entry(segments: LogSegment[], visibility: "Public" | "HiddenInformation
 const art = (container: HTMLElement) => container.querySelector<HTMLElement>("[data-log-art]");
 
 describe("log row art", () => {
-  afterEach(cleanup);
+  let intersection: IntersectionObserverStub;
+  beforeEach(() => { intersection = stubIntersectionObserver(); });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function renderVisible(ui: ReactElement) {
+    const result = render(ui);
+    act(() => intersection.revealAll());
+    return result;
+  }
 
   it("shows a decorative crop of the first card the sentence names", () => {
-    const { container } = render(<LogEntry entry={entry([card("Lightning Bolt"), card("Island")])} />);
+    const { container } = renderVisible(<LogEntry entry={entry([card("Lightning Bolt"), card("Island")])} />);
     expect(art(container)).toHaveAttribute("src", "/bolt-crop.jpg");
     expect(art(container)).toHaveAttribute("alt", "");
   });
 
   it("reserves the same crop box while the picture loads", () => {
-    const { container, rerender } = render(<LogEntry entry={entry([card("Loading")])} />);
+    const { container, rerender } = renderVisible(<LogEntry entry={entry([card("Loading")])} />);
     const box = art(container);
     expect(box).toHaveClass("h-9", "w-11", "shrink-0");
     expect(box).not.toHaveAttribute("src");
@@ -54,19 +67,19 @@ describe("log row art", () => {
   });
 
   it("keeps the row without a crop when the first card has no image", () => {
-    const { container } = render(<LogEntry entry={entry([card("Island"), card("Lightning Bolt")])} />);
+    const { container } = renderVisible(<LogEntry entry={entry([card("Island"), card("Lightning Bolt")])} />);
     expect(screen.getByRole("listitem")).toHaveTextContent("Island");
     expect(art(container)).toBeNull();
   });
 
   it("asks the image hook for the token the engine logged", () => {
     const token = { scryfall_id: "token-printing", preset_id: "token" };
-    render(<LogEntry entry={{ ...entry([card("Goblin")]), token_image_ref: token }} />);
+    renderVisible(<LogEntry entry={{ ...entry([card("Goblin")]), token_image_ref: token }} />);
     expect(useCardImage).toHaveBeenCalledWith("Goblin", { size: "art_crop", isToken: true, tokenImageRef: token });
   });
 
   it("labels an unnamed reference without assuming the card is face down", () => {
-    const { container } = render(<LogEntry entry={entry([card(""), card("Lightning Bolt")])} onInspectObjectSticky={() => {}} />);
+    const { container } = renderVisible(<LogEntry entry={entry([card(""), card("Lightning Bolt")])} onInspectObjectSticky={() => {}} />);
     expect(screen.getByRole("button", { name: "Inspect card" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lightning Bolt" })).not.toHaveAttribute("aria-label");
     expect(art(container)).toBeNull();
@@ -74,7 +87,7 @@ describe("log row art", () => {
 
   it("keeps containment off rows with overflowing card buttons and on passive rows", () => {
     const row = entry([card("Lightning Bolt")]);
-    const { rerender } = render(<LogEntry entry={row} onInspectObjectSticky={vi.fn()} />);
+    const { rerender } = renderVisible(<LogEntry entry={row} onInspectObjectSticky={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Lightning Bolt" })).toHaveClass("min-h-11", "-my-3");
     expect(screen.getByRole("listitem")).not.toHaveClass("[content-visibility:auto]");
 
@@ -88,7 +101,7 @@ describe("log row art", () => {
     ["a row naming no card", entry([{ type: "Text", value: "Drew a card" }])],
   ] satisfies [string, GameLogEntry][])("draws no crop for %s", (_case, row) => {
     vi.mocked(useCardImage).mockClear();
-    const { container } = render(<LogEntry entry={row} />);
+    const { container } = renderVisible(<LogEntry entry={row} />);
     expect(useCardImage).not.toHaveBeenCalled();
     expect(art(container)).toBeNull();
   });
