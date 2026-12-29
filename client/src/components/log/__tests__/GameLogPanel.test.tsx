@@ -142,7 +142,7 @@ describe("GameLogPanel", () => {
   afterEach(() => {
     cleanup();
     useGameStore.getState().reset();
-    useUiStore.setState({ logPanelOpen: false, flexEditMode: false, selectedCardIds: [] });
+    useUiStore.setState({ logPanelOpen: false, flexEditMode: false, selectedCardIds: [], helpSheetOpen: false });
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -985,7 +985,7 @@ describe("GameLogPanel", () => {
     dispatchActionMock.mockClear();
     await user.click(screen.getByRole("button", { name: "Log options" }));
     act(() => useUiStore.getState().setHelpSheetOpen(true));
-    const search = await screen.findByRole("searchbox", { name: /help/i });
+    const search = await screen.findByPlaceholderText("Search help or shortcuts");
     await waitFor(() => expect(search).toHaveFocus());
 
     fireEvent.keyDown(search, { key: "Escape", code: "Escape" });
