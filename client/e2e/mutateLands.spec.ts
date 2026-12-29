@@ -76,14 +76,12 @@ async function setup(page: Page, equipped: boolean, reduced: boolean) {
   await page.mouse.move(720, 378, { steps: 12 });
   await page.mouse.up();
   await page.getByRole("button", { name: /^(?:Auto|Pay)$/ }).first().click({ timeout: 1200 }).catch(() => undefined);
-  await expect(page.locator("[data-targeting-prompt]")).toBeVisible();
+  // Grizzly Bears is the only legal mutate target, so the engine selects it.
   await page.mouse.move(2, 2);
   await expect(page.locator("[data-card-preview]")).toHaveCount(0);
-  await page.locator('[data-permanent-card="101"]').first().click();
-  await page.mouse.move(2, 2);
   await page.getByRole("button", { name: /^(?:Auto|Pay)$/ }).first().click({ timeout: 1200 }).catch(() => undefined);
   await expect(page.locator("[data-stack-entry]")).toHaveCount(1);
-  await page.keyboard.press("Space");
+  await page.getByRole("button", { name: "Resolve", exact: true }).click();
   await expect(page.getByRole("button", { name: /^On top/ })).toBeVisible({ timeout: 30_000 });
 }
 async function shot(page: Page, info: TestInfo, name: string) {

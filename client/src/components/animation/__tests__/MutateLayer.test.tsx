@@ -174,7 +174,7 @@ describe("MutateLayer", () => {
     const result = merged(onTop);
     commit(result, report(2));
     expect(tile()).toHaveAttribute("data-card-turning");
-    expect(tile().querySelector(".card-turn-copy img")).toHaveAttribute("src", "/Grizzly%20Bears.png");
+    expect(new URL(tile().querySelector<HTMLImageElement>(".card-turn-copy img")!.src).pathname).toBe("/Grizzly%20Bears.png");
     expect(tile().querySelector(".card-mutate-glow")).toBeNull();
 
     await advance(32);
