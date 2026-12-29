@@ -91,7 +91,7 @@ pub(crate) fn tracked_link_kind(state: &GameState, source_id: ObjectId) -> Exile
     }
 }
 
-/// CR 400.7 + CR 733.1: End `source_id`'s cast-cost links. The single authority
+/// CR 400.7 + CR 734.1: End `source_id`'s cast-cost links. The single authority
 /// for ending a `CastCost` link: the object the cost was paid for no longer
 /// exists, or its cast was undone.
 pub(crate) fn end_cast_cost_links(state: &mut GameState, source_id: ObjectId) {
@@ -1588,6 +1588,7 @@ mod tests {
     fn player_scope_counts_as_linked_exile_consumer() {
         let mut ability = ResolvedAbility::new(
             Effect::Token {
+                attack_requirement: None,
                 enters_blocking: None,
                 name: "Illusion".to_string(),
                 power: crate::types::ability::PtValue::Quantity(QuantityExpr::Ref {

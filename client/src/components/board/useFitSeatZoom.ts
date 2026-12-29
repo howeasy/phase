@@ -6,6 +6,7 @@ import {
   COPIED_SURFACES, invalidatePictured, isPressCancel, markPictured, markSeatReplay, onConsumedEnd, PRESS_TARGET, pressIdentity, pressPath, rebuiltControlKey, seatReplayOf,
   type PressIdentity, seatAuthority, type SeatActivationTracker, sendPressCancel, trackSeatActivations, uniqueRelease, trackPictureAuthority,
 } from "./seatActivation.ts";
+import { carryControlGlow } from "../../animation/controlGlow.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { screenScale } from "../../utils/screenScale.ts";
 
@@ -474,6 +475,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       liveNodes.forEach((node, i) => {
         links.set(node, copies[i]);
         markPictured(copies[i], node);
+        carryControlGlow(node, copies[i]);
         if (node.matches(PRESS_TARGET)) {
           const origin = pressIdentity(node);
           origins.set(copies[i], origin);
