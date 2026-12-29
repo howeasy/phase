@@ -1641,7 +1641,7 @@ export interface RememberedHostConfig {
   savedCustomFormatId: string | null;
   playerCount: number;
   matchType: MatchType;
-  /** CR 732.2a: combo (infinite-loop) detector opt-in, chosen at match creation. */
+  /** CR 733.2a: combo (infinite-loop) detector opt-in, chosen at match creation. */
   loopDetection: LoopDetectionMode;
   isPublic: boolean;
   startWhenFull: boolean;
@@ -1658,7 +1658,7 @@ export interface HostingSettings {
   timerSeconds: number | null;
   formatConfig: FormatConfig;
   matchType: MatchType;
-  /** CR 732.2a: combo (infinite-loop) detector opt-in, chosen at match creation. */
+  /** CR 733.2a: combo (infinite-loop) detector opt-in, chosen at match creation. */
   loopDetection: LoopDetectionMode;
   aiSeats: AiSeatConfig[];
   localSleeves?: GameSleeveBindings;

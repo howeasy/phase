@@ -9,7 +9,7 @@ use super::{
     mana_transform::*, restriction::*, same_is_true::*, type_change::*,
 };
 use crate::parser::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
-use crate::types::ability::{CombatDamageScope, Designation};
+use crate::types::ability::{CombatDamageScope, Designation, ParitySource};
 use crate::types::statics::{DamageResultKeyword, ProhibitionScope};
 use nom::combinator::{all_consuming, peek};
 
@@ -1102,6 +1102,19 @@ pub(crate) fn parse_static_line_inner(
     let lower = text.to_lowercase();
     let tp = TextPair::new(&text, &lower);
 
+    // A line with an ordinal cast subject ("the first spell you cast each
+    // turn") belongs to the readers below. A line they refuse stays unparsed: every
+    // later arm would drop the ordinal or its qualifier.
+    if !matches!(
+        parse_nth_qualified_spell_filter(tp.lower),
+        NthQualifiedSpell::NotApplicable
+    ) {
+        return parse_conditional_static(&text)
+            .or_else(|| parse_spells_have_keyword(&tp, &text))
+            .or_else(|| try_parse_cost_modification(&text, &lower, None))
+            .or_else(|| parse_cast_as_though_flash_static(&tp, &text));
+    }
+
     if let Ok((_, (combat_scope, source_filter))) =
         parse_damage_prevention_disabled_static(lower.trim())
     {
@@ -1278,6 +1291,12 @@ pub(crate) fn parse_static_line_inner(
     // as though they didn't have shadow" / "... as though it had shadow" — per-source
     // permission to block shadow attackers (Heartwood Dryad, Wall of Diffusion).
     if let Some(def) = parse_block_shadow_as_though(&tp, &text) {
+        return Some(def);
+    }
+
+    // CR 509.1a + CR 609.4: "Tapped <creatures> can block[ as though they were
+    // untapped]" (Masako the Humorless, Siege Elemental).
+    if let Some(def) = parse_can_block_while_tapped(&tp, &text) {
         return Some(def);
     }
 
@@ -1781,7 +1800,7 @@ pub(crate) fn parse_static_line_inner(
     }
 
     // --- "The monarch controls enchanted creature" (Fealty to the Realm pattern) ---
-    // CR 303.4e + CR 613.1b + CR 725.5: Aura-based DESIGNATION-anchored
+    // CR 303.4e + CR 613.1b + CR 726.5: Aura-based DESIGNATION-anchored
     // control. Structural twin of the Control Magic arm above — same affected
     // filter (`parse_type_phrase_folding` + `EnchantedBy`, so any future
     // "monarch controls enchanted X" printing parses with no new code), but
@@ -2968,6 +2987,38 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 109.5 + CR 509.1b: "your opponents can't block with ..." restricts
+    // the opposing players' blockers, not the source or a class of attackers.
+    // Once recognized, never let an incomplete filter fall through to SelfRef.
+    if let Some((ProhibitionScope::Opponents, predicate)) =
+        strip_casting_prohibition_subject(tp.lower)
+    {
+        if let Some(rest) = nom_tag_lower(predicate, predicate, "can't block with ") {
+            let suffix = nom_tag_lower(rest, rest, "creatures ")?;
+            // CR 202.3: test the prospective blocker's mana value.
+            let (prop, consumed) = parse_mana_value_suffix(suffix, &mut ParseContext::default())?;
+            let FilterProp::ManaValueParity {
+                parity: ParitySource::Fixed(_),
+            } = prop
+            else {
+                return None;
+            };
+            all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
+                .parse(suffix[consumed..].trim())
+                .ok()?;
+            return Some(lower_rule_static(
+                RuleStaticPredicate::CantBlock,
+                None,
+                TargetFilter::Typed(
+                    TypedFilter::creature()
+                        .controller(ControllerRef::Opponent)
+                        .properties(vec![prop]),
+                ),
+                &text,
+            ));
+        }
+    }
+
     if let Some(def) = parse_subject_combat_rule_static(&text) {
         return Some(def);
     }
@@ -3161,7 +3212,7 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
-    // CR 723.1a + CR 723.5: search-scoped player control is a non-layer static;
+    // CR 724.1a + CR 724.5: search-scoped player control is a non-layer static;
     // its runtime consumer snapshots the newest applicable authority when the
     // search begins.
     if let Some(def) = parse_control_players_during_own_library_search(&tp, &text) {
