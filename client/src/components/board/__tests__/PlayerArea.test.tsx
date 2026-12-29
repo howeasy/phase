@@ -144,6 +144,47 @@ describe("PlayerArea", () => {
     }
   });
 
+  it("resizes the inline support cards in place when a touch pointer comes and goes midgame", () => {
+    let coarse = false;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() { return query === "(pointer: fine)" || (query === "(any-pointer: coarse)" && coarse); },
+      addEventListener: (_: string, listener: () => void) => { listeners.add(listener); },
+      removeEventListener: (_: string, listener: () => void) => { listeners.delete(listener); },
+    }));
+    const ring = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
+    const arena = gameObjectFactory.enchantment().named("Phyrexian Arena").onBattlefield().ownedBy(0).withId(8).build();
+    const state = gameStateFactory
+      .withPlayers({ id: 0, life: 40 }, { id: 1, life: 40 })
+      .withObjects(ring, arena)
+      .build();
+    const previous = useGameStore.getState();
+    useGameStore.setState({
+      gameMode: "ai", gameState: state, waitingFor: state.waiting_for, legalActions: [], spellCosts: {},
+    });
+    const width = (base: string) => `calc(var(--card-base) * var(--card-size-scale) * ${base})`;
+    try {
+      const { getByTestId } = render(<GameBoard effectiveMultiplayerBoardLayout="focused" />);
+      const area = getByTestId("player-area-0");
+      const faces = [ring, arena].map(({ id }) =>
+        area.querySelector(`[data-battlefield-row="support"] [data-permanent-card="${id}"]`));
+      expect(faces).not.toContain(null);
+      expect(supportWidth(area)).toBe(width("0.82"));
+      for (const [touch, base] of [[true, "0.92"], [false, "0.82"]] as const) {
+        act(() => {
+          coarse = touch;
+          for (const listener of [...listeners]) listener();
+        });
+        expect(supportWidth(area), `touch pointer ${touch ? "added" : "removed"}`).toBe(width(base));
+        for (const face of faces) expect(area.contains(face)).toBe(true);
+      }
+    } finally {
+      cleanup();
+      useGameStore.setState(previous, true);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sizes inline support by the wire-assigned local seat 1, not seat 0, across the perspective switch", () => {
     stubFinePointer();
     const playerOneSupport = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(1).withId(7).build();
