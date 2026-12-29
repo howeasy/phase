@@ -8,8 +8,8 @@ import type { EngineSnapshot, GameLogEntry } from "../../../adapter/types.ts";
 import { useAltToggle } from "../../../hooks/useAltToggle.ts";
 import { useCardImage } from "../../../hooks/useCardImage.ts";
 import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts.ts";
-import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { GAME_Z } from "../../../constants/ui.ts";
 import { useUiStore } from "../../../stores/uiStore.ts";
@@ -27,6 +27,12 @@ import { GameCardPreview } from "../../card/GameCardPreview.tsx";
 import { GameMenu } from "../../chrome/GameMenu.tsx";
 import { ConcedeDialog } from "../../multiplayer/ConcedeDialog.tsx";
 import { GameLogPanel } from "../GameLogPanel.tsx";
+
+const { dispatchActionMock } = vi.hoisted(() => ({ dispatchActionMock: vi.fn() }));
+vi.mock("../../../game/dispatch.ts", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, dispatchAction: dispatchActionMock };
+});
 
 vi.mock("../../../hooks/useCardImage.ts", () => ({
   useCardBackImage: () => ({ src: "card-back.png", isLoading: false }),
@@ -898,6 +904,102 @@ describe("GameLogPanel", () => {
     await waitFor(() => expect(useUiStore.getState().inspectedObjectId).toBeNull());
     expect(hitTest).toHaveBeenCalledWith(1300, 30);
     expect(useUiStore.getState().logPanelOpen).toBe(false);
+  });
+
+  function LogPanelWithShortcuts() {
+    useKeyboardShortcuts();
+    return <GameLogPanel />;
+  }
+
+  it("keeps Enter and Space on focused log controls out of the game shortcuts", () => {
+    setViewportWidth(900);
+    const gameState = buildGameState({ waiting_for: buildPriorityWaitingFor() });
+    useGameStore.setState({
+      gameState,
+      waitingFor: gameState.waiting_for,
+      gameMode: "ai",
+      logHistory: [entry(0, "", {
+        segments: [{ type: "CardName", value: { object_id: 42, name: "Aetherling" } }],
+      })],
+    });
+    render(<LogPanelWithShortcuts />);
+    act(() => useUiStore.getState().setLogPanelOpen(true));
+    dispatchActionMock.mockClear();
+
+    for (const control of [
+      screen.getByRole("button", { name: "Aetherling" }),
+      screen.getByRole("button", { name: "Details" }),
+    ]) {
+      for (const key of ["Enter", " "]) {
+        control.focus();
+        const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        fireEvent(control, event);
+        expect(event.defaultPrevented).toBe(false);
+        expect(dispatchActionMock).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("activates a clicked log control once while Enter is held", async () => {
+    setViewportWidth(900);
+    const user = userEvent.setup();
+    const gameState = buildGameState({ waiting_for: buildPriorityWaitingFor() });
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai", logHistory: [] });
+    render(<LogPanelWithShortcuts />);
+    act(() => useUiStore.getState().setLogPanelOpen(true));
+    const details = screen.getByRole("button", { name: "Details" });
+    await user.click(details);
+    expect(details).toHaveFocus();
+
+    // The browser clicks the button for every Enter keydown that isn't prevented.
+    const press = (repeat: boolean) => fireEvent.keyDown(details, { key: "Enter", code: "Enter", repeat });
+    expect(press(false)).toBe(true);
+    expect(press(true)).toBe(false);
+    fireEvent.keyUp(details, { key: "Enter", code: "Enter" });
+    expect(press(false)).toBe(true);
+  });
+
+  it("keeps Escape held to close Log options from cancelling a cast", async () => {
+    const user = userEvent.setup();
+    const gameState = gameStateFactory.targetSelection().build();
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai" });
+    render(<LogPanelWithShortcuts />);
+    dispatchActionMock.mockClear();
+
+    const trigger = screen.getByRole("button", { name: "Log options" });
+    await user.click(trigger);
+    const menu = screen.getByRole("dialog", { name: "Log options" });
+    expect(menu).toHaveFocus();
+
+    const escape = { key: "Escape", code: "Escape" };
+    fireEvent.keyDown(menu, escape);
+    expect(menu).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(trigger, { ...escape, repeat: true });
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+
+    fireEvent.keyUp(trigger, escape);
+    fireEvent.keyDown(trigger, escape);
+    expect(dispatchActionMock).toHaveBeenCalledExactlyOnceWith({ type: "CancelCast" });
+  });
+
+  it("copies filtered entries with their translated context and announces success", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    useGameStore.setState({ logHistory: [entry(0, "casts Lightning Bolt")] });
+    render(<GameLogPanel />);
+
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    await user.click(screen.getByRole("button", { name: "Copy 1 filtered log entry" }));
+
+    expect(writeText).toHaveBeenCalledWith("Turn 1 · Main Phase 1 · Stack: casts Lightning Bolt");
+    expect(await screen.findByText("Log copied to clipboard")).toBeInTheDocument();
   });
 
   it("renders, finds and copies the online name You verbatim with translated context", async () => {

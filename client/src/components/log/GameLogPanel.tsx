@@ -4,9 +4,10 @@ import { useTranslation } from "react-i18next";
 import { LOG_CATEGORIES, type GameLogEntry, type LogCategory, type ObjectId } from "../../adapter/types.ts";
 import { GAME_Z, STACKED_GAME_LOG_QUERY } from "../../constants/ui.ts";
 import { useIsMobile } from "../../hooks/useIsMobile.ts";
+import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
-import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { isOpenlyNamed } from "../../viewmodel/cardProps.ts";
@@ -403,6 +404,11 @@ export function GameLogPanel() {
         <aside
           ref={panelRef}
           data-game-log-panel=""
+          onKeyDown={(event) => {
+            // A held Enter presses a control once, also one that was clicked first.
+            if (event.repeat && event.key === "Enter") event.preventDefault();
+            keepActivationKeysLocal(event);
+          }}
           onScroll={handleScroll}
           role="region"
           aria-label={t("log.panelLabel")}

@@ -27,6 +27,9 @@ export function segmentsToPlainText(
     .join("");
 }
 
+// Match the collapsible whitespace of the displayed log, not spaces like NBSP.
+const COLLAPSIBLE_WHITESPACE = /[ \t\n\f\r]+/g;
+
 export function filterLogEntries(
   entries: GameLogEntry[],
   opts: {
@@ -37,7 +40,7 @@ export function filterLogEntries(
     boardNames?: ReadonlyMap<number, string>;
   },
 ): GameLogEntry[] {
-  const q = opts.query.trim().toLowerCase();
+  const q = opts.query.trim().replace(COLLAPSIBLE_WHITESPACE, " ").toLowerCase();
   const matchesScope = (entry: GameLogEntry) => {
     if (opts.turn != null && entry.turn !== opts.turn) return false;
     if (opts.categories && opts.categories.size > 0 && !opts.categories.has(entry.category)) {
@@ -48,7 +51,8 @@ export function filterLogEntries(
   if (!q) return entries.filter(matchesScope);
 
   const matchesQuery = (entry: GameLogEntry) => {
-    const haystack = `${entry.category} ${segmentsToPlainText(entry.segments, opts.boardNames)}`.toLowerCase();
+    const haystack = `${entry.category} ${segmentsToPlainText(entry.segments, opts.boardNames)}`
+      .replace(COLLAPSIBLE_WHITESPACE, " ").toLowerCase();
     return haystack.includes(q);
   };
   const filtered: GameLogEntry[] = [];

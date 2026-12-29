@@ -76,10 +76,17 @@ describe("log row art", () => {
     expect(art(container)).toHaveClass(...reserved.split(" "));
   });
 
-  it("asks the image hook for the token the engine logged", () => {
+  it("requests installed-art-compatible sizes for the logged token and a crop for a card", () => {
     const token = { scryfall_id: "token-printing", preset_id: "token" };
-    renderVisible(<LogEntry entry={{ ...entry([card("Goblin")]), token_image_ref: token }} />);
-    expect(useCardImage).toHaveBeenCalledWith("Goblin", { size: "art_crop", isToken: true, tokenImageRef: token });
+    vi.mocked(useCardImage).mockClear();
+    renderVisible(
+      <>
+        <LogEntry entry={{ ...entry([card("Goblin")]), token_image_ref: token }} />
+        <LogEntry entry={entry([card("Lightning Bolt")])} />
+      </>,
+    );
+    expect(useCardImage).toHaveBeenCalledWith("Goblin", { size: "normal", isToken: true, tokenImageRef: token });
+    expect(useCardImage).toHaveBeenCalledWith("Lightning Bolt", { size: "art_crop", isToken: false, tokenImageRef: undefined });
   });
 
   it("labels an unnamed reference without assuming the card is face down", () => {
