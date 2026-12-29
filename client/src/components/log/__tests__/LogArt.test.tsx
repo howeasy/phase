@@ -66,10 +66,14 @@ describe("log row art", () => {
     expect(box).toHaveAttribute("src", "/bolt-crop.jpg");
   });
 
-  it("keeps the row without a crop when the first card has no image", () => {
-    const { container } = renderVisible(<LogEntry entry={entry([card("Island"), card("Lightning Bolt")])} />);
+  it("keeps the reserved box empty when the first card has no image", () => {
+    const { container } = render(<LogEntry entry={entry([card("Island"), card("Lightning Bolt")])} />);
+    const reserved = art(container)!.className;
+    act(() => intersection.revealAll());
     expect(screen.getByRole("listitem")).toHaveTextContent("Island");
-    expect(art(container)).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelectorAll("[data-log-art]")).toHaveLength(1);
+    expect(art(container)).toHaveClass(...reserved.split(" "));
   });
 
   it("asks the image hook for the token the engine logged", () => {

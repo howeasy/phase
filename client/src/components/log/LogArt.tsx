@@ -9,7 +9,8 @@ const ART_BOX = "mt-0.5 block h-9 w-11 shrink-0 rounded-md object-cover [@contai
 function LogArtImage({ name, token }: { name: string; token?: TokenImageRef | null }) {
   // A token's art comes from the reference the engine logged, never from a card of the same name.
   const { src, isLoading, advanceFailedSource } = useCardImage(name, { size: "art_crop", isToken: !!token, tokenImageRef: token });
-  if (!isLoading && !src) return null;
+  // Without a picture the box stays, so the text doesn't shift when the row scrolls into view.
+  if (!isLoading && !src) return <span aria-hidden data-log-art="" className={ART_BOX} />;
 
   return (
     <img
