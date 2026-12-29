@@ -4,7 +4,8 @@ import { Reorder, useDragControls } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
-import { seatSource, useGameStore, type GameMode } from "../../stores/gameStore.ts";
+import { PLAYER_ID } from "../../constants/game";
+import { seatSource, useGameStore } from "../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import {
   usePreferencesStore,
@@ -18,7 +19,6 @@ import { useUiStore } from "../../stores/uiStore.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
-import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
@@ -37,7 +37,6 @@ import type { DraggableTarget } from "../../hooks/useDraggableWidget.ts";
 import { groupCardScale } from "./groupRenderMode.ts";
 import { permanentPaintEnvelope, permanentTapAngle, tapSweepClearance } from "./tapGeometry.ts";
 import { useFitSeatZoom } from "./useFitSeatZoom.ts";
-import { useZoneCollapse } from "./useZoneCollapse.ts";
 import type { MeasuredBox } from "../../hooks/useMeasuredChild.ts";
 import { DockedRailReserveContext, useDockedRailReserve, useRailFootprintReserve } from "../../hooks/useRailFootprintReserve.ts";
 
@@ -72,25 +71,6 @@ function zoneStyle(scale: number): React.CSSProperties {
     "--card-w": `calc(var(--card-base) * var(--card-size-scale) * ${scale})`,
     "--card-h": `calc(var(--card-base) * var(--card-size-scale) * ${scale} * 1.4)`,
   } as React.CSSProperties;
-}
-
-/** The seat this client may size as its own. A wire-assigned game owns no
- *  chair until the wire delivers its assignment — usePlayerId's seat-0
- *  fallback is display-only — while solo modes are seat 0 by construction and
- *  a spectator owns none. */
-function ownedLocalSeat(
-  gameMode: GameMode | null,
-  localPlayerId: PlayerId,
-  assignedPlayerId: PlayerId | null,
-): PlayerId | null {
-  switch (seatSource(gameMode)) {
-    case "wire-assigned":
-      return assignedPlayerId;
-    case "seat-zero":
-      return localPlayerId;
-    case "no-seat":
-      return null;
-  }
 }
 
 /** CellAlign → flexbox justify class. Literal strings so Tailwind's JIT keeps
@@ -429,18 +409,13 @@ export function PlayerArea({
 }: PlayerAreaProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
-  const gameMode = useGameStore((s) => s.gameMode);
+  const seatOrigin = useGameStore((s) => seatSource(s.gameMode));
   const isCompactHeight = useIsCompactHeight();
   const isPhone = useIsPhoneScreen();
   const finePointer = useMediaQuery("(pointer: fine)");
   const coarsePointer = useMediaQuery("(any-pointer: coarse)");
-  const localPlayerId = usePlayerId();
-  const assignedPlayerId = useMultiplayerStore((s) => s.activePlayerId);
+  const assignedSeat = useMultiplayerStore((s) => s.activePlayerId);
   const spectator = useSpectatorMode();
-  const landBase = isCompactHeight ? LAND_BASE_SCALE_COMPACT : LAND_BASE_SCALE;
-  const ownSeat = ownedLocalSeat(gameMode, localPlayerId, assignedPlayerId);
-  const supportBase = playerId === ownSeat && !spectator && finePointer && !coarsePointer && !isPhone ? landBase
-    : isCompactHeight ? OTHER_BASE_SCALE_COMPACT : OTHER_BASE_SCALE;
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const showKeywordStrip = usePreferencesStore((s) => s.showKeywordStrip) ?? true;
@@ -480,22 +455,6 @@ export function PlayerArea({
     () => [...(battlefieldView?.support ?? []), ...(battlefieldView?.planeswalkers ?? [])],
     [battlefieldView?.support, battlefieldView?.planeswalkers],
   );
-  const showsBattlefield = gameState !== null && mode !== "compact";
-  const isMirrored = mode === "focused";
-  const constrainOpponentRows = isMirrored && !splitOverview;
-  // Only the viewer's own area exposes the lands↔support boundary to the layout editor.
-  const isOwnArea = mode === "full";
-  const editsMiddleRow = isOwnArea && flexEditMode;
-  // The support component remounts when its middle-row wrapper changes or
-  // disappears. Give the lifted collapse history the same lifetime.
-  const supportRow = !showsBattlefield ? null
-    : constrainOpponentRows ? "opponent-scroller"
-    : isMirrored ? "opponent"
-    : editsMiddleRow ? "reorder"
-    : "own";
-  // Only inline cards paint at supportBase. Rendering and the seat's support-base
-  // sample share the same collapse decision, including the mounted row's history.
-  const supportCollapse = useZoneCollapse("support", supportGroups.length, splitOverview, supportRow);
 
   // A split pane's lands and support cells never go narrower than one of their cards, so neither paints into the other, and they stay
   // side by side: stacking them would take the creatures' height. A cell showing its summary button shares the width as when focused, and never gets less than that button
@@ -523,9 +482,8 @@ export function PlayerArea({
   // the turn, and how many end of combat steps have begun in it. A combat an effect ends early has no such step (CR 725.2e):
   // the next turn retries.
   const quietAt = gameState ? `${gameState.turn_number}:${gameState.steps_started_this_turn?.EndCombat ?? 0}` : "";
-  // Only inline cards paint at supportBase; the seat fit compares inline support bases on the same mounted seat and player.
-  const inlineSupportBase = showsBattlefield && supportGroups.length > 0 && !supportCollapse.collapsed ? String(supportBase) : "";
-  useFitSeatZoom(seatContentRef, (splitOverview || fitSeat) && showsBattlefield, seatIds, quietAt, inlineSupportBase, playerId);
+  // The seat's element exists only once there is a game and the area is not the compact strip.
+  useFitSeatZoom(seatContentRef, (splitOverview || fitSeat) && Boolean(gameState) && mode !== "compact", seatIds, quietAt);
   const defaultFlexLayout = usePreferencesStore(({ flexLayout }) => {
     const offset = flexLayout.widgets.actionRail;
     return flexLayout.activePreset === "default" && !offset?.dx && !offset?.dy &&
@@ -559,6 +517,8 @@ export function PlayerArea({
   // to mirror the engine-side exclusion (targeting/damage/attack/SBA). Use
   // the same visual treatment as elimination for consistency.
   const isPhasedOut = player?.status?.type === "PhasedOut";
+  const isMirrored = mode === "focused";
+  const constrainOpponentRows = isMirrored && !splitOverview;
   // Reserve the largest painted bounds during BOTH tap and untap, not just
   // the resting pose. Resolve dimensions inside each row's own CSS context.
   const tapAngle = permanentTapAngle(isCompactHeight, tapRotation);
@@ -609,6 +569,10 @@ export function PlayerArea({
   // the dock's width and a gap clear on top of its own tap clearance.
   const commandDockReserve = commandReserve != null && commandReserve.w > 0 ? commandReserve.w + 8 : 0;
   const otherPaintStyle = constrainOpponentRows ? tapPadding(battlefieldView?.other ?? []) : undefined;
+  // The viewer's own area (mode "full"). Only this area exposes the lands↔support
+  // boundary markers so the editor grabs a single, predictable divider — the
+  // ratio it sets is global, so every area reflows in step.
+  const isOwnArea = mode === "full";
   const partitioned = battlefieldView;
 
   const creatures = creatureOverride ?? partitioned?.creatures ?? [];
@@ -637,6 +601,11 @@ export function PlayerArea({
   // Divider sits at the enchantment/artifact → planeswalker boundary within the
   // single combined support row, but only when both sub-clusters are present.
   const supportDividerIndex = supportLen > 0 && planeswalkerLen > 0 ? supportLen : undefined;
+  const landBase = isCompactHeight ? LAND_BASE_SCALE_COMPACT : LAND_BASE_SCALE;
+  // Use the actual local seat, not the bottom seat or an unassigned wire game's seat-0 display fallback.
+  const ownSeat = seatOrigin === "seat-zero" ? PLAYER_ID : seatOrigin === "wire-assigned" ? assignedSeat : null;
+  const useLandBase = playerId === ownSeat && !spectator && finePointer && !coarsePointer && !isPhone;
+  const supportBase = useLandBase ? landBase : isCompactHeight ? OTHER_BASE_SCALE_COMPACT : OTHER_BASE_SCALE;
   const landStyle = zoneStyle(zoneScale(landBase, landCount));
   const supportStyle = zoneStyle(zoneScale(supportBase, supportCount));
 
@@ -692,7 +661,6 @@ export function PlayerArea({
           className="justify-end px-0"
           showCollapseControl={isOwnArea}
           splitOverview={splitOverview}
-          collapse={supportCollapse}
           renderInlineRow={constrainOpponentRows && supportCount > 0 ? (row) => (
             <OpponentPaintRow row="support" style={tapPadding(supportGroups)} heightFraction={opponentRowsHeightFraction} fitActual>
               {row}
@@ -743,7 +711,7 @@ export function PlayerArea({
   // render below). Framer's Reorder distinguishes a drag from a tap, so cards
   // stay tappable.
   const middleRow =
-    editsMiddleRow ? (
+    isOwnArea && flexEditMode ? (
       <Reorder.Group
         as="div"
         axis="x"

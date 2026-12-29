@@ -7,6 +7,8 @@ import type { GameObject, ManaColor, ObjectId } from "../../adapter/types.ts";
 import { manaPipToDisplayColors } from "../card/cardFrame.ts";
 import { ManaSymbol } from "../mana/ManaSymbol.tsx";
 import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
+import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
+import { useIsMobile } from "../../hooks/useIsMobile.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import type { ZoneCollapseMode } from "../../stores/preferencesStore.ts";
@@ -20,7 +22,6 @@ import { useBoardInteractionState } from "./BoardInteractionContext.tsx";
 import { BattlefieldRow } from "./BattlefieldRow.tsx";
 import { ResizeHandle } from "../flexlayout/ResizeHandle.tsx";
 import { KEEP_TAP_SIZE } from "./useFitSeatZoom.ts";
-import { useZoneCollapse, type ZoneCollapseDecision } from "./useZoneCollapse.ts";
 
 type OverflowZone = "lands" | "support" | "creatures";
 type DrawerSide = "left" | "right";
@@ -45,12 +46,40 @@ interface BattlefieldZoneOverflowProps {
   /** Mark inline opponent cards so the action rail's hint keeps clear of them. */
   opponentCards?: boolean;
   multiplayerOpponent?: boolean;
-  /** A parent-owned collapse decision (the seat fit's support key), so rendering and refit read one history. */
-  collapse?: ZoneCollapseDecision;
 }
 
 const ZONE_COLLAPSE_MODES: ZoneCollapseMode[] = ["auto", "on", "off"];
 
+const MOBILE_COLLAPSE_GROUPS = 4;
+const DESKTOP_COLLAPSE_GROUPS = 8;
+// Split panes are a third of the board width, so loose lands/support crowd
+// ~3× sooner than the full-width desktop threshold assumes. Creatures are
+// exempt — they're the pane's primary content and size-to-fit instead.
+const SPLIT_COLLAPSE_GROUPS = 4;
+// Creatures own the full board width (lands/support each share a half-row), so
+// they tolerate more cards before crowding. Identical tokens already stack into
+// one group, so the creature threshold counts GROUPS (distinct stacks), not
+// bodies — a lone 20-token Saproling swarm shouldn't trip the overflow.
+const MOBILE_COLLAPSE_CREATURE_GROUPS = 6;
+const DESKTOP_COLLAPSE_CREATURE_GROUPS = 12;
+// Collapse decisions remember their current state (hysteresis): group counts
+// jitter as cards tap/untap, take damage, or gain/lose counters, and a pure
+// threshold compare would flip a crowded row between inline cards and summary
+// tiles on every such change. Once collapsed, a row re-expands only after the
+// count falls this far back under the bound. A bound change itself (resize,
+// viewport) re-decides from scratch — those are deliberate, not jitter.
+const COLLAPSE_HYSTERESIS_GROUPS = 2;
+
+function exceedsWithHysteresis(
+  wasExceeded: boolean,
+  metric: number,
+  bound: number,
+  boundChanged: boolean,
+): boolean {
+  if (boundChanged) return metric > bound;
+  if (!wasExceeded) return metric > bound;
+  return metric > bound - COLLAPSE_HYSTERESIS_GROUPS;
+}
 const MANA_COLOR_ORDER: Array<ManaColor | "Colorless"> = [
   "White",
   "Blue",
@@ -69,24 +98,7 @@ const MANA_COLOR_SHARD: Record<ManaColor | "Colorless", string> = {
   Colorless: "C",
 };
 
-export function BattlefieldZoneOverflow(props: BattlefieldZoneOverflowProps) {
-  if (props.collapse) {
-    const collapse = props.collapse;
-    return <BattlefieldZoneOverflowBody {...props} collapse={collapse} />;
-  }
-  return <StatefulBattlefieldZoneOverflow {...props} />;
-}
-
-function StatefulBattlefieldZoneOverflow(props: Omit<BattlefieldZoneOverflowProps, "collapse">) {
-  const collapse = useZoneCollapse(props.zone, props.groups.length, props.splitOverview ?? false);
-  return <BattlefieldZoneOverflowBody {...props} collapse={collapse} />;
-}
-
-interface BattlefieldZoneOverflowBodyProps extends Omit<BattlefieldZoneOverflowProps, "collapse"> {
-  collapse: ZoneCollapseDecision;
-}
-
-function BattlefieldZoneOverflowBody({
+export function BattlefieldZoneOverflow({
   groups,
   zone,
   side,
@@ -97,12 +109,19 @@ function BattlefieldZoneOverflowBody({
   renderInlineRow,
   opponentCards = false,
   multiplayerOpponent = false,
-  collapse,
-}: BattlefieldZoneOverflowBodyProps) {
+}: BattlefieldZoneOverflowProps) {
   const { t } = useTranslation("game");
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const isMobile = useIsMobile();
+  const isCompactHeight = useIsCompactHeight();
   const isCreatures = zone === "creatures";
+  const compact = isMobile || isCompactHeight;
+  const threshold = isCreatures
+    ? (compact ? MOBILE_COLLAPSE_CREATURE_GROUPS : DESKTOP_COLLAPSE_CREATURE_GROUPS)
+    : splitOverview
+      ? SPLIT_COLLAPSE_GROUPS
+      : (compact ? MOBILE_COLLAPSE_GROUPS : DESKTOP_COLLAPSE_GROUPS);
   const objectIds = useMemo(() => groups.flatMap((group) => group.ids), [groups]);
   const shownCount = useShownCount(objectIds);
   // Collapse by DISTINCT stack count, never body count: identical permanents
@@ -111,11 +130,41 @@ function BattlefieldZoneOverflowBody({
   // occupied. Creatures always worked this way (token swarms); lands/support
   // now match, so the crowding metric tracks what the player actually sees.
   const collapseMetric = groups.length;
-  const { threshold, collapsed } = collapse;
+  // Per-row user override (lands/support). Creatures have no preference, so they
+  // always fall through to "auto" (the threshold compare below).
+  const collapseLands = usePreferencesStore((s) => s.collapseLands);
+  const collapseSupport = usePreferencesStore((s) => s.collapseSupport);
+  const collapseMode: ZoneCollapseMode =
+    zone === "lands" ? collapseLands : zone === "support" ? collapseSupport : "auto";
   // Creatures never vanish behind a button alone: a multiplayer opponent seat,
   // or a crowded row, fits its cards and falls back to the pile.
   const crowded = collapseMetric > threshold;
   const fitted = isCreatures && (multiplayerOpponent || crowded);
+  // The auto-collapse decision remembers its current state (hysteresis): group
+  // counts jitter as cards tap/untap, take damage, or gain/lose counters, and
+  // a pure threshold compare would flip a crowded row between inline cards and
+  // the summary launcher on every such change. Once collapsed, the row
+  // re-expands only after the count falls back under the bound by
+  // COLLAPSE_HYSTERESIS_GROUPS. A bound change itself (resize, viewport)
+  // re-decides from scratch — those are deliberate, not jitter.
+  const collapsedRef = useRef(false);
+  const prevThresholdRef = useRef<number | null>(null);
+  const thresholdChanged =
+    prevThresholdRef.current === null || prevThresholdRef.current !== threshold;
+  prevThresholdRef.current = threshold;
+  if (collapseMode === "on") {
+    collapsedRef.current = true;
+  } else if (collapseMode === "off") {
+    collapsedRef.current = false;
+  } else {
+    collapsedRef.current = exceedsWithHysteresis(
+      collapsedRef.current,
+      collapseMetric,
+      threshold,
+      thresholdChanged,
+    );
+  }
+  const collapsed = !isCreatures && collapsedRef.current;
 
   useEffect(() => {
     if (!open) return;

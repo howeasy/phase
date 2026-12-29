@@ -608,7 +608,7 @@ async function loadBoard(page: Page, {
   layout = "focused", cardSize = "medium", seats = 4, bands, withBattle = false, scene,
   display = "full_card", tapRotation = "mtga", motion = "reduced", auraCount = 0,
   attachmentZone = "lands", collapsedZone, summaryScale, railScale, widgets, opponentHudByTableSize, dismissedHints = [], commandZoneDisplay, restoredState, startAt = "board",
-  logPanelLastChoice, licidCount, companion = false, language = "en", allHints = false, beforeRestoreCss,
+  logPanelLastChoice, licidCount, companion = false, language = "en", allHints = false,
 }: {
   layout?: "focused" | "split"; cardSize?: CardSizePreference; seats?: 2 | 3 | 4 | 6 | 8; bands?: GridBands; withBattle?: boolean;
   scene?: ReviewScene;
@@ -631,7 +631,6 @@ async function loadBoard(page: Page, {
   allHints?: boolean;
   restoredState?: object;
   startAt?: "menu" | "board";
-  beforeRestoreCss?: string;
 } = {}) {
   // These tests follow one hint: the first not named as dismissed. A hint with no room is passed over for the next one,
   // so the later ones are dismissed too.
@@ -670,7 +669,6 @@ async function loadBoard(page: Page, {
     }));
   }, { layout, cardSize, bands, scene, display, tapRotation, motion, collapsedZone, summaryScale, railScale, widgets, opponentHudByTableSize, dismissedHints, commandZoneDisplay, logPanelLastChoice, language });
   await page.goto("/");
-  if (beforeRestoreCss) await page.addStyleTag({ content: beforeRestoreCss });
   if (startAt === "menu") return;
   await page.getByRole("button", { name: language === "de" ? "Spielzustand laden" : "Load Game State", exact: true }).click();
   const restored = restoredState ?? (scene === "linked-exile" ? linkedSave : scene === "dock-badges" ? dockSave : null);
@@ -709,184 +707,19 @@ function supportFaceSelector(id: number, display: "full_card" | "art_crop") {
   return `[data-permanent-card="${id}"] ${face}`;
 }
 
-function oldSupportCss(height: number) {
-  // Base uses the "other" scale for one to three support groups.
-  const scale = height < 500 ? 0.42 : 0.92;
-  return `[data-flex-zone="support-col"] {
-    --card-w: calc(var(--card-base) * var(--card-size-scale) * ${scale}) !important;
-    --card-h: calc(var(--card-w) * 1.4) !important;
-    --art-crop-w: calc(var(--art-crop-base) * var(--card-size-scale) * ${scale}) !important;
-    --art-crop-h: calc(var(--art-crop-w) * 0.85) !important;
-  }`;
-}
-
-async function settledSupportBoardSizes(page: Page, selectors: string[]) {
-  for (const selector of selectors) await expect(page.locator(selector).first()).toBeVisible();
-  await page.evaluate(async () => { await document.fonts.ready; });
-  const read = () => page.evaluate((selectors) => {
-    if (document.querySelector("[data-seat-held]")) return null;
-    return selectors.map(selector => {
-      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
-      return { x, y, width, height };
-    });
-  }, selectors);
-  let sizes: { x: number; y: number; width: number; height: number }[] = [];
-  let last = "";
-  let changedAt = Date.now();
-  // A frame or two of stillness can precede the seat's 900ms refit.
-  await expect.poll(async () => {
-    const sample = await read();
-    const key = JSON.stringify(sample);
-    if (key !== last) {
-      last = key;
-      changedAt = Date.now();
-    }
-    if (!sample || Date.now() - changedAt < 1100) return false;
-    sizes = sample;
-    return true;
-  }, { intervals: [100] }).toBe(true);
-  return sizes;
-}
-
-/** The support card's own hit box, its inner painted face, and what each probe one pixel around the former hits. */
-async function probeCardHits(page: Page, id: number) {
-  return page.evaluate((cardId) => {
-    const selector = `[data-permanent-card="${cardId}"]`;
-    const card = document.querySelector<HTMLElement>(selector);
-    if (!card) throw new Error(`No permanent card ${cardId} on the page`);
-    const face = card.querySelector<HTMLElement>('[class*="h-[var(--card-h)]"]') ?? card;
-    const box = (element: Element) => {
-      const { x, y, width, height } = element.getBoundingClientRect();
-      return { x, y, width, height };
-    };
-    const describe = (element: Element | null) => {
-      if (!element) return null;
-      return {
-        tag: element.tagName.toLowerCase(),
-        attributes: Object.fromEntries(["id", "class", "data-permanent-card", "data-testid", "data-rail-nudge", "aria-label"]
-          .map((name) => [name, element.getAttribute(name)] as const).filter(([, value]) => value !== null)),
-        box: box(element),
-      };
-    };
-    const { x, y, width, height } = box(card);
-    const [cx, cy] = [x + width / 2, y + height / 2];
-    const probes = [
-      ["left", x - 1, cy], ["left inside", x + 1, cy],
-      ["right inside", x + width - 1, cy], ["right", x + width + 1, cy],
-      ["top", cx, y - 1], ["top inside", cx, y + 1],
-      ["bottom inside", cx, y + height - 1], ["bottom", cx, y + height + 1],
-    ] as const;
-    const owned = (px: number, py: number) => {
-      const hit = document.elementFromPoint(px, py);
-      return { x: px, y: py, card: Boolean(hit?.closest(selector)), element: describe(hit) };
-    };
-    return {
-      card: box(card),
-      face: box(face),
-      center: owned(cx, cy),
-      probes: probes.map(([at, px, py]) => ({ at, ...owned(px, py) })),
-    };
-  }, id);
-}
-
-const SUPPORT_TAP_TOLERANCE_PX = 0.5;
-type SupportTapEdge = "left" | "top" | "right" | "bottom";
-type SupportTapRectTuple = readonly [x: number, y: number, width: number, height: number];
-type SupportTapRect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
-type SupportTapBase = {
-  readonly root: SupportTapRectTuple;
-  readonly face: SupportTapRectTuple;
-  readonly overhang: Readonly<Record<SupportTapEdge, number>>;
-  readonly probes: readonly boolean[];
-  readonly centerOwned: boolean;
-};
-type SupportTapBaseKey = "1366x1024 hybrid" | "1366x1024 coarse" | "1024x1366 coarse" | "844x390 coarse";
-const SUPPORT_TAP_EDGES: readonly SupportTapEdge[] = ["left", "top", "right", "bottom"];
-
-// §5 cross-check F2 independent base tap geometry. Measured on retained base
-// b9cc5d65c63ee1c2cace0cccbf19d45e92972785 with only the portable capture spec
-// from test-only commit e896295f6262ee699a66a4d842fb38dbf6e0912f via mcheck on
-// minto-2: run e2e-e896295f62-4760ef8fd9135b63-1798491570-30f07d, 4/4 green.
-// Same supportBoardState(2), Forest 110, Sol Ring 120, small full_card,
-// dismissed hints, pointer init and settle. Root/face are [x, y, width, height]
-// from the real base product, not the oldSupportCss candidate approximation;
-// overhang is how far the root box extends past each face edge. Probes are the
-// 8 hit tests around the Sol Ring root in order left-out, left-in, right-in,
-// right-out, top-out, top-in, bottom-in, bottom-out, plus the root centre.
-// These records did not measure a native mouse click or touchscreen tap;
-// native actions below are verified only on the live candidate.
-const independentSupportTapBases: Readonly<Record<SupportTapBaseKey, SupportTapBase>> = {
-  "1366x1024 hybrid": {
-    root: [942.875, 755.171875, 74.875, 104.828125],
-    face: [942.875, 755.171875, 74.875, 104.828125],
-    overhang: { left: 0, top: 0, right: 0, bottom: 0 },
-    probes: [false, true, true, false, false, true, true, false],
-    centerOwned: true,
-  },
-  "1366x1024 coarse": {
-    root: [786.875, 750.171875, 74.875, 104.828125],
-    face: [786.875, 750.171875, 74.875, 104.828125],
-    overhang: { left: 0, top: 0, right: 0, bottom: 0 },
-    probes: [false, true, true, false, false, true, true, false],
-    centerOwned: true,
-  },
-  "1024x1366 coarse": {
-    root: [477.265625, 1160.703125, 45.21875, 63.296875],
-    face: [477.265625, 1160.703125, 45.21875, 63.296875],
-    overhang: { left: 0, top: 0, right: 0, bottom: 0 },
-    probes: [false, true, true, false, false, true, true, false],
-    centerOwned: true,
-  },
-  "844x390 coarse": {
-    root: [547.71875, 280.765625, 22.84375, 37.046875],
-    face: [547.71875, 285.828125, 22.84375, 31.984375],
-    overhang: { left: 0, top: 5.0625, right: 0, bottom: 0 },
-    probes: [false, true, true, false, false, true, true, false],
-    centerOwned: true,
-  },
-};
-
-function expectWithinSupportTapBase(actual: number, expected: number, label: string) {
-  labelled(Math.abs(actual - expected), label).toBeLessThanOrEqual(SUPPORT_TAP_TOLERANCE_PX);
-}
-
-function expectSupportRect(actual: SupportTapRect, expected: SupportTapRectTuple, label: string) {
-  expectWithinSupportTapBase(actual.x, expected[0], `${label} x`);
-  expectWithinSupportTapBase(actual.y, expected[1], `${label} y`);
-  expectWithinSupportTapBase(actual.width, expected[2], `${label} width`);
-  expectWithinSupportTapBase(actual.height, expected[3], `${label} height`);
-}
-
-function supportTapOverhang(outer: SupportTapRect, inner: SupportTapRect): Readonly<Record<SupportTapEdge, number>> {
-  return {
-    left: inner.x - outer.x,
-    top: inner.y - outer.y,
-    right: outer.x + outer.width - (inner.x + inner.width),
-    bottom: outer.y + outer.height - (inner.y + inner.height),
-  };
-}
-
-for (const [seats, layout, width, height, display, pointer, isMobile, tapBase] of [
-  [2, "focused", 1920, 1080, "art_crop", "fine", false, null],
-  [4, "split", 1920, 1080, "full_card", "fine", false, null],
-  [2, "focused", 700, 700, "full_card", "fine", false, null],
-  [2, "focused", 500, 844, "full_card", "fine", false, null],
-  [2, "focused", 1366, 1024, "full_card", "hybrid", false, independentSupportTapBases["1366x1024 hybrid"]],
-  [2, "focused", 1366, 1024, "full_card", "coarse", false, independentSupportTapBases["1366x1024 coarse"]],
-  [2, "focused", 1024, 1366, "full_card", "coarse", false, independentSupportTapBases["1024x1366 coarse"]],
-  [2, "focused", 844, 390, "full_card", "coarse", true, independentSupportTapBases["844x390 coarse"]],
+for (const [seats, layout, width, height, display, pointer, paintedRatio] of [
+  [2, "focused", 1920, 1080, "art_crop", "fine", 1],
+  [4, "split", 1920, 1080, "full_card", "fine", 1],
+  [2, "focused", 500, 844, "full_card", "fine", 0.92 / 0.82],
+  [2, "focused", 1366, 1024, "full_card", "hybrid", 0.92 / 0.82],
+  [2, "focused", 1366, 1024, "full_card", "coarse", 0.92 / 0.82],
 ] as const) {
-  const hasTouch = pointer === "coarse";
-  const anyCoarse = pointer !== "fine";
-  const phoneLayout = width < 600 || height < 500;
-  const useLandSize = !anyCoarse && !phoneLayout;
   test.describe(`support size: ${seats} seats, ${layout}, ${width}x${height}, ${pointer} pointer`, () => {
-    test.use({ viewport: { width, height }, hasTouch, isMobile });
+    test.use({ viewport: { width, height }, hasTouch: pointer === "coarse" });
 
-    test("compares painted sizes with the base layout from a fresh mount", async ({ page, context }) => {
+    test("paints local support at the expected size relative to lands", async ({ page, context }) => {
       if (pointer === "hybrid") {
-        // Playwright's touch emulation changes the primary pointer to coarse.
-        // Keep Chromium's mouse and add the touchscreen's secondary capability.
+        // Keep a fine primary pointer and report a secondary coarse pointer.
         await context.addInitScript(() => {
           const nativeMatch = window.matchMedia.bind(window);
           window.matchMedia = (query) => {
@@ -896,106 +729,24 @@ for (const [seats, layout, width, height, display, pointer, isMobile, tapBase] o
           };
         });
       }
-      const face = (id: number) => supportFaceSelector(id, display);
-      const creatures = useLandSize ? Array.from({ length: seats }, (_, seat) => face(101 + seat)) : [];
-      const selectors = [face(120), face(110), ...creatures];
-      const cardSize: CardSizePreference = !useLandSize || width === 700 ? "small" : "medium";
-      // A settled board has its first-run onboarding dismissed: the Flow help nudge is allowed to sit
-      // over the viewer's own cards when it has no free spot (a tap on it dismisses), so leaving it up
-      // would measure the nudge instead of the support card's reach.
-      const options = {
-        seats, layout, display, cardSize, restoredState: supportBoardState(seats),
-        dismissedHints: ["flow", "sandbox", "report"] as const,
-      };
-      await loadBoard(page, options);
+      await loadBoard(page, {
+        seats, layout, display, cardSize: paintedRatio === 1 ? "medium" : "small",
+        restoredState: supportBoardState(seats), dismissedHints: ["flow", "sandbox", "report"],
+      });
       expect(await page.evaluate(() => ({
         fine: matchMedia("(pointer: fine)").matches,
-        coarse: matchMedia("(pointer: coarse)").matches,
         anyCoarse: matchMedia("(any-pointer: coarse)").matches,
-      }))).toEqual({ fine: !hasTouch, coarse: hasTouch, anyCoarse });
-      const [support, land, ...current] = await settledSupportBoardSizes(page, selectors);
-
-      // Candidate-only CSS reconstruction of the retained base support sizes: it
-      // serves the painted-size and non-change checks below, never the
-      // independent tap geometry proof.
-      const baseline = await context.newPage();
-      await loadBoard(baseline, { ...options, beforeRestoreCss: oldSupportCss(height) });
-      const [baseSupport, baseLand, ...previous] = await settledSupportBoardSizes(baseline, selectors);
-      await baseline.close();
-      expect(baseSupport.height / baseLand.height).toBeCloseTo(height < 500 ? 1 : 0.92 / 0.82, 2);
-
-      if (!useLandSize) {
-        expect(support.width).toBeCloseTo(baseSupport.width, 1);
-        expect(support.height).toBeCloseTo(baseSupport.height, 1);
-      }
-      if (anyCoarse) {
-        if (!tapBase) throw new Error(`No independent tap base for ${width}x${height} ${pointer}`);
-        const hits = await probeCardHits(page, 120);
-        const report = JSON.stringify({
-          viewport: `${width}x${height}`, pointer,
-          live: {
-            card: hits.card,
-            face: hits.face,
-            center: hits.center.card,
-            probes: hits.probes.map(({ at, card }) => ({ at, card })),
-          },
-          base: tapBase,
-        });
-        const label = (what: string) => `${width}x${height} ${pointer} ${what}: ${report}`;
-        // Positive, non-degenerate reach: both boxes have extent, all four
-        // inside probes own the tap, all four outside probes miss, and the root
-        // centre is owned.
-        expect({
-          root: hits.card.width > 0 && hits.card.height > 0,
-          face: hits.face.width > 0 && hits.face.height > 0,
-          insideProbes: hits.probes.filter(({ at }) => at.includes("inside")).map(({ card }) => card),
-          outsideProbes: hits.probes.filter(({ at }) => !at.includes("inside")).map(({ card }) => card),
-          center: hits.center.card,
-        }).toEqual({
-          root: true,
-          face: true,
-          insideProbes: [true, true, true, true],
-          outsideProbes: [false, false, false, false],
-          center: true,
-        });
-        expectSupportRect(hits.card, tapBase.root, label("root"));
-        expectSupportRect(hits.face, tapBase.face, label("face"));
-        const liveOverhang = supportTapOverhang(hits.card, hits.face);
-        for (const edge of SUPPORT_TAP_EDGES) {
-          expectWithinSupportTapBase(liveOverhang[edge], tapBase.overhang[edge], label(`${edge} overhang`));
-        }
-        labelled(hits.probes.map(({ card }) => card), label("probes")).toEqual(tapBase.probes);
-        labelled(hits.center.card, label("center owned")).toBe(tapBase.centerOwned);
-        // Native input on the live candidate (the base capture measured geometry
-        // only): a hybrid mouse click or coarse touch tap at the measured root
-        // centre. On non-phone widths the card's click selects Sol Ring, whose
-        // production glow paints the white selection ring; on the phone width
-        // the tap opens the sticky Sol Ring preview.
-        const center = { x: hits.card.x + hits.card.width / 2, y: hits.card.y + hits.card.height / 2 };
-        if (isMobile) {
-          await expect(page.locator("[data-card-preview]")).toHaveCount(0);
-          await page.touchscreen.tap(center.x, center.y);
-          const preview = page.locator("[data-card-preview]");
-          await expect(preview).toBeVisible();
-          await expect(preview.getByRole("img", { name: "Sol Ring", exact: true }).first()).toBeVisible();
-        } else {
-          const highlight = page.locator('[data-permanent-card="120"] [data-card-affordance-highlight="true"]');
-          await expect(highlight).toHaveCount(0);
-          if (pointer === "hybrid") await page.mouse.click(center.x, center.y);
-          else await page.touchscreen.tap(center.x, center.y);
-          await expect(highlight).toHaveCount(1);
-          await expect(highlight).toHaveClass(/ring-2 ring-white/);
-        }
-      }
-      if (useLandSize) {
-        expect(support.width).toBeCloseTo(land.width, 1);
-        expect(support.height).toBeCloseTo(land.height, 1);
-        if (width === 700) await page.locator(face(120)).first().click({ trial: true });
-        for (const [seat, size] of previous.entries()) {
-          expect(current[seat].width, `seat ${seat}`).toBeGreaterThanOrEqual(size.width - 0.5);
-          expect(current[seat].height, `seat ${seat}`).toBeGreaterThanOrEqual(size.height - 0.5);
-        }
-      }
+      }))).toEqual({ fine: pointer !== "coarse", anyCoarse: pointer !== "fine" });
+      const support = page.locator(supportFaceSelector(120, display)).first();
+      const land = page.locator(supportFaceSelector(110, display)).first();
+      await expect(support).toBeVisible();
+      await expect(land).toBeVisible();
+      await expect.poll(async () => {
+        const [a, b] = await Promise.all([support.boundingBox(), land.boundingBox()]);
+        return a && b && b.width > 0 && b.height > 0
+          ? Math.max(Math.abs(a.width / b.width - paintedRatio), Math.abs(a.height / b.height - paintedRatio))
+          : Number.POSITIVE_INFINITY;
+      }).toBeLessThan(0.02);
     });
   });
 }

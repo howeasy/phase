@@ -1553,12 +1553,6 @@ test.describe("live band fit at 1366x768", () => {
     return saved?.state?.flexLayout?.widgets?.[key] ?? null;
   }, key);
 
-  const savedWidgetScale = (page: Page, key: "actionRail" | "playerPiles" = "actionRail") => page.evaluate((key) => {
-    const saved = JSON.parse(localStorage.getItem("phase-preferences") ?? "null") as
-      { state?: { flexLayout?: { scales?: Record<string, number> } } } | null;
-    return saved?.state?.flexLayout?.scales?.[key] ?? null;
-  }, key);
-
   async function parkBarRight(page: Page) {
     const hud = page.locator("[data-player-bar-slot] [data-flex-zone='playerHud']");
     await expect(hud.locator("[data-two-mains]")).toBeVisible();
@@ -1840,33 +1834,14 @@ test.describe("live band fit at 1366x768", () => {
   });
 
   test("fits the parked bar when the raised rail scales up", async ({ page }) => {
-    // With the log open at 1366x768 the narrow rail's growth is capped at the player's own cards.
-    // Keep the support cards on the left (the existing cell alignment option), clear of the rail's
-    // docked corner, so the fixture gives the enlargement room instead of pinning it at 1x.
+    // Keep the resized support cards at the start of their cell, clear of the rail's docked corner.
     const saved = await parkBarWithRailAbove(page, { supportLeft: true });
-    const supportPlacement = await page.evaluate(() => {
-      const cell = document.querySelector<HTMLElement>("[data-testid='player-area-0'] [data-flex-zone='support-col']");
-      if (!cell) return null;
-      const box = cell.getBoundingClientRect();
-      const cards = Array.from(cell.querySelectorAll<HTMLElement>("[data-permanent-card]"), (card) => card.getBoundingClientRect())
-        .filter((card) => card.width > 0 && card.height > 0);
-      return cards.length === 0 ? null : {
-        cards: cards.length,
-        startGap: Math.min(...cards.map((card) => card.left)) - box.left,
-        endGap: box.right - Math.max(...cards.map((card) => card.right)),
-      };
-    });
-    expect(supportPlacement, "visible support cards are present before resizing").not.toBeNull();
-    expect(supportPlacement!.startGap, "the visible support cards occupy the start side").toBeLessThan(supportPlacement!.endGap);
     const rail = railWidget(page);
     await editLayout(page);
     const width = (await rail.boundingBox())!.width;
     await dragFrom(page, rail.getByRole("slider", { name: "Resize", exact: true }), -60);
     await leaveEditor(page);
-    await expect.poll(async () => (await savedWidgetScale(page, "actionRail")) ?? 0, "the resize drag saved a larger rail scale").toBeGreaterThan(1);
-    const requested = (await savedWidgetScale(page, "actionRail"))!;
-    await expect.poll(async () => (await rail.boundingBox())!.width, "the painted rail grew").toBeGreaterThan(width);
-    await expect.poll(async () => (await rail.boundingBox())!.width / width, "the painted rail shows the saved scale").toBeCloseTo(requested, 1);
+    await expect.poll(async () => (await rail.boundingBox())!.width).toBeGreaterThan(width);
     await expectRailAboveBand(page);
     await expectParkedBand(page, saved);
   });

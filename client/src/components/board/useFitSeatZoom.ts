@@ -1,6 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef } from "react";
 
-import type { PlayerId } from "../../adapter/types.ts";
 import { ARRIVING_ATTRIBUTE } from "../../animation/tileShape.ts";
 
 import {
@@ -175,12 +174,11 @@ const PAINTED_DATA = /^data-(tap-through|battlefield-row|tap-angle|card-foil|foi
  *
  * Trying full size again lays the seat out unzoomed for a few frames, behind a still copy of what was on screen, so the trial is
  * never drawn. It happens only when the seat can have gained room: a permanent left it, a pile was regrouped or expanded, a fan
- * closed, the pane or a layout preference changed, the game reached a quiet point (`quietAt` changed: a turn began or combat
- * ended), or the rendered inline support base changed on the same mounted seat and player while both samples were inline.
- * Every other change (a tap, a card arriving, any other render) can only make a seat tighter, and then it only ever steps
+ * closed, the pane or a layout preference changed, or the game reached a quiet point (`quietAt` changed: a turn began or combat
+ * ended). Every other change (a tap, a card arriving, any other render) can only make a seat tighter, and then it only ever steps
  * down from where it is.
  */
-export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, enabled: boolean, seatIds: string, quietAt = "", inlineSupportBase = "", seatPlayerId: PlayerId | null = null): void {
+export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, enabled: boolean, seatIds: string, quietAt = ""): void {
   const relaxRef = useRef<() => void>(() => {});
   const idsRef = useRef(seatIds);
   const guardRef = useRef<{ content: HTMLElement; activations: SeatActivationTracker } | null>(null);
@@ -853,17 +851,4 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     quietRef.current = quietAt;
     relaxRef.current();
   }, [quietAt]);
-
-  // An inline support row's painted base changes with the pointer. A different base on the same mounted seat and player, with
-  // support inline in both samples, can have given the seat room; arriving from empty or collapsed is not a retry.
-  const supportRef = useRef<{ content: HTMLElement | null; playerId: PlayerId | null; base: string }>({ content: null, playerId: null, base: "" });
-  useLayoutEffect(() => {
-    const content = enabled ? contentRef.current : null;
-    const base = content ? inlineSupportBase : "";
-    const previous = supportRef.current;
-    supportRef.current = { content, playerId: seatPlayerId, base };
-    if (!content || previous.content !== content || previous.playerId !== seatPlayerId) return;
-    if (!previous.base || !base || previous.base === base) return;
-    relaxRef.current();
-  });
 }
