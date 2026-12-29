@@ -441,6 +441,13 @@ export function BattlefieldRow({
     );
   }
 
+  const activeAr = isArtCrop ? ART_CROP_AR : FULL_CARD_AR;
+  // Beside the rail the row can go below the mini-card floor if a line leaves each card its own touch target.
+  const creatureWrapFloor = (width: number, besideRail: boolean) => {
+    const railLine = besideRail && openPileGaps === 0 && (totalVisibleCardSlots - 1) * TOUCH_PX + RAIL_CARD_H * activeAr <= width;
+    return Math.min(MIN_CARD_H, railLine ? RAIL_CARD_H : MINI_CARD_H);
+  };
+
   /** The creature row's card height for a band, and whether its wrapped rows still overflow it. */
   const solveCreatureRow = (cw: number, ch: number, besideRail: boolean) => {
     const gap = ROW_GAP_PX;
@@ -453,7 +460,6 @@ export function BattlefieldRow({
     const rowGaps = Math.max(0, n - 1 - pileGaps);
     // Half a pixel spare when a pile is open, so rounding never wraps its last card.
     const pilePx = pileGaps > 0 ? pileGaps * PILE_GAP_PX + 0.5 : 0;
-    const activeAr = isArtCrop ? ART_CROP_AR : FULL_CARD_AR;
     const availableForCards = cw - rowGaps * tapGap - pilePx - totalVisibleStagger - 2 * tappedFaces * overhangFixedPx - fanPx;
     const slotsPerHeight = totalVisibleSlotWidth * activeAr + 2 * tappedSlots * overhang.inline;
     // Never larger than the same row untapped: tapping must not grow cards out of the gaps it closed.
@@ -476,12 +482,13 @@ export function BattlefieldRow({
     }
 
     const rowGap = CREATURE_ROW_GAP_PX;
-    // Shrink wrapped rows past the readability floor only as far as the pane's mini-card height.
-    // Beside the rail they go below that only while a line of them leaves each its own touch target; past that the row
-    // keeps the floor and scrolls.
-    const railLine = besideRail && pileGaps === 0 && (n - 1) * TOUCH_PX + RAIL_CARD_H * activeAr <= cw;
-
-    const wrapFloor = Math.min(MIN_CARD_H, railLine ? RAIL_CARD_H : MINI_CARD_H);
+    const wrapFloor = creatureWrapFloor(cw, besideRail);
+    // A short full desktop lane can borrow vertical room for one line, but not inline room.
+    if (!fitted && !isPhone && !isCompactHeight && !splitOverview && ch < wrapFloor
+      && wrapFloor * slotsPerHeight + rowGaps * gap + pilePx + totalVisibleStagger
+        + 2 * tappedFaces * overhangFixedPx + fanPx + dividerPx <= cw) {
+      return { height: wrapFloor, wraps: false, scrolls: false, exact: false, tapRoom: false, railTargets: false };
+    }
     let bestH = wrapFloor;
     let bestRows = 4;
     let bestGap = gap;
@@ -527,7 +534,7 @@ export function BattlefieldRow({
     // Taking the floor, the cards are wider than the lines were counted for: the row then always gets its scrollport, so
     // however they wrap they stay inside the band.
     let tookFloor = false;
-    if (railLine && bestH < MINI_CARD_H) {
+    if (wrapFloor === RAIL_CARD_H && bestH < MINI_CARD_H) {
       // Cards sit a target apart, or the row's gap apart where that is wider: the line must hold both.
       const room = cw - totalVisibleStagger - fanPx - 2 * tappedFaces * overhangFixedPx;
       // The pitch is set by the smallest face; an oversized card (a melded one) adds its own width.
@@ -580,7 +587,7 @@ export function BattlefieldRow({
         "--card-h": `${solved.height}px`,
       } as React.CSSProperties;
     } else {
-      // Fallback before measurement
+      // Fallback before measurement.
       const creatureScale = getCreatureScale(Math.ceil(totalVisibleSlotWidth), battlefieldCardDisplay);
       rowStyle = {
         "--art-crop-w": `calc(var(--art-crop-base) * var(--card-size-scale) * var(--art-crop-viewport-scale) * ${creatureScale})`,

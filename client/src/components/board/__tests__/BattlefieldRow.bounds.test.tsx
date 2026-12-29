@@ -146,6 +146,45 @@ const solved = (width: number, slots: number, gaps: number, faces: number, scale
     (width - gaps * 8 - stagger) / (slots * (4 / 3)),
   );
 
+describe("BattlefieldRow in a short creature lane", () => {
+  it.each([
+    { mode: "desktop at zero height", height: 0, fallback: true, scrolls: false },
+    { mode: "desktop at 9px", height: 9, scrolls: false },
+    { mode: "desktop just below the mini-card floor", height: 43.75, scrolls: false },
+    { mode: "desktop at the mini-card floor", height: 44, scrolls: true },
+    // Three full-card faces at 44px plus two 8px gaps occupy about 110.29px.
+    { mode: "desktop just wide enough for the short line", height: 35, width: 110.3, scrolls: false },
+    { mode: "desktop just too narrow for the short line", height: 35, width: 110.2, scrolls: true },
+    { mode: "desktop opponent", height: 9, scrolls: false, opponentCards: true },
+    { mode: "desktop beside the rail below its floor", height: 23.75, scrolls: false, besideRail: true },
+    { mode: "desktop beside the rail at its floor", height: 24, scrolls: false, besideRail: true },
+    { mode: "portrait phone", height: 9, scrolls: true, viewport: [390, 844] },
+    { mode: "compact height", height: 9, scrolls: true, viewport: [844, 390] },
+    { mode: "split overview", height: 9, scrolls: false, splitOverview: true },
+  ])("$mode", ({ height, width, fallback, scrolls, viewport, splitOverview, opponentCards, besideRail }) => {
+    vi.stubGlobal("ResizeObserver", MeasuredResizeObserver);
+    size(viewport?.[0] ?? 1440, viewport?.[1] ?? 900);
+    const seat = opponentCards ? 1 : 0;
+    const state = gameStateFactory.withPlayers(0, 1)
+      .withObjects(...singles().map(card => card.ownedBy(seat).build())).priority(0).build();
+    useGameStore.setState({ gameState: state, waitingFor: state.waiting_for });
+    usePreferencesStore.setState({ battlefieldCardDisplay: "full_card", tapRotation: "classic" });
+    const groups = buildPlayerBattlefieldView(state, seat, false).creatures;
+    const { container } = render(<div data-rail-padded={besideRail ? "" : undefined}>
+      <BattlefieldRow groups={groups} rowType="creatures" splitOverview={splitOverview} opponentCards={opponentCards} />
+    </div>);
+    const row = container.querySelector<HTMLElement>('[data-battlefield-row="creatures"]')!;
+    const lane = row.parentElement!;
+    const observer = observers.find(candidate => candidate.targets.has(lane))!;
+    const unsolved = row.style.getPropertyValue("--card-h");
+    expect(unsolved).toMatch(/^calc\(/);
+    act(() => observer.deliver(lane, width ?? 120, height));
+    expect(row.style.getPropertyValue("--card-h")).toBe(fallback ? unsolved : besideRail ? "24px" : "44px");
+    expect(row.style.overflowY).toBe(scrolls ? "auto" : "");
+    expect(row.style.maxHeight).toBe(scrolls ? `${height}px` : "");
+  });
+});
+
 describe("BattlefieldRow tilt room", () => {
   it("keeps room for one tilted face in a staggered tapped pile", () => {
     const height = rowCardHeight([...singles(), ...elves(3)], 558);
