@@ -983,14 +983,25 @@ describe("GameLogPanel", () => {
     useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai" });
     render(<><LogPanelWithShortcuts /><HelpSheet /></>);
     dispatchActionMock.mockClear();
-    await user.click(screen.getByRole("button", { name: "Log options" }));
-    act(() => useUiStore.getState().setHelpSheetOpen(true));
+    const trigger = screen.getByRole("button", { name: "Log options" });
+    await user.click(trigger);
+    const menu = screen.getByRole("dialog", { name: "Log options" });
+    const combat = within(menu).getByRole("button", { name: "Combat" });
+    act(() => combat.focus());
+    await user.keyboard("?");
     const search = await screen.findByPlaceholderText("Search help or shortcuts");
     await waitFor(() => expect(search).toHaveFocus());
 
-    fireEvent.keyDown(search, { key: "Escape", code: "Escape" });
+    await user.keyboard("{Escape}");
     expect(useUiStore.getState().helpSheetOpen).toBe(false);
+    expect(menu).toBeInTheDocument();
+    expect(combat).toHaveFocus();
     expect(dispatchActionMock).not.toHaveBeenCalled();
+
+    act(() => trigger.focus());
+    await user.keyboard("{Escape}");
+    expect(menu).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 
   it("keeps Escape held to close Log options from cancelling a cast", async () => {
@@ -1142,6 +1153,39 @@ describe("GameLogPanel", () => {
     expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
     expect(screen.queryByText("Filtered")).not.toBeInTheDocument();
     expect(screen.getByText("Initial event")).toBeInTheDocument();
+  });
+
+  it.each([[1024, 900], [900, 1024]])("keeps the log search focused when resizing from %i to %i", async (from, to) => {
+    setViewportWidth(from);
+    const user = userEvent.setup();
+    const gameState = gameStateFactory.priority(0).build();
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai" });
+    render(<><LogPanelWithShortcuts /><button>Outside the log</button></>);
+    dispatchActionMock.mockClear();
+
+    const toggle = from === 900 ? "Filters (0)" : "Search game log";
+    await user.click(screen.getByRole("button", { name: toggle }));
+    const search = () => screen.getByRole("searchbox", { name: "Search game log" }) as HTMLInputElement;
+    await user.click(search());
+    await user.keyboard("Initial");
+    search().setSelectionRange(2, 2);
+
+    act(() => setViewportWidth(to));
+
+    const movedSearch = search();
+    expect(movedSearch).toHaveValue("Initial");
+    expect(movedSearch).toHaveFocus();
+    expect(movedSearch.selectionStart).toBe(2);
+    expect(movedSearch.selectionEnd).toBe(2);
+    await user.keyboard(" ");
+    expect(movedSearch).toHaveValue("In itial");
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+
+    const outside = screen.getByRole("button", { name: "Outside the log" });
+    await user.click(outside);
+    act(() => setViewportWidth(from));
+    expect(outside).toHaveFocus();
+    expect(search()).toHaveValue("In itial");
   });
 
   it.each(["desktop", "mobile"])("does not count spaces as a filter on %s", (layout) => {

@@ -60,7 +60,8 @@ export function GameLogPanel() {
   const gameSessionGeneration = useGameStore((s) => s.gameSessionGeneration);
   const hasGame = useGameStore((s) => s.gameState !== null);
   const isMobile = useIsMobile();
-  const stacked = useMediaQuery(STACKED_GAME_LOG_QUERY);
+  const matchesStackedLayout = useMediaQuery(STACKED_GAME_LOG_QUERY);
+  const [stacked, setStacked] = useState(matchesStackedLayout);
 
   const [view, setView] = useState<LogView>("timeline");
   const [searchQuery, setSearchQuery] = useState("");
@@ -71,9 +72,10 @@ export function GameLogPanel() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [copyStatus, setCopyStatus] = useState<"success" | "failure" | null>(null);
   const panelRef = useRef<HTMLElement>(null);
-  // Set by the search button, so only opening search takes focus: the field
-  // also mounts when a log closed with search open is opened again.
-  const focusSearchRef = useRef(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  // The search button requests focus; a layout swap can also carry the old selection.
+  // Reopening the log with search already open does neither.
+  const focusSearchRef = useRef<true | Parameters<HTMLInputElement["setSelectionRange"]> | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastGameSessionRef = useRef(gameSessionGeneration);
@@ -306,10 +308,23 @@ export function GameLogPanel() {
   };
 
   const focusSearchField = useCallback((input: HTMLInputElement | null) => {
-    if (!input || !focusSearchRef.current) return;
-    focusSearchRef.current = false;
+    searchInputRef.current = input;
+    const focus = focusSearchRef.current;
+    if (!input || !focus) return;
+    focusSearchRef.current = null;
     input.focus();
+    if (focus !== true) input.setSelectionRange(...focus);
   }, []);
+
+  // Snapshot focus before switching layouts, while the old field is still mounted.
+  useLayoutEffect(() => {
+    if (matchesStackedLayout === stacked) return;
+    const input = searchInputRef.current;
+    focusSearchRef.current = input && document.activeElement === input
+      ? [input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, input.selectionDirection ?? undefined]
+      : null;
+    setStacked(matchesStackedLayout);
+  }, [matchesStackedLayout, stacked]);
 
   // A new game, a rematch or the next game of a match starts unfiltered. An
   // engine recovery reinstalls the same game and keeps the reader's choices.

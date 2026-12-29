@@ -291,6 +291,10 @@ export function PopoverMenu({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (allowDialogShortcuts && event.target instanceof Element) {
+          const dialog = event.target.closest('[role="dialog"], [role="alertdialog"]');
+          if (dialog && !dialog.contains(triggerRef.current)) return;
+        }
         closeOnEscape();
         return;
       }
@@ -335,7 +339,7 @@ export function PopoverMenu({
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [open, close, focusTrigger, ownsActivationKeys, position, variant]);
+  }, [allowDialogShortcuts, open, close, focusTrigger, ownsActivationKeys, position, variant]);
 
   // Observed sizes are delivered after layout settles, so an arrangement that
   // hides the trigger only in passing does not close the panel.
