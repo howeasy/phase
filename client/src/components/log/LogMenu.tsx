@@ -95,7 +95,6 @@ export function LogMenu({
     <PopoverMenu
       variant="dialog"
       allowDialogShortcuts
-      ownsActivationKeys
       portalContainer={panelRef}
       menuWidthPx={288}
       ariaLabel={t("log.options")}

@@ -25,6 +25,7 @@ import { setGameStoreForTest } from "../../../test/helpers/gameStoreHelpers.ts";
 import { stubIntersectionObserver, type IntersectionObserverStub } from "../../../test/helpers/intersectionObserver.ts";
 import { GameCardPreview } from "../../card/GameCardPreview.tsx";
 import { GameMenu } from "../../chrome/GameMenu.tsx";
+import { HelpSheet } from "../../help/HelpSheet.tsx";
 import { ConcedeDialog } from "../../multiplayer/ConcedeDialog.tsx";
 import { GameLogPanel } from "../GameLogPanel.tsx";
 
@@ -957,6 +958,39 @@ describe("GameLogPanel", () => {
     expect(press(true)).toBe(false);
     fireEvent.keyUp(details, { key: "Enter", code: "Enter" });
     expect(press(false)).toBe(true);
+  });
+
+  it("switches a clicked category once while Enter is held in Log options", async () => {
+    const user = userEvent.setup();
+    const gameState = buildGameState({ waiting_for: buildPriorityWaitingFor() });
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai", logHistory: [] });
+    render(<LogPanelWithShortcuts />);
+    dispatchActionMock.mockClear();
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    const combat = within(screen.getByRole("dialog", { name: "Log options" })).getByRole("button", { name: "Combat" });
+    await user.click(combat);
+    expect(combat).toHaveFocus();
+
+    const press = (repeat: boolean) => fireEvent.keyDown(combat, { key: "Enter", code: "Enter", repeat });
+    expect(press(false)).toBe(true);
+    expect(press(true)).toBe(false);
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves Escape to Help opened over Log options", async () => {
+    const user = userEvent.setup();
+    const gameState = gameStateFactory.targetSelection().build();
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai" });
+    render(<><LogPanelWithShortcuts /><HelpSheet /></>);
+    dispatchActionMock.mockClear();
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    act(() => useUiStore.getState().setHelpSheetOpen(true));
+    const search = await screen.findByRole("searchbox", { name: /help/i });
+    await waitFor(() => expect(search).toHaveFocus());
+
+    fireEvent.keyDown(search, { key: "Escape", code: "Escape" });
+    expect(useUiStore.getState().helpSheetOpen).toBe(false);
+    expect(dispatchActionMock).not.toHaveBeenCalled();
   });
 
   it("keeps Escape held to close Log options from cancelling a cast", async () => {

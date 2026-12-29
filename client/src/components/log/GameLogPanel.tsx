@@ -404,11 +404,12 @@ export function GameLogPanel() {
         <aside
           ref={panelRef}
           data-game-log-panel=""
-          onKeyDown={(event) => {
-            // A held Enter presses a control once, also one that was clicked first.
+          // A held Enter presses a control once, also one that was clicked first. Captured, since the
+          // options menu stops its keys before they bubble here.
+          onKeyDownCapture={(event) => {
             if (event.repeat && event.key === "Enter") event.preventDefault();
-            keepActivationKeysLocal(event);
           }}
+          onKeyDown={keepActivationKeysLocal}
           onScroll={handleScroll}
           role="region"
           aria-label={t("log.panelLabel")}
