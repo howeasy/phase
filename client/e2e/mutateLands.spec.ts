@@ -91,7 +91,7 @@ for (const scenario of ["top", "under", "equipment", "dialog", "reduced"] as con
   test(`mutate lands: ${scenario}`, async ({ page }, info) => {
     test.setTimeout(90_000);
     await setup(page, scenario === "equipment", scenario === "reduced");
-    await page.clock.pauseAt(await page.evaluate(() => Date.now()));
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
     await page.getByRole("button", { name: scenario === "under" || scenario === "equipment" ? /^On bottom/ : /^On top/ }).click({ force: true });
     // The merge, image fallback and first painted frame precede the 300ms flight.
     for (let i = 0; i < 120 && !(await page.locator("[data-card-mutating]").count()); i++) await page.clock.runFor(16);
