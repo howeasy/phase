@@ -803,8 +803,10 @@ function useGroupOutsets(probe: React.RefObject<HTMLSpanElement | null>, entries
         const id = Number(unit.dataset.rowUnit);
         const drawn = `${id}:${cards.length}:${stack ? "pile" : "open"}`;
         const rest = resting.current.get(drawn);
-        if (!unit.matches(":hover, :focus-within")) resting.current.set(drawn, out);
-        else {
+        // Mutate briefly scales the face's marks without changing its layout.
+        if (!unit.matches(":hover, :focus-within") && !(rest && unit.querySelector("[data-card-mutating]"))) {
+          resting.current.set(drawn, out);
+        } else {
           held.add(id);
           if (rest) rests.set(id, rest);
         }

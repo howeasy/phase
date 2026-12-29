@@ -91,9 +91,10 @@ const NON_VISUAL_EVENTS = new Set([
   // TurnStarted stays a step: its banner is flashed by dispatch, its beat is kept.
   "PhaseChanged",
   "PhaseChangedFor",
-  // The attachment moves on the board once the update commits (AttachLayer).
+  // Attachments and mutate land on the committed board, not in a queued step.
   "Attached",
   "Unattached",
+  "Mutated",
   // PermanentCard paints this on the committed tile, not as a queued beat.
   "ControllerChanged",
 ]);

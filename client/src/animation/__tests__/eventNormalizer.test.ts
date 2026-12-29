@@ -95,6 +95,8 @@ describe("normalizeEvents", () => {
       { type: "PermanentTapped", data: { object_id: 1 } },
       { type: "PermanentUntapped", data: { object_id: 1 } },
       { type: "Milled", data: { player_id: 0, object_id: 1, to: "Graveyard" } },
+      { type: "Mutated", data: { merged_id: 1, merging_id: 2, controller: 0 } },
+      { type: "StackResolved", data: { object_id: 2, outcome: "Resolved" } },
     ];
 
     expect(normalizeEvents(events)).toEqual([]);

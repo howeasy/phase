@@ -67,6 +67,7 @@ import { FloatingNumber } from "./FloatingNumber.tsx";
 import { HandDrawAnimation } from "./HandDrawAnimation.tsx";
 import { MeldForgeAnimation } from "./MeldForgeAnimation.tsx";
 import { MillRevealAnimation } from "./MillRevealAnimation.tsx";
+import { MutateLayer } from "./MutateLayer.tsx";
 import { QuietRemovalAnimation } from "./QuietRemovalAnimation.tsx";
 import { RegenerationRingLayer } from "./RegenerationRingLayer.tsx";
 import { RippleRevealAnimation } from "./RippleRevealAnimation.tsx";
@@ -826,6 +827,7 @@ export function AnimationOverlay({ containerRef }: AnimationOverlayProps) {
 
       {activeHandDraws.map((draw) => <HandDrawAnimation key={draw.id} draw={draw} />)}
       {activeQuietRemovals.map((box) => <QuietRemovalAnimation key={box.id} box={box} />)}
+      <MutateLayer />
 
       {/* Card flights (z-45), the New style's shared WebGL overlay */}
       {cardVfxMounted && <CardVfxLayer ref={cardVfxRef} tier={vfxQuality} />}

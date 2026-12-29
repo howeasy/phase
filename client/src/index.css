@@ -864,6 +864,43 @@ html.game-viewport-lock #root {
   pointer-events: none;
 }
 
+/* A mutating spell flies above the stack and board, but below dialogs. The
+   viewport-sized root clips out the creature when the spell goes underneath. */
+.card-mutate-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 46;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.card-mutate-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  border-radius: 5% / 3.6%;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.55);
+}
+
+.card-mutate-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.card-mutate-glow {
+  position: absolute;
+  inset: -3px;
+  z-index: 12;
+  border-radius: 8px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px #fff3c4,
+    0 0 26px 8px rgb(255 214 110 / 0.85),
+    inset 0 0 26px 6px rgb(255 236 170 / 0.75);
+}
+
 /* An attachment's copy on its way to its host (animation/cardAttach.ts). The
    layer covers the screen, so a clip on it is in screen pixels. */
 .card-attach-layer {
