@@ -304,6 +304,11 @@ pub const PARTIAL_EQ_CENSUS: &[(&str, PositionRead, &str)] = &[
         "skips undo when a comparison undo is present",
     ),
     (
+        "SpellPaymentInverse",
+        PositionRead::Unread,
+        "compares the payment boundary and rules projection, skipping exact restoration edits",
+    ),
+    (
         "GameState",
         PositionRead::Unread,
         "CR 104.4b's equality, looser by design",
@@ -722,6 +727,7 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         next_extra_phase_id,
         last_added_phase_ids,
         turn_direction,
+        current_added_combat,
         current_combat_attacker_restriction,
         current_combat_attacker_restriction_source,
         seat_order,
@@ -758,6 +764,8 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         game_record: _,
         // Display-only: the game's damage per card. No rule reads it.
         damage_tally: _,
+        // Display-only: what brought each player closer to a loss. No rule reads it.
+        loss_notes: _,
         game_number,
         current_starting_player,
         next_game_chooser,
@@ -893,7 +901,6 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         resolving_begin_game_abilities,
         last_named_choice,
         chosen_counter_kind_this_resolution,
-        chosen_color_this_resolution,
         named_color_this_resolution,
         named_label_this_resolution,
         named_card_name_this_resolution,
@@ -911,6 +918,7 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         card_identity_rules,
         copied_card_data,
         stored_face_cleanup_rules,
+        solved_trigger_rules,
         booster_shelf,
         booster_pack_pool,
         log_player_names,
@@ -993,6 +1001,7 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         pending_trigger_construction_priority_recipient,
         active_accepted_triggered_mana_node,
         mana_subresolution_depth,
+        unasked_mana_tail,
         // A debug witness reset at action entry, never part of state equality.
         trigger_construction_finisher_ran_this_action: _,
         // Execution-local: `resolve_chain_body` sets it for one step and restores it after.
@@ -1025,6 +1034,7 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         legacy_unmarked_placement_queue,
         legacy_unrecorded_damage_last_turn,
         missing_player_damage_history,
+        legacy_unrecorded_attack_requirements,
         in_flight_spell_trigger_carrier,
         announcement_event_scope,
         ring_level,
@@ -1087,6 +1097,7 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         resolving_modal_instruction, extra_turns, extra_turn_sequence_anchor, turns_to_skip,
         pending_combat_phase_skips, combat_phase_skip_next_turn, scheduled_turn_controls,
         extra_phases, extra_phase_resume, next_extra_phase_id, last_added_phase_ids, turn_direction,
+        current_added_combat,
         current_combat_attacker_restriction, current_combat_attacker_restriction_source, seat_order,
         format_config, fixed_team_seed_remainder, eliminated_players, commander_damage, debug_mode,
         debug_permitted,
@@ -1117,10 +1128,11 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         may_trigger_auto_choices, un_actions, say_payment, replacement_auto_choices,
         replacement_auto_choice_tail, decision_templates, priority_yields,
         pending_begin_game_abilities, resolving_begin_game_abilities, last_named_choice,
-        chosen_counter_kind_this_resolution, chosen_color_this_resolution,
+        chosen_counter_kind_this_resolution,
         named_color_this_resolution, named_label_this_resolution, named_card_name_this_resolution,
         placed_sticker_this_resolution, noted_numbers_this_resolution, last_chosen_damage_source,
-        all_creature_types, all_card_names, card_identity_rules, copied_card_data, stored_face_cleanup_rules, booster_shelf,
+        all_creature_types, all_card_names, card_identity_rules, copied_card_data, stored_face_cleanup_rules,
+        solved_trigger_rules, booster_shelf,
         booster_pack_pool, log_player_names,
         last_created_token_ids, last_revealed_ids, revealed_publications,
         private_library_piles, unindexed_library_pile_reveals,
@@ -1143,7 +1155,7 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         last_discover_value, cost_payment_failed_flag, current_triggered_mana_override,
         pending_cost_move_resume, pending_deferred_life_cost_resume, pending_triggered_mana_resume,
         pending_trigger_construction_priority_recipient, active_accepted_triggered_mana_node,
-        mana_subresolution_depth, pending_discard_for_cost, pending_cast,
+        mana_subresolution_depth, unasked_mana_tail, pending_discard_for_cost, pending_cast,
         legacy_unrouted_pending_casts, in_flight_spell_trigger_carrier, announcement_event_scope,
         planar_deck, planar_controller, scheme_deck, archenemy, horde_wave_remaining,
         horde_wave_nontokens_remaining, horde_turn_index, horde_postcombat_activation_queue,
@@ -1196,7 +1208,7 @@ fn compare(a: &GameState, b: &GameState, first: bool) -> Vec<RepetitionField> {
         scoped_reveal_sets,
         tracked_set_publication_generation, departed_triggered_abilities,
         legacy_unmarked_placement_queue, legacy_unrecorded_damage_last_turn,
-        missing_player_damage_history,
+        missing_player_damage_history, legacy_unrecorded_attack_requirements,
     );
     compare!(by_render:
         pending_liminal_entry_resume, entering_aura_authority, static_source_index, play_trace,
@@ -3193,6 +3205,7 @@ impl AdvanceOperands for SpellCastRecord {
             has_x_in_cost: _,
             has_adventure: _,
             from_zone: _,
+            from_zone_owner: _,
             from_outside_game: _,
             cast_variant: _,
             was_kicked: _,
@@ -4467,9 +4480,11 @@ impl AdvanceOperands for SpellContext {
             duration_events: _,
             pay_cost_paid_life_amount: _,
             cost_removed_counter_amount: _,
+            cost_tapped_permanents,
             loyalty_counters_removed: _,
             mana_tap_state: _,
             direct_discard_result: _,
+            instructed_token_name: _,
             direct_damage_result: _,
             damage_delivery_owner: _,
             damage_batch_id: _,
@@ -4531,6 +4546,9 @@ impl AdvanceOperands for SpellContext {
         triggering_spell.operands(f);
         linked_exile_reader.operands(f);
         pending_choice_member.operands(f);
+        for tapped in cost_tapped_permanents.iter_mut().flatten() {
+            tapped.operands(f);
+        }
         for (_, card) in revealed_cards_by_player
             .iter_mut()
             .flat_map(|revealed| revealed.cards.iter_mut())
@@ -4627,6 +4645,7 @@ fn ability_operands(ability: &mut ResolvedAbility, head: bool, f: &mut impl FnMu
             instruction_join: _,
             effect_context_object,
             amassed_army_object,
+            sacrificed_object,
             ability_index: _,
             may_trigger_origin,
             target_selection_mode: _,
@@ -4687,6 +4706,7 @@ fn ability_operands(ability: &mut ResolvedAbility, head: bool, f: &mut impl FnMu
         cost_paid_objects.operands(f);
         effect_context_object.operands(f);
         amassed_army_object.operands(f);
+        sacrificed_object.operands(f);
         may_trigger_origin.operands(f);
     }
     if head && ability.trigger_source.is_some() {
@@ -4905,6 +4925,7 @@ impl AdvanceOperands for TransientContinuousEffect {
             condition: _,
             duration_subject,
             duration_event_source,
+            chosen_direction: _, // A seat direction; no advancing operand.
             end_permission,
             granting_object,
             source_name: _,
@@ -6473,6 +6494,7 @@ impl AdvanceOperands for PendingCast {
             origin_zone: _,
             additional_cost_flow: _,
             deferred_required_additional_cost: _,
+            unpaid_spell_costs: _,
             additional_cost_queue: _,
             additional_cost_prompt: _,
             paying_additional_cost: _,
@@ -7357,7 +7379,8 @@ impl AdvanceOperands for GameEvent {
                 source_id.operands(f);
                 match targeter {
                     Some(Targeter::Spell(announcement)) => announcement.operands(f),
-                    Some(Targeter::Ability(_)) | None => {}
+                    Some(Targeter::Ability(ability)) => ability.stack_entry.operands(f),
+                    None => {}
                 }
             }
             Self::VehicleCrewed {

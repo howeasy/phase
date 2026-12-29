@@ -907,6 +907,14 @@ fn expected_manifest() -> BTreeMap<String, OwnerSpec> {
             "src/game/combat.rs",
             "CombatState",
             None,
+            "required_attacker_incarnations_this_combat",
+            "HashSet",
+            Classification::Canonical(HASH_SET),
+        ),
+        (
+            "src/game/combat.rs",
+            "CombatState",
+            None,
             "creature_blocked_attackers_this_combat",
             "HashSet",
             Classification::Canonical(HASH_SET),
@@ -1716,6 +1724,7 @@ const KEPT_CLEARED_BY_PROJECTION: &[&str] = &[
     "unindexed_library_pile_reveals",
     "control_change_captures",
     "control_change_observations",
+    "loss_notes", // Saved for loss attribution on resume; viewer projections clear and omit it.
 ];
 
 /// Kept: bounded by player count, commander count, type or name.
@@ -1846,6 +1855,7 @@ const KEPT_SCALAR_OPTION_OR_ALLOCATOR: &[&str] = &[
     "next_extra_turn_id",
     "current_extra_turn",
     "turn_direction",
+    "current_added_combat",
     "current_combat_attacker_restriction",
     "current_combat_attacker_restriction_source",
     "fixed_team_seed_remainder",
@@ -1880,7 +1890,6 @@ const KEPT_SCALAR_OPTION_OR_ALLOCATOR: &[&str] = &[
     "resolving_begin_game_abilities",
     "last_named_choice",
     "chosen_counter_kind_this_resolution",
-    "chosen_color_this_resolution",
     "named_color_this_resolution",
     "named_label_this_resolution",
     "named_card_name_this_resolution",
@@ -2467,6 +2476,7 @@ fn build_all_direct_numeric_maps_state() -> GameState {
         (
             ObjectId(1),
             LiminalEntry {
+                required_attack: None,
                 blocking_attacker: None,
                 copy_settlement: None,
                 object: LiminalEntrant::Token(TokenProjection::materialize(first.clone())),
@@ -2490,6 +2500,7 @@ fn build_all_direct_numeric_maps_state() -> GameState {
         (
             ObjectId(2),
             LiminalEntry {
+                required_attack: None,
                 blocking_attacker: None,
                 copy_settlement: None,
                 object: LiminalEntrant::Token(TokenProjection::materialize(second.clone())),

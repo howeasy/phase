@@ -1233,6 +1233,18 @@ pub enum ChooseFromZoneConstraint {
     MatchEachFilter { filters: Vec<TargetFilter> },
 }
 
+/// Which of a search's listed zones are searched.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum SearchZoneSelection {
+    /// CR 701.23a: Every listed zone ("your graveyard, hand, and library").
+    #[default]
+    EveryListed,
+    /// CR 608.2d: "and/or" lets the searcher choose which listed zones to search
+    /// while applying the effect.
+    AnyListed,
+}
+
 /// Selection constraint applied to multi-card library searches at the
 /// `WaitingFor::SearchChoice` step. Lives one abstraction up from `count` /
 /// `up_to` so the engine can reject illegal combinations and the AI can
@@ -4866,6 +4878,14 @@ pub enum Duration {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn: Option<ExtraTurnId>,
     },
+    /// CR 500.8 + CR 611.2a: "that combat" names one added phase, even
+    /// when a newer combat intervenes. Only layer-applied attack requirements
+    /// and restrictions use this window. Other consumers may read conditions
+    /// without checking duration identity. None is unbound and never installed.
+    UntilEndOfAddedCombat {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry: Option<ExtraPhaseId>,
+    },
     /// CR 611.2a: Effect expires when the source object leaves the
     /// battlefield — the general "lasts as long as stated" rule.
     ///
@@ -4975,6 +4995,7 @@ impl Duration {
             | Self::UntilEndOfCombat
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
+            | Self::UntilEndOfAddedCombat { .. }
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
@@ -5010,6 +5031,7 @@ impl Duration {
             | Self::UntilEndOfCombat
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
+            | Self::UntilEndOfAddedCombat { .. }
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilNextStepOf { .. }
             | Self::ForAsLongAs { .. }
@@ -5037,6 +5059,7 @@ impl Duration {
             | Self::UntilEndOfCombat
             | Self::UntilNextTurnOf { .. }
             | Self::UntilEndOfNextTurnOf { .. }
+            | Self::UntilEndOfAddedCombat { .. }
             | Self::UntilEndOfGrantedTurn { .. }
             | Self::UntilNextStepOf { .. }
             | Self::UntilSourceExilesAnotherCard
@@ -8057,9 +8080,10 @@ pub enum CombatRelationSubject {
     /// (She-Hulk, Wallbreaker; Spined Sliver). Unlike `ParentTarget`, which
     /// reads ANNOUNCED targets, this reads the UNANNOUNCED event narrowing, so
     /// it applies exactly where no target slot was opened. Yields nothing
-    /// outside a trigger resolution or for a non-block event; the subject is
-    /// pinned to its live battlefield incarnation (a departed subject's count
-    /// is moot — its sibling effect target is gone with it).
+    /// outside a trigger resolution or for a non-block event. The subject is
+    /// pinned to the incarnation the event stamped and answers from its last
+    /// known pairings once it left (CR 608.2h); only an event with no stamp pins
+    /// the live battlefield incarnation.
     EventParentTarget,
 }
 
@@ -8211,6 +8235,10 @@ pub enum FilterProp {
     /// on the stack; a spell's current zone is `Stack` after it is proposed.
     CastFromZone {
         zone: Zone,
+        /// CR 109.5 + CR 400.3: Whose zone the spell was cast from.
+        /// `None` leaves the owner unrestricted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<ControllerRef>,
     },
     /// CR 601.2i + CR 707.10: the candidate was cast by the scoped player
     /// in the current turn's journal; an uncast spell copy does not qualify.
@@ -8787,6 +8815,11 @@ pub enum FilterProp {
     /// happen doesn't count). Checks the incarnation-keyed
     /// `creatures_fought_this_turn` set on GameState.
     FoughtThisTurn,
+    /// CR 506.7: Creature had to attack this combat: one or more effects were
+    /// requiring it to attack when attackers were declared. Checks the
+    /// incarnation-keyed `required_attacker_incarnations_this_combat` ledger on
+    /// `CombatState`.
+    HadToAttackThisCombat,
     /// CR 508.1a + CR 509.1a: Creature attacked or blocked this turn.
     /// Compound check used by "that attacked or blocked this turn" Oracle text.
     AttackedOrBlockedThisTurn,
@@ -9068,6 +9101,7 @@ impl FilterProp {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::HadToAttackThisCombat
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
             | FilterProp::FaceDown
@@ -9633,6 +9667,19 @@ pub enum StackAbilityKind {
     Activated,
     Triggered,
 }
+
+/// Tripwire: fails to compile once the workspace ships past 0.164.x, the
+/// removal point for the bare ability kind the engine reads as an
+/// `events::AbilityTargeter` (`AbilityTargeterWire::Kind`).
+#[allow(dead_code)]
+const _LEGACY_ABILITY_TARGETER_KIND_2026Q4: () = {
+    let major = parse_version_component(env!("CARGO_PKG_VERSION_MAJOR"));
+    let minor = parse_version_component(env!("CARGO_PKG_VERSION_MINOR"));
+    assert!(
+        major == 0 && minor <= 164,
+        "LEGACY_ABILITY_TARGETER_KIND_2026Q4: remove AbilityTargeterWire::Kind in crates/engine/src/types/events.rs and this tripwire; see docs/LEGACY-COMPAT.md"
+    );
+};
 
 /// Typed target filter replacing all Forge filter strings and TargetSpec.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -10356,6 +10403,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -10621,6 +10669,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -10927,6 +10976,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::HadToAttackThisCombat
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
             | FilterProp::FaceDown
@@ -11612,6 +11662,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -12199,6 +12250,75 @@ pub fn ledger_filter_is_evaluable(filter: &TargetFilter) -> bool {
     }
 }
 
+/// CR 601.2i: can `spell_record_matches_filter` answer this filter from a
+/// `SpellCastRecord`, the snapshot taken as a spell becomes cast?
+///
+/// The matcher answers `false` for anything the record does not hold, and `Not`
+/// turns that into `true`, so a count over such a filter is silently wrong. A
+/// parser that counts past spells refuses a filter this function rejects.
+///
+/// An allow-list, like [`ledger_filter_is_evaluable`]: a property added later is
+/// refused until it is listed. Each entry has a row in
+/// `spell_history_guard_agrees_with_matcher` (`game/filter.rs`); add both together.
+///
+/// Names are refused although the matcher compares them: the record stores one, and
+/// a fused split spell has two (CR 709.4d, CR 201.2a).
+///
+/// Known limit: keyword properties are answered from the spell's own keywords. A
+/// keyword that another effect gives the spell while it is being cast is not in the
+/// record. The filter for the spell being cast reads the same keywords, so the count
+/// and the effect that depends on it still agree.
+///
+/// `type_filters` is not screened, because the matcher reads every `TypeFilter`
+/// from the record.
+pub fn spell_history_filter_is_evaluable(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Any => true,
+        // The matcher does not compare a controller with the caster.
+        TargetFilter::Typed(typed) => {
+            typed.controller.is_none()
+                && typed.properties.iter().all(spell_history_prop_is_evaluable)
+        }
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().all(spell_history_filter_is_evaluable)
+        }
+        TargetFilter::Not { filter } => spell_history_filter_is_evaluable(filter),
+        _ => false,
+    }
+}
+
+fn spell_history_prop_is_evaluable(prop: &FilterProp) -> bool {
+    match prop {
+        FilterProp::WithKeyword { .. }
+        | FilterProp::WithoutKeyword { .. }
+        | FilterProp::HasKeywordKind { .. }
+        | FilterProp::WithoutKeywordKind { .. }
+        | FilterProp::HasColor { .. }
+        | FilterProp::NotColor { .. }
+        | FilterProp::ColorCount { .. }
+        | FilterProp::HasSupertype { .. }
+        | FilterProp::NotSupertype { .. }
+        | FilterProp::CardTypeCount { .. }
+        | FilterProp::Historic
+        | FilterProp::NotHistoric
+        | FilterProp::HasXInManaCost
+        | FilterProp::HasAdventure
+        | FilterProp::WasKicked
+        | FilterProp::FaceDown
+        | FilterProp::PrepareSpell
+        | FilterProp::InZone { .. }
+        | FilterProp::InAnyZone { .. } => true,
+        FilterProp::CastFromZone { owner, .. } => {
+            matches!(owner, None | Some(ControllerRef::You))
+        }
+        FilterProp::Cmc { value, .. } => matches!(value, QuantityExpr::Fixed { .. }),
+        FilterProp::ManaValueParity { parity } => matches!(parity, ParitySource::Fixed(_)),
+        FilterProp::AnyOf { props } => props.iter().all(spell_history_prop_is_evaluable),
+        FilterProp::Not { prop } => spell_history_prop_is_evaluable(prop),
+        _ => false,
+    }
+}
+
 /// Whether the host operand of `Effect::Attach` consumes an explicit target.
 ///
 /// Single authority for "would this host filter claim a declared target slot?".
@@ -12291,9 +12411,13 @@ pub(crate) fn filter_binds_player(
                 PlayerBindingAxis::ControllerOrOwner => controller.as_ref().is_some_and(pred),
             };
             controlled
-                || properties.iter().any(
-                    |prop| matches!(prop, FilterProp::Owned { controller } if pred(controller)),
-                )
+                || properties.iter().any(|prop| {
+                    matches!(prop,
+                        FilterProp::Owned { controller }
+                        | FilterProp::CastFromZone { owner: Some(controller), .. }
+                            if pred(controller)
+                    )
+                })
         }
         TargetFilter::And { filters } | TargetFilter::Or { filters } => {
             filters.iter().any(|f| filter_binds_player(f, axis, pred))
@@ -13191,6 +13315,14 @@ pub fn filter_requires_parent_target_object(filter: &TargetFilter) -> bool {
 /// an arm here, or its for-each parent-ref form won't rebind.
 pub fn effect_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
     let mut slots = effect_target_parent_ref_slots(effect);
+    // CR 608.2h: the revealing player reads the departed object's metadata.
+    if let Effect::RevealUntil {
+        player: player @ (TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner),
+        ..
+    } = effect
+    {
+        slots.push(player);
+    }
     // CR 608.2c + CR 109.4: a zone move's named performer that is derived from
     // the parent OBJECT ("its controller exiles it", "its owner shuffles it
     // into their library") is a parent reference of its own, even when the
@@ -13302,6 +13434,20 @@ pub fn mass_population_target(effect: &Effect) -> Option<&TargetFilter> {
         }
         // CR 701.19a + CR 115.10a: "regenerate each/all ..." shields a population.
         | Effect::Regenerate {
+            scope: EffectScope::All,
+            target,
+        }
+        // CR 115.10a + CR 702.26a: mass phase-out/phase-in reads its population
+        // filter at resolution; no permanent is a target.
+        | Effect::PhaseOut {
+            scope: EffectScope::All,
+            target,
+        }
+        | Effect::PhaseIn {
+            scope: EffectScope::All,
+            target,
+        }
+        | Effect::RemoveFromCombat {
             scope: EffectScope::All,
             target,
         }
@@ -14247,6 +14393,9 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::MostPrevalentCreatureTypeIn {
             scope: controller, ..
         } => controller_ref_is_selected_dependent(controller, false),
+        FilterProp::CastFromZone { owner, .. } => owner
+            .as_ref()
+            .is_some_and(|axis| controller_ref_is_selected_dependent(axis, false)),
         FilterProp::Attacking { defender, .. }
         | FilterProp::AttackedThisTurn { defender, .. }
         | FilterProp::HasAttachment {
@@ -14275,7 +14424,6 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::TopmostInGraveyard { .. }
         | FilterProp::WasPlayed
-        | FilterProp::CastFromZone { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
         | FilterProp::BlockStatus { .. }
@@ -14335,6 +14483,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -21233,8 +21382,9 @@ pub enum RuntimeHandler {
     /// Handled by GameAction::ActivateNinjutsu path.
     NinjutsuFamily,
     /// CR 608.2c: the "repeat this process" directive of "If C, do A and
-    /// repeat this process". Parsed as the tail child of A's gated clause, so
-    /// it is reached only when A's gate held; reaching it sets
+    /// repeat this process". Parsed as the tail child of A's gated clause, or
+    /// itself gated by "if you do" under an optional instruction, so
+    /// it is reached only when that gate held; reaching it sets
     /// `GameState::repeat_process_requested`, which the chain root's
     /// `EffectOutcomeSignal::RepeatDirectiveReached` loop predicate reads.
     RepeatProcess,
@@ -21618,7 +21768,8 @@ impl TapCreaturesAggregate {
 /// set must satisfy, for a `TapCreatures` cost.
 ///
 /// `Count { count }` is the fixed-number form (Conspire's "tap two creatures",
-/// Convoke-style "tap N creatures"). `Aggregate { stat, comparator, value,
+/// Convoke-style "tap N creatures"). `AnyNumber` is the unrestricted "tap any
+/// number of untapped creatures" form (Burn at the Stake). `Aggregate { stat, comparator, value,
 /// collective }` is the "tap any number of creatures with total power N or
 /// greater" form used by Crew (CR 702.122a), Saddle (CR 702.171a), and
 /// Teamwork (CR 702.194a).
@@ -21640,6 +21791,10 @@ pub enum TapCreaturesRequirement {
     AnnouncedX,
     /// CR 107.3f: bind to the number selected during resolution.
     ResolutionX,
+    /// CR 107.1c: "tap any number of untapped creatures you control" (Burn at
+    /// the Stake, Explosive Singularity). The payer picks any subset, including
+    /// none, and no X is defined by the count.
+    AnyNumber,
     Aggregate {
         stat: TapCreaturesAggregateStat,
         comparator: Comparator,
@@ -21666,7 +21821,7 @@ impl Default for TapCreaturesRequirement {
     }
 }
 
-/// CR 107.3a + CR 208.1: the three mutually exclusive selection semantics a
+/// CR 107.3a + CR 208.1: the mutually exclusive selection semantics a
 /// `TapCreatures` cost can carry. Computed once from `TapCreaturesRequirement`
 /// at registration time (`TapCreaturesRequirement::selection_mode`) and carried
 /// verbatim through `WaitingFor::PayCost` to the completion handler, so no seam
@@ -21684,6 +21839,9 @@ pub enum TapCreaturesSelectionMode {
     /// mode is `VariableX` — the completion handler binds the resolving
     /// ability's X to the chosen count.
     VariableX,
+    /// CR 107.1c: "Tap any number of untapped … you control". Any subset,
+    /// including the empty one. Never binds X.
+    AnyNumber,
     /// CR 208.1 Crew (CR 702.122a) / Saddle (CR 702.171a) / Teamwork
     /// (CR 702.194a): any subset whose total positive power satisfies the
     /// comparator. Never binds X.
@@ -21711,7 +21869,7 @@ impl TapCreaturesRequirement {
     pub fn fixed_count(&self) -> Option<u32> {
         match self {
             Self::Count { count } => Some(*count),
-            Self::AnnouncedX | Self::ResolutionX | Self::Aggregate { .. } => None,
+            Self::AnnouncedX | Self::ResolutionX | Self::AnyNumber | Self::Aggregate { .. } => None,
         }
     }
 
@@ -21719,7 +21877,9 @@ impl TapCreaturesRequirement {
     pub fn bind_announced_x(&self, count: u32) -> Self {
         match self {
             Self::AnnouncedX => Self::count(count),
-            Self::Count { .. } | Self::ResolutionX | Self::Aggregate { .. } => *self,
+            Self::Count { .. } | Self::ResolutionX | Self::AnyNumber | Self::Aggregate { .. } => {
+                *self
+            }
         }
     }
 
@@ -21736,6 +21896,7 @@ impl TapCreaturesRequirement {
         match self {
             Self::AnnouncedX => None,
             Self::ResolutionX => Some(TapCreaturesSelectionMode::VariableX),
+            Self::AnyNumber => Some(TapCreaturesSelectionMode::AnyNumber),
             Self::Count { .. } => Some(TapCreaturesSelectionMode::Fixed),
             Self::Aggregate {
                 stat,
@@ -21907,6 +22068,22 @@ pub struct ChosenCardsToLibraryCost<'a> {
     pub position: &'a LibraryPosition,
 }
 
+/// CR 118.1 + CR 122.1: typed view of an effect-as-cost whose payer chooses one
+/// permanent they control and puts counters on it ("put a -1/-1 counter on a
+/// creature you control": Lethal Sting, Scarscale Ritual). Single recognizer
+/// ([`AbilityCost::counters_on_chosen_permanent_cost`]): payability, the prompt
+/// and the payment all read this view, so they can't disagree on the shape.
+///
+/// Not a Blight cost: CR 701.68a gives "blight" the same instruction, but a
+/// player who pays this cost has not blighted (CR 701.68d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CountersOnChosenPermanentCost<'a> {
+    pub counter_type: &'a CounterType,
+    /// How many counters go on the one chosen permanent; at least 1.
+    pub count: u32,
+    pub filter: &'a TargetFilter,
+}
+
 /// CR 107.3a and CR 701.68a: the number of counters for a Blight cost.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "BlightCountWire", into = "BlightCountWire")]
@@ -22015,9 +22192,14 @@ fn serialize_tap_creatures<S: serde::Serializer>(
         // Compatibility: `Tap` is the historical default, so only the new
         // `Untap` direction is emitted on the wire.
         direction: direction.is_untap().then_some(direction),
-        tap_display: matches!(requirement, TapCreaturesRequirement::Count { count: 1 })
-            .then(|| TapOneDisplay::from_filter(filter))
-            .flatten(),
+        // "Tap an untapped creature" or "tap any number of untapped creatures":
+        // `requirement` tells the client which of the two it labels.
+        tap_display: matches!(
+            requirement,
+            TapCreaturesRequirement::Count { count: 1 } | TapCreaturesRequirement::AnyNumber
+        )
+        .then(|| TapOneDisplay::from_filter(filter))
+        .flatten(),
     }
     .serialize(serializer)
 }
@@ -22941,7 +23123,8 @@ impl AbilityCost {
     /// they are.** CR 118.6 is about *objects with no mana cost* — a property of
     /// the card. `Unimplemented`, an unexpanded `PerCounter`, and an `EffectCost`
     /// shape outside `supports_effect_cost_payment`,
-    /// `is_self_library_position_cost` and `chosen_cards_to_library_cost` are limits of **this engine's payment
+    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost` and
+    /// `counters_on_chosen_permanent_cost` are limits of **this engine's payment
     /// authority**, which CR 118.6 says nothing about. What IS borrowed
     /// from CR 118.6 is only the *distinction it names* — never-payable versus a
     /// shortfall right now — and that distinction is why the variant must not be
@@ -22955,16 +23138,17 @@ impl AbilityCost {
     /// payment path; this is a second such site and the `EffectCost` fallback in
     /// `costs.rs` a third. Widening it without revisiting all three silently
     /// changes what this read-out claims.
-    /// `is_self_library_position_cost` and `chosen_cards_to_library_cost` are
-    /// each read by both this arm and the `costs.rs` payment arm, so the two
-    /// cannot disagree on those shapes.
+    /// `is_self_library_position_cost`, `chosen_cards_to_library_cost` and
+    /// `counters_on_chosen_permanent_cost` are each read by both this arm and the
+    /// `costs.rs` payment arm, so the two cannot disagree on those shapes.
     pub fn payability_verdict_is_resource_based(&self) -> bool {
         match self {
             // The dry run has a real arm for the shapes
             // `supports_effect_cost_payment` admits (PutCounter{SelfRef} /
             // Mana{Fixed} / Draw by a context-ref player) and for the
-            // activation-only library shapes `is_self_library_position_cost`
-            // and `chosen_cards_to_library_cost` admit; a shape that reaches the
+            // library shapes `is_self_library_position_cost` and
+            // `chosen_cards_to_library_cost` and the chosen-permanent counter shape
+            // `counters_on_chosen_permanent_cost` admit; a shape that reaches the
             // payment-path fallback is refused on every board.
             // `supports_cumulative_upkeep_payment`
             // below delegates to the same predicate, but as a MATCH GUARD
@@ -22977,6 +23161,7 @@ impl AbilityCost {
                 self.supports_effect_cost_payment()
                     || self.is_self_library_position_cost()
                     || self.chosen_cards_to_library_cost().is_some()
+                    || self.counters_on_chosen_permanent_cost().is_some()
             }
             // CR 702.24a: cumulative upkeep is "put an age counter on this
             // permanent. Then you may pay [cost] for each age counter on it" —
@@ -23116,7 +23301,7 @@ impl AbilityCost {
     /// "have an opponent gain 3 life") is deliberately excluded: the activation,
     /// resolution and unless payers have no recipient-choice surface, so they keep
     /// refusing it. Only the spell payer
-    /// (`casting_costs::pay_additional_cost_with_source`) performs it.
+    /// (`casting_costs::pay_cost_leg`) performs it.
     ///
     /// CR 118.1 + CR 121.1: the deterministic effect-as-cost forms are source
     /// counters, fixed mana, and a draw by the cost's context-ref player (the
@@ -23248,6 +23433,41 @@ impl AbilityCost {
             zone,
             filter,
             position,
+        })
+    }
+
+    /// CR 118.1 + CR 122.1: single recognizer for the effect cost whose payer
+    /// chooses one permanent they control and puts counters on it. It stays
+    /// outside `supports_effect_cost_payment`, the resolution and
+    /// cumulative-upkeep boundary, because it needs a payer choice.
+    ///
+    /// Fails closed on everything the payer has no prompt for: a permanent the
+    /// payer doesn't control (Sheltering Ancient's "a creature an opponent
+    /// controls") and a count that is not a positive literal.
+    pub fn counters_on_chosen_permanent_cost(&self) -> Option<CountersOnChosenPermanentCost<'_>> {
+        let AbilityCost::EffectCost { effect } = self else {
+            return None;
+        };
+        let Effect::PutCounter {
+            counter_type,
+            count: QuantityExpr::Fixed { value },
+            target: filter,
+        } = effect.as_ref()
+        else {
+            return None;
+        };
+        let TargetFilter::Typed(TypedFilter {
+            controller: Some(ControllerRef::You),
+            ..
+        }) = filter
+        else {
+            return None;
+        };
+        let count = u32::try_from(*value).ok().filter(|count| *count > 0)?;
+        Some(CountersOnChosenPermanentCost {
+            counter_type,
+            count,
+            filter,
         })
     }
 
@@ -23956,14 +24176,15 @@ where
 {
     use serde::Deserialize as _;
     let raw = serde_json::Value::deserialize(d)?;
-    // Try the modern AbilityCost shape first.
-    if let Ok(cost) = serde_json::from_value::<AbilityCost>(raw.clone()) {
-        return Ok(cost);
+    // Try the modern AbilityCost shape first, then fall back to the legacy
+    // `PaymentCost` wrapper shape and translate. When neither decodes, the modern
+    // shape's error is reported: it can carry a `RESTORE_INCOMPATIBLE_*` code.
+    match serde_json::from_value::<AbilityCost>(raw.clone()) {
+        Ok(cost) => Ok(cost),
+        Err(current_err) => serde_json::from_value::<LegacyPaymentCost>(raw)
+            .map(LegacyPaymentCost::into_ability_cost)
+            .map_err(|_| serde::de::Error::custom(current_err)),
     }
-    // Fall back to the legacy `PaymentCost` wrapper shape and translate.
-    let legacy: LegacyPaymentCost =
-        serde_json::from_value(raw).map_err(serde::de::Error::custom)?;
-    Ok(legacy.into_ability_cost())
 }
 
 // LEGACY_COULD_PRODUCE_MANA_TAGS_2026Q4: OpponentLandColors / AnyTypeProduceableBy
@@ -25563,6 +25784,31 @@ impl EntryAttackDestination {
     }
 }
 
+/// CR 508.1d: each player's tokens must attack that player if able.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenAttackRequirement {
+    pub defenders: PlayerFilter,
+    pub duration: Duration,
+}
+
+impl TokenAttackRequirement {
+    pub fn player_count(&self) -> QuantityExpr {
+        QuantityExpr::Ref {
+            qty: QuantityRef::PlayerCount {
+                filter: self.defenders.clone(),
+            },
+        }
+    }
+
+    /// A product of two dynamic quantities has no exact QuantityExpr.
+    pub fn total_count(&self, per_player: &QuantityExpr) -> Option<QuantityExpr> {
+        let QuantityExpr::Fixed { value } = per_player else {
+            return None;
+        };
+        Some(self.player_count().scaled_by((*value).try_into().ok()?))
+    }
+}
+
 /// CR 508.4: what a token-creating instruction names as the thing its tokens
 /// are attacking.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -26265,8 +26511,11 @@ pub enum Effect {
         keywords: Vec<Keyword>,
         #[serde(default)]
         tapped: bool,
+        /// Per matching player when an attack requirement is present, otherwise the total.
         #[serde(default = "default_quantity_one")]
         count: QuantityExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attack_requirement: Option<TokenAttackRequirement>,
         /// The player who creates/owns the token(s).
         #[serde(default = "default_target_filter_controller")]
         owner: TargetFilter,
@@ -27830,6 +28079,10 @@ pub enum Effect {
             skip_serializing_if = "is_default_search_zones"
         )]
         source_zones: Vec<Zone>,
+        /// CR 608.2d: "and/or" offers the searcher a choice among `source_zones`;
+        /// "and" searches all of them.
+        #[serde(default, skip_serializing_if = "is_default_search_zone_selection")]
+        zone_selection: SearchZoneSelection,
         /// What cards can be found.
         filter: TargetFilter,
         /// How many cards to find (usually 1). `QuantityExpr` so the count can be
@@ -28214,18 +28467,40 @@ pub enum Effect {
         #[serde(default = "default_quantity_one")]
         count: QuantityExpr,
     },
-    /// CR 702.26a: Target permanent phases out (treated as though it doesn't exist
-    /// until its controller's next untap step).
+    /// CR 702.26a + CR 702.26b: A permanent phases out (treated as though it
+    /// doesn't exist until its controller's next untap step).
+    ///
+    /// `scope` is the single-vs-mass axis:
+    ///   - `Single` == targeted/self/anaphoric single permanent ("target creature
+    ///     phases out", "you phase out", context unions); `target_filter()`
+    ///     exposes `target`.
+    ///   - `All` == a mass population ("all permanents you control phase out",
+    ///     "each creature target player controls phases out") with no announced
+    ///     target (CR 115.10a): `target` is read at resolution and
+    ///     `target_filter()` returns `None`.
     PhaseOut {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
-    /// CR 702.26c: Target phased-out permanent phases in. Rare — used by cards
-    /// that explicitly phase a previously-phased-out object back in (e.g.,
+    /// CR 702.26c + CR 115.10a: A phased-out permanent phases in. Rare — used by
+    /// cards that explicitly phase a previously-phased-out object back in (e.g.,
     /// Teferi's Veil / Wake of Destruction-style effects).
+    ///
+    /// `scope` mirrors [`Effect::PhaseOut`]: `Single` is a targeted/context
+    /// phase-in and `All` is a non-targeting mass population (CR 115.10a).
     PhaseIn {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 509.1c: Target creature must block this turn/combat if able.
     ForceBlock {
@@ -30058,9 +30333,16 @@ pub enum Effect {
     },
     /// CR 506.4: Remove a creature from combat — it stops being an attacking,
     /// blocking, blocked, and/or unblocked creature.
+    /// `Single` exposes the subject through `target_filter()`. For "each/all",
+    /// `All` names an untargeted population (CR 115.10a) read at resolution (CR 608.2h).
     RemoveFromCombat {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        #[serde(
+            default = "default_effect_scope_single",
+            skip_serializing_if = "EffectScope::is_single"
+        )]
+        scope: EffectScope,
     },
     /// CR 509.1h: An effect can make an attacking creature become blocked; it
     /// remains blocked even if all creatures blocking it are removed from combat.
@@ -30268,12 +30550,25 @@ pub fn mass_all_target_filter(effect: &Effect) -> Option<&TargetFilter> {
             scope: EffectScope::All,
             target,
         }
+        | Effect::RemoveFromCombat {
+            scope: EffectScope::All,
+            target,
+        }
         // CR 701.27a + CR 115.10a: mass Transform's `target` is a resolution-time
         // population scan (`target_filter()`==None), exactly like `TapAll`/`DestroyAll`.
         | Effect::Transform {
             scope: EffectScope::All,
             target,
             ..
+        }
+        // CR 115.10a + CR 702.26a: mass phase-out/phase-in population filter.
+        | Effect::PhaseOut {
+            scope: EffectScope::All,
+            target,
+        }
+        | Effect::PhaseIn {
+            scope: EffectScope::All,
+            target,
         }
         | Effect::DoublePTAll { target, .. }
         // CR 508.1d + CR 109.4: the mass forced-attack population (Gideon Jura's
@@ -30586,28 +30881,6 @@ pub fn is_graveyard_exile_rider_subability(
 /// Note: TriggeringSpellController, TriggeringSpellOwner, TriggeringPlayer,
 /// and TriggeringSource auto-resolve from event context at resolution time
 /// (via `state.current_trigger_event`), so they do not require player selection.
-/// CR 115.1 + CR 702.26a: True when a `PhaseOut`/`PhaseIn` filter denotes a
-/// population to expand at resolution rather than a single declared target.
-fn phase_out_or_in_filter_is_mass(filter: &TargetFilter) -> bool {
-    match filter {
-        TargetFilter::Controller | TargetFilter::Player | TargetFilter::ScopedPlayer => true,
-        TargetFilter::Typed(tf) => {
-            (tf.type_filters == [TypeFilter::Permanent]
-                && tf.controller.is_some()
-                && tf.properties.is_empty())
-                // CR 115.1 + CR 702.26b: "each creature target player controls
-                // phases out" (Galadriel's Dismissal, Teferi, Timeless
-                // Voyager) declares the PLAYER as the target; the creature
-                // population is expanded from that anchor at resolution. The
-                // companion player slot (`ability_needs_companion_target_player_slot`)
-                // supplies the declaration, so the object filter itself must not
-                // add a second, spurious creature target slot.
-                || filter_references_target_player(filter)
-        }
-        _ => false,
-    }
-}
-
 /// CR 115.10a: a PhaseOut union of supported already-bound object references
 /// declares no new target. Keep this narrower than `TargetFilter::is_context_ref`:
 /// other context references need their own object authority before joining a
@@ -30898,20 +31171,15 @@ pub fn extract_target_filter_from_effect(effect: &Effect) -> Option<&TargetFilte
     {
         return None;
     }
-    // CR 115.1 + CR 702.26a: Mass phase-out / phase-in ("all permanents you
-    // control phase out" — Teferi's Protection; "you phase out") expands its
-    // population filter at resolution. Only "target [type] phase(s) out/in"
-    // requires a stack-time target slot.
-    if matches!(effect, Effect::PhaseOut { .. } | Effect::PhaseIn { .. })
-        && effect
-            .target_filter()
-            .is_some_and(phase_out_or_in_filter_is_mass)
-    {
-        return None;
-    }
     // CR 115.10a: affecting the source and a previously selected target does
-    // not declare another target. PhaseOut collects these references as a union.
-    if let Effect::PhaseOut { target } = effect {
+    // not declare another target. A Single-scope PhaseOut collects these
+    // references as a union; an All-scope population never reaches here because
+    // `target_filter()` already returns `None` for it.
+    if let Effect::PhaseOut {
+        target,
+        scope: EffectScope::Single,
+    } = effect
+    {
         if phase_out_filter_is_context_union(target) {
             return None;
         }
@@ -31671,12 +31939,25 @@ fn effect_references_parent_target_combat_relation(effect: &Effect) -> bool {
             scope: EffectScope::All,
             target,
         }
+        | Effect::RemoveFromCombat {
+            scope: EffectScope::All,
+            target,
+        }
         // CR 701.27a + CR 115.10a: parity with the other mass-population `target`
         // filters — mass Transform's population filter is walked here too.
         | Effect::Transform {
             scope: EffectScope::All,
             target,
             ..
+        }
+        // CR 115.10a + CR 702.26a: mass phase-out/phase-in population filter.
+        | Effect::PhaseOut {
+            scope: EffectScope::All,
+            target,
+        }
+        | Effect::PhaseIn {
+            scope: EffectScope::All,
+            target,
         }
         | Effect::RemoveCounter {
             scope: CounterRemovalScope::All | CounterRemovalScope::Among,
@@ -31861,6 +32142,19 @@ pub fn effect_target_slot_filter(effect: &Effect) -> Option<QuantitySlotDerivati
         }
         // CR 701.19a + CR 115.10a: mass regeneration's population filter.
         | Effect::Regenerate {
+            scope: EffectScope::All,
+            target,
+        }
+        // CR 115.10a + CR 702.26a: mass phase-out/phase-in population filter.
+        | Effect::PhaseOut {
+            scope: EffectScope::All,
+            target,
+        }
+        | Effect::PhaseIn {
+            scope: EffectScope::All,
+            target,
+        }
+        | Effect::RemoveFromCombat {
             scope: EffectScope::All,
             target,
         }
@@ -32842,6 +33136,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -33095,6 +33390,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::HadToAttackThisCombat
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -33207,25 +33503,21 @@ fn default_pt_factor() -> u32 {
 /// and the legacy bare-integer form (`"count": N`, routed here via the
 /// `#[serde(alias = "count")]` on the field). The legacy integer maps to
 /// `Count { count }`, preserving compatibility with pre-parameterization card
-/// data and fixtures.
+/// data and fixtures. The form is picked by the value's type, so a refusal of its
+/// content keeps its own message.
 fn deserialize_tap_creatures_requirement<'de, D>(
     deserializer: D,
 ) -> Result<TapCreaturesRequirement, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Repr {
-        Legacy(u32),
-        Tagged(TapCreaturesRequirement),
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    if raw.is_number() {
+        deserialize_fixed_tap_count(raw).map(TapCreaturesRequirement::count)
+    } else {
+        TapCreaturesRequirement::deserialize(raw)
     }
-    Ok(match Repr::deserialize(deserializer)? {
-        Repr::Legacy(count) => {
-            TapCreaturesRequirement::count(validate_fixed_tap_count::<D::Error>(count)?)
-        }
-        Repr::Tagged(req) => req,
-    })
+    .map_err(serde::de::Error::custom)
 }
 
 fn deserialize_fixed_tap_count<'de, D>(deserializer: D) -> Result<u32, D::Error>
@@ -33250,7 +33542,7 @@ where
 fn validate_fixed_tap_count<E: serde::de::Error>(count: u32) -> Result<u32, E> {
     if count == u32::MAX {
         return Err(E::custom(
-            "legacy tap-X count is no longer accepted; tap X is `announced_x` or `resolution_x`",
+            "RESTORE_INCOMPATIBLE_TAP_X_COUNT: legacy tap-X count is no longer accepted; tap X is `announced_x` or `resolution_x`",
         ));
     }
     Ok(count)
@@ -33445,6 +33737,10 @@ fn is_default_search_zones(zones: &[Zone]) -> bool {
     zones == [Zone::Library]
 }
 
+fn is_default_search_zone_selection(selection: &SearchZoneSelection) -> bool {
+    *selection == SearchZoneSelection::EveryListed
+}
+
 fn default_zone_hand() -> Zone {
     Zone::Hand
 }
@@ -33487,6 +33783,8 @@ fn default_two_i32() -> i32 {
 pub enum CopyTargetReferent {
     /// CR 400.7: The same permanent that supplied the trigger.
     SourcePermanent,
+    /// CR 707.10e: The preceding creation's tokens, including replacements.
+    LastCreated,
 }
 
 /// CR 707.10c: Whether a copy effect grants its controller the choice to pick
@@ -36483,6 +36781,16 @@ impl Effect {
                 ..
             } => Some(&TargetFilter::Player),
             Effect::ChooseFromZone { .. } => None,
+            // CR 115.10a + CR 702.26a: a mass phase-out/phase-in population has
+            // no announced target; its filter is read at resolution.
+            Effect::PhaseOut {
+                scope: EffectScope::All,
+                ..
+            }
+            | Effect::PhaseIn {
+                scope: EffectScope::All,
+                ..
+            } => None,
             // CR 115.1: Only an announced separator supplies a target slot.
             Effect::SeparateIntoPiles {
                 separator: Some(PileSeparator::TargetOpponent { target }),
@@ -36545,8 +36853,6 @@ impl Effect {
             | Effect::Reveal { target, .. }
             | Effect::TargetOnly { target, .. }
             | Effect::Connive { target, .. }
-            | Effect::PhaseOut { target, .. }
-            | Effect::PhaseIn { target, .. }
             | Effect::ForceBlock { target, .. }
             | Effect::BecomeSaddled { target, .. }
             | Effect::CastFromZone { target, .. }
@@ -36581,12 +36887,21 @@ impl Effect {
             | Effect::Double { target, .. }
             | Effect::SetLifeTotal { target, .. }
             | Effect::GiveControl { target, .. }
-            | Effect::RemoveFromCombat { target, .. }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
+            // CR 115.10a + CR 702.26a: only a single/targeted phase-out or
+            // phase-in supplies a target slot; a mass population has no target.
+            | Effect::PhaseOut {
+                scope: EffectScope::Single,
+                target,
+            }
+            | Effect::PhaseIn {
+                scope: EffectScope::Single,
+                target,
+            }
             // CR 115.7a + CR 115.1: "Change the target of target spell or ability"
             // (Bolt Bend, Misdirection) targets the stack spell/ability
             // it will retarget. That target is chosen as the spell is cast (CR
@@ -36795,13 +37110,21 @@ impl Effect {
                 ..
             } => None,
 
-            // CR 115.1 + CR 115.10a: only the single scope declares a target; a
-            // mass regeneration's filter is a population, not a target.
+            // CR 115.1 + CR 115.10a: only the single scope can declare a target.
+            // Mass regeneration and combat removal use population filters.
             Effect::Regenerate {
+                scope: EffectScope::Single,
+                target,
+            }
+            | Effect::RemoveFromCombat {
                 scope: EffectScope::Single,
                 target,
             } => Some(target),
             Effect::Regenerate {
+                scope: EffectScope::All,
+                ..
+            }
+            | Effect::RemoveFromCombat {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -37192,6 +37515,16 @@ impl Effect {
                 ..
             } => None,
             Effect::ChooseFromZone { .. } => None,
+            // CR 115.10a + CR 702.26a: a mass phase-out/phase-in population has
+            // no announced target; its filter is read at resolution.
+            Effect::PhaseOut {
+                scope: EffectScope::All,
+                ..
+            }
+            | Effect::PhaseIn {
+                scope: EffectScope::All,
+                ..
+            } => None,
             // CR 115.1: Only an announced separator supplies a target slot.
             Effect::SeparateIntoPiles {
                 separator: Some(PileSeparator::TargetOpponent { target }),
@@ -37239,8 +37572,6 @@ impl Effect {
             | Effect::Reveal { target, .. }
             | Effect::TargetOnly { target, .. }
             | Effect::Connive { target, .. }
-            | Effect::PhaseOut { target, .. }
-            | Effect::PhaseIn { target, .. }
             | Effect::ForceBlock { target, .. }
             | Effect::BecomeSaddled { target, .. }
             | Effect::CastFromZone { target, .. }
@@ -37261,12 +37592,19 @@ impl Effect {
             | Effect::Double { target, .. }
             | Effect::SetLifeTotal { target, .. }
             | Effect::GiveControl { target, .. }
-            | Effect::RemoveFromCombat { target, .. }
             | Effect::BecomeBlocked { target, .. }
             | Effect::ReselectAttackTarget { target, .. }
             | Effect::PutSticker { target, .. }
             | Effect::ApplySticker { target, .. }
             | Effect::ProliferateTarget { target, .. }
+            | Effect::PhaseOut {
+                scope: EffectScope::Single,
+                target,
+            }
+            | Effect::PhaseIn {
+                scope: EffectScope::Single,
+                target,
+            }
             | Effect::ChangeTargets { target, .. }
             | Effect::ExileHaunting { target }
             | Effect::SetSchemeInMotion { target } => Some(target),
@@ -37380,13 +37718,21 @@ impl Effect {
                 ..
             } => None,
 
-            // CR 115.1 + CR 115.10a: only the single scope declares a target; a
-            // mass regeneration's filter is a population, not a target.
+            // CR 115.1 + CR 115.10a: only the single scope can declare a target.
+            // Mass regeneration and combat removal use population filters.
             Effect::Regenerate {
+                scope: EffectScope::Single,
+                target,
+            }
+            | Effect::RemoveFromCombat {
                 scope: EffectScope::Single,
                 target,
             } => Some(target),
             Effect::Regenerate {
+                scope: EffectScope::All,
+                ..
+            }
+            | Effect::RemoveFromCombat {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -39767,6 +40113,8 @@ impl Effect {
             | Effect::PutCounterAll { count, .. }
             // CR 122.1 + CR 122.6: how many counters of the chosen kind to add.
             | Effect::PutChosenCounter { count, .. }
+            // CR 122.1: how many counters to remove.
+            | Effect::RemoveCounter { count, .. }
             | Effect::Discard { count, .. }
             | Effect::SearchLibrary { count, .. }
             | Effect::SearchOutsideGame { count, .. }
@@ -39836,7 +40184,6 @@ impl Effect {
             | Effect::CounterAll { .. }
             // CR 701.26a/b: tap/untap carry no QuantityExpr in any scope.
             | Effect::SetTapState { .. }
-            | Effect::RemoveCounter { .. }
             | Effect::DiscardCard { .. }
             | Effect::ChangeZone { .. }
             | Effect::ChangeZoneAll { .. }
@@ -40045,6 +40392,8 @@ impl Effect {
             | Effect::PutCounterAll { count, .. }
             // CR 122.1 + CR 122.6: how many counters of the chosen kind to add.
             | Effect::PutChosenCounter { count, .. }
+            // CR 122.1: how many counters to remove.
+            | Effect::RemoveCounter { count, .. }
             | Effect::Discard { count, .. }
             | Effect::SearchLibrary { count, .. }
             | Effect::SearchOutsideGame { count, .. }
@@ -40114,7 +40463,6 @@ impl Effect {
             | Effect::CounterAll { .. }
             // CR 701.26a/b: tap/untap carry no QuantityExpr in any scope.
             | Effect::SetTapState { .. }
-            | Effect::RemoveCounter { .. }
             | Effect::DiscardCard { .. }
             | Effect::ChangeZone { .. }
             | Effect::ChangeZoneAll { .. }
@@ -45503,6 +45851,12 @@ pub enum TriggerCondition {
     /// permanent is harnessed. Mirrors `ClassLevelGE`'s "active only past a
     /// per-object designation" gating.
     SourceIsHarnessed,
+    /// CR 702.169c + CR 720.3b: True when the source permanent has the solved
+    /// designation. A Case's "Solved — " triggered ability "triggers only if
+    /// this Case is solved", so producers wrap it in [`Self::EventTime`]: it
+    /// is not an intervening "if" and is not rechecked on resolution. The
+    /// trigger counterpart of `StaticCondition::SourceIsSolved`.
+    SourceIsSolved,
     /// CR 701.52a + CR 702.159a: Visit ability on a numbered attraction line —
     /// the roll from `AttractionVisited` must fall within the printed range.
     AttractionVisitRoll { min: u8, max: u8 },
@@ -46137,6 +46491,7 @@ impl TriggerCondition {
             | TriggerCondition::SolveConditionMet
             | TriggerCondition::ClassLevelGE { .. }
             | TriggerCondition::SourceIsHarnessed
+            | TriggerCondition::SourceIsSolved
             | TriggerCondition::AttractionVisitRoll { .. }
             | TriggerCondition::WasCast { .. }
             | TriggerCondition::WasPlayed
@@ -46287,6 +46642,7 @@ impl TriggerCondition {
             | TriggerCondition::SolveConditionMet
             | TriggerCondition::ClassLevelGE { .. }
             | TriggerCondition::SourceIsHarnessed
+            | TriggerCondition::SourceIsSolved
             | TriggerCondition::AttractionVisitRoll { .. }
             | TriggerCondition::WasCast { .. }
             | TriggerCondition::WasPlayed
@@ -46888,13 +47244,13 @@ impl OriginConstraint {
     }
 
     /// CR 601.2a + CR 400.11: Does a spell cast from `origin` satisfy this
-    /// cast-origin constraint? `origin = None` is a cast from OUTSIDE the game
-    /// (CR 707.13: the copy Garth One-Eye creates), where "outside the game is not
-    /// a zone" (CR 400.11). Unlike [`Self::matches_from`], where `None` is "no
-    /// prior zone" and fails every negative constraint, an outside-the-game cast
-    /// IS a cast from somewhere other than any named zone: it satisfies
-    /// `NotEquals(z)` ("from anywhere other than your hand") for every `z`, and
-    /// fails `Equals` and `OneOf`.
+    /// cast-origin constraint? `Zone::Hand` is the caster's own hand. `origin = None`
+    /// is a cast from another player's hand, or from OUTSIDE the game (CR 707.13: the
+    /// copy Garth One-Eye creates), where "outside the game is not a zone"
+    /// (CR 400.11). Unlike [`Self::matches_from`], where `None` is "no prior zone" and
+    /// fails every negative constraint, such a cast IS a cast from somewhere other
+    /// than any named zone: it satisfies `NotEquals(z)` ("from anywhere other than
+    /// your hand") for every `z`, and fails `Equals` and `OneOf`.
     pub fn matches_cast_origin(&self, origin: Option<Zone>) -> bool {
         match self {
             OriginConstraint::Any => true,
@@ -47855,13 +48211,9 @@ impl TriggerEntry {
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum TriggerEntryWire {
-    IdentityBearing {
-        occurrence: TriggerDefinitionOccurrenceRef,
-        definition: TriggerDefinition,
-    },
-    LegacyPayload(TriggerDefinition),
+struct IdentityBearingTriggerEntryWire {
+    occurrence: TriggerDefinitionOccurrenceRef,
+    definition: TriggerDefinition,
 }
 
 impl<'de> Deserialize<'de> for TriggerEntry {
@@ -47869,22 +48221,23 @@ impl<'de> Deserialize<'de> for TriggerEntry {
     where
         D: Deserializer<'de>,
     {
-        match TriggerEntryWire::deserialize(deserializer)? {
-            TriggerEntryWire::IdentityBearing {
-                occurrence,
-                definition,
-            } => Ok(Self {
-                occurrence,
-                definition,
-            }),
+        let raw = serde_json::Value::deserialize(deserializer)?;
+        // Only the identity-bearing form has an `occurrence`. Picking the form by it
+        // keeps the chosen form's own error, which can carry a
+        // `RESTORE_INCOMPATIBLE_*` code.
+        if raw.get("occurrence").is_some() {
+            serde_json::from_value::<IdentityBearingTriggerEntryWire>(raw).map(|wire| Self {
+                occurrence: wire.occurrence,
+                definition: wire.definition,
+            })
+        } else {
             // A later GameState normalization validates this only for a
             // provable printed/base slot. Keeping the marker here preserves the
             // distinction instead of guessing copied/granted provenance from
             // definition bytes at the serde boundary.
-            TriggerEntryWire::LegacyPayload(definition) => {
-                Ok(Self::unmaterialized_legacy(definition))
-            }
+            serde_json::from_value::<TriggerDefinition>(raw).map(Self::unmaterialized_legacy)
         }
+        .map_err(serde::de::Error::custom)
     }
 }
 
@@ -50282,6 +50635,7 @@ pub fn expiry_from_duration(duration: Option<&Duration>) -> ReplacementDurationE
         // context here from which to bind it, so it fails closed too.
         Some(Duration::UntilNextTurnOf { .. })
         | Some(Duration::UntilEndOfNextTurnOf { .. })
+        | Some(Duration::UntilEndOfAddedCombat { .. })
         | Some(Duration::UntilEndOfGrantedTurn { .. })
         | Some(Duration::UntilNextStepOf { .. }) => ReplacementDurationExpiry::Unsupported,
         // CR 611.2b: the CONTROL reading, and only it. The gate this class
@@ -51468,20 +51822,32 @@ mod tests {
             },
             TargetFilter::Any,
             TargetFilter::SelfRef,
-            TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You)),
         ] {
-            let effect = Effect::PhaseOut { target };
+            let effect = Effect::PhaseOut {
+                target,
+                scope: EffectScope::Single,
+            };
             assert_eq!(extract_target_filter_from_effect(&effect), None);
             assert!(!effect_has_stack_target_declaration(&effect));
-            let control = Effect::PhaseOut {
-                target: TargetFilter::Typed(TypedFilter::creature()),
-            };
-            assert!(std::ptr::eq(
-                extract_target_filter_from_effect(&control).unwrap(),
-                control.target_filter().unwrap()
-            ));
-            assert!(effect_has_stack_target_declaration(&control));
         }
+        // CR 115.10a + CR 702.26a: "all permanents you control phase out" is a
+        // mass population, not a single declared target.
+        let mass = Effect::PhaseOut {
+            target: TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You)),
+            scope: EffectScope::All,
+        };
+        assert_eq!(mass.target_filter(), None);
+        assert_eq!(extract_target_filter_from_effect(&mass), None);
+        assert!(!effect_has_stack_target_declaration(&mass));
+        let control = Effect::PhaseOut {
+            target: TargetFilter::Typed(TypedFilter::creature()),
+            scope: EffectScope::Single,
+        };
+        assert!(std::ptr::eq(
+            extract_target_filter_from_effect(&control).unwrap(),
+            control.target_filter().unwrap()
+        ));
+        assert!(effect_has_stack_target_declaration(&control));
     }
 
     #[test]
@@ -51505,7 +51871,10 @@ mod tests {
                 filter: Box::new(TargetFilter::SelfRef),
             },
         ] {
-            let effect = Effect::PhaseOut { target };
+            let effect = Effect::PhaseOut {
+                target,
+                scope: EffectScope::Single,
+            };
             assert!(std::ptr::eq(
                 extract_target_filter_from_effect(&effect).unwrap(),
                 effect.target_filter().unwrap()
@@ -51518,6 +51887,7 @@ mod tests {
         for effect in [
             Effect::PhaseIn {
                 target: pair.clone(),
+                scope: EffectScope::Single,
             },
             Effect::Destroy {
                 target: pair,
@@ -51530,18 +51900,311 @@ mod tests {
             );
             assert!(effect_has_stack_target_declaration(&effect));
         }
-        for target in [
-            TargetFilter::SelfRef,
-            TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You)),
+        for (target, scope) in [
+            (TargetFilter::SelfRef, EffectScope::Single),
+            (
+                TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You)),
+                EffectScope::All,
+            ),
         ] {
-            let effect = Effect::PhaseIn { target };
+            let effect = Effect::PhaseIn { target, scope };
             assert_eq!(extract_target_filter_from_effect(&effect), None);
             assert!(!effect_has_stack_target_declaration(&effect));
+        }
+        // CR 115.10a + CR 702.26a: the identical nonland-permanent payload is a
+        // resolution-time population as All and a declared target as Single.
+        let nonland = TargetFilter::Typed(
+            TypedFilter::permanent()
+                .with_type(TypeFilter::Non(Box::new(TypeFilter::Land)))
+                .controller(ControllerRef::You),
+        );
+        for effect in [
+            Effect::PhaseOut {
+                target: nonland.clone(),
+                scope: EffectScope::All,
+            },
+            Effect::PhaseIn {
+                target: nonland.clone(),
+                scope: EffectScope::All,
+            },
+        ] {
+            assert_eq!(effect.target_filter(), None);
+            assert_eq!(extract_target_filter_from_effect(&effect), None);
+            assert!(!effect_has_stack_target_declaration(&effect));
+        }
+        for effect in [
+            Effect::PhaseOut {
+                target: nonland.clone(),
+                scope: EffectScope::Single,
+            },
+            Effect::PhaseIn {
+                target: nonland,
+                scope: EffectScope::Single,
+            },
+        ] {
+            assert!(effect.target_filter().is_some());
+            assert_eq!(
+                extract_target_filter_from_effect(&effect),
+                effect.target_filter()
+            );
+            assert!(effect_has_stack_target_declaration(&effect));
+        }
+    }
+
+    /// CR 115.1 + CR 115.10a + CR 702.26a: the read/mut/extraction authorities
+    /// all answer from the typed scope rather than the filter shape.
+    #[test]
+    fn phase_out_scope_controls_target_filter() {
+        let nonland = TargetFilter::Typed(
+            TypedFilter::permanent()
+                .with_type(TypeFilter::Non(Box::new(TypeFilter::Land)))
+                .controller(ControllerRef::You),
+        );
+        let context_union = TargetFilter::Or {
+            filters: vec![TargetFilter::SelfRef, TargetFilter::ParentTarget],
+        };
+        for mut effect in [
+            Effect::PhaseOut {
+                target: nonland.clone(),
+                scope: EffectScope::All,
+            },
+            Effect::PhaseIn {
+                target: nonland.clone(),
+                scope: EffectScope::All,
+            },
+        ] {
+            assert_eq!(effect.target_filter(), None, "{effect:?}");
+            assert!(effect.target_filter_mut().is_none(), "{effect:?}");
+            assert_eq!(extract_target_filter_from_effect(&effect), None);
+            assert!(!effect_has_stack_target_declaration(&effect));
+        }
+        for mut effect in [
+            Effect::PhaseOut {
+                target: nonland.clone(),
+                scope: EffectScope::Single,
+            },
+            Effect::PhaseIn {
+                target: nonland.clone(),
+                scope: EffectScope::Single,
+            },
+        ] {
+            let target_ptr = match &effect {
+                Effect::PhaseOut { target, .. } | Effect::PhaseIn { target, .. } => {
+                    std::ptr::from_ref(target)
+                }
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                effect.target_filter().map(std::ptr::from_ref),
+                Some(target_ptr)
+            );
+            assert_eq!(
+                effect.target_filter_mut().map(|t| std::ptr::from_ref(&*t)),
+                Some(target_ptr)
+            );
+            assert_eq!(
+                extract_target_filter_from_effect(&effect).map(std::ptr::from_ref),
+                Some(target_ptr)
+            );
+            assert!(effect_has_stack_target_declaration(&effect));
+        }
+        // CR 115.10a: the Single context-union carve-out still applies while
+        // target_filter() exposes the union.
+        let context_single = Effect::PhaseOut {
+            target: context_union,
+            scope: EffectScope::Single,
+        };
+        assert!(context_single.target_filter().is_some());
+        assert_eq!(extract_target_filter_from_effect(&context_single), None);
+        // A plain Typed(Permanent, You) is a target as Single: the deleted
+        // shape heuristic no longer treats it as mass.
+        let plain_permanent = Effect::PhaseOut {
+            target: TargetFilter::Typed(TypedFilter::permanent().controller(ControllerRef::You)),
+            scope: EffectScope::Single,
+        };
+        assert!(plain_permanent.target_filter().is_some());
+        assert!(extract_target_filter_from_effect(&plain_permanent).is_some());
+        assert!(effect_has_stack_target_declaration(&plain_permanent));
+    }
+
+    /// CR 115.10a + CR 702.26a: mass authorities expose All PhaseOut/PhaseIn
+    /// population filters and never Single.
+    #[test]
+    fn phase_out_phase_in_mass_authorities() {
+        let filter = TargetFilter::Typed(TypedFilter::creature());
+        for effect in [
+            Effect::PhaseOut {
+                target: filter.clone(),
+                scope: EffectScope::All,
+            },
+            Effect::PhaseIn {
+                target: filter.clone(),
+                scope: EffectScope::All,
+            },
+        ] {
+            assert_eq!(mass_population_target(&effect), Some(&filter));
+            assert_eq!(mass_all_target_filter(&effect), Some(&filter));
+            assert_eq!(effect.target_filter(), None);
+        }
+        for effect in [
+            Effect::PhaseOut {
+                target: filter.clone(),
+                scope: EffectScope::Single,
+            },
+            Effect::PhaseIn {
+                target: filter.clone(),
+                scope: EffectScope::Single,
+            },
+        ] {
+            assert_eq!(mass_population_target(&effect), None);
+            assert_eq!(mass_all_target_filter(&effect), None);
+            assert_eq!(effect.target_filter(), Some(&filter));
+        }
+    }
+
+    /// CR 115.10a + CR 702.26a: phase-ast mass readers walk All
+    /// PhaseOut/PhaseIn population filters; Single answers through
+    /// `target_filter()` instead.
+    #[test]
+    fn phase_out_scope_mass_readers() {
+        let combat_relation = TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::CombatRelation {
+                relation: CombatRelation::BlockPairing {
+                    direction: BlockPairDirection::SubjectIsBlocker,
+                    scope: Some(CombatHistoryScope::ThisTurn),
+                },
+                subject: CombatRelationSubject::ParentTarget,
+            },
+        ]));
+        let pt_comparison = FilterProp::PtComparison {
+            stat: PtStat::Power,
+            scope: PtValueScope::Current,
+            comparator: Comparator::LE,
+            value: QuantityExpr::Ref {
+                qty: QuantityRef::Toughness {
+                    scope: ObjectScope::Target,
+                },
+            },
+        };
+        let slot_filter =
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![pt_comparison]));
+        let nested_slot_filter = TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::DifferentNameFrom {
+                filter: Box::new(slot_filter.clone()),
+            },
+        ]));
+        let plain_different_name = TargetFilter::Typed(TypedFilter::creature().properties(vec![
+            FilterProp::DifferentNameFrom {
+                filter: Box::new(TargetFilter::Typed(TypedFilter::creature())),
+            },
+        ]));
+        let plain = TargetFilter::Typed(TypedFilter::creature());
+        for effect in [
+            Effect::PhaseOut {
+                target: combat_relation.clone(),
+                scope: EffectScope::All,
+            },
+            Effect::PhaseIn {
+                target: combat_relation.clone(),
+                scope: EffectScope::All,
+            },
+        ] {
+            assert!(effect_references_parent_target_combat_relation(&effect));
+            assert!(effect_needs_parent_target_combat_relation_slot(&effect));
+            assert_eq!(effect_target_slot_filter(&effect), None);
+        }
+        for target in [slot_filter.clone(), nested_slot_filter] {
+            for effect in [
+                Effect::PhaseOut {
+                    target: target.clone(),
+                    scope: EffectScope::All,
+                },
+                Effect::PhaseIn {
+                    target: target.clone(),
+                    scope: EffectScope::All,
+                },
+            ] {
+                assert!(effect_target_slot_filter(&effect).is_some(), "{effect:?}");
+            }
+        }
+        for target in [plain_different_name, plain] {
+            for effect in [
+                Effect::PhaseOut {
+                    target: target.clone(),
+                    scope: EffectScope::All,
+                },
+                Effect::PhaseIn {
+                    target: target.clone(),
+                    scope: EffectScope::All,
+                },
+            ] {
+                assert!(!effect_references_parent_target_combat_relation(&effect));
+                assert!(!effect_needs_parent_target_combat_relation_slot(&effect));
+                assert_eq!(effect_target_slot_filter(&effect), None);
+            }
+        }
+        // A Single target keeps yielding through the primary target_filter path.
+        let single = Effect::PhaseOut {
+            target: slot_filter.clone(),
+            scope: EffectScope::Single,
+        };
+        let mass = Effect::PhaseOut {
+            target: slot_filter,
+            scope: EffectScope::All,
+        };
+        assert!(effect_target_slot_filter(&single).is_some());
+        assert_eq!(
+            effect_target_slot_filter(&single).map(|d| d.filter),
+            effect_target_slot_filter(&mass).map(|d| d.filter)
+        );
+    }
+
+    /// CR 115.10a + CR 702.26a: exact Regenerate single-skip serde contract:
+    /// Single omits `scope`, All serializes `{"type":"All"}`, and legacy
+    /// records missing `scope` deserialize as Single.
+    #[test]
+    fn phase_out_phase_in_scope_serde_single_skip() {
+        let creature = TargetFilter::Typed(TypedFilter::creature());
+        for (single, all) in [
+            (
+                Effect::PhaseOut {
+                    target: creature.clone(),
+                    scope: EffectScope::Single,
+                },
+                Effect::PhaseOut {
+                    target: creature.clone(),
+                    scope: EffectScope::All,
+                },
+            ),
+            (
+                Effect::PhaseIn {
+                    target: creature.clone(),
+                    scope: EffectScope::Single,
+                },
+                Effect::PhaseIn {
+                    target: creature.clone(),
+                    scope: EffectScope::All,
+                },
+            ),
+        ] {
+            let single_value = serde_json::to_value(&single).unwrap();
+            assert_eq!(single_value.get("scope"), None, "{single_value}");
+            let round_single: Effect = serde_json::from_value(single_value).unwrap();
+            assert_eq!(round_single, single);
+            let all_value = serde_json::to_value(&all).unwrap();
+            assert_eq!(all_value["scope"], serde_json::json!({"type": "All"}));
+            let round_all: Effect = serde_json::from_value(all_value.clone()).unwrap();
+            assert_eq!(round_all, all);
+            let mut legacy = all_value;
+            legacy.as_object_mut().unwrap().remove("scope");
+            let decoded: Effect = serde_json::from_value(legacy).unwrap();
+            assert_eq!(decoded, single);
         }
     }
 
     fn goblin_token(attack_destination: TokenAttackDestination) -> Effect {
         Effect::Token {
+            attack_requirement: None,
             name: "Goblin".to_string(),
             power: PtValue::Fixed(1),
             toughness: PtValue::Fixed(1),
@@ -54843,6 +55506,7 @@ mod tests {
 
         // Token and mass-counter vote tally forms bind through the same count slot.
         let token = Effect::Token {
+            attack_requirement: None,
             name: "Treasure".to_string(),
             power: PtValue::Fixed(0),
             toughness: PtValue::Fixed(0),
@@ -54893,6 +55557,19 @@ mod tests {
             count: Some(fixed(3)),
         };
         assert_eq!(bounce_some.count_expr(), Some(&fixed(3)));
+
+        // CR 122.1: RemoveCounter exposes its count slot for quantity rebinding.
+        let mut remove_counter = Effect::RemoveCounter {
+            counter_type: Some(CounterType::Generic("reprieve".to_string())),
+            count: fixed(3),
+            target: TargetFilter::SelfRef,
+            scope: CounterRemovalScope::Single,
+        };
+        assert_eq!(remove_counter.count_expr(), Some(&fixed(3)));
+        *remove_counter
+            .count_expr_mut()
+            .expect("RemoveCounter has a count slot") = fixed(5);
+        assert_eq!(remove_counter.count_expr(), Some(&fixed(5)));
 
         // Magnitude-free effect — no count slot to bind.
         let destroy = Effect::Destroy {
@@ -55692,6 +56369,49 @@ mod tests {
             );
         }
         assert!(!dynamic_depth.payability_verdict_is_resource_based());
+    }
+
+    /// CR 118.1 + CR 122.1: `counters_on_chosen_permanent_cost` admits a fixed number
+    /// of counters on a permanent its payer controls (Lethal Sting). It refuses
+    /// Sheltering Ancient's "a creature an opponent controls", a cumulative upkeep
+    /// cost with no prompt, and a cost on its own source, which needs none. No
+    /// printed card has a zero count; the nearest is Lethal Sting.
+    #[test]
+    fn counters_on_chosen_permanent_cost_admits_only_the_payers_permanents() {
+        let cost = |target: TargetFilter, value| AbilityCost::EffectCost {
+            effect: Box::new(Effect::PutCounter {
+                counter_type: CounterType::Minus1Minus1,
+                count: QuantityExpr::Fixed { value },
+                target,
+            }),
+        };
+        let creature = |controller| -> TargetFilter {
+            TypedFilter::new(TypeFilter::Creature)
+                .controller(controller)
+                .into()
+        };
+        let mine = creature(ControllerRef::You);
+        let admitted = cost(mine.clone(), 1);
+        assert_eq!(
+            admitted.counters_on_chosen_permanent_cost(),
+            Some(CountersOnChosenPermanentCost {
+                counter_type: &CounterType::Minus1Minus1,
+                count: 1,
+                filter: &mine,
+            })
+        );
+        assert!(admitted.payability_verdict_is_resource_based());
+        assert!(
+            !admitted.supports_effect_cost_payment(),
+            "the resolution and cumulative-upkeep boundary is not widened"
+        );
+        for refused in [
+            cost(creature(ControllerRef::Opponent), 1),
+            cost(TargetFilter::SelfRef, 1),
+            cost(mine, 0),
+        ] {
+            assert_eq!(refused.counters_on_chosen_permanent_cost(), None);
+        }
     }
 
     /// CR 118.1 + CR 401.4: `chosen_cards_to_library_cost` admits exactly a fixed
@@ -56921,13 +57641,18 @@ mod tests {
     }
 
     #[test]
-    fn tap_x_requirement_roundtrip_preserves_binding_time() {
+    fn tap_requirement_roundtrip_preserves_binding_time() {
         for (requirement, tag, mode) in [
             (TapCreaturesRequirement::AnnouncedX, "announced_x", None),
             (
                 TapCreaturesRequirement::ResolutionX,
                 "resolution_x",
                 Some(TapCreaturesSelectionMode::VariableX),
+            ),
+            (
+                TapCreaturesRequirement::AnyNumber,
+                "any_number",
+                Some(TapCreaturesSelectionMode::AnyNumber),
             ),
         ] {
             let cost = AbilityCost::TapCreatures {
@@ -57689,6 +58414,7 @@ mod tests {
     #[test]
     fn effect_token_roundtrip() {
         let effect = Effect::Token {
+            attack_requirement: None,
             name: "Soldier".to_string(),
             power: PtValue::Fixed(1),
             toughness: PtValue::Variable("X".to_string()),
@@ -61187,6 +61913,33 @@ mod damage_redirect_target_serde_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod cast_origin_serde_tests {
+    use super::{ControllerRef, FilterProp, Zone};
+
+    #[test]
+    fn cast_origin_legacy_json_omits_unknown_zone_owner() {
+        let legacy = serde_json::json!({"type":"CastFromZone","zone":"Graveyard"});
+        let prop: FilterProp = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(
+            prop,
+            FilterProp::CastFromZone {
+                zone: Zone::Graveyard,
+                owner: None
+            }
+        );
+        assert_eq!(serde_json::to_value(prop).unwrap(), legacy);
+
+        let owned = FilterProp::CastFromZone {
+            zone: Zone::Graveyard,
+            owner: Some(ControllerRef::You),
+        };
+        let json = serde_json::to_value(&owned).unwrap();
+        assert_eq!(serde_json::from_value::<FilterProp>(json).unwrap(), owned);
+    }
+}
+
 #[cfg(test)]
 mod cast_cost_modifier_serde_tests {
     use super::*;
