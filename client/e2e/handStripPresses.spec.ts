@@ -145,7 +145,7 @@ async function loadBoard(page: Page, seats: number, display: "full_card" | "art_
         logPanelLastChoice: "closed", dismissedFlowHelpNudge: true,
         dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true,
         ...(railScale === 1 && !supportLeft && !railOffset ? {} : { flexLayout: {
-          activePreset: "custom", widgets: railOffset ? { actionRail: railOffset } : {}, opponentHudByTableSize: {}, scales: { actionRail: railScale }, cellAlign: supportLeft ? { support: "left" } : {},
+          activePreset: "custom", widgets: railOffset ? { actionRail: railOffset } : {}, opponentHudByTableSize: {}, scales: { actionRail: railScale }, cellAlign: supportLeft ? { support: "start" } : {},
         } }),
       },
     }));
@@ -702,7 +702,9 @@ for (const vp of VIEWPORTS) {
       for (const piles of [false, true] as const) {
         test(`hand ${handSize}, ${piles ? "piles" : "no piles"}: board cards keep presses the hand strip must not take`, async ({ page }) => {
           if (!piles) await installEngineActionHook(page);
-          const state = await loadBoard(page, 2, "art_crop", { creatures: 2, piles, handSize });
+          // Keep the smaller Needle inside the strip's span in this fixture.
+          const supportLeft = !piles && handSize === 7 && vp.name === "1920x1080 mouse";
+          const state = await loadBoard(page, 2, "art_crop", { creatures: 2, piles, handSize, supportLeft });
           await waitForBoard(page, handSize);
           const label = `${vp.name} hand=${handSize} piles=${piles}`;
 

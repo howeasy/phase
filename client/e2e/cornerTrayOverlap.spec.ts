@@ -127,7 +127,7 @@ async function loadBoard(page: Page, seats: number, display: "full_card" | "art_
         logPanelLastChoice: "closed", dismissedFlowHelpNudge: true,
         dismissedSandboxToolsNudge: true, dismissedReportCardNudge: true,
         ...(railScale === 1 && !supportLeft && !railOffset ? {} : { flexLayout: {
-          activePreset: "custom", widgets: railOffset ? { actionRail: railOffset } : {}, opponentHudByTableSize: {}, scales: { actionRail: railScale }, cellAlign: supportLeft ? { support: "left" } : {},
+          activePreset: "custom", widgets: railOffset ? { actionRail: railOffset } : {}, opponentHudByTableSize: {}, scales: { actionRail: railScale }, cellAlign: supportLeft ? { support: "start" } : {},
         } }),
       },
     }));
@@ -670,9 +670,10 @@ test("moving the lands and support divider adds the row's room for the rail and 
   await page.keyboard.press("Control+Shift+L");
   const splitter = page.locator("[data-flex-splitter='lands-support']");
   const drag = async (x: number) => {
-    const box = (await splitter.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    // Hovering waits until the handle holds still and is what lies under the pointer.
+    await splitter.hover();
     await page.mouse.down();
+    const box = (await splitter.boundingBox())!;
     await page.mouse.move(x, box.y + box.height / 2, { steps: 10 });
     await page.mouse.up();
   };
@@ -704,6 +705,8 @@ test("moving the lands and support divider adds the row's room for the rail and 
   await page.mouse.down();
   await page.mouse.move(panelX, row.y + row.height / 2 - from.height / 2 + 12, { steps: 12 });
   await page.mouse.up();
+  // The room comes a moment after the rail is let go, and it moves the divider's handle: press only after it.
+  await expect.poll(room, "room once the rail lies over the support cards").not.toBe("");
   for (const [x, padded] of [[200, true], [1360, false], [200, true]] as const) {
     await drag(x);
     // The split moves first: dragging right narrows the support column, dragging left widens it.
@@ -856,7 +859,7 @@ test("a melded creature's extra width is counted in the one-line size beside the
 });
 
 // Howard, 2026-12-18: the commander's home is above the action buttons, part of the button column, never in the board's row. Approved frames: audit/series/commander-home/r2/c-narrow (prototype dcf628b304).
-/** Main's own board cards before Undo, by object id (width x height, e19c9d1f6e): the commander's home never shrinks one. */
+/** Main's own board cards before Undo, by object id (width x height, e19c9d1f6e). On mouse, support now matches lands. */
 const MAIN_OWN_CARDS: Record<string, Record<string, [number, number]>> = {
   "mouse 1024x768 2p log closed": {"1":[151.2,113.4],"2":[84.2,71.5],"3":[94.4,80.3],"4":[94.4,80.3]},
   "mouse 1024x768 2p log open": {"1":[151.2,113.4],"2":[84.2,71.5],"3":[94.4,80.3],"4":[94.4,80.3]},
@@ -1020,10 +1023,16 @@ function checkHome(state: HomeState, label: string, key: string) {
   }
   const expected = MAIN_OWN_CARDS[key];
   if (expected) {
-    // Each card against its own size on main, so one card shrinking fails even if another grows.
     expect(Object.keys(state.own).sort(), `${where}: own board cards`).toEqual(Object.keys(expected).sort());
     for (const [id, [wantWidth, wantHeight]] of Object.entries(expected)) {
       const [width, height] = state.own[id] ?? [0, 0];
+      if (key.startsWith("mouse ") && (id === "3" || id === "4")) {
+        // This fixture has one Forest (2), a Pithing Needle (3), and Sorin (4).
+        const [landWidth, landHeight] = state.own["2"];
+        expect(Math.abs(width - landWidth), `${where}: support ${id} width matches lands`).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(height - landHeight), `${where}: support ${id} height matches lands`).toBeLessThanOrEqual(0.5);
+        continue;
+      }
       // Never smaller than main's (a card may grow into the cell the commander left).
       expect(width, `${where}: own board card ${id} width`).toBeGreaterThanOrEqual(wantWidth - 0.5);
       expect(height, `${where}: own board card ${id} height`).toBeGreaterThanOrEqual(wantHeight - 0.5);
@@ -1588,7 +1597,7 @@ test.describe("live band fit at 1366x768", () => {
     expect(await savedWidgetOffset(page)).toEqual(saved);
   }
 
-  async function parkBarWithRailAbove(page: Page, options: { preservePreferences?: boolean; zonePiles?: boolean } = {}) {
+  async function parkBarWithRailAbove(page: Page, options: { preservePreferences?: boolean; zonePiles?: boolean; supportLeft?: boolean } = {}) {
     await loadBoard(page, 2, "art_crop", options);
     await openLog(page);
     await editLayout(page);
@@ -1825,7 +1834,8 @@ test.describe("live band fit at 1366x768", () => {
   });
 
   test("fits the parked bar when the raised rail scales up", async ({ page }) => {
-    const saved = await parkBarWithRailAbove(page);
+    // Keep the resized support cards at the start of their cell, clear of the rail's docked corner.
+    const saved = await parkBarWithRailAbove(page, { supportLeft: true });
     const rail = railWidget(page);
     await editLayout(page);
     const width = (await rail.boundingBox())!.width;

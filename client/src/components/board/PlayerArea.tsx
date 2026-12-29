@@ -4,7 +4,9 @@ import { Reorder, useDragControls } from "framer-motion";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
-import { useGameStore } from "../../stores/gameStore.ts";
+import { PLAYER_ID } from "../../constants/game";
+import { seatSource, useGameStore } from "../../stores/gameStore.ts";
+import { useMultiplayerStore } from "../../stores/multiplayerStore.ts";
 import {
   usePreferencesStore,
   DEFAULT_LAND_SUPPORT_RATIO,
@@ -16,7 +18,9 @@ import {
 import { useUiStore } from "../../stores/uiStore.ts";
 import { useIsCompactHeight } from "../../hooks/useIsCompactHeight.ts";
 import { useIsPhoneScreen } from "../../hooks/useIsPhoneScreen.ts";
+import { useMediaQuery } from "../../hooks/useMediaQuery.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
+import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
 import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
 import type { GroupedPermanent } from "../../viewmodel/battlefieldProps.ts";
@@ -34,7 +38,7 @@ import { groupCardScale } from "./groupRenderMode.ts";
 import { permanentPaintEnvelope, permanentTapAngle, tapSweepClearance } from "./tapGeometry.ts";
 import { useFitSeatZoom } from "./useFitSeatZoom.ts";
 import type { MeasuredBox } from "../../hooks/useMeasuredChild.ts";
-import { useRailFootprintReserve } from "../../hooks/useRailFootprintReserve.ts";
+import { DockedRailReserveContext, useDockedRailReserve, useRailFootprintReserve } from "../../hooks/useRailFootprintReserve.ts";
 
 /** Base scales — used when few cards; shrinks as more are added.
  *  On compact-height (landscape phones), lands shrink hard so creatures
@@ -405,8 +409,13 @@ export function PlayerArea({
 }: PlayerAreaProps) {
   const { t } = useTranslation("game");
   const gameState = useGameStore((s) => s.gameState);
+  const seatOrigin = useGameStore((s) => seatSource(s.gameMode));
   const isCompactHeight = useIsCompactHeight();
   const isPhone = useIsPhoneScreen();
+  const finePointer = useMediaQuery("(pointer: fine)");
+  const coarsePointer = useMediaQuery("(any-pointer: coarse)");
+  const assignedSeat = useMultiplayerStore((s) => s.activePlayerId);
+  const spectator = useSpectatorMode();
   const battlefieldCardDisplay = usePreferencesStore((s) => s.battlefieldCardDisplay);
   const tapRotation = usePreferencesStore((s) => s.tapRotation);
   const showKeywordStrip = usePreferencesStore((s) => s.showKeywordStrip) ?? true;
@@ -470,13 +479,24 @@ export function PlayerArea({
     }).join(",") ?? "";
   // The fit tries full size again as each turn begins and as each end of combat step begins, an added combat's too (CR 511.1,
   // CR 500.8), so a seat a misread look left small does not stay small for the rest of the game. Both counts are the engine's:
-  // the turn, and how many end of combat steps have begun in it. A combat an effect ends early has no such step (CR 724.2e):
+  // the turn, and how many end of combat steps have begun in it. A combat an effect ends early has no such step (CR 725.2e):
   // the next turn retries.
   const quietAt = gameState ? `${gameState.turn_number}:${gameState.steps_started_this_turn?.EndCombat ?? 0}` : "";
   // The seat's element exists only once there is a game and the area is not the compact strip.
   useFitSeatZoom(seatContentRef, (splitOverview || fitSeat) && Boolean(gameState) && mode !== "compact", seatIds, quietAt);
-  // The action rail docks over the viewer's board: its rows lay out beside it.
-  useRailFootprintReserve(seatContentRef, mode === "full" && Boolean(gameState), playerId);
+  const defaultFlexLayout = usePreferencesStore(({ flexLayout }) => {
+    const offset = flexLayout.widgets.actionRail;
+    return flexLayout.activePreset === "default" && !offset?.dx && !offset?.dy &&
+      (flexLayout.scales?.actionRail ?? 1) === 1;
+  });
+  const reservesRail = mode === "full" && Boolean(gameState);
+  const order = storedMiddleOrder ?? DEFAULT_MIDDLE_ROW_ORDER;
+  // GamePage puts the command slot in the rail only on the desktop slim bar.
+  const usesDockedRailReserve = reservesRail && commandInRail && !fitSeat && !splitOverview && !flexEditMode &&
+    defaultFlexLayout && landSupportRatio === DEFAULT_LAND_SUPPORT_RATIO && order.length === DEFAULT_MIDDLE_ROW_ORDER.length &&
+    DEFAULT_MIDDLE_ROW_ORDER.every((cell, i) => order[i] === cell && (cellAlign?.[cell] ?? DEFAULT_CELL_ALIGN[cell]) === DEFAULT_CELL_ALIGN[cell]);
+  useDockedRailReserve(seatContentRef, usesDockedRailReserve, playerId);
+  useRailFootprintReserve(seatContentRef, reservesRail, playerId, usesDockedRailReserve);
 
   if (!gameState) return null;
 
@@ -582,7 +602,10 @@ export function PlayerArea({
   // single combined support row, but only when both sub-clusters are present.
   const supportDividerIndex = supportLen > 0 && planeswalkerLen > 0 ? supportLen : undefined;
   const landBase = isCompactHeight ? LAND_BASE_SCALE_COMPACT : LAND_BASE_SCALE;
-  const supportBase = isCompactHeight ? OTHER_BASE_SCALE_COMPACT : OTHER_BASE_SCALE;
+  // Use the actual local seat, not the bottom seat or an unassigned wire game's seat-0 display fallback.
+  const ownSeat = seatOrigin === "seat-zero" ? PLAYER_ID : seatOrigin === "wire-assigned" ? assignedSeat : null;
+  const useLandBase = playerId === ownSeat && !spectator && finePointer && !coarsePointer && !isPhone;
+  const supportBase = useLandBase ? landBase : isCompactHeight ? OTHER_BASE_SCALE_COMPACT : OTHER_BASE_SCALE;
   const landStyle = zoneStyle(zoneScale(landBase, landCount));
   const supportStyle = zoneStyle(zoneScale(supportBase, supportCount));
 
@@ -871,11 +894,13 @@ export function PlayerArea({
         ) : (
           <>
             <div className="min-h-0 flex-1 px-2 [--tilt-away:1]" data-debug-label="Creatures" data-rail-yield={isOwnArea ? "" : undefined} data-player-cards={isOwnArea ? "" : undefined}>
-              <BattlefieldZoneOverflow
-                groups={creatures}
-                zone="creatures"
-                side="left"
-              />
+              <DockedRailReserveContext.Provider value={usesDockedRailReserve}>
+                <BattlefieldZoneOverflow
+                  groups={creatures}
+                  zone="creatures"
+                  side="left"
+                />
+              </DockedRailReserveContext.Provider>
             </div>
             <div data-tap-through={mode === "full" ? "" : undefined} data-rail-yield={isOwnArea ? "" : undefined} className={`relative ${isCompactHeight ? "min-h-0 max-h-[40%]" : "shrink-0"}`}>
               {middleRow}
