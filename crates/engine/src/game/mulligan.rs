@@ -251,6 +251,7 @@ pub fn handle_mulligan_decision(
                 // from scratch.
                 state.prepaid_mulligan_bottoms.insert(player, 0);
                 pending[idx].mulligan_count = new_count;
+                super::game_record::record_mulligan(state, player);
 
                 if new_count >= max_mulligans_for(free_first) {
                     // CR 103.5 final sentence: this is the last legal mulligan.
@@ -694,6 +695,15 @@ fn close_declare_round(
         .map(|declaration| (declaration.player, STARTING_HAND_SIZE))
         .collect();
     deal_hands(state, &deals, events);
+    // CR 103.5: a declaration becomes a mulligan only when the round closes.
+    for declaration in &redrawers {
+        match declaration.kind {
+            MulliganDeclarationKind::Regular => {
+                super::game_record::record_mulligan(state, declaration.player);
+            }
+            MulliganDeclarationKind::FreeReveal => {}
+        }
+    }
 
     let mut entries: Vec<MulliganDecisionEntry> = state
         .seat_order

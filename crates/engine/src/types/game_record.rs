@@ -4,10 +4,11 @@
 //! `game::game_record`, and public: every viewer receives the same record. Only
 //! [`DamageTally`] and [`LossNotes`] are never sent; what they lead to is published in the record.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 
 use super::card::{PrintedCardRef, TokenArtDescriptor, TokenImageRef};
 use super::card_printing::SharedPrinting;
@@ -126,6 +127,29 @@ pub struct FinishedGame {
     /// left it out, so a result that lacks it was not counted.
     #[serde(rename = "damage_partial", default = "DamageCount::not_counted")]
     pub damage_count: DamageCount,
+    /// Absent for games finished before statistics were recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<GameStats>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameStats {
+    /// The game began before tracking started, or a winning loop skipped repetitions.
+    pub partial: bool,
+    /// All seats, including players who left, in seat order.
+    pub players: SmallVec<[PlayerStats; 8]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerStats {
+    pub player: PlayerId,
+    /// Absent if the starting side was not determined or the history is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub went_first: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spells_cast: Option<u32>,
+    /// Regular mulligans taken while tracking was active.
+    pub mulligans: u32,
 }
 
 /// Whether a count of damage has all the damage of its game. A boolean on the wire, `true` for
@@ -196,7 +220,7 @@ pub struct TopCard {
     pub damage: u32,
 }
 
-/// The running count of the game on the board. Never sent to a viewer.
+/// Running damage and player history of the game on the board. Never sent to a viewer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DamageTally {
     /// In the order each card first dealt damage.
@@ -212,6 +236,27 @@ pub struct DamageTally {
     /// see at that moment. What happens to the commander afterwards doesn't change it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seen_commander_hits: Vec<SeenCommanderHit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) running_stats: Option<RunningStats>,
+}
+
+impl DamageTally {
+    pub(crate) fn new_game() -> Self {
+        Self {
+            running_stats: Some(RunningStats {
+                from_start: true,
+                ..RunningStats::default()
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RunningStats {
+    pub(crate) from_start: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mulligans: Option<Arc<BTreeMap<PlayerId, u32>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

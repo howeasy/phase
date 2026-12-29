@@ -3549,6 +3549,257 @@ mod tests {
         (live, log)
     }
 
+    #[test]
+    fn stats_replays_one_regular_mulligan() {
+        replay_finished_stats(false);
+    }
+
+    #[test]
+    fn stats_replays_committed_bolt() {
+        replay_finished_stats(true);
+    }
+
+    fn replay_finished_stats(cast: bool) {
+        use crate::types::game_state::{MulliganDecisionPhase, PendingMulliganAction};
+
+        let (p0, p1) = (PlayerId(0), PlayerId(1));
+        let names = ["Mountain", "Lightning Bolt", "Forest", "Gemstone Caverns"]
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+        let db = Arc::new(
+            CardDatabase::from_json_str(&shared_card_db().export_subset_json(&names))
+                .expect("four printed cards"),
+        );
+        let combos = ComboTable::default();
+        let deck = |land: &str, card: &str| {
+            let mut main_deck = vec![land.to_owned(); 60];
+            main_deck[..4].fill(card.to_owned());
+            PlayerDeckList {
+                main_deck,
+                ..Default::default()
+            }
+        };
+        let mut header = ReplayHeader {
+            format_config: FormatConfig::free_for_all(),
+            match_config: MatchConfig {
+                match_type: MatchType::Bo1,
+                ..Default::default()
+            },
+            deck_data: Some(DeckList {
+                player: deck("Mountain", "Lightning Bolt"),
+                opponent: deck("Forest", "Gemstone Caverns"),
+                ..Default::default()
+            }),
+            ..two_player_header(0)
+        };
+        header
+            .format_config
+            .validate_for_player_count(2)
+            .expect("duel");
+        let held = |state: &GameState, index: usize, name: &str| {
+            state.players[index]
+                .hand
+                .iter()
+                .copied()
+                .find(|id| state.objects[id].name == name)
+        };
+        let keep = GameAction::MulliganDecision {
+            choice: MulliganChoice::Keep,
+        };
+        let redraw = GameAction::MulliganDecision {
+            choice: MulliganChoice::Mulligan,
+        };
+        header.seed = (0..512)
+            .find(|&seed| {
+                header.seed = seed;
+                let mut state =
+                    reconstruct_initial_state(&header, Some(&db), &combos).expect("start");
+                apply(&mut state, p0, keep.clone()).expect("keep");
+                apply(&mut state, p1, redraw.clone()).expect("redraw");
+                held(&state, 0, "Lightning Bolt").is_some()
+                    && held(&state, 0, "Mountain").is_some()
+                    && state.players[1]
+                        .hand
+                        .iter()
+                        .filter(|id| state.objects[*id].name == "Gemstone Caverns")
+                        .count()
+                        == 1
+            })
+            .expect("Bolt and a redrawn Caverns");
+        let mut live = reconstruct_initial_state(&header, Some(&db), &combos).expect("fresh game");
+        let mut log = ReplayLog::new(header);
+        let mode =
+            GameAction::pick_priority_passing_mode(&live, p0, PriorityPassingMode::FullControl);
+        record(&mut live, &mut log, p0, mode);
+        let decision = |state: &GameState, seat| {
+            let WaitingFor::MulliganDecision { pending, .. } = &state.waiting_for else {
+                panic!("mulligan prompt");
+            };
+            let entry = pending
+                .iter()
+                .find(|entry| entry.player == seat)
+                .expect("pending");
+            (entry.mulligan_count, entry.phase)
+        };
+        assert_eq!(decision(&live, p0), (0, MulliganDecisionPhase::Declare));
+        record(&mut live, &mut log, p0, keep.clone());
+        assert_eq!(decision(&live, p1), (0, MulliganDecisionPhase::Declare));
+        let old = live.players[1].hand.clone();
+        record(&mut live, &mut log, p1, redraw.clone());
+        assert_ne!(live.players[1].hand, old);
+        assert_eq!(live.players[1].hand.len(), 7);
+        assert_eq!(decision(&live, p1), (1, MulliganDecisionPhase::Declare));
+        let caverns = held(&live, 1, "Gemstone Caverns").expect("redrawn Caverns");
+        let forest = held(&live, 1, "Forest").expect("Forest");
+        record(&mut live, &mut log, p1, keep);
+        // CR 103.5 + CR 103.6: bottom first, then use the opening-hand ability.
+        assert_eq!(
+            decision(&live, p1).1,
+            MulliganDecisionPhase::BottomCards {
+                count: 1,
+                then: PendingMulliganAction::Keep
+            }
+        );
+        record(
+            &mut live,
+            &mut log,
+            p1,
+            GameAction::SelectCards {
+                cards: vec![forest],
+            },
+        );
+        assert_eq!(live.players[1].hand.len(), 6);
+        assert!(live.players[1].hand.contains(&caverns));
+        assert!(
+            matches!(live.waiting_for, WaitingFor::OptionalEffectChoice { player, .. } if player == p1)
+        );
+        record(
+            &mut live,
+            &mut log,
+            p1,
+            GameAction::DecideOptionalEffect { accept: !cast },
+        );
+        if cast {
+            assert!(live.players[1].hand.contains(&caverns));
+            for _ in 0..20 {
+                if live.phase == Phase::PreCombatMain
+                    && live.waiting_for == (WaitingFor::Priority { player: p0 })
+                {
+                    break;
+                }
+                let (actor, pass) = next_priority_pass(&live).expect("priority");
+                record(&mut live, &mut log, actor, pass);
+            }
+            assert_eq!(
+                (live.active_player, live.turn_number, live.phase),
+                (p0, 1, Phase::PreCombatMain)
+            );
+            assert_eq!(live.waiting_for, WaitingFor::Priority { player: p0 });
+            let land = held(&live, 0, "Mountain").expect("Mountain");
+            let bolt = held(&live, 0, "Lightning Bolt").expect("Bolt");
+            let play = GameAction::PlayLand {
+                object_id: land,
+                card_id: live.objects[&land].card_id,
+            };
+            record(&mut live, &mut log, p0, play);
+            let propose = GameAction::CastSpell {
+                object_id: bolt,
+                card_id: live.objects[&bolt].card_id,
+                targets: vec![],
+                payment_mode: CastPaymentMode::Manual,
+            };
+            record(&mut live, &mut log, p0, propose);
+            assert!(matches!(&live.waiting_for,
+                WaitingFor::TargetSelection { player, pending_cast, target_slots, .. }
+                    if *player == p0 && pending_cast.object_id == bolt
+                        && target_slots[0].legal_targets.contains(&TargetRef::Player(p1))));
+            record(
+                &mut live,
+                &mut log,
+                p0,
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(p1)),
+                },
+            );
+            assert!(
+                matches!(live.waiting_for, WaitingFor::ManaPayment { player, .. } if player == p0)
+            );
+            let (_, _, grouped) = crate::ai_support::legal_actions_for_viewer(&live, p0);
+            let tap = grouped[&land]
+                .iter()
+                .find(|a| matches!(a, GameAction::TapLandForMana { .. }))
+                .expect("Mountain offers red")
+                .clone();
+            record(&mut live, &mut log, p0, tap);
+            assert!(live.objects[&land].tapped);
+            assert!(
+                matches!(live.waiting_for, WaitingFor::ManaPayment { player, .. } if player == p0)
+            );
+            // CR 601.2i: payment completes the cast before Bolt resolves.
+            record(&mut live, &mut log, p0, GameAction::PassPriority);
+            assert_eq!((live.stack[0].id, live.stack[0].controller), (bolt, p0));
+            assert_eq!(live.spells_cast_this_game[&p0], 1);
+            assert_eq!(live.players[1].life, 20);
+            for _ in 0..4 {
+                if live.stack.is_empty() {
+                    break;
+                }
+                let (actor, pass) = next_priority_pass(&live).expect("priority");
+                record(&mut live, &mut log, actor, pass);
+            }
+            assert!(live.stack.is_empty());
+            assert!(matches!(live.waiting_for, WaitingFor::Priority { .. }));
+            assert_eq!(live.players[1].life, 17);
+        } else {
+            assert!(live.resolving_begin_game_abilities);
+            assert!(
+                matches!(live.waiting_for, WaitingFor::EffectZoneChoice { player, .. } if player == p1)
+            );
+        }
+        record(
+            &mut live,
+            &mut log,
+            p1,
+            GameAction::Concede { player_id: p1 },
+        );
+        assert_eq!(
+            log.actions
+                .iter()
+                .filter(|step| step.actor == p1 && step.action == redraw)
+                .count(),
+            1
+        );
+        assert_eq!(
+            log.actions
+                .iter()
+                .filter(|step| matches!(step.action, GameAction::CastSpell { .. }))
+                .count(),
+            usize::from(cast)
+        );
+        let encoded = serde_json::to_string(&log).expect("encode");
+        assert!(!encoded.contains("\"stats\"") && !encoded.contains("\"damage_tally\""));
+        let decoded = serde_json::from_str(&encoded).expect("decode");
+        let mut player = ReplayPlayer::load(decoded, Some(&db), &combos).expect("load");
+        let replayed = player.seek(player.len()).expect("replay");
+        for state in [&live, replayed] {
+            assert_eq!(state.waiting_for, WaitingFor::GameOver { winner: Some(p0) });
+            let games = &state.game_record.get().as_ref().expect("record").finished;
+            assert_eq!(games.len(), 1);
+            assert_eq!(games[0].winners, [p0]);
+            let stats = games[0].stats.as_ref().expect("statistics");
+            assert_eq!(stats.players[1].mulligans, 1);
+            assert_eq!(stats.players[0].spells_cast, Some(u32::from(cast)));
+            assert_eq!(
+                serde_json::to_value(stats).expect("wire"),
+                serde_json::json!({"partial":false,"players":[
+                    {"player":0,"went_first":true,"spells_cast":u32::from(cast),"mulligans":0},
+                    {"player":1,"went_first":false,"spells_cast":0,"mulligans":1}
+                ]})
+            );
+        }
+    }
+
     fn caverns_replay_db() -> Arc<CardDatabase> {
         let names = ["Forest", "Gemstone Caverns", "Leyline of Sanctity"]
             .map(str::to_owned)

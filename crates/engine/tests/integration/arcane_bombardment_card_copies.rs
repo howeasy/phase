@@ -6,13 +6,19 @@
 //!   - CR 707.12a: the player chooses for each copy whether to cast it.
 //!   - CR 704.5e: a copy that isn't cast ceases to exist.
 
+use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
-use engine::types::game_state::{CastPaymentMode, ExileLink, ExileLinkKind, GameState, WaitingFor};
+use engine::types::format::FormatConfig;
+use engine::types::game_state::{
+    CastOfferKind, CastPaymentMode, ExileLink, ExileLinkKind, GameState, WaitingFor,
+};
 use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -267,8 +273,12 @@ fn a_copy_waits_while_the_first_one_divides_its_damage() {
 /// rolls one, and the Shock in `owner`'s graveyard that the ability targeted.
 fn wizards_spellbook_on_a_20(players: u8, owner: PlayerId) -> (GameRunner, ObjectId) {
     let db = shared_card_db().expect("the integration card database");
-    let rolled_20 = (0..400).find_map(|seed| {
-        let mut scenario = GameScenario::new_n_player(players, seed);
+    let format = FormatConfig::free_for_all();
+    format
+        .validate_for_player_count(players)
+        .expect("valid seats");
+    let rolled_20 = (0..512).find_map(|seed| {
+        let mut scenario = GameScenario::new_with_format(format.clone(), players, seed);
         scenario.at_phase(Phase::PreCombatMain);
         let book = scenario.add_real_card(P0, "Wizard's Spellbook", Zone::Battlefield, db);
         let shock = scenario.add_real_card(owner, "Shock", Zone::Graveyard, db);
@@ -280,11 +290,13 @@ fn wizards_spellbook_on_a_20(players: u8, owner: PlayerId) -> (GameRunner, Objec
                 payment_mode: CastPaymentMode::Auto,
             })
             .expect("activate Wizard's Spellbook");
-        if let WaitingFor::TargetSelection { .. } = runner.state().waiting_for {
+        if let WaitingFor::TargetSelection { player, .. } = runner.state().waiting_for {
+            assert_eq!(player, P0);
             let target = Some(TargetRef::Object(shock));
             let targeted = runner.act(GameAction::ChooseTarget { target });
             targeted.expect("target Shock");
         }
+        assert!(runner.state().objects[&book].tapped);
         let mut events = Vec::new();
         for _ in 0..players {
             let passed = runner.act(GameAction::PassPriority);
@@ -306,22 +318,194 @@ fn wizards_spellbook_on_a_20(players: u8, owner: PlayerId) -> (GameRunner, Objec
 
 #[test]
 fn wizards_spellbook_casts_a_copy_from_exile_on_a_20() {
+    let finish = |mut runner: GameRunner, casts: u32| {
+        engine::game::engine::apply(
+            runner.state_mut(),
+            P1,
+            GameAction::Concede { player_id: P1 },
+        )
+        .expect("concede");
+        let state = runner.state();
+        assert_eq!(state.waiting_for, WaitingFor::GameOver { winner: Some(P0) });
+        let games = &state.game_record.get().as_ref().expect("record").finished;
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].winners, [P0]);
+        let stats = games[0].stats.as_ref().expect("stats");
+        assert_eq!(stats.players[0].spells_cast, Some(casts));
+        assert_eq!(
+            serde_json::to_value(stats).expect("wire"),
+            serde_json::json!({"partial":false,"players":[
+                {"player":0,"went_first":true,"spells_cast":casts,"mulligans":0},
+                {"player":1,"went_first":false,"spells_cast":0,"mulligans":0}
+            ]})
+        );
+    };
+    let settled = |runner: &GameRunner| {
+        assert!(runner.state().stack.is_empty());
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+    };
     let (mut runner, shock) = wizards_spellbook_on_a_20(2, P0);
-
     let offered = offered_copies(&mut runner);
     assert_eq!(offered.len(), 1);
+    assert_eq!(copies(&runner), offered);
+    assert_ne!(offered[0], shock);
+    assert_eq!(name(&runner, offered[0]), "Shock");
+    assert_eq!(runner.state().objects[&shock].zone, Zone::Exile);
     assert_eq!(runner.state().objects[&offered[0]].zone, Zone::Exile);
-    choose(&mut runner, offered.clone());
+    assert!(runner.state().spells_cast_this_game.is_empty());
+
+    let mut declined = GameRunner::from_state(runner.state().clone());
+    assert!(cast_spells(&choose(&mut declined, vec![])).is_empty());
+    let events = choose(&mut runner, offered.clone());
+    assert!(cast_spells(&events).is_empty());
+    assert!(matches!(
+        &runner.state().waiting_for,
+        WaitingFor::TargetSelection { player: P0, pending_cast, .. }
+            if pending_cast.object_id == offered[0]
+    ));
+    assert!(runner.state().spells_cast_this_game.is_empty());
+    finish(GameRunner::from_state(runner.state().clone()), 0);
+    let mut cancelled = GameRunner::from_state(runner.state().clone());
+    let cancel = cancelled.act(GameAction::CancelCast).expect("cancel Shock");
+    assert!(cast_spells(&cancel.events).is_empty());
+    // CR 704.5e: an uncast card copy ceases to exist.
+    for uncast in [declined, cancelled] {
+        settled(&uncast);
+        assert!(copies(&uncast).is_empty());
+        assert_eq!(uncast.state().objects[&shock].zone, Zone::Exile);
+        assert_eq!(uncast.life(P1), 20);
+        finish(uncast, 0);
+    }
     let targeted = runner
         .act(GameAction::ChooseTarget {
             target: Some(TargetRef::Player(P1)),
         })
         .expect("target P1");
+    // CR 608.2g + CR 707.12: the chosen copy is cast during resolution.
     assert_eq!(cast_spells(&targeted.events), offered);
+    assert_eq!(runner.state().stack.len(), 1);
+    assert_eq!(runner.state().stack[0].controller, P0);
+    assert_eq!(runner.state().stack[0].source_id, offered[0]);
+    assert_eq!(runner.state().spells_cast_this_game[&P0], 1);
+    assert_eq!(runner.life(P1), 20);
+    finish(GameRunner::from_state(runner.state().clone()), 1);
     runner.advance_until_stack_empty();
+    settled(&runner);
     assert_eq!(runner.life(P1), 18);
     assert_eq!(runner.state().objects[&shock].zone, Zone::Exile);
     assert_eq!(copies(&runner), []);
+    finish(runner, 1);
+
+    // CR 702.192a: Paradigm offers a copy each first main phase after resolution.
+    let db = shared_card_db().expect("fixture");
+    for (name, color, targeted) in [
+        ("Decorum Dissertation", ManaType::Black, true),
+        ("Germination Practicum", ManaType::Green, false),
+    ] {
+        let format = FormatConfig::free_for_all();
+        format.validate_for_player_count(2).expect("duel");
+        let mut scenario = GameScenario::new_with_format(format, 2, 42);
+        scenario.at_phase(Phase::PreCombatMain);
+        for seat in [P0, P1] {
+            for _ in 0..10 {
+                scenario.add_real_card(seat, "Forest", Zone::Library, db);
+            }
+        }
+        let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Battlefield, db);
+        let source = scenario.add_real_card(P0, name, Zone::Hand, db);
+        scenario.with_mana_pool(
+            P0,
+            vec![ManaUnit::new(color, ObjectId(0), false, vec![]); 5],
+        );
+        let mut runner = scenario.build();
+        let counters = |r: &GameRunner| {
+            r.state().objects[&bears]
+                .counters(Reader::Outside)
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        };
+        if targeted {
+            runner.cast(source).target_player(P1).resolve();
+            assert_eq!(runner.life(P1), 18);
+            assert_eq!(runner.state().players[1].hand.len(), 2);
+        } else {
+            runner.cast(source).resolve();
+            assert_eq!(counters(&runner), 2);
+        }
+        settled(&runner);
+        assert_eq!(runner.state().objects[&source].zone, Zone::Exile);
+        assert_eq!(runner.state().spells_cast_this_game[&P0], 1);
+        let turn = runner.state().turn_number;
+        for _ in 0..80 {
+            match runner.state().waiting_for {
+                WaitingFor::Priority { .. } => {
+                    runner.pass_holding_team().expect("pass");
+                }
+                WaitingFor::DeclareAttackers { .. } => {
+                    runner.declare_attackers(&[]).expect("no attacks");
+                }
+                _ => break,
+            }
+        }
+        let state = runner.state();
+        assert_eq!((state.turn_number, state.active_player), (turn + 2, P0));
+        assert_eq!(state.phase, Phase::PreCombatMain);
+        assert!(matches!(
+            &state.waiting_for,
+            WaitingFor::CastOffer { player: P0, kind: CastOfferKind::Paradigm { offers } }
+                if offers.as_slice() == [source]
+        ));
+        let hand = state.players[0].hand.len();
+        let mut declined = GameRunner::from_state(state.clone());
+        declined
+            .act(GameAction::PassParadigmOffer)
+            .expect("decline");
+        settled(&declined);
+        finish(declined, 1);
+        let mut events = runner
+            .act(GameAction::CastParadigmCopy { source })
+            .expect("accept")
+            .events;
+        let copy = runner.state().stack[0].source_id;
+        assert_ne!(copy, source);
+        assert_eq!(runner.state().stack[0].controller, P0);
+        if targeted {
+            assert!(matches!(
+                &runner.state().waiting_for,
+                WaitingFor::CopyRetarget { player: P0, copy_id, target_slots, .. }
+                    if *copy_id == copy && target_slots.len() == 1
+                        && target_slots[0].legal_alternatives.contains(&TargetRef::Player(P0))
+            ));
+            assert!(cast_spells(&events).is_empty());
+            assert_eq!(runner.state().spells_cast_this_game[&P0], 1);
+            finish(GameRunner::from_state(runner.state().clone()), 1);
+            events.extend(
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(P0)),
+                    })
+                    .expect("draw for P0")
+                    .events,
+            );
+        }
+        // CR 601.2i: only the completed announcement counts.
+        assert_eq!(cast_spells(&events), [copy]);
+        assert_eq!(runner.state().spells_cast_this_game[&P0], 2);
+        runner.advance_until_stack_empty();
+        settled(&runner);
+        assert_eq!(runner.state().objects[&source].zone, Zone::Exile);
+        if targeted {
+            assert_eq!(runner.state().players[0].hand.len(), hand + 2);
+            assert_eq!(runner.life(P0), 18);
+        } else {
+            assert_eq!(counters(&runner), 4);
+        }
+        finish(runner, 2);
+    }
 }
 
 /// P0 leaves the game. The others go on, and no spell is cast. A copy that waited in exile leaves

@@ -5304,6 +5304,19 @@ export interface FinishedGame {
    *  loop the engine ruled won. Absent from an engine that doesn't count: then nothing was
    *  counted either. */
   damage_partial?: boolean;
+  stats?: GameStats;
+}
+
+export interface GameStats {
+  partial: boolean;
+  players: PlayerStats[];
+}
+
+export interface PlayerStats {
+  player: PlayerId;
+  went_first?: boolean;
+  spells_cast?: number;
+  mulligans: number;
 }
 
 /** What every player could see of a card when it dealt damage. */

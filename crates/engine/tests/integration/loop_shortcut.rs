@@ -223,6 +223,35 @@ fn uncast_blaster_hulk_in_hand_does_not_block_drain_loop_certification() {
 /// played, so P1 leaves with the life total they reached.
 #[test]
 fn a_printed_drain_shows_a_life_total_only_where_its_repetitions_are_played() {
+    let setup = |answer: bool| {
+        let db = crate::support::shared_card_db().expect("fixture");
+        let format = engine::types::format::FormatConfig::free_for_all();
+        format.validate_for_player_count(2).expect("duel");
+        let mut scenario = GameScenario::new_with_format(format, 2, 7);
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.with_life(P0, 20);
+        scenario.with_life(P1, if answer { 20 } else { 6 });
+        for seat in [P0, P1] {
+            for _ in 0..20 {
+                scenario.add_real_card(seat, "Mountain", Zone::Library, db);
+            }
+        }
+        let priest = scenario.add_real_card(P0, "Marauding Blight-Priest", Zone::Battlefield, db);
+        scenario.add_real_card(P0, "Exquisite Blood", Zone::Battlefield, db);
+        let wine = scenario.add_real_card(P0, "Blessed Wine", Zone::Hand, db);
+        scenario.with_mana_pool(
+            P0,
+            vec![ManaUnit::new(ManaType::White, ObjectId(0), false, vec![]); 2],
+        );
+        let removal = answer.then(|| {
+            let mountain = scenario.add_real_card(P1, "Mountain", Zone::Battlefield, db);
+            let bolt = scenario.add_real_card(P1, "Lightning Bolt", Zone::Hand, db);
+            (mountain, bolt)
+        });
+        let mut runner = scenario.build();
+        runner.state_mut().loop_detection = LoopDetectionMode::Interactive;
+        (runner, wine, priest, removal)
+    };
     let lives = |runner: &GameRunner| -> Vec<Option<i32>> {
         let standings = recorded_result(runner).standings;
         assert_eq!(
@@ -235,7 +264,7 @@ fn a_printed_drain_shows_a_life_total_only_where_its_repetitions_are_played() {
         standings.iter().map(|standing| standing.life).collect()
     };
 
-    let (mut crowned, wine) = setup_2p_drain(LoopDetectionMode::Interactive);
+    let (mut crowned, wine, _, _) = setup(false);
     let _ = crowned.cast(wine).resolve();
     let (_events, end) = drive_collect(&mut crowned, 500);
     assert_eq!(end, WaitingFor::GameOver { winner: Some(P0) });
@@ -245,14 +274,48 @@ fn a_printed_drain_shows_a_life_total_only_where_its_repetitions_are_played() {
     );
     assert_eq!(lives(&crowned), [None, None]);
 
-    let (mut played, wine, _bolt, _priest) = setup_2p_blight_priest_drain();
+    assert_shortcut_stats(&crowned, [1, 0], true);
+
+    let (mut played, wine, priest, removal) = setup(true);
+    let (mountain, bolt) = removal.expect("P1 can answer");
     let _ = played.cast(wine).resolve();
     let (_events, offer) = drive_collect(&mut played, 500);
-    assert!(
-        matches!(offer, WaitingFor::LoopShortcut { .. }),
-        "{offer:?}"
+    let WaitingFor::LoopShortcut {
+        proposer, schema, ..
+    } = offer
+    else {
+        panic!("expected the drain offer");
+    };
+    assert_eq!(
+        (proposer, schema.iteration_count),
+        (P0, IterationCount::Fixed(19))
     );
-    declare_and_accept(&mut played, IterationCount::Fixed(19));
+    assert!(life(&played, P1) > 0);
+    assert_eq!(played.state().spells_cast_this_game[&P0], 1);
+    assert_eq!(played.state().objects[&bolt].zone, Zone::Hand);
+    assert!(!played.state().objects[&mountain].tapped);
+    played
+        .act(GameAction::DeclareShortcut {
+            count: IterationCount::Fixed(19),
+            template: None,
+        })
+        .expect("declare");
+    assert!(matches!(
+        played.state().waiting_for,
+        WaitingFor::RespondToShortcut { player: P1, .. }
+    ));
+    let mut shortened = GameRunner::from_state(played.state().clone());
+    // CR 733.2c: acceptance itself takes the lethal repetitions.
+    let accepted = played
+        .act(GameAction::RespondToShortcut {
+            response: ShortcutResponse::Accept,
+        })
+        .expect("accept");
+    assert!(accepted
+        .events
+        .iter()
+        .any(|event| matches!(event, GameEvent::GameOver { winner: Some(P0) })));
+    assert_shortcut_stats(&played, [1, 0], false);
     assert_eq!(
         played.state().waiting_for,
         WaitingFor::GameOver { winner: Some(P0) }
@@ -262,6 +325,53 @@ fn a_printed_drain_shows_a_life_total_only_where_its_repetitions_are_played() {
         [Some(life(&played, P0)), Some(life(&played, P1))]
     );
     assert!(life(&played, P1) <= 0);
+
+    // CR 733.2b: the shortener acts before the drain can kill them.
+    shortened
+        .act(GameAction::RespondToShortcut {
+            response: ShortcutResponse::Shorten { at_iteration: 1 },
+        })
+        .expect("shorten");
+    assert_eq!(
+        shortened.state().waiting_for,
+        WaitingFor::Priority { player: P1 }
+    );
+    assert!(life(&shortened, P1) > 0);
+    shortened.cast(bolt).target_object(priest).resolve();
+    assert!(shortened.state().objects[&mountain].tapped);
+    assert_eq!(shortened.state().objects[&priest].zone, Zone::Graveyard);
+    assert!(life(&shortened, P1) > 0);
+    assert!(shortened.state().stack.is_empty());
+    assert!(matches!(
+        shortened.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    apply(
+        shortened.state_mut(),
+        P1,
+        GameAction::Concede { player_id: P1 },
+    )
+    .expect("concede");
+    assert_shortcut_stats(&shortened, [1, 1], false);
+}
+
+fn assert_shortcut_stats(runner: &GameRunner, casts: [u32; 2], partial: bool) {
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::GameOver { winner: Some(P0) }
+    );
+    let result = recorded_result(runner);
+    assert_eq!(result.winners, [P0]);
+    assert_eq!(bool::from(result.damage_count), partial);
+    let stats = result.stats.expect("finished statistics");
+    assert_eq!(stats.players[0].spells_cast, Some(casts[0]));
+    assert_eq!(
+        serde_json::to_value(stats).expect("wire"),
+        serde_json::json!({"partial":partial,"players":[
+            {"player":0,"went_first":true,"spells_cast":casts[0],"mulligans":0},
+            {"player":1,"went_first":false,"spells_cast":casts[1],"mulligans":0}
+        ]})
+    );
 }
 
 fn recorded_result(runner: &GameRunner) -> engine::types::game_record::FinishedGame {
@@ -3500,7 +3610,25 @@ fn object_named_in_zone(
 /// take and marks the certificate's unbounded axes for the controller.
 #[test]
 fn object_growth_51st_accept_mints_its_count_and_marks_unbounded() {
-    let (mut runner, sprout, fodder) = sprout_swarm_scenario(4);
+    let format = engine::types::format::FormatConfig::free_for_all();
+    format.validate_for_player_count(2).expect("duel");
+    let db = crate::support::shared_card_db().expect("fixture");
+    let mut scenario = GameScenario::new_with_format(format, 2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_real_card(P0, "Witherbloom, the Balancer", Zone::Battlefield, db);
+    let fodder: Vec<_> = (0..4)
+        .map(|_| scenario.add_creature(P0, "Saproling", 1, 1).id())
+        .collect();
+    let sprout = scenario.add_real_card(P0, "Sprout Swarm", Zone::Hand, db);
+    let mut runner = scenario.build();
+    runner.state_mut().loop_detection = LoopDetectionMode::Interactive;
+    for id in &fodder {
+        let token = runner.state_mut().objects.get_mut(id).expect("Saproling");
+        token.color = vec![ManaColor::Green];
+        token.is_token = true;
+    }
+    // CR 702.41a + CR 702.51a: affinity covers the generic cost including buyback;
+    // a green Saproling pays the remaining green.
     let outcome = runner
         .cast(sprout)
         .accept_optional()
@@ -3519,6 +3647,29 @@ fn object_growth_51st_accept_mints_its_count_and_marks_unbounded() {
         "the OFFER must not pre-mark the ∞ status (only accepting does)"
     );
     let at_offer = saproling_count(runner.state());
+    assert_eq!(at_offer, 5);
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::LoopShortcut { proposer: P0, .. }
+    ));
+    assert!(runner.state().stack.is_empty());
+    assert_eq!(runner.state().objects[&sprout].zone, Zone::Hand);
+    assert_eq!(
+        fodder
+            .iter()
+            .filter(|id| runner.state().objects[*id].tapped)
+            .count(),
+        1
+    );
+    assert_eq!(runner.state().spells_cast_this_game[&P0], 1);
+    let mut offered = GameRunner::from_state(runner.state().clone());
+    apply(
+        offered.state_mut(),
+        P1,
+        GameAction::Concede { player_id: P1 },
+    )
+    .expect("concede");
+    assert_shortcut_stats(&offered, [1, 0], false);
 
     runner
         .act(GameAction::DeclareShortcut {
@@ -3526,41 +3677,52 @@ fn object_growth_51st_accept_mints_its_count_and_marks_unbounded() {
             template: None,
         })
         .expect("declare shortcut");
-    runner
-        .act(GameAction::RespondToShortcut {
-            response: ShortcutResponse::Accept,
-        })
-        .expect("respond accept");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::RespondToShortcut { player: P1, .. }
+    ));
+    for every in [false, true] {
+        let mut runner = GameRunner::from_state(runner.state().clone());
+        {
+            let _every = every.then(engine::game::period_batch::PerformEveryRepetition::enter);
+            runner
+                .act(GameAction::RespondToShortcut {
+                    response: ShortcutResponse::Accept,
+                })
+                .expect("respond accept");
+        }
 
-    assert_eq!(
-        saproling_count(runner.state()),
-        at_offer + 5,
-        "CR 733.2c: the take performs its five repetitions"
-    );
-    let axes = runner
-        .state()
-        .unbounded_resources
-        .get(&P0)
-        .expect("accepting an unbounded loop must mark unbounded_resources for the controller");
-    assert!(
-        axes.contains(&ResourceAxis::TokensCreated),
-        "the marked axis must be TokensCreated, got {axes:?}"
-    );
-    assert!(
-        object_named_in_zone(
-            runner.state(),
-            "Sprout Swarm",
-            P0,
-            engine::types::zones::Zone::Hand
+        assert_eq!(
+            saproling_count(runner.state()),
+            at_offer + 5,
+            "CR 733.2c: the take performs its five repetitions"
+        );
+        let axes =
+            runner.state().unbounded_resources.get(&P0).expect(
+                "accepting an unbounded loop must mark unbounded_resources for the controller",
+            );
+        assert!(
+            axes.contains(&ResourceAxis::TokensCreated),
+            "the marked axis must be TokensCreated, got {axes:?}"
+        );
+        assert!(
+            object_named_in_zone(runner.state(), "Sprout Swarm", P0, Zone::Hand).is_some(),
+            "CR 702.27a: Sprout Swarm must still be in P0's hand after accept"
+        );
+        assert!(
+            matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+            "priority handed back after accept, got {:?}",
+            runner.state().waiting_for
+        );
+        assert!(runner.state().stack.is_empty());
+        apply(
+            runner.state_mut(),
+            P1,
+            GameAction::Concede { player_id: P1 },
         )
-        .is_some(),
-        "CR 702.27a: Sprout Swarm must still be in P0's hand after accept"
-    );
-    assert!(
-        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
-        "priority handed back after accept, got {:?}",
-        runner.state().waiting_for
-    );
+        .expect("concede");
+        assert_shortcut_stats(&runner, [6, 0], false);
+    }
 }
 
 /// T-object-growth-decline ⭐ (Seam 2): CR 733.2a — the controller DECLINES the auto-offered

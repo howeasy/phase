@@ -88,6 +88,13 @@ const populated: DerivedViews = {
           },
         ],
         headline_card: ghalta,
+        stats: {
+          partial: false,
+          players: [
+            { player: 0, went_first: true, spells_cast: 4, mulligans: 0 },
+            { player: 1, went_first: false, spells_cast: 2, mulligans: 1 },
+          ],
+        },
         damage_partial: false,
       },
     ],
@@ -137,6 +144,15 @@ const team: DerivedViews = {
         ],
         top_cards: [earthquake],
         headline_card: earthquake,
+        stats: {
+          partial: false,
+          players: [
+            { player: 0, went_first: false, spells_cast: 3, mulligans: 1 },
+            { player: 1, went_first: false, spells_cast: 0, mulligans: 0 },
+            { player: 2, went_first: true, spells_cast: 2, mulligans: 0 },
+            { player: 3, went_first: true, spells_cast: 1, mulligans: 2 },
+          ],
+        },
         damage_partial: false,
       },
     ],
@@ -158,7 +174,18 @@ function sparseFinished(damagePartial: boolean | undefined): FinishedGame {
 const sparse: DerivedViews = {
   game_record: {
     departures: [{ turn: null, players: [sparseDeparture] }],
-    finished: [sparseFinished(true)],
+    finished: [
+      {
+        ...sparseFinished(true),
+        stats: {
+          partial: true,
+          players: [
+            { player: 0, mulligans: 0 },
+            { player: 1, mulligans: 0 },
+          ],
+        },
+      },
+    ],
   },
   shown_result: 0,
 };
@@ -191,5 +218,6 @@ export function resultDerivedSequences(): { label: string; frames: DerivedViews[
 export function expectDerivedResult(state: GameState, expected: DerivedViews, message?: string): void {
   expect(state.derived, message).toStrictEqual(expected);
   expect(state, message).not.toHaveProperty("damage_tally");
+  expect(state, message).not.toHaveProperty("running_stats");
   expect(state, message).not.toHaveProperty("loss_notes");
 }

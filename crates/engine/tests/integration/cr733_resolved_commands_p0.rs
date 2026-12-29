@@ -144,7 +144,7 @@ fn authority_matrix() -> Value {
         .push(serde_json::json!({
             "field": "game_record",
             "classification": "derived",
-            "derivability": "DisplayOnly record of who left the game and how each game of the match ended, for the end screen. No rule reads it. Elimination and the end of the game write it, the next game of a match keeps the finished games, and the viewer projection clears it on its clone.",
+            "derivability": "DisplayOnly record of departures and finished games. No rule reads it. At game end it projects the starting side, committed casts and regular mulligans taken. The next game keeps finished results; the viewer projection clears the record on its clone.",
             "rebuild_entry": "crate::game::game_record::record_departure"
         }));
     // The compressed P0 snapshot also predates the count of the damage each card dealt.
@@ -154,7 +154,7 @@ fn authority_matrix() -> Value {
         .push(serde_json::json!({
             "field": "damage_tally",
             "classification": "derived",
-            "derivability": "DisplayOnly count of the damage each card dealt to opponents, for the end screen. No rule reads it. The DamageDealt ledger applier adds each hit, a loop the engine rules won marks it incomplete, and the viewer projection clears it on its clone.",
+            "derivability": "DisplayOnly count of damage to opponents and regular mulligans taken. No rule reads it. The DamageDealt ledger applier adds each hit, the mulligan procedure counts regular redraws, a loop the engine rules won marks the count incomplete, and the viewer projection clears it on its clone.",
             "rebuild_entry": "crate::game::game_record::count_damage"
         }));
     // The compressed P0 snapshot also predates the notes of what brought each player closer to a

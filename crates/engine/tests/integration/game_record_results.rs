@@ -11,8 +11,13 @@ use std::sync::Arc;
 use engine::analysis::repetition_delta::repetition_states_equal;
 use engine::database::card_db::CardDatabase;
 use engine::game::combat::AttackTarget;
-use engine::game::deck_loading::{load_deck_into_state, DeckEntry, DeckPayload, PlayerDeckPayload};
+use engine::game::deck_loading::{
+    load_and_hydrate_decks, load_deck_into_state, DeckEntry, DeckPayload, PlayerDeckPayload,
+};
 use engine::game::derived_views::{derive_filtered_views, derive_views, ClientGameStateRef};
+use engine::game::engine::{
+    apply, apply_interaction, start_game, start_game_skip_mulligan, start_game_with_starting_player,
+};
 use engine::game::game_object::{AttachTarget, DisplaySource};
 use engine::game::match_flow::{apply_trusted_match_forfeit, apply_trusted_match_settlement};
 use engine::game::merge::MergeSide;
@@ -27,7 +32,7 @@ use engine::types::ability::{
     PreventionAmount, QuantityModification, RedirectionLifetime, ReplacementDefinition, ShieldKind,
     SourceExclusion, TargetFilter, TargetRef,
 };
-use engine::types::actions::{AlternativeCastDecision, GameAction};
+use engine::types::actions::{AlternativeCastDecision, GameAction, MulliganChoice};
 use engine::types::card::PrintedCardRef;
 use engine::types::card_printing::CardPrinting;
 use engine::types::counter::CounterType;
@@ -36,12 +41,13 @@ use engine::types::events::{GameEvent, LossReason};
 use engine::types::format::{ChallengeDeck, FormatConfig};
 use engine::types::game_record::{
     BlowCause, DamageCount, DamageTally, DepartedPlayer, FinishedGame, GameDeparture, GameRecord,
-    LethalCommander, LossTotal, NotedSource, TopCard, TotalBefore,
+    GameStats, LethalCommander, LossTotal, NotedSource, PlayerStats, TopCard, TotalBefore,
 };
 use engine::types::game_state::{
     CastPaymentMode, CastingVariant, FaceState, GameState, LoopDetectionMode, ManaChoice,
-    PayCostKind, PersistedGameState, PersistedRestoreFinalization, TrustedGameStateEnvelope,
-    WaitingFor,
+    MulliganDecisionPhase, MulliganDeclarationKind, PayCostKind, PendingMulliganAction,
+    PersistedGameState, PersistedRestoreFinalization, PriorityPassingMode,
+    TrustedGameStateEnvelope, WaitingFor,
 };
 use engine::types::identifiers::{CardId, ObjectId};
 use engine::types::keywords::Keyword;
@@ -451,7 +457,9 @@ fn restore(save: serde_json::Value) -> GameState {
 /// A display-only value always compares equal, so this compares what it holds.
 #[test]
 fn a_save_keeps_the_record_and_an_older_save_is_marked() {
-    let mut runner = free_for_all(4);
+    let format = FormatConfig::free_for_all();
+    format.validate_for_player_count(4).expect("four seats");
+    let mut runner = main_phase_game(format, 4);
     assert!(
         save(runner.state())["state"].get("game_record").is_none(),
         "a game nobody left saves no new key"
@@ -476,6 +484,7 @@ fn a_save_keeps_the_record_and_an_older_save_is_marked() {
     assert_over(&runner, false);
     let result = only_result(&runner);
     assert!(result.partial, "nobody recorded why P3 left");
+    assert_stats(&result, &[P0], [0; 4], [0; 4]);
     assert_eq!(
         places(&result),
         [
@@ -492,6 +501,1382 @@ fn a_save_keeps_the_record_and_an_older_save_is_marked() {
     assert_eq!(record(&restored).finished, [result]);
     assert_eq!(restored.game_record.get(), runner.state().game_record.get());
     assert_eq!(derive_views(&restored, None).shown_result, Some(0));
+}
+
+// Statistics of finished games.
+
+fn assert_stats<const N: usize>(
+    game: &FinishedGame,
+    first: &[PlayerId],
+    casts: [u32; N],
+    mulligans: [u32; N],
+) {
+    let mut rows = Vec::new();
+    let players = (0..N)
+        .map(|index| {
+            let player = PlayerId(u8::try_from(index).expect("seat"));
+            let went_first = (!first.is_empty()).then(|| first.contains(&player));
+            let mut wire = serde_json::json!({
+                "player":index, "spells_cast":casts[index], "mulligans":mulligans[index]
+            });
+            if let Some(flag) = went_first {
+                wire["went_first"] = flag.into();
+            }
+            rows.push(wire);
+            PlayerStats {
+                player,
+                went_first,
+                spells_cast: Some(casts[index]),
+                mulligans: mulligans[index],
+            }
+        })
+        .collect();
+    assert_eq!(
+        game.stats,
+        Some(GameStats {
+            partial: false,
+            players
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(game).expect("wire")["stats"],
+        serde_json::json!({"partial":false,"players":rows})
+    );
+}
+
+fn assert_partial_stats(game: &FinishedGame, mulligans: [u32; 2]) {
+    let stats = game.stats.as_ref().expect("partial statistics");
+    assert!(stats.partial);
+    for (row, count) in stats.players.iter().zip(mulligans) {
+        assert_eq!(
+            (row.went_first, row.spells_cast, row.mulligans),
+            (None, None, count)
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(game).expect("wire")["stats"],
+        serde_json::json!({"partial":true,"players":[
+            {"player":0,"mulligans":mulligans[0]},
+            {"player":1,"mulligans":mulligans[1]}
+        ]})
+    );
+}
+
+fn assert_finished<const N: usize>(
+    runner: &GameRunner,
+    winners: &[PlayerId],
+    first: &[PlayerId],
+    casts: [u32; N],
+    mulligans: [u32; N],
+) {
+    assert_over(runner, winners.is_empty());
+    let result = only_result(runner);
+    assert_eq!(result.game_number, 1);
+    assert_eq!(result.winners.len(), winners.len());
+    assert!(winners.iter().all(|player| result.winners.contains(player)));
+    assert_stats(&result, first, casts, mulligans);
+}
+
+fn concede_as(runner: &mut GameRunner, player_id: PlayerId) {
+    apply(
+        runner.state_mut(),
+        player_id,
+        GameAction::Concede { player_id },
+    )
+    .expect("concede");
+}
+
+fn finish_fork<const N: usize>(runner: &GameRunner, casts: [u32; N], mulligans: [u32; N]) {
+    let mut fork = GameRunner::from_state(runner.state().clone());
+    for index in (1..N).rev() {
+        concede_as(&mut fork, PlayerId(u8::try_from(index).expect("seat")));
+    }
+    assert_finished(&fork, &[P0], &[P0], casts, mulligans);
+}
+
+fn settled_stack(runner: &GameRunner) {
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+}
+
+fn deck_entry(name: &str, count: u32) -> DeckEntry {
+    DeckEntry {
+        card: db().get_face_by_name(name).expect("printed card").clone(),
+        count,
+    }
+}
+
+fn opening_board(format: FormatConfig, seats: u8, seed: u64) -> GameRunner {
+    format
+        .validate_for_player_count(seats)
+        .expect("valid table");
+    GameScenario::new_with_format(format, seats, seed).build()
+}
+
+fn stocked(
+    format: FormatConfig,
+    seats: u8,
+    seed: u64,
+    special: Option<(PlayerId, &str)>,
+) -> GameRunner {
+    let mut runner = opening_board(format, seats, seed);
+    let deck = |seat| {
+        let main_deck = match special {
+            Some((player, card)) if player == seat => {
+                vec![deck_entry(card, 4), deck_entry("Mountain", 56)]
+            }
+            _ => vec![deck_entry("Mountain", 60)],
+        };
+        PlayerDeckPayload {
+            main_deck,
+            ..Default::default()
+        }
+    };
+    let payload = DeckPayload {
+        player: deck(P0),
+        opponent: deck(P1),
+        ai_decks: (2..seats).map(|id| deck(PlayerId(id))).collect(),
+        ..Default::default()
+    };
+    load_deck_into_state(runner.state_mut(), &payload);
+    runner
+}
+
+fn start_opening(runner: &mut GameRunner, starter: PlayerId) {
+    start_game_with_starting_player(runner.state_mut(), starter);
+    let mode = GameAction::pick_priority_passing_mode(
+        runner.state(),
+        starter,
+        PriorityPassingMode::FullControl,
+    );
+    apply(runner.state_mut(), starter, mode).expect("full control");
+}
+
+fn opening(seats: u8) -> GameRunner {
+    let mut runner = stocked(FormatConfig::free_for_all(), seats, 42, None);
+    start_opening(&mut runner, P0);
+    runner
+}
+
+fn decision(runner: &GameRunner, seat: PlayerId) -> (u8, MulliganDecisionPhase) {
+    let WaitingFor::MulliganDecision { pending, .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected mulligan decisions, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    let entry = pending
+        .iter()
+        .find(|entry| entry.player == seat)
+        .expect("seat pending");
+    (entry.mulligan_count, entry.phase)
+}
+
+fn decide(runner: &mut GameRunner, seat: PlayerId, choice: MulliganChoice) -> Vec<GameEvent> {
+    assert_eq!(decision(runner, seat).1, MulliganDecisionPhase::Declare);
+    apply(
+        runner.state_mut(),
+        seat,
+        GameAction::MulliganDecision { choice },
+    )
+    .expect("mulligan decision")
+    .events
+}
+
+fn bottom(runner: &mut GameRunner, seat: PlayerId, count: u8) {
+    assert_eq!(
+        decision(runner, seat).1,
+        MulliganDecisionPhase::BottomCards {
+            count,
+            then: PendingMulliganAction::Keep
+        }
+    );
+    let hand = &runner.state().players[seat.0 as usize].hand;
+    let cards = hand.iter().take(count.into()).copied().collect();
+    apply(runner.state_mut(), seat, GameAction::SelectCards { cards }).expect("bottom cards");
+    assert_eq!(
+        runner.state().players[seat.0 as usize].hand.len(),
+        7 - usize::from(count)
+    );
+}
+
+fn regular(runner: &mut GameRunner, seat: PlayerId, count: u8) {
+    let index = seat.0 as usize;
+    let hand = runner.state().players[index].hand.clone();
+    decide(runner, seat, MulliganChoice::Mulligan);
+    assert_eq!(runner.state().players[index].hand.len(), 7);
+    assert_ne!(runner.state().players[index].hand, hand);
+    assert_eq!(decision(runner, seat).0, count);
+}
+
+fn first_main(runner: &mut GameRunner, player: PlayerId) {
+    play_until(runner, "first main", |r| {
+        r.state().phase == Phase::PreCombatMain
+            && r.state().waiting_for == WaitingFor::Priority { player }
+    });
+    assert_eq!(runner.state().turn_number, 1);
+    assert_eq!(runner.state().active_player, player);
+}
+
+fn without_history(mut saved: serde_json::Value, whole_tally: bool) -> serde_json::Value {
+    let state = &mut saved["state"];
+    if whole_tally {
+        state
+            .as_object_mut()
+            .expect("state")
+            .remove("damage_tally")
+            .expect("tally");
+    } else {
+        state["damage_tally"]
+            .as_object_mut()
+            .expect("tally")
+            .remove("running_stats")
+            .expect("stats");
+    }
+    saved
+}
+
+#[test]
+fn stats_save_origin() {
+    let mut runner = opening(2);
+    regular(&mut runner, P0, 1);
+    let saved = save(runner.state());
+    assert_eq!(
+        saved["state"]["damage_tally"]["running_stats"],
+        serde_json::json!({"from_start":true,"mulligans":{"0":1}})
+    );
+    for (snapshot, intact, missing_damage) in [
+        (saved.clone(), true, false),
+        (without_history(saved.clone(), false), false, false),
+        (without_history(saved, true), false, true),
+    ] {
+        for redraw in [false, true] {
+            let mut runner = GameRunner::from_state(restore(snapshot.clone()));
+            assert_eq!(decision(&runner, P0), (1, MulliganDecisionPhase::Declare));
+            if redraw {
+                regular(&mut runner, P0, 2);
+                let saved = save(runner.state());
+                assert_eq!(
+                    saved["state"]["damage_tally"]["running_stats"]["from_start"],
+                    intact
+                );
+                runner = GameRunner::from_state(restore(saved));
+            }
+            concede_as(&mut runner, P1);
+            assert_over(&runner, false);
+            let game = only_result(&runner);
+            assert_eq!(game.winners, [P0]);
+            assert_eq!(game.damage_count, DamageCount::from(missing_damage));
+            if intact {
+                assert_stats(&game, &[P0], [0, 0], [1 + u32::from(redraw), 0]);
+            } else {
+                assert_partial_stats(&game, [u32::from(redraw), 0]);
+            }
+        }
+    }
+    for whole in [false, true] {
+        let mut scenario = duel();
+        let bolt = in_hand(&mut scenario, P0, "Lightning Bolt");
+        let mut runner = scenario.build();
+        if !whole {
+            ready(&mut runner, P0, &[RED]);
+            runner.cast(bolt).target_player(P1).commit();
+        }
+        let mut runner =
+            GameRunner::from_state(restore(without_history(save(runner.state()), whole)));
+        if whole {
+            ready(&mut runner, P0, &[RED]);
+            runner.cast(bolt).target_player(P1).commit();
+        }
+        assert_eq!(runner.state().spells_cast_this_game[&P0], 1);
+        runner.resolve_top();
+        settled_stack(&runner);
+        assert_eq!(runner.life(P1), 17);
+        assert_eq!(counted(runner.state()), [(P0, "Lightning Bolt", 3)]);
+        concede_as(&mut runner, P1);
+        assert_over(&runner, false);
+        let game = only_result(&runner);
+        assert_eq!(game.winners, [P0]);
+        assert_eq!(game.damage_count, DamageCount::from(whole));
+        assert_partial_stats(&game, [0, 0]);
+    }
+}
+
+fn held_card(runner: &GameRunner, seat: PlayerId, name: &str) -> Option<ObjectId> {
+    let state = runner.state();
+    state.players[seat.0 as usize]
+        .hand
+        .iter()
+        .copied()
+        .find(|id| state.objects[id].name == name)
+}
+
+#[test]
+fn stats_regular_redraws() {
+    use engine::game::takeback::{
+        RewindTarget, TakebackLedger, TakebackOutcome, TakebackResolution,
+    };
+    use MulliganChoice::{Keep, UseSerumPowder};
+    use MulliganDecisionPhase::{BottomCards, Declare};
+
+    let mut runner = opening(3);
+    let mut ledger = TakebackLedger::new(runner.state().game_number);
+    let mut redraw = |r: &mut GameRunner, count: u8| {
+        let action = GameAction::MulliganDecision {
+            choice: MulliganChoice::Mulligan,
+        };
+        let before = TakebackLedger::capture(r.state(), Some(&action));
+        let old = r.state().players[0].hand.clone();
+        assert_eq!(decision(r, P0), (count - 1, Declare));
+        let result = apply(r.state_mut(), P0, action.clone()).expect("redraw");
+        assert_eq!(
+            ledger.record_human_action(r.state_mut(), P0, before, &action, &result, &[]),
+            None
+        );
+        assert_eq!(decision(r, P0), (count, Declare));
+        assert_ne!(r.state().players[0].hand, old);
+        assert_eq!(r.state().players[0].hand.len(), 7);
+    };
+    redraw(&mut runner, 1);
+    let first = runner.state().players[0].hand.clone();
+    redraw(&mut runner, 2);
+    let untouched = GameRunner::from_state(runner.state().clone());
+    assert_eq!(
+        ledger.request(runner.state_mut(), P0, RewindTarget::LastAction, &[]),
+        Ok(TakebackOutcome::Pending)
+    );
+    assert_eq!(
+        ledger.respond(runner.state_mut(), P1, true, &[]),
+        Ok(TakebackOutcome::Pending)
+    );
+    assert_eq!(
+        ledger.respond(runner.state_mut(), P2, true, &[]),
+        Ok(TakebackOutcome::Resolved(TakebackResolution::Approved))
+    );
+    assert_eq!(runner.state().players[0].hand, first);
+    // CR 103.5c: the first mulligan is free only for the bottom obligation.
+    for (mut runner, count) in [(runner, 1u8), (untouched, 2)] {
+        assert_eq!(decision(&runner, P0), (count, Declare));
+        assert_eq!(
+            save(runner.state())["state"]["damage_tally"]["running_stats"]["mulligans"]["0"],
+            count
+        );
+        decide(&mut runner, P0, Keep);
+        if count == 2 {
+            bottom(&mut runner, P0, 1);
+        }
+        assert_eq!(runner.state().players[0].hand.len(), 8 - usize::from(count));
+        for seat in [P1, P2] {
+            decide(&mut runner, seat, Keep);
+        }
+        settled_stack(&runner);
+        finish_fork(&runner, [0; 3], [count.into(), 0, 0]);
+    }
+
+    // CR 103.5b: Serum Powder replaces a declaration opportunity, not a regular mulligan.
+    for after in [false, true] {
+        let (mut runner, powder) = (0..512)
+            .find_map(|seed| {
+                let mut r = stocked(
+                    FormatConfig::free_for_all(),
+                    2,
+                    seed,
+                    Some((P0, "Serum Powder")),
+                );
+                start_opening(&mut r, P0);
+                if after {
+                    regular(&mut r, P0, 1);
+                }
+                held_card(&r, P0, "Serum Powder").map(|id| (r, id))
+            })
+            .expect("Powder in the chosen hand");
+        let hand = runner.state().players[0].hand.clone();
+        decide(&mut runner, P0, UseSerumPowder { object_id: powder });
+        let bottomed = if after {
+            assert_eq!(
+                decision(&runner, P0),
+                (
+                    1,
+                    BottomCards {
+                        count: 1,
+                        then: PendingMulliganAction::UseSerumPowder { object_id: powder }
+                    }
+                )
+            );
+            let card = *hand
+                .iter()
+                .find(|id| runner.state().objects[*id].name != "Serum Powder")
+                .expect("Mountain");
+            apply(
+                runner.state_mut(),
+                P0,
+                GameAction::SelectCards { cards: vec![card] },
+            )
+            .expect("bottom");
+            Some(card)
+        } else {
+            None
+        };
+        let exiled = |r: &GameRunner| {
+            for id in hand.iter().filter(|id| Some(**id) != bottomed) {
+                assert_eq!(r.state().objects[id].zone, Zone::Exile);
+            }
+        };
+        exiled(&runner);
+        assert_eq!(decision(&runner, P0), (u8::from(after), Declare));
+        assert_eq!(
+            runner.state().players[0].hand.len(),
+            if after { 6 } else { 7 }
+        );
+        if !after {
+            let mut kept = GameRunner::from_state(runner.state().clone());
+            decide(&mut kept, P0, Keep);
+            decide(&mut kept, P1, Keep);
+            settled_stack(&kept);
+            finish_fork(&kept, [0; 2], [0; 2]);
+            regular(&mut runner, P0, 1);
+        }
+        decide(&mut runner, P0, Keep);
+        if !after {
+            bottom(&mut runner, P0, 1);
+        }
+        decide(&mut runner, P1, Keep);
+        settled_stack(&runner);
+        exiled(&runner);
+        finish_fork(&runner, [0; 2], [1, 0]);
+    }
+
+    let mut runner = opening_board(FormatConfig::freeform(), 2, 42);
+    let payload = DeckPayload {
+        player: PlayerDeckPayload {
+            main_deck: vec![deck_entry("Serum Powder", 1), deck_entry("Mountain", 6)],
+            ..Default::default()
+        },
+        opponent: PlayerDeckPayload {
+            main_deck: vec![deck_entry("Mountain", 60)],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    load_deck_into_state(runner.state_mut(), &payload);
+    start_opening(&mut runner, P0);
+    let hand = runner.state().players[0].hand.clone();
+    assert_eq!(hand.len(), 7);
+    let object_id = held_card(&runner, P0, "Serum Powder").expect("Powder");
+    decide(&mut runner, P0, UseSerumPowder { object_id });
+    assert!(hand
+        .iter()
+        .all(|id| runner.state().objects[id].zone == Zone::Exile));
+    // CR 103.5: the mulligan is taken even when there are no cards to draw.
+    for count in [0, 1] {
+        if count == 1 {
+            decide(&mut runner, P0, MulliganChoice::Mulligan);
+        }
+        assert!(runner.state().players[0].hand.is_empty());
+        assert!(runner.state().library_of(P0).is_empty());
+        assert_eq!(decision(&runner, P0), (count, Declare));
+        assert_eq!(decision(&runner, P1), (0, Declare));
+    }
+    finish_fork(&runner, [0; 2], [1, 0]);
+
+    let mut runner = stocked(FormatConfig::standard(), 2, 42, None);
+    start_opening(&mut runner, P0);
+    for count in 1..=7 {
+        regular(&mut runner, P0, count);
+    }
+    assert_eq!(
+        decision(&runner, P0).1,
+        BottomCards {
+            count: 7,
+            then: PendingMulliganAction::Keep
+        }
+    );
+    finish_fork(&runner, [0; 2], [7, 0]);
+
+    // CR 702.124h: both commanders have partner. The format prepays one bottom.
+    let mut runner = opening_board(FormatConfig::tiny_leaders(), 2, 42);
+    let kediss = deck_entry("Kediss, Emberclaw Familiar", 1);
+    let payload = DeckPayload {
+        player: PlayerDeckPayload {
+            main_deck: vec![deck_entry("Mountain", 48)],
+            commander: vec![deck_entry("Rograkh, Son of Rohgahh", 1), kediss.clone()],
+            ..Default::default()
+        },
+        opponent: PlayerDeckPayload {
+            main_deck: vec![deck_entry("Mountain", 49)],
+            commander: vec![kediss],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    load_deck_into_state(runner.state_mut(), &payload);
+    start_opening(&mut runner, P0);
+    assert!(
+        matches!(&runner.state().waiting_for, WaitingFor::OpeningHandBottomCards { pending, .. }
+        if pending.len() == 1 && pending[0].player == P0 && pending[0].count == 1)
+    );
+    let card = held_card(&runner, P0, "Mountain").expect("Mountain");
+    apply(
+        runner.state_mut(),
+        P0,
+        GameAction::SelectCards { cards: vec![card] },
+    )
+    .expect("prepay");
+    assert_eq!(runner.state().players[0].hand.len(), 6);
+    assert_eq!(decision(&runner, P0), (1, Declare));
+    for redraw in [false, true] {
+        let mut fork = GameRunner::from_state(runner.state().clone());
+        if redraw {
+            regular(&mut fork, P0, 2);
+        }
+        decide(&mut fork, P0, Keep);
+        if redraw {
+            bottom(&mut fork, P0, 2);
+        }
+        decide(&mut fork, P1, Keep);
+        settled_stack(&fork);
+        finish_fork(&fork, [0; 2], [u32::from(redraw), 0]);
+    }
+}
+
+#[test]
+fn stats_shared_redraws() {
+    use MulliganChoice::{FreeReveal, Keep, Mulligan};
+    use MulliganDecisionPhase::{BottomCards, Declare};
+
+    let payload = DeckPayload {
+        player: PlayerDeckPayload {
+            main_deck: vec![deck_entry("Mountain", 16), deck_entry("Grizzly Bears", 64)],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let start = (0..512)
+        .find_map(|seed| {
+            let mut r = opening_board(FormatConfig::dandan(), 2, seed);
+            load_and_hydrate_decks(r.state_mut(), &payload, Some(db()));
+            start_opening(&mut r, P0);
+            held_card(&r, P0, "Mountain").is_none().then_some(r)
+        })
+        .expect("nonland hand");
+    let hands = |r: &GameRunner| {
+        [
+            r.state().players[0].hand.clone(),
+            r.state().players[1].hand.clone(),
+        ]
+    };
+    let original = hands(&start);
+    assert_eq!(original.each_ref().map(|hand| hand.len()), [7, 7]);
+    assert_eq!(start.state().library_of(P0).len(), 66);
+    let held = |r: &GameRunner, seat, kind| {
+        let WaitingFor::MulliganDecision {
+            declared, pending, ..
+        } = &r.state().waiting_for
+        else {
+            panic!("expected held declaration");
+        };
+        assert_eq!(pending.len(), 1);
+        assert_ne!(pending[0].player, seat);
+        assert_eq!(declared.len(), 1);
+        assert_eq!((declared[0].player, declared[0].kind), (seat, kind));
+    };
+    let mut r = GameRunner::from_state(start.state().clone());
+    decide(&mut r, P0, Mulligan);
+    held(&r, P0, MulliganDeclarationKind::Regular);
+    assert_eq!(hands(&r), original);
+    assert_eq!(r.state().library_of(P0), start.state().library_of(P0));
+    // CR 103.5: neither concession closes the round before the game ends.
+    for (leaver, winner) in [(P0, P1), (P1, P0)] {
+        let mut fork = GameRunner::from_state(r.state().clone());
+        concede_as(&mut fork, leaver);
+        assert_finished(&fork, &[winner], &[P0], [0; 2], [0; 2]);
+    }
+    let mut kept = GameRunner::from_state(restore(save(r.state())));
+    held(&kept, P0, MulliganDeclarationKind::Regular);
+    decide(&mut kept, P1, Keep);
+    assert_ne!(hands(&kept)[0], original[0]);
+    assert_eq!(hands(&kept)[1], original[1]);
+    assert_eq!(decision(&kept, P0), (1, Declare));
+    finish_fork(&kept, [0; 2], [1, 0]);
+
+    decide(&mut r, P1, Mulligan);
+    let dealt = hands(&r);
+    for (i, seat) in [P0, P1].into_iter().enumerate() {
+        assert_ne!(dealt[i], original[i]);
+        assert_eq!(dealt[i].len(), 7);
+        assert_eq!(decision(&r, seat), (1, Declare));
+    }
+    let mut paid = GameRunner::from_state(r.state().clone());
+    for seat in [P0, P1] {
+        decide(&mut paid, seat, Keep);
+        bottom(&mut paid, seat, 1);
+    }
+    settled_stack(&paid);
+    finish_fork(&paid, [0; 2], [1, 1]);
+
+    decide(&mut r, P1, Mulligan);
+    decide(&mut r, P0, Keep);
+    held(&r, P1, MulliganDeclarationKind::Regular);
+    assert_eq!(hands(&r)[1], dealt[1]);
+    assert_eq!(
+        save(r.state())["state"]["damage_tally"]["running_stats"]["mulligans"],
+        serde_json::json!({"0":1,"1":1})
+    );
+    bottom(&mut r, P0, 1);
+    assert_ne!(hands(&r)[1], dealt[1]);
+    assert_eq!(hands(&r)[1].len(), 7);
+    assert_eq!(decision(&r, P1), (2, Declare));
+    finish_fork(&r, [0; 2], [1, 2]);
+
+    let mut r = GameRunner::from_state(start.state().clone());
+    decide(&mut r, P1, Mulligan);
+    held(&r, P1, MulliganDeclarationKind::Regular);
+    let mut r = GameRunner::from_state(restore(save(r.state())));
+    decide(&mut r, P0, Keep);
+    assert_eq!(hands(&r)[0], original[0]);
+    assert_ne!(hands(&r)[1], original[1]);
+    assert_eq!(decision(&r, P1), (1, Declare));
+    finish_fork(&r, [0; 2], [0, 1]);
+    regular(&mut r, P1, 2);
+    let mut kept = GameRunner::from_state(r.state().clone());
+    decide(&mut kept, P1, Keep);
+    bottom(&mut kept, P1, 2);
+    settled_stack(&kept);
+    finish_fork(&kept, [0; 2], [0, 2]);
+    for count in 3..=7 {
+        regular(&mut r, P1, count);
+    }
+    assert_eq!(
+        decision(&r, P1).1,
+        BottomCards {
+            count: 7,
+            then: PendingMulliganAction::Keep
+        }
+    );
+    finish_fork(&r, [0; 2], [0, 7]);
+
+    // CR 701.20a: reveal the old hand before dealing the new ones.
+    let names: Vec<_> = original[0]
+        .iter()
+        .map(|id| start.state().objects[id].name.clone())
+        .collect();
+    assert_eq!(names, vec!["Grizzly Bears"; 7]);
+    for (one, two, kind) in [
+        (P0, P1, MulliganDeclarationKind::FreeReveal),
+        (P1, P0, MulliganDeclarationKind::Regular),
+    ] {
+        let mut r = GameRunner::from_state(start.state().clone());
+        let choice = |seat| if seat == P0 { FreeReveal } else { Mulligan };
+        decide(&mut r, one, choice(one));
+        held(&r, one, kind);
+        assert_eq!(hands(&r), original);
+        let events = decide(&mut r, two, choice(two));
+        assert!(events.iter().any(|event| matches!(event,
+            GameEvent::CardsRevealed { player: P0, card_names, card_ids, .. }
+                if *card_names == names && card_ids.is_empty())));
+        for (i, seat) in [P0, P1].into_iter().enumerate() {
+            assert!(events.iter().any(|event| matches!(event,
+                GameEvent::CardsDrawn { player_id, count: 7, .. } if *player_id == seat)));
+            assert_ne!(hands(&r)[i], original[i]);
+            assert_eq!(decision(&r, seat), (seat.0, Declare));
+        }
+        decide(&mut r, P0, Keep);
+        decide(&mut r, P1, Keep);
+        bottom(&mut r, P1, 1);
+        assert_eq!(hands(&r).each_ref().map(|hand| hand.len()), [7, 6]);
+        settled_stack(&r);
+        finish_fork(&r, [0; 2], [0, 1]);
+    }
+
+    let mut r = start;
+    decide(&mut r, P0, FreeReveal);
+    decide(&mut r, P1, Keep);
+    assert_ne!(hands(&r)[0], original[0]);
+    assert_eq!(hands(&r)[1], original[1]);
+    assert_eq!(decision(&r, P0), (0, Declare));
+    finish_fork(&r, [0; 2], [0; 2]);
+    regular(&mut r, P0, 1);
+    finish_fork(&r, [0; 2], [1, 0]);
+}
+
+#[test]
+fn stats_starter() {
+    // CR 103.1: winning the contest doesn't mean going first.
+    let mut runner = (0..512)
+        .find_map(|seed| {
+            let mut runner = stocked(FormatConfig::free_for_all(), 2, seed, None);
+            start_game(runner.state_mut());
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::ChooseStartingPlayer { player: P0, .. }
+            )
+            .then_some(runner)
+        })
+        .expect("P0 chooses");
+    assert_eq!(runner.state().turn_number, 0);
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::ChooseStartingPlayer {
+            player: P0,
+            candidates: vec![P0, P1]
+        }
+    );
+    let mut early = GameRunner::from_state(runner.state().clone());
+    concede_as(&mut early, P1);
+    assert_finished(&early, &[P0], &[], [0; 2], [0; 2]);
+    runner
+        .act(GameAction::ChooseStartingPlayer { player: P1 })
+        .expect("P1 starts");
+    assert_eq!(runner.state().current_starting_player, P1);
+    assert_eq!(decision(&runner, P1).0, 0);
+    concede_as(&mut runner, P1);
+    assert_finished(&runner, &[P0], &[P1], [0; 2], [0; 2]);
+
+    let mut runner = opening(3);
+    regular(&mut runner, P0, 1);
+    concede_as(&mut runner, P0);
+    assert!(
+        matches!(&runner.state().waiting_for, WaitingFor::MulliganDecision { pending, .. }
+        if pending.iter().map(|p| p.player).collect::<Vec<_>>() == [P1, P2])
+    );
+    concede_as(&mut runner, P2);
+    assert_finished(&runner, &[P1], &[P0], [0; 3], [1, 0, 0]);
+
+    let mut runner = stocked(FormatConfig::free_for_all(), 2, 42, None);
+    start_game_skip_mulligan(runner.state_mut());
+    assert_eq!(runner.state().turn_number, 1);
+    settled_stack(&runner);
+    finish_fork(&runner, [0; 2], [0; 2]);
+
+    // CR 904.6: the archenemy overrides the requested starter.
+    let mut format = FormatConfig::archenemy();
+    format.archenemy_player = Some(P2);
+    let mut runner = stocked(format, 4, 42, None);
+    start_opening(&mut runner, P0);
+    assert_eq!(runner.state().current_starting_player, P2);
+    assert_eq!(decision(&runner, P2).0, 0);
+    concede_as(&mut runner, P2);
+    assert_finished(&runner, &[P0, P1, P3], &[P2], [0; 4], [0; 4]);
+
+    let format = FormatConfig::horde(ChallengeDeck::LotrTwoTowersHorde.default_ruleset());
+    let mut runner = opening_board(format, 4, 42);
+    let survivor = PlayerDeckPayload {
+        main_deck: vec![deck_entry("Swamp", 99)],
+        commander: vec![deck_entry("Gorex, the Tombshell", 1)],
+        ..Default::default()
+    };
+    let decks = DeckPayload {
+        ai_decks: vec![survivor; 2],
+        ..Default::default()
+    };
+    load_and_hydrate_decks(runner.state_mut(), &decks, Some(db()));
+    assert_eq!(runner.state().horde_seats, [P0, P1]);
+    for seat in [P0, P1] {
+        assert!(!runner.state().library_of(seat).is_empty());
+    }
+    start_game(runner.state_mut());
+    assert_eq!(runner.state().current_starting_player, P2);
+    assert!(
+        matches!(&runner.state().waiting_for, WaitingFor::MulliganDecision { pending, .. }
+        if pending.iter().map(|p| p.player).collect::<Vec<_>>() == [P2, P3])
+    );
+    concede_as(&mut runner, P3);
+    concede_as(&mut runner, P2);
+    assert_finished(&runner, &[P0, P1], &[P2, P3], [0; 4], [0; 4]);
+}
+
+fn play_land(runner: &mut GameRunner, player: PlayerId, object_id: ObjectId) {
+    let card_id = runner.state().objects[&object_id].card_id;
+    apply(
+        runner.state_mut(),
+        player,
+        GameAction::PlayLand { object_id, card_id },
+    )
+    .expect("play land");
+    assert_eq!(runner.state().objects[&object_id].zone, Zone::Battlefield);
+}
+
+fn spell(runner: &GameRunner, object_id: ObjectId, payment_mode: CastPaymentMode) -> GameAction {
+    GameAction::CastSpell {
+        object_id,
+        card_id: runner.state().objects[&object_id].card_id,
+        targets: vec![],
+        payment_mode,
+    }
+}
+
+fn target_player(
+    runner: &GameRunner,
+    seat: PlayerId,
+    id: ObjectId,
+    player: PlayerId,
+) -> GameAction {
+    assert!(matches!(&runner.state().waiting_for,
+        WaitingFor::TargetSelection { player: caster, pending_cast, target_slots, .. }
+            if *caster == seat && pending_cast.object_id == id && target_slots.len() == 1
+            && target_slots[0].legal_targets.contains(&TargetRef::Player(player))));
+    GameAction::ChooseTarget {
+        target: Some(TargetRef::Player(player)),
+    }
+}
+
+#[test]
+fn stats_team_events_belong_to_p3() {
+    use MulliganChoice::Keep;
+
+    // CR 103.5d + CR 805.3a: teammates make independent mulligan decisions.
+    let (mut runner, bolt, mountain) = (0..512)
+        .find_map(|seed| {
+            let mut r = stocked(
+                FormatConfig::two_headed_giant(),
+                4,
+                seed,
+                Some((P3, "Lightning Bolt")),
+            );
+            start_opening(&mut r, P2);
+            decide(&mut r, P2, Keep);
+            regular(&mut r, P3, 1);
+            let bolt = held_card(&r, P3, "Lightning Bolt")?;
+            let land = held_card(&r, P3, "Mountain")?;
+            Some((r, bolt, land))
+        })
+        .expect("P3 redraws Bolt and Mountain");
+    for seat in [P0, P1, P3] {
+        decide(&mut runner, seat, Keep);
+    }
+    assert_eq!(runner.state().players[3].hand.len(), 7);
+    first_main(&mut runner, P2);
+    // CR 805.5a + CR 810.5: P3 uses their own cards and mana on team priority.
+    play_land(&mut runner, P3, mountain);
+    let finish = |mut r: GameRunner, casts| {
+        concede_as(&mut r, P2);
+        assert!(r.state().players[2].is_eliminated && r.state().players[3].is_eliminated);
+        assert_finished(&r, &[P0, P1], &[P2, P3], [0, 0, 0, casts], [0, 0, 0, 1]);
+    };
+    finish(GameRunner::from_state(runner.state().clone()), 0);
+    let cast = spell(&runner, bolt, CastPaymentMode::Auto);
+    apply(runner.state_mut(), P3, cast).expect("P3 casts");
+    let target = target_player(&runner, P3, bolt, P0);
+    apply(runner.state_mut(), P3, target).expect("target P0");
+    assert!(runner.state().objects[&mountain].tapped);
+    assert_eq!(runner.state().stack[0].controller, P3);
+    // CR 805.5b + CR 810.9: both teams pass and the damage lowers shared life.
+    assert_eq!(players::team_life_total(runner.state(), P0), 30);
+    play_until(&mut runner, "Bolt resolved", |r| r.state().stack.is_empty());
+    settled_stack(&runner);
+    assert_eq!(players::team_life_total(runner.state(), P0), 27);
+    finish(runner, 1);
+}
+
+#[test]
+fn stats_stolen_spell() {
+    let mut scenario = duel();
+    let bolt = in_hand(&mut scenario, P0, "Lightning Bolt");
+    let snatch = in_hand(&mut scenario, P1, "Aethersnatch");
+    let mut runner = scenario.build();
+    ready(&mut runner, P0, &[RED]);
+    runner.cast(bolt).target_player(P1).commit();
+    ready(&mut runner, P1, &[BLUE; 6]);
+    runner.cast(snatch).target_object(bolt).commit();
+    play_until(&mut runner, "P1 may change targets", |r| {
+        matches!(
+            r.state().waiting_for,
+            WaitingFor::OptionalEffectChoice { player: P1, .. }
+        )
+    });
+    runner
+        .act(GameAction::DecideOptionalEffect { accept: false })
+        .expect("leave target");
+    let state = runner.state();
+    assert!(matches!(state.waiting_for, WaitingFor::Priority { .. }));
+    assert_eq!(state.objects[&snatch].zone, Zone::Graveyard);
+    assert_eq!(state.stack.len(), 1);
+    assert_eq!(state.stack[0].id, bolt);
+    assert_eq!(
+        state.stack[0].ability().expect("Bolt").targets,
+        [TargetRef::Player(P1)]
+    );
+    assert_eq!(
+        (state.objects[&bolt].owner, state.objects[&bolt].controller),
+        (P0, P1)
+    );
+    finish_fork(&runner, [1, 1], [0; 2]);
+    runner.resolve_top();
+    settled_stack(&runner);
+    // CR 608.2n: the spell goes to its owner's graveyard, not its controller's.
+    assert_eq!(runner.life(P1), 17);
+    assert!(runner.state().players[0].graveyard.contains(&bolt));
+    finish_fork(&runner, [1, 1], [0; 2]);
+
+    let mut scenario = duel();
+    let fears = in_hand(&mut scenario, P0, "Worst Fears");
+    let bolt = in_hand(&mut scenario, P1, "Lightning Bolt");
+    let mut runner = scenario.build();
+    cast_at(&mut runner, P0, fears, &[BLACK; 8], TargetRef::Player(P1));
+    settled_stack(&runner);
+    assert_eq!(runner.state().objects[&fears].zone, Zone::Exile);
+    next_turn_of(&mut runner, P1);
+    // CR 724.5 + CR 724.6: P0 makes casting decisions, but P1 casts and can concede.
+    assert_eq!(runner.state().turn_decision_controller, Some(P0));
+    ready(&mut runner, P1, &[RED]);
+    let cast = spell(&runner, bolt, CastPaymentMode::Auto);
+    apply_interaction(runner.state_mut(), P0, P1, cast).expect("P0 directs P1");
+    let target = target_player(&runner, P1, bolt, P0);
+    apply_interaction(runner.state_mut(), P0, P1, target).expect("target P0");
+    assert_eq!(runner.state().stack[0].controller, P1);
+    assert_eq!(runner.state().spells_cast_this_game[&P1], 1);
+    assert_eq!(runner.life(P0), 20);
+    concede_as(&mut runner, P1);
+    assert_finished(&runner, &[P0], &[P0], [1, 1], [0; 2]);
+
+    let mut scenario = duel();
+    let vision = on_board(&mut scenario, P0, "Vision, Spectral Synthezoid");
+    let bolt = in_hand(&mut scenario, P0, "Lightning Bolt");
+    let bears = in_hand(&mut scenario, P0, "Grizzly Bears");
+    let mut runner = scenario.build();
+    assert!(runner.state().players[0].mana_pool.is_empty());
+    let free = |id| GameAction::CastSpellForFree {
+        object_id: id,
+        card_id: runner.state().objects[&id].card_id,
+        source_id: vision,
+        payment_mode: CastPaymentMode::Auto,
+    };
+    let (legal, illegal) = (free(bolt), free(bears));
+    let actions = engine::ai_support::legal_actions(runner.state());
+    assert!(actions.contains(&legal));
+    assert!(!actions.contains(&illegal));
+    runner.act(illegal).expect_err("Bears aren't eligible");
+    assert_eq!(runner.state().objects[&bears].zone, Zone::Hand);
+    finish_fork(&runner, [0; 2], [0; 2]);
+    runner.act(legal).expect("Vision grants Bolt");
+    let target = target_player(&runner, P0, bolt, P1);
+    runner.act(target).expect("target P1");
+    // CR 118.9a + CR 601.2i: casting without paying the mana cost is still casting.
+    assert!(runner
+        .state()
+        .hand_cast_free_permissions_used
+        .contains(&vision));
+    assert_eq!(runner.state().stack[0].id, bolt);
+    assert_eq!(runner.life(P1), 20);
+    runner.resolve_top();
+    settled_stack(&runner);
+    assert_eq!(runner.life(P1), 17);
+    finish_fork(&runner, [1, 0], [0; 2]);
+}
+
+#[test]
+fn stats_departed_caster() {
+    let format = FormatConfig::free_for_all();
+    format.validate_for_player_count(3).expect("three seats");
+    let mut scenario = card_game(format, 3);
+    let bolt = in_hand(&mut scenario, P1, "Lightning Bolt");
+    let mut runner = scenario.build();
+    ready(&mut runner, P1, &[RED]);
+    runner.cast(bolt).target_player(P2).commit();
+    assert_eq!(runner.state().stack[0].controller, P1);
+    assert_eq!(runner.state().spells_cast_this_game[&P1], 1);
+    // CR 800.4a: the owner's spell leaves before it resolves.
+    concede_as(&mut runner, P1);
+    assert!(runner.state().stack.is_empty());
+    assert_eq!(runner.state().objects[&bolt].zone, Zone::Exile);
+    assert_eq!(runner.life(P2), 20);
+    assert_eq!(
+        runner
+            .state()
+            .players
+            .iter()
+            .filter(|p| !p.is_eliminated)
+            .count(),
+        2
+    );
+    let mut runner = GameRunner::from_state(restore(save(runner.state())));
+    concede_as(&mut runner, P2);
+    assert_finished(&runner, &[P0], &[P0], [0, 1, 0], [0; 3]);
+
+    let mut scenario = duel();
+    let bolt = in_hand(&mut scenario, P0, "Lightning Bolt");
+    let mut runner = scenario.build();
+    cast_at(&mut runner, P0, bolt, &[RED], TargetRef::Player(P1));
+    settled_stack(&runner);
+    assert_eq!(runner.life(P1), 17);
+    next_turn_of(&mut runner, P1);
+    assert_eq!(runner.state().spells_cast_this_turn, 0);
+    assert_eq!(runner.state().spells_cast_this_game[&P0], 1);
+    finish_fork(&runner, [1, 0], [0; 2]);
+}
+
+#[test]
+fn stats_commander_cast() {
+    FormatConfig::commander()
+        .validate_for_player_count(3)
+        .expect("three seats");
+    let mut scenario = commander_game(["Swamp"; 3]);
+    let [gorex, ..] = [P0, P1, P2]
+        .map(|seat| commander_in_command_zone(&mut scenario, seat, "Gorex, the Tombshell"));
+    let mut runner = scenario.build();
+    assert!(runner
+        .state()
+        .players
+        .iter()
+        .all(|p| p.graveyard.is_empty()));
+    // CR 903.8: cast the commander from the command zone.
+    assert_eq!(runner.state().objects[&gorex].zone, Zone::Command);
+    ready(&mut runner, P0, &[BLACK; 8]);
+    runner.cast(gorex).decline_optional().resolve();
+    settled_stack(&runner);
+    let object = &runner.state().objects[&gorex];
+    assert_eq!(
+        (object.zone, object.cast_from_zone),
+        (Zone::Battlefield, Some(Zone::Command))
+    );
+    finish_fork(&runner, [1, 0, 0], [0; 3]);
+}
+
+fn offered_tap(runner: &GameRunner, land: ObjectId) -> GameAction {
+    let (_, _, grouped) = engine::ai_support::legal_actions_for_viewer(runner.state(), P0);
+    grouped[&land]
+        .iter()
+        .find(|a| matches!(a, GameAction::TapLandForMana { .. }))
+        .expect("tap offered")
+        .clone()
+}
+
+fn pending_payment(runner: &GameRunner, id: ObjectId) {
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::ManaPayment { player: P0, .. }
+    ));
+    assert_eq!(
+        runner
+            .state()
+            .pending_cast
+            .as_ref()
+            .expect("pending")
+            .object_id,
+        id
+    );
+}
+
+fn tap_for_bolt(runner: &mut GameRunner, bolt: ObjectId, land: ObjectId, inspect: bool) {
+    let cast = spell(runner, bolt, CastPaymentMode::Manual);
+    runner.act(cast).expect("start cast");
+    let target = target_player(runner, P0, bolt, P1);
+    if inspect {
+        finish_fork(runner, [0; 2], [0; 2]);
+    }
+    runner.act(target).expect("target P1");
+    pending_payment(runner, bolt);
+    if inspect {
+        finish_fork(runner, [0; 2], [0; 2]);
+    }
+    let tap = offered_tap(runner, land);
+    runner.act(tap).expect("tap Mountain");
+    pending_payment(runner, bolt);
+    // CR 601.2a + CR 601.2g: the proposed spell hasn't become cast yet.
+    assert_eq!(runner.state().stack.back().expect("proposal").id, bolt);
+    assert!(runner.state().objects[&land].tapped);
+    assert_eq!(runner.state().players[0].mana_pool.count_color(RED), 1);
+}
+
+fn cancel_bolt(runner: &mut GameRunner, bolt: ObjectId) {
+    runner.act(GameAction::CancelCast).expect("cancel");
+    settled_stack(runner);
+    assert_eq!(runner.state().objects[&bolt].zone, Zone::Hand);
+}
+
+#[test]
+fn stats_cancel_and_recast() {
+    let mut scenario = duel();
+    let bolt = in_hand(&mut scenario, P0, "Lightning Bolt");
+    let second = in_hand(&mut scenario, P0, "Lightning Bolt");
+    let mountain = on_board(&mut scenario, P0, "Mountain");
+    let another = on_board(&mut scenario, P0, "Mountain");
+    let mut runner = scenario.build();
+    tap_for_bolt(&mut runner, bolt, mountain, true);
+    finish_fork(&runner, [0; 2], [0; 2]);
+    let mut undo = GameRunner::from_state(runner.state().clone());
+    undo.act(GameAction::UntapLandForMana {
+        object_id: mountain,
+    })
+    .expect("undo mana");
+    pending_payment(&undo, bolt);
+    assert!(!undo.state().objects[&mountain].tapped);
+    assert!(undo.state().players[0].mana_pool.is_empty());
+    finish_fork(&undo, [0; 2], [0; 2]);
+    cancel_bolt(&mut runner, bolt);
+    finish_fork(&runner, [0; 2], [0; 2]);
+
+    tap_for_bolt(&mut runner, bolt, mountain, false);
+    runner
+        .act(GameAction::PassPriority)
+        .expect("confirm payment");
+    assert_eq!(runner.state().stack[0].id, bolt);
+    assert_eq!(runner.life(P1), 20);
+    finish_fork(&runner, [1, 0], [0; 2]);
+    runner.resolve_top();
+    settled_stack(&runner);
+    assert_eq!(runner.life(P1), 17);
+    finish_fork(&runner, [1, 0], [0; 2]);
+    tap_for_bolt(&mut runner, second, another, false);
+    cancel_bolt(&mut runner, second);
+    finish_fork(&runner, [1, 0], [0; 2]);
+
+    let mut runner = opening(2);
+    regular(&mut runner, P0, 1);
+    decide(&mut runner, P0, MulliganChoice::Keep);
+    bottom(&mut runner, P0, 1);
+    decide(&mut runner, P1, MulliganChoice::Keep);
+    first_main(&mut runner, P0);
+    let bolt = card_in_hand(runner.state_mut(), P0, "Lightning Bolt");
+    let land = held_card(&runner, P0, "Mountain").expect("Mountain");
+    play_land(&mut runner, P0, land);
+    tap_for_bolt(&mut runner, bolt, land, false);
+    let mut runner = GameRunner::from_state(restore(save(runner.state())));
+    pending_payment(&runner, bolt);
+    cancel_bolt(&mut runner, bolt);
+    finish_fork(&runner, [0; 2], [1, 0]);
+}
+
+#[test]
+fn stats_cancel_after_paid_exile() {
+    let mut scenario = duel();
+    let gorex = in_hand(&mut scenario, P0, "Gorex, the Tombshell");
+    let bears = scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, db());
+    let mut runner = scenario.build();
+    ready(&mut runner, P0, &[BLACK; 8]);
+    let cast = spell(&runner, gorex, CastPaymentMode::Manual);
+    runner.act(cast).expect("start Gorex");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::OptionalCostChoice { player: P0, .. }
+    ));
+    finish_fork(&runner, [0; 2], [0; 2]);
+    runner
+        .act(GameAction::DecideOptionalCost { index: 0 })
+        .expect("pay exile cost");
+    assert!(
+        matches!(&runner.state().waiting_for, WaitingFor::PayCost { player: P0, choices, .. }
+        if choices.as_slice() == [bears])
+    );
+    finish_fork(&runner, [0; 2], [0; 2]);
+    runner
+        .act(GameAction::SelectCards { cards: vec![bears] })
+        .expect("exile Bears");
+    pending_payment(&runner, gorex);
+    assert_eq!(runner.state().objects[&bears].zone, Zone::Exile);
+    assert!(!runner.state().players[0].graveyard.contains(&bears));
+    assert_eq!(runner.state().players[0].mana_pool.count_color(BLACK), 8);
+    assert!(runner.state().spells_cast_this_game.is_empty());
+    finish_fork(&runner, [0; 2], [0; 2]);
+    let mut cancelled = GameRunner::from_state(runner.state().clone());
+    cancelled.act(GameAction::CancelCast).expect("cancel");
+    settled_stack(&cancelled);
+    assert!(cancelled.state().players[0].graveyard.contains(&bears));
+    assert!(!cancelled.state().exile.contains(&bears));
+    assert_eq!(cancelled.state().objects[&gorex].zone, Zone::Hand);
+    finish_fork(&cancelled, [0; 2], [0; 2]);
+    // CR 601.2f + CR 601.2i: the exile reduces the cost by two; paying the rest commits Gorex.
+    runner.act(GameAction::PassPriority).expect("pay six");
+    assert_eq!(runner.state().players[0].mana_pool.count_color(BLACK), 2);
+    assert_eq!(runner.state().objects[&bears].zone, Zone::Exile);
+    assert_eq!(runner.state().stack[0].id, gorex);
+    assert_eq!(runner.state().spells_cast_this_game[&P0], 1);
+    runner.resolve_top();
+    settled_stack(&runner);
+    assert_eq!(runner.state().objects[&gorex].zone, Zone::Battlefield);
+    finish_fork(&runner, [1, 0], [0; 2]);
+}
+
+#[test]
+fn stats_match_mulligans_reset() {
+    let format = FormatConfig::free_for_all();
+    format.validate_for_player_count(2).expect("duel");
+    let mut runner = best_of_three(GameScenario::new_with_format(format, 2, 42));
+    start_opening(&mut runner, P0);
+    regular(&mut runner, P0, 1);
+    decide(&mut runner, P0, MulliganChoice::Keep);
+    bottom(&mut runner, P0, 1);
+    decide(&mut runner, P1, MulliganChoice::Keep);
+    settled_stack(&runner);
+    concede_as(&mut runner, P1);
+    assert_eq!(runner.state().match_phase, MatchPhase::BetweenGames);
+    let first = only_result(&runner);
+    assert_stats(&first, &[P0], [0; 2], [1, 0]);
+    start_the_next_game(&mut runner);
+    assert_eq!(runner.state().current_starting_player, P1);
+    for seat in [P1, P0] {
+        decide(&mut runner, seat, MulliganChoice::Keep);
+    }
+    settled_stack(&runner);
+    concede_as(&mut runner, P1);
+    assert_over(&runner, false);
+    assert_eq!(finished(runner.state()), [(1, vec![P0]), (2, vec![P0])]);
+    let history = record(runner.state());
+    assert_eq!(history.finished[0], first);
+    assert_stats(&history.finished[1], &[P1], [0; 2], [0; 2]);
+}
+
+#[test]
+fn stats_draws() {
+    let mut scenario = duel();
+    let quake = in_hand(&mut scenario, P0, "Earthquake");
+    let mut runner = scenario.build();
+    set_life(&mut runner, &[P0, P1], 1);
+    cast_earthquake(&mut runner, P0, quake);
+    // CR 104.4a: both players lose simultaneously.
+    assert_eq!((runner.life(P0), runner.life(P1)), (0, 0));
+    assert_finished(&runner, &[], &[P0], [1, 0], [0; 2]);
+
+    let format = FormatConfig::free_for_all();
+    format.validate_for_player_count(2).expect("duel");
+    let mut scenario = GameScenario::new_with_format(format, 2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let pact = in_hand(&mut scenario, P0, "Tainted Pact");
+    let mut runner = scenario.build();
+    ready(&mut runner, P0, &[BLACK; 2]);
+    runner.cast(pact).commit();
+    assert_eq!(runner.state().stack[0].id, pact);
+    assert!(runner.state().library_of(P0).is_empty());
+    // CR 104.4b: Pact can neither put a card in hand nor exile two namesakes.
+    play_until(&mut runner, "Pact draw", |r| {
+        matches!(r.state().waiting_for, WaitingFor::GameOver { .. })
+    });
+    assert!(runner.state().players.iter().all(|p| !p.is_eliminated));
+    assert_finished(&runner, &[], &[P0], [1, 0], [0; 2]);
+
+    let mut scenario = duel();
+    on_board(&mut scenario, P0, "Toph, the First Metalbender");
+    let sun = on_board(&mut scenario, P0, "Caged Sun");
+    let forest = on_board(&mut scenario, P0, "Forest");
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.loop_detection = LoopDetectionMode::Interactive;
+    state
+        .objects
+        .get_mut(&sun)
+        .expect("Sun")
+        .chosen_attributes
+        .push(engine::types::ability::ChosenAttribute::Color(
+            ManaColor::Green,
+        ));
+    state.layers_dirty.mark_full();
+    // CR 605.4a: the Sun's mana ability triggers itself without using the stack.
+    let tap = offered_tap(&runner, forest);
+    runner.act(tap).expect("tap Forest");
+    assert!(runner.state().players[0].mana_pool.count_color(GREEN) > 0);
+    assert_finished(&runner, &[], &[P0], [0; 2], [0; 2]);
+}
+
+#[test]
+fn stats_private_until_finish() {
+    use engine::types::display_only::rules_projection;
+
+    let mut runner = opening(3);
+    regular(&mut runner, P0, 1);
+    for seat in [P0, P1, P2] {
+        decide(&mut runner, seat, MulliganChoice::Keep);
+    }
+    first_main(&mut runner, P0);
+    concede_as(&mut runner, P2);
+    let viewers = [Some(P0), Some(P1), Some(P2), None];
+    let wire = |state: &GameState, viewer| {
+        let wire = serde_json::to_value(ClientGameStateRef::wrap(state, viewer)).expect("wire");
+        let text = wire.to_string();
+        for key in ["damage_tally", "running_stats", "loss_notes"] {
+            assert!(!text.contains(&format!("\"{key}\"")));
+        }
+        for key in ["game_record", "spell_cast_reversal", "activation_reversal"] {
+            assert!(wire["state"][key].is_null());
+        }
+        wire
+    };
+    let live = |state: &GameState| {
+        assert_eq!(state.match_phase, MatchPhase::InGame);
+        let saved = save(state);
+        assert_eq!(
+            saved["state"]["damage_tally"]["running_stats"]["mulligans"]["0"],
+            1
+        );
+        let mut bare = state.clone();
+        bare.damage_tally = restore(without_history(saved, false)).damage_tally;
+        assert_ne!(state.damage_tally.get(), bare.damage_tally.get());
+        assert_eq!(counted(state), counted(&bare));
+        assert_eq!(state, &bare);
+        assert!(repetition_states_equal(state, &bare));
+        let projection = rules_projection(state).expect("projection");
+        assert_eq!(
+            projection,
+            rules_projection(&bare).expect("bare projection")
+        );
+        let mut changed = state.clone();
+        changed.players[1].life -= 1;
+        assert_ne!(state, &changed);
+        assert!(!repetition_states_equal(state, &changed));
+        assert_ne!(
+            projection,
+            rules_projection(&changed).expect("changed projection")
+        );
+        for viewer in viewers {
+            let public = wire(state, viewer);
+            assert_eq!(public, wire(&bare, viewer));
+            assert_eq!(
+                public["state"]["spells_cast_this_game"],
+                serde_json::json!(state.spells_cast_this_game)
+            );
+            assert!(!public.to_string().contains("\"stats\""));
+            assert!(public["state"].get("game_record").is_none());
+            let record = &public["derived"]["game_record"];
+            assert_eq!(record["finished"], serde_json::json!([]));
+            let left = &record["departures"][0]["players"][0];
+            assert_eq!(left["player"], 2);
+            assert_eq!(left["reasons"], serde_json::json!(["Conceded"]));
+            assert_eq!(public["state"]["players"][1]["life"], state.players[1].life);
+            assert_eq!(
+                wire(&changed, viewer)["state"]["players"][1]["life"],
+                changed.players[1].life
+            );
+        }
+    };
+    live(runner.state());
+    let bolt = card_in_hand(runner.state_mut(), P0, "Lightning Bolt");
+    cast_at(&mut runner, P0, bolt, &[RED], TargetRef::Player(P1));
+    settled_stack(&runner);
+    assert_eq!(runner.life(P1), 17);
+    assert_eq!(counted(runner.state()), [(P0, "Lightning Bolt", 3)]);
+    assert_eq!(runner.state().spells_cast_this_game[&P0], 1);
+    live(runner.state());
+    set_life(&mut runner, &[P1], 1);
+    let quake = card_in_hand(runner.state_mut(), P0, "Earthquake");
+    cast_earthquake(&mut runner, P0, quake);
+    // CR 704.5a: only P1 loses to Earthquake.
+    assert_eq!((runner.life(P0), runner.life(P1)), (19, 0));
+    assert_eq!(
+        departed_player(runner.state(), P1).reasons,
+        BTreeSet::from([LossReason::LifeTotal])
+    );
+    let restored = restore(save(runner.state()));
+    for state in [runner.state(), &restored] {
+        assert_eq!(state.waiting_for, WaitingFor::GameOver { winner: Some(P0) });
+        let expected = record(state);
+        assert_eq!(expected.finished.len(), 1);
+        assert_eq!(expected.finished[0].winners, [P0]);
+        assert_stats(&expected.finished[0], &[P0], [2, 0, 0], [1, 0, 0]);
+        for viewer in viewers {
+            let filtered = match viewer {
+                Some(seat) => filter_state_for_viewer(state, seat),
+                None => filter_state_for_unseated_viewer(state),
+            };
+            let views = derive_filtered_views(state, &filtered, viewer);
+            assert_eq!(views.game_record.as_deref(), Some(&expected));
+            assert_eq!(
+                wire(state, viewer)["derived"]["game_record"]["finished"][0]["stats"],
+                serde_json::json!(expected.finished[0].stats)
+            );
+        }
+    }
 }
 
 // The card with the most damage.
@@ -519,7 +1904,9 @@ fn card_game(format: FormatConfig, seats: u8) -> GameScenario {
 }
 
 fn duel() -> GameScenario {
-    card_game(FormatConfig::free_for_all(), 2)
+    let format = FormatConfig::free_for_all();
+    format.validate_for_player_count(2).expect("duel");
+    card_game(format, 2)
 }
 
 fn in_hand(scenario: &mut GameScenario, player: PlayerId, name: &str) -> ObjectId {
@@ -1174,7 +2561,10 @@ fn a_twincast_bolt_hits_first_without_the_originals_printing() {
     runner.cast(twincast).target_object(bolt).commit();
     runner.pass_both_players();
     assert!(
-        matches!(runner.state().waiting_for, WaitingFor::CopyRetarget { .. }),
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::CopyRetarget { player: P0, .. }
+        ),
         "reach guard: Twincast asks for the copy's targets, got {:?}",
         runner.state().waiting_for
     );
@@ -1192,7 +2582,35 @@ fn a_twincast_bolt_hits_first_without_the_originals_printing() {
     runner.resolve_top();
     assert_eq!(runner.life(P1), 14, "reach guard: the original hit");
     assert_eq!(counted(runner.state()), [(P0, "Lightning Bolt", 6)]);
+    settled_stack(&runner);
+    // CR 707.10: Twincast is cast, the Bolt copy isn't.
+    finish_fork(&runner, [2, 0], [0, 0]);
     assert_eq!(published(runner), both_rows("Lightning Bolt", 6, None));
+
+    let mut scenario = duel();
+    let bolt = in_hand(&mut scenario, P0, "Lightning Bolt");
+    let twincast = in_hand(&mut scenario, P1, "Twincast");
+    let mut runner = scenario.build();
+    ready(&mut runner, P0, &[RED]);
+    runner.cast(bolt).target_player(P1).commit();
+    ready(&mut runner, P1, &[BLUE, BLUE]);
+    runner.cast(twincast).target_object(bolt).commit();
+    play_until(&mut runner, "P1 retargets", |r| {
+        matches!(
+            r.state().waiting_for,
+            WaitingFor::CopyRetarget { player: P1, .. }
+        )
+    });
+    runner.act(GameAction::KeepAllCopyTargets).expect("keep P1");
+    assert_eq!(runner.state().stack.len(), 2);
+    assert_eq!(runner.state().stack[1].controller, P1);
+    assert_eq!(runner.state().stack[0].controller, P0);
+    runner.resolve_top();
+    assert_eq!(runner.life(P1), 17);
+    runner.resolve_top();
+    assert_eq!(runner.life(P1), 14);
+    settled_stack(&runner);
+    finish_fork(&runner, [1, 1], [0, 0]);
 }
 
 /// CR 707.10: the printing is that of a card, so only a card that shows its own face has one in
@@ -2411,7 +3829,10 @@ fn the_next_game_of_a_match_counts_from_nothing() {
 /// read as one in which nobody dealt damage.
 #[test]
 fn a_finished_game_of_an_older_save_says_it_was_not_counted() {
-    let mut scenario = duel();
+    let format = FormatConfig::free_for_all();
+    format.validate_for_player_count(2).expect("duel");
+    let mut scenario = GameScenario::new_with_format(format, 2, 42);
+    scenario.at_phase(Phase::PreCombatMain);
     let bolt = in_hand(&mut scenario, P0, "Lightning Bolt");
     let mut runner = best_of_three(scenario);
     cast_at(&mut runner, P0, bolt, &[RED], TargetRef::Player(P1));
@@ -2424,31 +3845,61 @@ fn a_finished_game_of_an_older_save_says_it_was_not_counted() {
     let game_one = state["game_record"]["finished"][0]
         .as_object_mut()
         .expect("game one");
-    for key in ["top_cards", "headline_card", "damage_partial"] {
+    for key in ["top_cards", "headline_card", "damage_partial", "stats"] {
         game_one
             .remove(key)
             .expect("a key an older version did not write");
     }
+    let mut no_stats = saved.clone();
+    no_stats["state"]["game_record"]["finished"][0]
+        .as_object_mut()
+        .expect("game")
+        .remove("stats")
+        .expect("stats");
+    let mut no_tally = saved.clone();
+    no_tally["state"]
+        .as_object_mut()
+        .expect("state")
+        .remove("damage_tally")
+        .expect("tally");
 
-    for (saved, cards, count) in [
-        (
-            saved,
-            vec![(P0, "Lightning Bolt", 3)],
-            DamageCount::Complete,
-        ),
-        (older, vec![], DamageCount::Partial),
+    for (saved, missing_stats, missing_tally) in [
+        (saved, false, false),
+        (older, true, true),
+        (no_stats, true, false),
+        (no_tally, false, true),
     ] {
         let mut runner = GameRunner::from_state(restore(saved));
-        concede(&mut runner, P0);
-        let record = record(runner.state());
-        let [game_one, game_two] = &record.finished[..] else {
-            panic!("two finished games: {record:?}");
+        concede_as(&mut runner, P0);
+        assert_eq!(runner.state().match_phase, MatchPhase::BetweenGames);
+        assert_eq!(finished(runner.state()), [(1, vec![P0]), (2, vec![P1])]);
+        let history = record(runner.state());
+        let [game_one, game_two] = &history.finished[..] else {
+            panic!("two finished games: {history:?}");
         };
-        assert_eq!(rows(&game_one.top_cards), cards);
-        assert_eq!(
-            (game_one.damage_count, game_two.damage_count),
-            (count, count)
-        );
+        let resaved = save(runner.state());
+        if missing_stats {
+            assert!(game_one.stats.is_none());
+            assert!(resaved["state"]["game_record"]["finished"][0]
+                .get("stats")
+                .is_none());
+        } else {
+            assert_stats(game_one, &[P0], [1, 0], [0, 0]);
+        }
+        if missing_tally {
+            assert_partial_stats(game_two, [0, 0]);
+        } else {
+            assert_stats(game_two, &[P1], [0, 0], [0, 0]);
+        }
+        let missing_damage = missing_stats && missing_tally;
+        assert_eq!(game_one.damage_count, DamageCount::from(missing_damage));
+        assert_eq!(game_two.damage_count, DamageCount::from(missing_tally));
+        if missing_damage {
+            assert!(game_one.top_cards.is_empty());
+        } else {
+            assert_eq!(rows(&game_one.top_cards), [(P0, "Lightning Bolt", 3)]);
+        }
+        assert_eq!(record(&restore(resaved)).finished, history.finished);
     }
 }
 
@@ -3439,11 +4890,13 @@ fn settled(state: &GameState) -> GameState {
 /// Neither a concession in the sideboarding window nor a match forfeit adds one.
 #[test]
 fn a_match_keeps_the_record_of_its_finished_games() {
-    let mut scenario = GameScenario::new_n_player(2, 42);
+    let format = FormatConfig::free_for_all();
+    format.validate_for_player_count(2).expect("duel");
+    let mut scenario = GameScenario::new_with_format(format, 2, 42);
     scenario.at_phase(Phase::PreCombatMain);
     scenario.with_life(P1, 3);
     scenario.with_mana_pool(P0, mana_pool(ManaType::Red, 1));
-    let bolt = scenario.add_bolt_to_hand(P0);
+    let bolt = in_hand(&mut scenario, P0, "Lightning Bolt");
     let mut runner = best_of_three(scenario);
     assert!(
         forfeited(runner.state()).game_record.is_none(),
@@ -3458,9 +4911,11 @@ fn a_match_keeps_the_record_of_its_finished_games() {
     assert_eq!(shown(state), Some(0));
     let game_one = record(state);
     assert_eq!(game_one.departures.len(), 1);
+    assert_stats(&game_one.finished[0], &[P0], [1, 0], [0, 0]);
     assert_eq!(departed(&game_one.departures[0]), [(P1, Some(2), false)]);
     for decided in [forfeited(state), settled(state)] {
         assert_eq!(finished(&decided), std::slice::from_ref(&first));
+        assert_eq!(record(&decided).finished, game_one.finished);
         assert_eq!(shown(&decided), None, "game one did not decide the match");
     }
 
@@ -3480,6 +4935,7 @@ fn a_match_keeps_the_record_of_its_finished_games() {
     assert_eq!(shown(state), None, "game two is being played");
     for decided in [forfeited(state), settled(state)] {
         assert_eq!(finished(&decided), std::slice::from_ref(&first));
+        assert_eq!(record(&decided).finished, game_one.finished);
         assert_eq!(shown(&decided), None, "game one did not decide the match");
     }
 
@@ -5560,6 +7016,8 @@ fn a_borrowed_deflecting_palm_names_nobody() {
     assert_eq!(left.reasons, BTreeSet::from([LossReason::LifeTotal]));
     assert_eq!(left.life, Some(0));
     assert_eq!(final_blow(state, P1), None);
+    concede_as(&mut runner, P2);
+    assert_finished(&runner, &[P0], &[P0], [2, 0, 0], [0; 3]);
 }
 
 /// Conceding at 1 life after the hit has been checked, losing by drawing from an empty library
@@ -7098,42 +8556,65 @@ fn a_takeback_over_a_hit_leaves_no_note_of_it() {
         RewindTarget, TakebackLedger, TakebackOutcome, TakebackResolution,
     };
 
-    let (mut runner, helix, bolt, _) = helix_board();
-    let before_hit = runner.state().clone();
-    let mut ledger = TakebackLedger::new(before_hit.game_number);
-    ledger.record_point(P0, before_hit.clone());
-    play_helix_to_gain_choice(&mut runner, helix);
-    assert_ne!(
-        runner.state().loss_notes.get(),
-        before_hit.loss_notes.get(),
-        "reach guard: the hit is noted"
-    );
+    for baseline in [0, 1] {
+        let (mut runner, helix, bolt, remedy) = helix_board();
+        if baseline == 1 {
+            let shock = card_in_hand(runner.state_mut(), P0, "Shock");
+            cast_at(&mut runner, P0, shock, &[RED], TargetRef::Player(P2));
+            assert_eq!(runner.life(P2), 1);
+            settled_stack(&runner);
+        }
+        let before_hit = runner.state().clone();
+        let mut ledger = TakebackLedger::new(before_hit.game_number);
+        ledger.record_point(P0, before_hit.clone());
+        play_helix_to_gain_choice(&mut runner, helix);
+        assert_eq!(runner.state().spells_cast_this_game[&P0], baseline + 1);
+        // CR 616.1: P0 orders the two replacements for the life gain.
+        assert!(matches!(
+            &runner.state().waiting_for,
+            WaitingFor::ReplacementChoice { player: P0, candidates, .. }
+                if candidates.len() == 2 && candidates.iter().any(|c| c.source_id == remedy)
+                    && candidates.iter().any(|c| c.source_name == "Boon Reflection")
+        ));
+        assert_ne!(
+            runner.state().loss_notes.get(),
+            before_hit.loss_notes.get(),
+            "reach guard: the hit is noted"
+        );
 
-    let outcome = ledger.request(runner.state_mut(), P0, RewindTarget::LastAction, &[]);
-    assert_eq!(outcome, Ok(TakebackOutcome::Pending));
-    let outcome = ledger.respond(runner.state_mut(), P1, true, &[]);
-    assert_eq!(outcome, Ok(TakebackOutcome::Pending));
-    let outcome = ledger.respond(runner.state_mut(), P2, true, &[]);
-    assert_eq!(
-        outcome,
-        Ok(TakebackOutcome::Resolved(TakebackResolution::Approved))
-    );
-    let state = runner.state();
-    assert_eq!(state.players[1].life, 3, "the Helix is taken back");
-    assert_eq!(state.objects[&helix].zone, Zone::Hand);
-    assert_eq!(state.loss_notes.get(), before_hit.loss_notes.get());
+        let outcome = ledger.request(runner.state_mut(), P0, RewindTarget::LastAction, &[]);
+        assert_eq!(outcome, Ok(TakebackOutcome::Pending));
+        let outcome = ledger.respond(runner.state_mut(), P1, true, &[]);
+        assert_eq!(outcome, Ok(TakebackOutcome::Pending));
+        let outcome = ledger.respond(runner.state_mut(), P2, true, &[]);
+        assert_eq!(
+            outcome,
+            Ok(TakebackOutcome::Resolved(TakebackResolution::Approved))
+        );
+        let state = runner.state();
+        assert_eq!(state.players[1].life, 3, "the Helix is taken back");
+        assert_eq!(state.objects[&helix].zone, Zone::Hand);
+        assert_eq!(state.loss_notes.get(), before_hit.loss_notes.get());
+        assert_eq!(
+            state.spells_cast_this_game.get(&P0).copied().unwrap_or(0),
+            baseline
+        );
+        finish_fork(&runner, [baseline, 0, 0], [0; 3]);
 
-    cast_at(&mut runner, P0, bolt, &[RED], TargetRef::Player(P1));
-    let state = runner.state();
-    let left = departed_player(state, P1);
-    assert_eq!(left.reasons, BTreeSet::from([LossReason::LifeTotal]));
-    assert_eq!(left.life, Some(0));
-    assert!(hit_amounts(state, helix, P1).is_empty());
-    assert_eq!(hit_amounts(state, bolt, P1), [3]);
-    assert_eq!(
-        final_blow(state, P1),
-        blow("Lightning Bolt", P0, BlowCause::Damage, 3, Some(P1))
-    );
+        cast_at(&mut runner, P0, bolt, &[RED], TargetRef::Player(P1));
+        let state = runner.state();
+        let left = departed_player(state, P1);
+        assert_eq!(left.reasons, BTreeSet::from([LossReason::LifeTotal]));
+        assert_eq!(left.life, Some(0));
+        assert!(hit_amounts(state, helix, P1).is_empty());
+        assert_eq!(hit_amounts(state, bolt, P1), [3]);
+        assert_eq!(
+            final_blow(state, P1),
+            blow("Lightning Bolt", P0, BlowCause::Damage, 3, Some(P1))
+        );
+        concede_as(&mut runner, P2);
+        assert_finished(&runner, &[P0], &[P0], [baseline + 1, 0, 0], [0; 3]);
+    }
 }
 
 /// A face-down Willbender and a Grizzly Bears attacking a player at 2 life in the same combat
@@ -7678,16 +9159,19 @@ fn card_in_hand(state: &mut GameState, player: PlayerId, name: &str) -> ObjectId
 /// no running notes and names its own Shock for its own 2 damage.
 #[test]
 fn the_next_game_starts_without_the_old_notes() {
-    let mut scenario = GameScenario::new_n_player(2, 42);
+    let format = FormatConfig::free_for_all();
+    format.validate_for_player_count(2).expect("duel");
+    let mut scenario = GameScenario::new_with_format(format, 2, 42);
     scenario.at_phase(Phase::PreCombatMain);
     scenario.with_life(P1, 3);
     scenario.with_mana_pool(P0, mana_pool(ManaType::Red, 1));
-    let bolt = scenario.add_bolt_to_hand(P0);
+    let bolt = in_hand(&mut scenario, P0, "Lightning Bolt");
     let mut runner = best_of_three(scenario);
     runner.cast(bolt).target_player(P1).resolve();
     let state = runner.state();
     assert_eq!(state.match_phase, MatchPhase::BetweenGames);
     let first = record(state);
+    assert_stats(&first.finished[0], &[P0], [1, 0], [0, 0]);
     let game_one_blow = first.finished[0].departures[0].players[0]
         .final_blow
         .as_ref()
@@ -7706,6 +9190,14 @@ fn the_next_game_starts_without_the_old_notes() {
     start_the_next_game(&mut runner);
     let state = runner.state();
     assert_eq!(state.match_phase, MatchPhase::InGame);
+    let check_carried = |state: &GameState| {
+        let wire = serde_json::to_value(ClientGameStateRef::wrap(state, None)).expect("wire");
+        assert_eq!(
+            wire["derived"]["game_record"]["finished"],
+            serde_json::json!(first.finished)
+        );
+    };
+    check_carried(state);
     assert!(
         state
             .loss_notes
@@ -7730,6 +9222,7 @@ fn the_next_game_starts_without_the_old_notes() {
         "reach guard: game two's first turn begins, got {:?}",
         runner.state().waiting_for
     );
+    check_carried(runner.state());
     let shock = card_in_hand(runner.state_mut(), P0, "Shock");
     assert_eq!(runner.state().objects[&shock].zone, Zone::Hand);
     set_life(&mut runner, &[P1], 2);
@@ -7745,6 +9238,10 @@ fn the_next_game_starts_without_the_old_notes() {
         blow("Shock", P0, BlowCause::Damage, 2, Some(P1))
     );
     let second = record(state);
+    assert_eq!(finished(state), [(1, vec![P0]), (2, vec![P0])]);
+    assert_eq!(second.finished[0], first.finished[0]);
+    assert_stats(&second.finished[1], &[P1], [1, 0], [0, 0]);
+    assert_eq!(record(&restore(save(state))), second);
     assert_eq!(
         second.finished[0].departures[0].players[0]
             .final_blow

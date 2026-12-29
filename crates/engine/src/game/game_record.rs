@@ -1,9 +1,11 @@
-//! The one writer of [`GameRecord`], [`DamageTally`] and [`LossNotes`]: departures and damage as
-//! they happen, and the result of each game as it ends.
+//! The one writer of [`GameRecord`], [`DamageTally`] and [`LossNotes`]: departures, mulligans
+//! and damage as they happen, and the result of each game as it ends.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+use smallvec::SmallVec;
 
 use super::effects::deal_damage::DamageContext;
 use super::game_object::GameObject;
@@ -16,8 +18,8 @@ use crate::types::display_only::DisplayOnly;
 use crate::types::events::LossReason;
 use crate::types::game_record::{
     BlowCause, DamageCount, DamageTally, DepartedPlayer, FinalBlow, FinishedGame, GameDeparture,
-    GameRecord, GameStanding, LethalCommander, LossNote, LossNotes, LossTotal, NotedSource,
-    SeenCommanderHit, ShownCard, TopCard, TotalBefore,
+    GameRecord, GameStanding, GameStats, LethalCommander, LossNote, LossNotes, LossTotal,
+    NotedSource, PlayerStats, SeenCommanderHit, ShownCard, TopCard, TotalBefore,
 };
 use crate::types::game_state::{
     DamageRecord, GameState, StackEntryKind, TriggerSourceContext, WaitingFor, ZoneChangeRecord,
@@ -659,6 +661,19 @@ fn game_is_running(state: &GameState) -> bool {
         && !matches!(state.waiting_for, WaitingFor::GameOver { .. })
 }
 
+/// CR 103.5 + CR 103.5b + CR 103.5c + CR 103.5d: count each player's regular
+/// mulligans, including a free first one, not actions taken instead.
+pub(super) fn record_mulligan(state: &mut GameState, player: PlayerId) {
+    if !game_is_running(state) {
+        return;
+    }
+    edit_tally(state, |tally| {
+        let stats = tally.running_stats.get_or_insert_default();
+        let counts = stats.mulligans.get_or_insert_default();
+        *Arc::make_mut(counts).entry(player).or_default() += 1;
+    });
+}
+
 /// CR 120.1 + CR 102.2 + CR 102.3: count damage dealt to an opponent of the player who
 /// controlled its source, under the name every player could see. A source that not everyone
 /// could see is left out, and nothing says so.
@@ -944,6 +959,44 @@ fn best<'a>(rows: impl Iterator<Item = &'a TopCard>) -> Option<&'a TopCard> {
     rows.reduce(|best, row| if row.damage > best.damage { row } else { best })
 }
 
+fn finish_stats(state: &GameState, seats: &[PlayerId]) -> GameStats {
+    let tally = state.damage_tally.get().as_deref();
+    let history = tally.and_then(|tally| tally.running_stats.as_ref());
+    let from_start = history.is_some_and(|stats| stats.from_start);
+    let mulligans = history.and_then(|stats| stats.mulligans.as_deref());
+    // CR 103.1 + CR 103.1a: the chosen starting player or team, not the chooser.
+    let first = if from_start {
+        derived_views::determined_starting_player(state)
+            .map(|starter| topology::team_id(state, starter))
+    } else {
+        None
+    };
+    let mut players = SmallVec::new();
+    for &player in seats {
+        players.push(PlayerStats {
+            player,
+            went_first: first.map(|side| side == topology::team_id(state, player)),
+            // CR 601.2i + CR 707.10 + CR 707.12: the ledger counts committed casts,
+            // including cast copies but not spells copied directly onto the stack.
+            spells_cast: from_start.then(|| {
+                state
+                    .spells_cast_this_game
+                    .get(&player)
+                    .copied()
+                    .unwrap_or(0)
+            }),
+            mulligans: mulligans
+                .and_then(|counts| counts.get(&player))
+                .copied()
+                .unwrap_or(0),
+        });
+    }
+    GameStats {
+        partial: !from_start || tally.is_some_and(|tally| tally.count == DamageCount::Partial),
+        players,
+    }
+}
+
 /// CR 104.1: freeze the result of the game that just ended, before the match moves on.
 /// `winner` is the deciding winner `elimination::end_game` records.
 pub(super) fn record_result(state: &mut GameState, winner: Option<PlayerId>) {
@@ -976,6 +1029,7 @@ pub(super) fn record_result(state: &mut GameState, winner: Option<PlayerId>) {
             .collect(),
         headline_card: best(rows.iter().filter(|row| winners.contains(&row.player))).cloned(),
         damage_count: tally.map_or(DamageCount::Partial, |tally| tally.count),
+        stats: Some(finish_stats(state, &seats)),
         standings: standings(state, &winners, &departures),
         winners,
         turn: recorded_turn(state),
@@ -1636,17 +1690,260 @@ mod tests {
         assert!(rows(state).is_empty(), "{:?}", rows(state));
     }
 
+    #[test]
+    fn stats_simulated_hit_shares_redraws() {
+        use crate::game::engine::{
+            apply, apply_as_current_for_simulation, start_game_with_starting_player,
+        };
+        use crate::types::actions::MulliganChoice;
+        use crate::types::game_state::{
+            MulliganDecisionPhase, PendingMulliganAction, PriorityPassingMode,
+        };
+
+        let db = shared_card_db();
+        let format = FormatConfig::free_for_all();
+        format.validate_for_player_count(2).expect("duel");
+        let redraw = GameAction::MulliganDecision {
+            choice: MulliganChoice::Mulligan,
+        };
+        let (mut runner, bolt) = (0..512)
+            .find_map(|seed| {
+                let mut scenario = GameScenario::new_with_format(format.clone(), 2, seed);
+                for index in 0..60 {
+                    let card = if index < 4 {
+                        "Lightning Bolt"
+                    } else {
+                        "Mountain"
+                    };
+                    scenario.add_real_card(P0, card, Zone::Library, db);
+                    scenario.add_real_card(P1, "Mountain", Zone::Library, db);
+                }
+                let mut runner = scenario.build();
+                start_game_with_starting_player(runner.state_mut(), P0);
+                let mode = GameAction::pick_priority_passing_mode(
+                    runner.state(),
+                    P0,
+                    PriorityPassingMode::FullControl,
+                );
+                apply(runner.state_mut(), P0, mode).expect("full control");
+                let old = runner.state().players[0].hand.clone();
+                apply(runner.state_mut(), P0, redraw.clone()).expect("redraw");
+                let state = runner.state();
+                assert_ne!(state.players[0].hand, old);
+                let bolt = state.players[0]
+                    .hand
+                    .iter()
+                    .copied()
+                    .find(|id| state.objects[id].name == "Lightning Bolt")?;
+                Some((runner, bolt))
+            })
+            .expect("redrawn Bolt");
+        let mut pregame = runner.state().clone();
+        let keep = GameAction::MulliganDecision {
+            choice: MulliganChoice::Keep,
+        };
+        apply(runner.state_mut(), P0, keep.clone()).expect("keep");
+        assert!(
+            matches!(&runner.state().waiting_for, WaitingFor::MulliganDecision { pending, .. }
+            if pending.iter().any(|entry| entry.player == P0 && entry.phase ==
+                MulliganDecisionPhase::BottomCards { count: 1, then: PendingMulliganAction::Keep }))
+        );
+        let mountains: Vec<_> = runner.state().players[0]
+            .hand
+            .iter()
+            .copied()
+            .filter(|id| runner.state().objects[id].name == "Mountain")
+            .take(2)
+            .collect();
+        apply(
+            runner.state_mut(),
+            P0,
+            GameAction::SelectCards {
+                cards: vec![mountains[0]],
+            },
+        )
+        .expect("bottom");
+        apply(runner.state_mut(), P1, keep).expect("keep");
+        for _ in 0..20 {
+            if runner.state().phase == Phase::PreCombatMain {
+                break;
+            }
+            runner.pass_holding_team().expect("pass");
+        }
+        assert_eq!(runner.state().phase, Phase::PreCombatMain);
+        assert_eq!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player: P0 }
+        );
+        let object_id = mountains[1];
+        let card_id = runner.state().objects[&object_id].card_id;
+        runner
+            .act(GameAction::PlayLand { object_id, card_id })
+            .expect("Mountain");
+        runner.cast(bolt).target_player(P1).commit();
+        let source = runner.state();
+        assert_eq!(source.stack[0].id, bolt);
+        let mut simulated = source.clone();
+        fn tally(state: &GameState) -> &Arc<DamageTally> {
+            state.damage_tally.get().as_ref().expect("tally")
+        }
+        fn counts(state: &GameState) -> &Arc<BTreeMap<PlayerId, u32>> {
+            tally(state)
+                .running_stats
+                .as_ref()
+                .expect("history")
+                .mulligans
+                .as_ref()
+                .expect("mulligans")
+        }
+        assert!(Arc::ptr_eq(tally(source), tally(&simulated)));
+        for _ in 0..4 {
+            if simulated.stack.is_empty() {
+                break;
+            }
+            apply_as_current_for_simulation(&mut simulated, GameAction::PassPriority)
+                .expect("pass");
+        }
+        assert!(simulated.stack.is_empty());
+        assert!(matches!(simulated.waiting_for, WaitingFor::Priority { .. }));
+        // CR 120.3a: only the simulated player lost life to Bolt.
+        assert_eq!(simulated.players[1].life, 17);
+        assert_eq!(rows(&simulated), [(P0, "Lightning Bolt", 3)]);
+        assert_eq!(source.players[1].life, 20);
+        assert!(rows(source).is_empty());
+        assert_eq!(source.stack[0].id, bolt);
+        assert!(!Arc::ptr_eq(tally(source), tally(&simulated)));
+        assert!(Arc::ptr_eq(counts(source), counts(&simulated)));
+        assert_eq!((counts(source)[&P0], counts(&simulated)[&P0]), (1, 1));
+        assert!(Arc::ptr_eq(counts(source), counts(&pregame)));
+        apply(&mut pregame, P0, redraw).expect("second mulligan");
+        assert!(!Arc::ptr_eq(counts(source), counts(&pregame)));
+        assert_eq!((counts(source)[&P0], counts(&pregame)[&P0]), (1, 2));
+    }
+
+    #[test]
+    fn stats_terminal_rows_stay_inline() {
+        use crate::game::engine::{
+            apply, apply_as_current_for_simulation, start_game_with_starting_player,
+        };
+        use crate::types::actions::MulliganChoice;
+
+        let check = |state: &GameState, seats: u8, spells: u32| {
+            assert_eq!(state.waiting_for, WaitingFor::GameOver { winner: Some(P0) });
+            let games = &recorded(state).finished;
+            assert_eq!(games.len(), 1);
+            assert_eq!(games[0].winners, [P0]);
+            let stats = games[0].stats.as_ref().expect("statistics");
+            assert!(!stats.players.spilled());
+            let expected: Vec<_> = (0..seats).map(|id| {
+                let casts = if id == 0 { spells } else { 0 };
+                assert_eq!(stats.players[usize::from(id)], PlayerStats {
+                    player: PlayerId(id), went_first: Some(id == 0), spells_cast: Some(casts), mulligans: 0
+                });
+                serde_json::json!({"player":id,"went_first":id == 0,"spells_cast":casts,"mulligans":0})
+            }).collect();
+            assert_eq!(
+                serde_json::to_value(stats).expect("wire"),
+                serde_json::json!({"partial":false,"players":expected})
+            );
+        };
+        let db = shared_card_db();
+        let format = FormatConfig::free_for_all();
+        format.validate_for_player_count(2).expect("duel");
+        let mut scenario = GameScenario::new_with_format(format, 2, 42);
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.with_life(P1, 3);
+        scenario.with_mana_pool(
+            P0,
+            vec![ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![])],
+        );
+        let bolt = scenario.add_real_card(P0, "Lightning Bolt", Zone::Hand, db);
+        let mut runner = scenario.build();
+        runner.cast(bolt).target_player(P1).commit();
+        assert_eq!(runner.state().stack[0].id, bolt);
+        let mut simulated = runner.state().clone();
+        for _ in 0..4 {
+            if matches!(simulated.waiting_for, WaitingFor::GameOver { .. }) {
+                break;
+            }
+            apply_as_current_for_simulation(&mut simulated, GameAction::PassPriority)
+                .expect("simulation");
+        }
+        runner.resolve_top();
+        // CR 704.5a: lethal damage ends both games.
+        for state in [&simulated, runner.state()] {
+            assert_eq!(state.players[1].life, 0);
+            check(state, 2, 1);
+        }
+
+        // CR 903.13f + CR 903.13g: a sixty-card Commander Draft deck including the commander.
+        let format = FormatConfig::commander_draft();
+        format.validate_for_player_count(8).expect("eight seats");
+        let mut scenario = GameScenario::new_with_format(format, 8, 42);
+        for player in (0..8).map(PlayerId) {
+            let gorex = scenario.add_real_card(player, "Gorex, the Tombshell", Zone::Hand, db);
+            scenario.with_commander(gorex);
+            for _ in 0..59 {
+                scenario.add_real_card(player, "Swamp", Zone::Library, db);
+            }
+        }
+        let mut runner = scenario.build();
+        start_game_with_starting_player(runner.state_mut(), P0);
+        let mode = GameAction::pick_priority_passing_mode(
+            runner.state(),
+            P0,
+            crate::types::game_state::PriorityPassingMode::FullControl,
+        );
+        apply(runner.state_mut(), P0, mode).expect("full control");
+        for player in (0..8).map(PlayerId) {
+            let state = runner.state();
+            let seat = &state.players[usize::from(player.0)];
+            assert_eq!((seat.life, seat.hand.len()), (40, 7));
+            assert!(
+                matches!(&state.waiting_for, WaitingFor::MulliganDecision { pending, .. }
+                if pending.iter().any(|entry| entry.player == player))
+            );
+            apply(
+                runner.state_mut(),
+                player,
+                GameAction::MulliganDecision {
+                    choice: MulliganChoice::Keep,
+                },
+            )
+            .expect("keep");
+        }
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+        for player_id in (1..8).rev().map(PlayerId) {
+            apply(
+                runner.state_mut(),
+                player_id,
+                GameAction::Concede { player_id },
+            )
+            .expect("concede");
+        }
+        assert_eq!(recorded(runner.state()).departures.len(), 7);
+        check(runner.state(), 8, 0);
+    }
+
     /// A fresh tally writes no partial key; a partial one writes `"partial": true`.
     /// A tally without the key reads as complete.
     #[test]
     fn a_fresh_damage_tally_writes_no_partial_and_reads_as_complete() {
-        let fresh = serde_json::to_value(DamageTally::default()).expect("wire");
+        let fresh = serde_json::to_value(DamageTally::new_game()).expect("wire");
+        assert_eq!(
+            fresh["running_stats"],
+            serde_json::json!({"from_start": true})
+        );
         assert!(fresh.get("partial").is_none(), "{fresh}");
         let partial = DamageTally {
             count: DamageCount::Partial,
             ..DamageTally::default()
         };
         let wire = serde_json::to_value(partial).expect("wire");
+        assert!(wire.get("running_stats").is_none());
         assert_eq!(
             wire.get("partial"),
             Some(&serde_json::Value::Bool(true)),
@@ -1655,6 +1952,7 @@ mod tests {
         let read: DamageTally =
             serde_json::from_value(serde_json::json!({ "cards": [] })).expect("read");
         assert_eq!(read.count, DamageCount::Complete);
+        assert!(read.running_stats.is_none());
     }
 
     /// A result always writes `damage_partial` as a JSON boolean, and a result
@@ -1671,9 +1969,11 @@ mod tests {
             top_cards: vec![],
             headline_card: None,
             damage_count: count,
+            stats: None,
         };
         for (count, partial) in [(DamageCount::Complete, false), (DamageCount::Partial, true)] {
             let wire = serde_json::to_value(result(count)).expect("wire");
+            assert!(wire.get("stats").is_none());
             assert_eq!(
                 wire.get("damage_partial")
                     .and_then(serde_json::Value::as_bool),
@@ -1690,5 +1990,6 @@ mod tests {
         });
         let read: FinishedGame = serde_json::from_value(older).expect("read");
         assert_eq!(read.damage_count, DamageCount::Partial);
+        assert!(read.stats.is_none());
     }
 }

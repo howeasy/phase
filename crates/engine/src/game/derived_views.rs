@@ -6038,7 +6038,7 @@ fn declare_attackers_decision_bindings(state: &GameState) -> Vec<DecisionBinding
 /// determination. Turn 1 is established in the same step that assigns the
 /// starter (`engine::start_game_with_starting_player`,
 /// `engine::start_game_skip_mulligan`), so a state still on turn 0 has none.
-fn determined_starting_player(state: &GameState) -> Option<PlayerId> {
+pub(super) fn determined_starting_player(state: &GameState) -> Option<PlayerId> {
     (state.turn_number > 0).then_some(state.current_starting_player)
 }
 

@@ -206,6 +206,7 @@ struct Board {
     /// Two Shocks P0 casts at P1 before kickoff, so the turn's damage journal holds two real
     /// rows when the loop begins.
     shocks: bool,
+    free_for_all: bool,
     /// The seats in the game.
     seats: u8,
 }
@@ -296,6 +297,13 @@ struct Built {
 fn build(board: Board, mode: LoopDetectionMode) -> Option<Built> {
     let db = shared_card_db()?;
     let mut scenario = match board.seats {
+        seats if board.free_for_all => {
+            let format = engine::types::format::FormatConfig::free_for_all();
+            format
+                .validate_for_player_count(seats)
+                .expect("valid table");
+            GameScenario::new_with_format(format, seats, 42)
+        }
         2 => GameScenario::new(),
         seats => GameScenario::new_n_player(seats, 42),
     };
@@ -880,6 +888,7 @@ const PLAIN: Board = Board {
     synthetic_shield: false,
     finite_prevention: false,
     shocks: false,
+    free_for_all: false,
     seats: 2,
 };
 
@@ -910,10 +919,13 @@ const SYNTHETIC_SHIELD: Board = Board {
 /// Interactive loop detection the game is a draw on every drive.
 #[test]
 fn worldgorger_animate_dead_is_a_draw_on_every_drive() {
+    let board = Board {
+        free_for_all: true,
+        ..PLAIN
+    };
     for drive in EVERY_DRIVE {
-        let Some(run) = run(PLAIN, LoopDetectionMode::Interactive, drive, 300) else {
-            return;
-        };
+        let run = run(board, LoopDetectionMode::Interactive, drive, 300).expect("Dragon fixture");
+        assert_loop_stats(run.state(), &[], false);
         assert_eq!(run.terminal, Terminal::GameOver(None), "{drive:?}");
         assert!(
             run.entries >= 1,
@@ -2495,6 +2507,23 @@ fn finished_game(state: &GameState) -> &FinishedGame {
     game
 }
 
+fn assert_loop_stats(state: &GameState, winners: &[PlayerId], partial: bool) {
+    let game = finished_game(state);
+    assert_eq!(game.winners, winners);
+    assert!(!game.partial);
+    assert_eq!(game.damage_count, DamageCount::from(partial));
+    let stats = game.stats.as_ref().expect("finished statistics");
+    // CR 603.2 + CR 601.2i: Animate Dead was cast once; the returns only trigger abilities.
+    assert_eq!(stats.players[0].spells_cast, Some(1));
+    assert_eq!(
+        serde_json::to_value(stats).expect("wire"),
+        serde_json::json!({"partial":partial,"players":[
+            {"player":0,"went_first":true,"spells_cast":1,"mulligans":0},
+            {"player":1,"went_first":false,"spells_cast":0,"mulligans":0}
+        ]})
+    );
+}
+
 /// The winner's best card in `state`'s result, which counted every hit.
 fn complete_headline(state: &GameState) -> (PlayerId, &str, u32) {
     let game = finished_game(state);
@@ -2548,14 +2577,14 @@ fn a_forced_win_marks_mana_for_the_player_whose_pool_it_raises() {
 
 fn forced_winning_loop_is_won(drive: Drive) {
     let board = Board {
+        free_for_all: true,
         tremors: true,
         banisher: Some(1),
         ..PLAIN
     };
     let leg = format!("{drive:?}");
-    let Some(won) = run(board, LoopDetectionMode::Interactive, drive, 250) else {
-        return;
-    };
+    let won = run(board, LoopDetectionMode::Interactive, drive, 250).expect("Tremors fixture");
+    assert_loop_stats(won.state(), &[P0], true);
     assert!(
         won.prompted("OrderTriggers") >= 1,
         "{leg}: reach: the triggers were ordered"
@@ -2579,9 +2608,8 @@ fn forced_winning_loop_is_won(drive: Drive) {
         departures.is_empty(),
         "{leg}: nobody left, so there is no final blow: {departures:?}"
     );
-    let Some(off) = run(board, LoopDetectionMode::Off, drive, 250) else {
-        return;
-    };
+    let off = run(board, LoopDetectionMode::Off, drive, 250).expect("Tremors fixture");
+    assert_loop_stats(off.state(), &[P0], false);
     assert_eq!(off.terminal, Terminal::GameOver(Some(P0)), "Off {leg}");
     assert_eq!(off.life(P1), 0, "Off {leg}");
     assert_eq!(
@@ -3644,6 +3672,7 @@ fn bolts_in_hand(state: &GameState, player: PlayerId) -> usize {
 /// The Lightning Bolt board, passed until the engine offers P0 a draw without end.
 fn at_a_without_end_offer() -> Option<GameRunner> {
     let board = Board {
+        free_for_all: true,
         optional: true,
         ..PLAIN
     };
@@ -3774,9 +3803,11 @@ fn a_proposal_without_end_is_refused_on_an_offer_that_did_not_publish_one() {
 /// without end, the game is a draw and nothing the loop does is performed.
 #[test]
 fn a_proposal_without_end_every_player_accepts_is_a_draw() {
-    let Some(mut runner) = at_a_without_end_offer() else {
-        return;
-    };
+    let mut runner = at_a_without_end_offer().expect("Dragon fixture");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::LoopShortcut { proposer: P0, .. }
+    ));
     assert_eq!(
         legal_actions(runner.state()),
         vec![DECLARE_WITHOUT_END, GameAction::DeclineShortcut]
@@ -3815,6 +3846,7 @@ fn a_proposal_without_end_every_player_accepts_is_a_draw() {
         1
     );
     assert_eq!(bolts_in_hand(runner.state(), P1), 1);
+    assert_loop_stats(runner.state(), &[], false);
 }
 
 /// CR 733.2b + CR 733.2c: shortened at the current place, the proposal takes nothing and the
