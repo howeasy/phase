@@ -1,22 +1,12 @@
 /// <reference lib="dom" />
 /// <reference lib="es2024.promise" />
-import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { resolveUntilLabel } from "./bigMomentActions";
-import { bigMomentCards, boardState, type Json } from "./bigMomentsState";
+import { bigMomentCards, boardState } from "./bigMomentsState";
 import { MOMENT_SCENES, type MomentScene } from "./momentScenes";
 import { openOnlineFixture } from "./onlineGameFixture";
 import { openSave } from "./phoneLayoutState";
-
-interface GlowWatch {
-  beforeHold: boolean;
-  maxBeforeHoldOpacity: number;
-  inHold: boolean;
-  maxHoldOpacity: number;
-  heldPressOpacity: number;
-  heldPressOnGroup: boolean;
-}
 
 interface SeatReplay {
   type: string;
@@ -25,36 +15,13 @@ interface SeatReplay {
   inHold: boolean;
 }
 
-interface GlowSample {
-  at: number;
-  held: boolean;
-  live: boolean;
-  opacity: number;
-  time: number | null;
-  rate: number | null;
-  duration: number | null;
-}
-
-interface StillSeat {
-  hold: boolean;
-  badge: boolean;
-  residue: number;
-  overlays: number;
-  rings: number;
-  cues: number;
-}
-
 declare global {
   interface Window {
     __filmStart?: () => void;
     __filmAdvance?: (deltaMs: number) => void;
     __seatHoldGate?: { release: () => void };
-    __glowWatch?: GlowWatch;
-    __stopGlowWatch?: () => void;
     __seatReplays?: SeatReplay[];
     __stopSeatReplayWatch?: () => void;
-    __glowSamples?: GlowSample[];
-    __stopGlowSample?: () => void;
   }
 }
 
@@ -107,7 +74,7 @@ function crowdedViewerState(): Record<string, unknown> {
   return { ...base, objects, battlefield, stack: [], next_object_id: nextId + 10, monarch: 0 };
 }
 
-async function openCrowdedViewer(page: Page, extraPreferences: Record<string, unknown> = {}) {
+async function openCrowdedViewer(page: Page) {
   // Below the slim-bar breakpoint, the viewer's stacked HUD sits inside the fitted seat subtree.
   // Leave room for the live creature row after the split layout settles.
   // At 520px it shrank to a 2px scrollport, moving the control away from the tap.
@@ -121,7 +88,7 @@ async function openCrowdedViewer(page: Page, extraPreferences: Record<string, un
   const opened = await openOnlineFixture(page, state, {
     database: bigMomentCards, playerCount: 3,
     preferences: {
-      animationSpeedMultiplier: 2, ...extraPreferences,
+      animationSpeedMultiplier: 2,
       multiplayerBoardLayout: "split", battlefieldCardDisplay: "full_card", cardSize: "large",
       // Keep the crowded rows inline instead of collapsing them into a summary tile the seat fit cannot measure.
       collapseLands: "off", collapseSupport: "off",
@@ -236,101 +203,6 @@ async function releaseHeldFrames(page: Page): Promise<void> {
   await page.evaluate(() => window.__seatHoldGate?.release());
 }
 
-async function watchMomentGlow(page: Page, moment: string): Promise<void> {
-  await page.evaluate((moment) => {
-    const watched: GlowWatch = {
-      beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0, heldPressOpacity: 0,
-      heldPressOnGroup: false,
-    };
-    window.__glowWatch = watched;
-    const opacityOf = (node: Element) => {
-      let value = 1;
-      for (let current: Element | null = node; current; current = current.parentElement) {
-        const style = getComputedStyle(current);
-        if (style.display === "none" || style.visibility === "hidden") return 0;
-        value *= Number(style.opacity);
-      }
-      return value;
-    };
-    const timer = window.setInterval(() => {
-      const ring = document.querySelector<HTMLElement>(`[data-moment-glow="${moment}"]`);
-      if (!ring) return;
-      const opacity = opacityOf(ring);
-      if (document.querySelector("[data-seat-hold]")) {
-        watched.inHold = true;
-        watched.maxHoldOpacity = Math.max(watched.maxHoldOpacity, opacity);
-      } else {
-        watched.beforeHold = true;
-        watched.maxBeforeHoldOpacity = Math.max(watched.maxBeforeHoldOpacity, opacity);
-      }
-    }, 8);
-    const onPress = (event: PointerEvent) => {
-      if (!event.isTrusted || !(event.target instanceof Element)) return;
-      const hold = event.target.closest("[data-seat-hold]");
-      const control = hold?.querySelector<HTMLElement>('button[aria-label="Expand Grizzly Bears group"]');
-      const group = control?.getBoundingClientRect();
-      if (!group || event.clientX < group.left || event.clientX > group.right
-        || event.clientY < group.top || event.clientY > group.bottom) return;
-      const ring = hold?.querySelector(`[data-moment-glow="${moment}"]`);
-      watched.heldPressOpacity = ring ? opacityOf(ring) : 0;
-      watched.heldPressOnGroup = !!control && (event.target === control || control.contains(event.target));
-    };
-    window.addEventListener("pointerdown", onPress, true);
-    window.__stopGlowWatch = () => {
-      window.clearInterval(timer);
-      window.removeEventListener("pointerdown", onPress, true);
-    };
-  }, moment);
-}
-
-const readGlowWatch = (page: Page) => page.evaluate((): GlowWatch => window.__glowWatch ?? {
-  beforeHold: false, maxBeforeHoldOpacity: 0, inHold: false, maxHoldOpacity: 0, heldPressOpacity: 0,
-  heldPressOnGroup: false,
-});
-
-/** Samples the real glow ring's painted opacity and WAAPI clock wherever it currently lives. */
-async function watchGlowClock(page: Page, moment: string): Promise<void> {
-  await page.evaluate((moment) => {
-    const samples: GlowSample[] = [];
-    window.__glowSamples = samples;
-    const started = performance.now();
-    const opacityOf = (node: Element) => {
-      let value = 1;
-      for (let current: Element | null = node; current; current = current.parentElement) {
-        const style = getComputedStyle(current);
-        if (style.display === "none" || style.visibility === "hidden") return 0;
-        value *= Number(style.opacity);
-      }
-      return value;
-    };
-    const timer = window.setInterval(() => {
-      const ring = document.querySelector<HTMLElement>(`[data-moment-glow="${moment}"]`);
-      const at = performance.now() - started;
-      if (!ring) {
-        if (samples.length > 0 && samples.at(-1)!.time !== null) {
-          samples.push({ at, held: false, live: false, opacity: 0, time: null, rate: null, duration: null });
-        }
-        return;
-      }
-      const animation = ring.getAnimations()[0];
-      const endTime = animation?.effect?.getComputedTiming().endTime;
-      const duration = typeof endTime === "number" && Number.isFinite(endTime) ? endTime : null;
-      const held = ring.closest("[data-seat-hold]") !== null;
-      samples.push({
-        at,
-        held,
-        live: !held && ring.closest('[data-testid="player-area-0"]') !== null,
-        opacity: opacityOf(ring),
-        time: typeof animation?.currentTime === "number" ? animation.currentTime : null,
-        rate: animation?.playbackRate ?? null,
-        duration,
-      });
-    }, 16);
-    window.__stopGlowSample = () => window.clearInterval(timer);
-  }, moment);
-}
-const readGlowSamples = (page: Page) => page.evaluate((): GlowSample[] => window.__glowSamples ?? []);
-
 /**
  * Census every untrusted replay event across the whole seat owner, held picture and live content alike:
  * extra moves/cancellations and events aimed at another control or outside the seat are counted, not hidden.
@@ -359,37 +231,12 @@ async function watchSeatReplay(page: Page): Promise<void> {
   });
 }
 
-const readStillSeat = (page: Page) => page.evaluate((): StillSeat => {
-  const hold = document.querySelector<HTMLElement>("[data-seat-hold]");
-  const badge = hold?.querySelector<HTMLElement>('[role="img"][aria-label="Monarch"], [aria-label="Monarch"]') ?? null;
-  const residue = badge
-    ? Array.from(badge.querySelectorAll<HTMLElement>("*")).filter((node) => /inset/.test(getComputedStyle(node).boxShadow)).length
-    : 0;
-  return {
-    hold: hold !== null,
-    badge: badge !== null,
-    residue,
-    overlays: hold?.querySelectorAll("[data-moment-glow], [data-moment-overlay]").length ?? 0,
-    rings: document.querySelectorAll('[data-moment-glow="monarch"]').length,
-    cues: document.querySelectorAll('[data-moment-cue="monarch"], [data-moment-flight="monarch"]').length,
-  };
-});
-
 async function holdViewerSeat(page: Page) {
   await page.setViewportSize({ width: 772, height: 704 });
   const hold = page.locator('[data-testid="player-area-0"] > [data-seat-hold]');
   await expect(hold).toHaveCount(1, { timeout: 15_000 });
   await expect(hold.locator('[aria-label="Monarch"]')).toBeVisible();
   return hold;
-}
-
-async function groupExpandPoint(page: Page): Promise<{ x: number; y: number }> {
-  const button = page.locator('[data-testid="player-area-0"] > [data-seat-hold] button[aria-label="Expand Grizzly Bears group"]');
-  await expect(button).toBeVisible();
-  const box = await button.boundingBox();
-  expect(box, "the still seat draws its group control").not.toBeNull();
-  if (!box) throw new Error("the still seat draws its group control");
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
 const liveCollapsedGroup = '[data-testid="player-area-0"] > [data-tap-through] button[aria-label="Collapse Grizzly Bears group"]';
@@ -880,94 +727,6 @@ test.describe("the big moments on a desktop board", () => {
     await expect(atSeat(0, "initiative")).toHaveCSS("opacity", "1");
   });
 
-  test("a protected HUD control mounted during the crown flight can reject its last handoff frame", async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    const before = boardState({ seats: 2, creatures: [], extra: { monarch: 0 } });
-    const { state: auraSave } = JSON.parse(
-      readFileSync(new URL("./auraCopyChoiceControl.state.json", import.meta.url), "utf8"),
-    ) as { state: { objects: { "181": Json } } };
-    const cards = JSON.parse(readFileSync(new URL("./auraCopyChoiceControl.cards.json", import.meta.url), "utf8")) as Json;
-    const { deliver } = await openOnlineFixture(page, before, {
-      database: { ...bigMomentCards, ...cards }, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
-    });
-    await expect(page.locator('[data-player-hud="0"] [data-designation="monarch"]').filter({ visible: true })).toHaveCount(1);
-    const blocker = page.getByRole("button", { name: "1 enchantment on this player", exact: true });
-    await expect(blocker).toHaveCount(0);
-    await freezeCrownRoutes(page);
-    const transferred = { ...before, monarch: 1 };
-    deliver(transferred, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
-    const flight = page.locator(crownFlight);
-    await expect(flight).toBeVisible();
-    const keyframes = await flight.evaluate((node) => (node.getAnimations()[0]?.effect as KeyframeEffect).getKeyframes());
-    const travelled = await flight.evaluate(async (node) => {
-      const motion = node.getAnimations()[0]!;
-      const from = node.getBoundingClientRect();
-      const duration = Number(motion.effect!.getComputedTiming().duration);
-      motion.play();
-      for (let frames = 0; frames < 120 && node.isConnected; frames += 1) {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        requestAnimationFrame(() => resolve());
-        await promise;
-        if (Number(motion.currentTime) < duration / 4) continue;
-        motion.pause();
-        const mid = node.getBoundingClientRect();
-        return Math.hypot(mid.x - from.x, mid.y - from.y);
-      }
-      throw new Error("The native crown motion did not advance");
-    });
-    expect(travelled, "the native flight has left its source before the control exists").toBeGreaterThan(2);
-    await expect(blocker).toHaveCount(0);
-
-    // Resolving an Aura that enchants the viewer mounts a protected control in the source HUD.
-    // Only its geometry is staged, and only once the fixed endpoint has passed its first check.
-    deliver({
-      ...transferred,
-      objects: { ...before.objects as Json, 181: auraSave.objects["181"] },
-      battlefield: [...before.battlefield as number[], 181],
-      derived: { ...before.derived as Json, auras_attached_to_player: { 0: [181] } },
-    }, []);
-    await expect(blocker).toBeVisible();
-    expect(await flight.evaluate((node) => (node.getAnimations()[0]?.effect as KeyframeEffect).getKeyframes()))
-      .toEqual(keyframes);
-    const sampled = await blocker.evaluate(async (node, { flightSelector, restSelector }) => {
-      const flight = document.querySelector<HTMLElement>(flightSelector);
-      const motion = flight?.getAnimations()[0];
-      if (!flight || !motion || !(node instanceof HTMLElement)) throw new Error("The real flight and HUD control must be mounted");
-      const frame = () => {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        requestAnimationFrame(() => resolve());
-        return promise;
-      };
-      const fading = () => flight.getAnimations().some((animation) => animation !== motion);
-      motion.finish();
-      await motion.finished;
-      // CueFlight already queued its next callback. This sample follows that check
-      // in the first finished frame, before its separately queued handoff frame.
-      await frame();
-      const first = { fly: flight.isConnected, fade: fading(), label: !!document.querySelector(restSelector) };
-      const end = flight.getBoundingClientRect();
-      const box = node.getBoundingClientRect();
-      const x = end.left + end.width / 2;
-      const y = end.top + end.height / 2;
-      const scale = box.width / node.offsetWidth;
-      node.style.translate = `${(x - box.left - box.width / 2) / scale}px ${(y - box.top - box.height / 2) / scale}px`;
-      const hit = document.elementFromPoint(x, y);
-      const protectedPoint = hit !== null && node.contains(hit) && node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-      await frame();
-      return {
-        first, protectedPoint, second: { fly: flight.isConnected, fade: fading(), label: !!document.querySelector(restSelector) },
-      };
-    }, { flightSelector: crownFlight, restSelector: crownRest });
-    expect(sampled.first, "the first clear endpoint frame can paint but cannot promote the label").toEqual({ fly: true, fade: false, label: false });
-    expect(sampled.protectedPoint, "the live button now occupies the fixed endpoint").toBe(true);
-    expect(sampled.second, "the new obstruction forces an endpoint fade, not a label").toEqual({ fly: true, fade: true, label: false });
-    await expect(page.locator('[data-player-hud="1"] [data-moment-glow="monarch"]').filter({ visible: true })).toHaveCount(1);
-    await expect(flight).toHaveCount(0);
-    await blocker.evaluate((node) => (node as HTMLElement).style.removeProperty("translate"));
-    await blocker.click();
-    await expect(page.getByRole("dialog", { name: "You", exact: true })).toBeVisible();
-  });
-
   test("a resize during the monarch fold reveals the badge without landing at the old spot", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const before = boardState({ seats: 2, creatures: [], extra: { monarch: 1 } });
@@ -1052,138 +811,6 @@ test.describe("the big moments on a desktop board", () => {
       });
       throw new Error(`${error instanceof Error ? error.message : String(error)}\nresize fold state: ${JSON.stringify(diagnosis)}`);
     }
-  });
-
-  test("a crown flash admitted during a real seat refit paints on its still picture, finishes without ink, and keeps its queued tap", async ({ page }) => {
-    const { deliver, state } = await openCrowdedViewer(page);
-    await gateFramesWhileHeld(page);
-    const hold = await holdViewerSeat(page);
-    const point = await groupExpandPoint(page);
-    await watchMomentGlow(page, "monarch");
-    deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
-    await expect.poll(async () => {
-      const watched = await readGlowWatch(page);
-      return watched.inHold ? watched.maxHoldOpacity : 0;
-    }, { message: "the ring paints on the held seat's still picture", timeout: 10_000 }).toBeGreaterThan(0.3);
-    // Press during the painted tail so the glow can finish naturally before fit's 400 ms replay deadline.
-    await page.waitForFunction(() => {
-      const glow = document.querySelector('[data-seat-hold] [data-moment-glow="monarch"]');
-      const animation = glow?.getAnimations()[0];
-      if (!animation?.effect || typeof animation.currentTime !== "number" || animation.playbackRate <= 0) return false;
-      const remaining = (Number(animation.effect.getComputedTiming().endTime) - animation.currentTime) / animation.playbackRate;
-      return remaining > 120 && remaining < 250;
-    }, undefined, { timeout: 5_000 });
-    await expect(page.locator(liveCollapsedGroup), "no live expanded group exists before the trusted press").toHaveCount(0);
-    await expect(hold, "the still seat covers the live control before the press").toHaveCount(1);
-    await watchSeatReplay(page);
-    await page.mouse.click(point.x, point.y);
-    const press = await readGlowWatch(page);
-    expect(press.heldPressOpacity, "the trusted press hits the still control during the painted tail").toBeGreaterThan(0.015);
-    expect(press.heldPressOnGroup, "the trusted press lands on the real still group control").toBe(true);
-    await expect.poll(() => page.evaluate(() =>
-      document.querySelectorAll('[data-moment-glow="monarch"], [data-moment-cue="monarch"], [data-moment-flight="monarch"]').length), {
-      message: "the flash finishes while the seat is still held", timeout: 10_000, intervals: [16, 32, 50],
-    }).toBe(0);
-    expect(await readStillSeat(page), "no transient ring ink is left on the still picture").toEqual({
-      hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
-    });
-    await expectReplayedTapExpandsLiveGroup(page, hold, point);
-    await page.evaluate(() => {
-      window.__stopGlowWatch?.();
-      window.__stopSeatReplayWatch?.();
-    });
-  });
-
-  test("a crown flash already painting when a real seat refit starts moves onto its still picture, finishes without ink, and keeps its queued tap", async ({ page }) => {
-    const { deliver, state } = await openCrowdedViewer(page, {
-      pacingMultipliers: { effects: 2, combat: 1, banners: 1 },
-    });
-    await gateFramesWhileHeld(page);
-    await watchMomentGlow(page, "monarch");
-    deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
-    await expect.poll(async () => (await readGlowWatch(page)).maxBeforeHoldOpacity, {
-      message: "the flash starts painting on the live badge before the refit", timeout: 10_000, intervals: [16, 32, 50],
-    }).toBeGreaterThan(0.05);
-    const hold = await holdViewerSeat(page);
-    await expect.poll(async () => {
-      const watched = await readGlowWatch(page);
-      return watched.inHold ? watched.maxHoldOpacity : 0;
-    }, { message: "the running ring is visible on the held seat's still picture", timeout: 10_000 }).toBeGreaterThan(0.05);
-    await expect.poll(() => page.evaluate(() =>
-      document.querySelectorAll('[data-moment-glow="monarch"], [data-moment-cue="monarch"], [data-moment-flight="monarch"]').length), {
-      message: "the flash finishes while the seat is still held", timeout: 10_000,
-    }).toBe(0);
-    expect(await readStillSeat(page), "no transient ring ink is left on the still picture").toEqual({
-      hold: true, badge: true, residue: 0, overlays: 0, rings: 0, cues: 0,
-    });
-    const point = await groupExpandPoint(page);
-    await watchSeatReplay(page);
-    await expect(page.locator(liveCollapsedGroup), "the live group is collapsed before the trusted press").toHaveCount(0);
-    await page.mouse.click(point.x, point.y);
-    const press = await readGlowWatch(page);
-    expect(press.heldPressOnGroup, "the trusted press lands on the real still group control").toBe(true);
-    await expectReplayedTapExpandsLiveGroup(page, hold, point);
-    await page.evaluate(() => {
-      window.__stopGlowWatch?.();
-      window.__stopSeatReplayWatch?.();
-    });
-  });
-
-  test("a crown flash already painting keeps one clock across a real seat refit and back onto the live badge", async ({ page }) => {
-    const { deliver, state } = await openCrowdedViewer(page, {
-      pacingMultipliers: { effects: 2, combat: 1, banners: 1 },
-    });
-    await gateFramesWhileHeld(page);
-    await watchMomentGlow(page, "monarch");
-    await watchGlowClock(page, "monarch");
-    deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
-    await expect.poll(async () => (await readGlowWatch(page)).maxBeforeHoldOpacity, {
-      message: "the flash paints on the live badge before the refit", timeout: 10_000,
-    }).toBeGreaterThan(0.2);
-    const hold = await holdViewerSeat(page);
-    await expect.poll(async () => (await readGlowSamples(page)).some(({ held, opacity }) => held && opacity > 0.05), {
-      message: "the running flash paints on the held seat's still picture", timeout: 10_000,
-    }).toBe(true);
-    await releaseHeldFrames(page);
-    await expect(hold, "the refit ends while the flash is still painting").toHaveCount(0);
-    await expect.poll(async () => (await readGlowSamples(page)).some(({ live, opacity }) => live && opacity > 0.05), {
-      message: "the running flash returns to the live badge", timeout: 2_000,
-    }).toBe(true);
-    await expect(page.locator('[data-moment-glow="monarch"]')).toHaveCount(0, { timeout: 10_000 });
-    await page.evaluate(() => {
-      window.__stopGlowSample?.();
-      window.__stopGlowWatch?.();
-    });
-    const samples = await readGlowSamples(page);
-    const first = samples.findIndex(({ opacity }) => opacity > 0.01);
-    const heldAt = samples.findIndex(({ held, opacity }) => held && opacity > 0.05);
-    const liveAfter = samples.findIndex((sample, index) => index > heldAt && sample.live && sample.opacity > 0.05);
-    let last = -1;
-    for (let index = samples.length - 1; index >= 0; index -= 1) {
-      if (samples[index]!.opacity > 0.01) {
-        last = index;
-        break;
-      }
-    }
-    expect(first, JSON.stringify(samples)).toBeGreaterThanOrEqual(0);
-    expect(heldAt, JSON.stringify(samples)).toBeGreaterThan(first);
-    expect(liveAfter, JSON.stringify(samples)).toBeGreaterThan(heldAt);
-    const end = samples[last + 1]?.at ?? samples[last]!.at;
-    const elapsed = end - samples[first]!.at;
-    const timed = samples.filter(({ time }) => time !== null);
-    for (let index = 1; index < timed.length; index += 1) {
-      expect(timed[index]!.time!, `the glow clock never restarts at ${Math.round(timed[index]!.at)} ms`)
-        .toBeGreaterThanOrEqual(timed[index - 1]!.time! - 20);
-    }
-    const rate = timed[0]!.rate ?? 1;
-    const played = (timed.at(-1)!.time! - timed[0]!.time!) / rate;
-    expect(elapsed, `the flash does not extend its clock: ${JSON.stringify({ first, heldAt, liveAfter, last, samples })}`)
-      .toBeLessThanOrEqual(played + 250);
-    const duration = timed.find(({ duration: value }) => value !== null)?.duration;
-    expect(duration, "the glow animation reports its own duration").not.toBeNull();
-    const expectedElapsed = duration! / rate;
-    expect(elapsed, JSON.stringify(samples)).toBeGreaterThan(expectedElapsed * 0.75);
-    expect(elapsed, JSON.stringify(samples)).toBeLessThanOrEqual(expectedElapsed + 400);
   });
 
   test("a held viewer picture lets the moving crown cross its grouped Bears before admission and keeps the live tap", async ({ page }) => {

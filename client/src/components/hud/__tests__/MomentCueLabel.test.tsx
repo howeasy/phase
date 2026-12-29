@@ -230,6 +230,33 @@ function el(html: string): HTMLElement {
   return holder.firstElementChild as HTMLElement;
 }
 
+/** Paint the seat's badge the way a fit hold does, without copying transient ink or live selectors. */
+function holdCrownPicture(live: HTMLElement) {
+  const seat = live.closest<HTMLElement>('[data-player-hud="1"]')!;
+  const picture = document.createElement("div");
+  picture.setAttribute("data-seat-hold", "");
+  picture.setAttribute("aria-hidden", "true");
+  const copy = seat.cloneNode(true) as HTMLElement;
+  for (const overlay of copy.querySelectorAll("[data-moment-overlay]")) overlay.remove();
+  const copyBadge = copy.querySelector<HTMLElement>('[data-designation="monarch"]')!;
+  copyBadge.setAttribute("data-box", "320 8 24 24");
+  markPictured(copy, seat);
+  markPictured(copyBadge, live);
+  copy.removeAttribute("data-player-hud");
+  copyBadge.removeAttribute("data-designation");
+  picture.append(copy);
+  seat.after(picture);
+  seat.style.opacity = "0";
+  return {
+    picture,
+    copyBadge,
+    release() {
+      picture.remove();
+      seat.style.removeProperty("opacity");
+    },
+  };
+}
+
 describe("the big emblem", () => {
   it("keeps its fallback after a failed Monarch preload while the next cue uses connectivity-rewarmed art", async () => {
     const monarch = "https://img.example/rewarmed-monarch.jpg";
@@ -2157,6 +2184,38 @@ describe("a travelling cue", () => {
     expect(glow.isConnected).toBe(false);
   });
 
+  it.each(["before", "during"] as const)("finishes a crown flash admitted %s a fit hold without leaving ink on the still badge", async (admitted) => {
+    const state = { ...gameStateFactory.withPlayers(0, 1).build(), monarch: 1 };
+    commit(state, 1);
+    render(<><Plate /><MomentCueLayer /></>);
+    const live = screen.getByRole("img", { name: "Monarch" });
+    const glowSelector = "[data-moment-glow='monarch']";
+    const heldAtAdmission = admitted === "during" ? holdCrownPicture(live) : null;
+    commit(state, 2, [{ type: "MonarchChanged", data: { player_id: 1 } }]);
+    if (!heldAtAdmission) {
+      const liveRing = document.querySelector(glowSelector);
+      expect(liveRing?.parentElement).toBe(live);
+      animationOn(liveRing)!.currentTime = 300;
+    }
+    const { picture, copyBadge } = heldAtAdmission ?? holdCrownPicture(live);
+    drawFrame();
+    const heldRing = document.querySelector(glowSelector);
+    expect(heldRing?.parentElement).toBe(copyBadge);
+    expect(heldRing).toBeVisible();
+    expect(heldRing).toHaveClass("pointer-events-none");
+    const playback = animationOn(heldRing)!;
+    expect(playback.currentTime).toBe(admitted === "before" ? 300 : 0);
+    expect(playback.frames.map(({ opacity }) => opacity)).toEqual([0, 1, 0]);
+
+    await act(async () => { playback.finish(); });
+    expect(picture).toBeInTheDocument();
+    expect(copyBadge).toBeVisible();
+    expect(document.querySelector(glowSelector)).toBeNull();
+    expect(copyBadge.querySelector("[data-moment-overlay], [style*='box-shadow']")).toBeNull();
+    expect(label()).toBeNull();
+    expect(document.querySelector("[data-moment-flight]")).toBeNull();
+  });
+
   it("continues the same glow clock across a still seat picture and back onto the live badge", async () => {
     render(<><Plate /><MomentCueLayer /></>);
     const live = screen.getByRole("img", { name: "Monarch" });
@@ -2167,19 +2226,7 @@ describe("a travelling cue", () => {
     const first = animationOn(firstGlow)!;
     first.currentTime = 300;
 
-    // The seat's hold paints a still copy of the live content; the ring moves into the pictured badge.
-    const seat = live.closest<HTMLElement>('[data-player-hud="1"]')!;
-    const picture = document.createElement("div");
-    picture.setAttribute("data-seat-hold", "");
-    const copy = seat.cloneNode(true) as HTMLElement;
-    for (const overlay of copy.querySelectorAll("[data-moment-overlay]")) overlay.remove();
-    const copyBadge = copy.querySelector<HTMLElement>('[data-designation="monarch"]')!;
-    copyBadge.setAttribute("data-box", "320 8 24 24");
-    picture.append(copy);
-    markPictured(copy, seat);
-    markPictured(copyBadge, live);
-    document.body.append(picture);
-    live.setAttribute("data-box", "0 0 0 0");
+    const { copyBadge, release } = holdCrownPicture(live);
     settle();
     const stillGlow = document.querySelector<HTMLElement>("[data-moment-glow='monarch']");
     expect(stillGlow?.parentElement).toBe(copyBadge);
@@ -2190,8 +2237,7 @@ describe("a travelling cue", () => {
     stillAnimation.currentTime = 520;
     act(() => usePreferencesStore.setState({ animationSpeedMultiplier: 2 }));
     expect(stillAnimation.playbackRate).toBe(0.5);
-    picture.remove();
-    live.setAttribute("data-box", "220 8 24 24");
+    release();
     settle();
     const liveGlow = document.querySelector<HTMLElement>("[data-moment-glow='monarch']");
     expect(liveGlow?.parentElement).toBe(live);
