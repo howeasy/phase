@@ -12,6 +12,9 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { ManaUnit, Phase, PlayerId } from "../../adapter/types.ts";
+import { pendingMomentBadge, reservedMomentBadge, reservedMomentCueId, useMomentCues } from "../../animation/momentCues.ts";
+import { MOMENT_KINDS, MOMENTS } from "../../animation/momentTable.ts";
+import { centreBandWithHand } from "../../hooks/useBandCentring.ts";
 import { keepActivationKeysLocal } from "../../hooks/useKeyboardShortcuts.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import type { PlayerAvatarIdentity } from "../../services/playerAvatars.ts";
@@ -28,6 +31,9 @@ import {
   type HudTone,
 } from "./HudPlate.tsx";
 import type { TurnStepText } from "./turnStepText.ts";
+import {
+  claimMomentPhaseBar, MomentPhaseBarContext, publishMomentPhaseBarLayout, useMomentPhaseBarSettled,
+} from "./momentPhaseBar.ts";
 import { useRowGlide } from "./useRowGlide.ts";
 
 /** Badges shown in the row before the rest moves behind "+N", widest first. */
@@ -207,8 +213,26 @@ export function PlayerBar({
   // Which of BADGE_CAPS the row uses, and how many badges there are.
   const [capStep, setCapStep] = useState(0);
   const [badgeCount, setBadgeCount] = useState(0);
+  const [foldedMoments, setFoldedMoments] = useState(0);
   const badgeCap = BADGE_CAPS[capStep];
   const hiddenBadges = Math.max(0, badgeCount - badgeCap);
+  // The arriving badge owns real bar layout only from its first fold paint; travel and
+  // the label hold stay visually identical to the arrangement before the designation.
+  // Pending paint still drives rerenders when a fallback reveals the badge before the fold.
+  const pendingMoment = useMomentCues((state) => pendingMomentBadge(state, playerId));
+  const reservedMoment = useMomentCues((state) => reservedMomentBadge(state, playerId));
+  const reservedCueId = useMomentCues((state) => reservedMomentCueId(state, playerId));
+  const reservedLayoutReady = useMomentPhaseBarSettled(playerId, reservedCueId);
+  const foldedPending = pendingMoment !== undefined && reservedMoment === pendingMoment
+    && (foldedMoments & (1 << MOMENT_KINDS.indexOf(pendingMoment))) !== 0;
+  const shownHiddenBadges = Math.max(0, hiddenBadges - Number(foldedPending));
+  const chipPending = shownHiddenBadges === 0;
+  useLayoutEffect(() => claimMomentPhaseBar(playerId), [playerId]);
+  const detailsLabel = t("playerBar.detailsTitle");
+  const foldedBadgeLabel = hiddenBadges > 0 ? [
+    shownHiddenBadges > 0 ? `${detailsLabel} +${shownHiddenBadges}` : detailsLabel,
+    ...MOMENT_KINDS.flatMap((kind, index) => (foldedMoments & (1 << index)) !== 0 ? [t(MOMENTS[kind].word)] : []),
+  ].join(", ") : undefined;
   // Past the tightest density rung, the mana pips fold behind one count chip (1).
   const [fold, setFold] = useState(0);
   // Scratch strip mock-ups: the bar never folds into a popover. Overflow steps density 0..4
@@ -317,8 +341,27 @@ export function PlayerBar({
       return;
     }
     const overflowing = rowOverflows(content);
-    const count = badgesRef.current?.children.length ?? badgeCount;
-    if (count !== badgeCount) setBadgeCount(count);
+    // A deferred badge is out of layout, gaps and cap order until the first fold.
+    const badges = Array.from(badgesRef.current?.children ?? [])
+      .filter((child) => !child.hasAttribute("data-moment-bar-deferred"));
+    const count = badgesRef.current ? badges.length : badgeCount;
+    let stateChanged = false;
+    if (count !== badgeCount) {
+      setBadgeCount(count);
+      stateChanged = true;
+    }
+    let folded = 0;
+    for (let i = badgeCap; i < badges.length; i++) {
+      const badge = badges[i]!;
+      const kind = badge.getAttribute("data-designation")
+        ?? badge.querySelector("[data-designation]")?.getAttribute("data-designation");
+      const index = MOMENT_KINDS.findIndex((moment) => moment === kind);
+      if (index !== -1) folded |= 1 << index;
+    }
+    if (folded !== foldedMoments) {
+      setFoldedMoments(folded);
+      stateChanged = true;
+    }
     if (overflowing && density < STRIP_MAX_DENSITY) {
       setDensity(density + 1);
       return;
@@ -347,11 +390,39 @@ export function PlayerBar({
       setTiny(true);
       return;
     }
+    if (stateChanged) return;
     if (pendingStepFocusRef.current !== null) {
       const phase = pendingStepFocusRef.current;
       pendingStepFocusRef.current = null;
       const control = stepControlForPhase(phase);
       if (control !== null && document.activeElement !== control) control.focus();
+    }
+    if (reservedCueId !== undefined && !reservedLayoutReady) {
+      // Complete the ordinary band centring before the fold locks its landing.
+      // The slot's own translate transition would otherwise glide the landing
+      // target for 220ms after publishing; snap only this admission move.
+      const frame = frameRef.current;
+      const slot = frame ? findBarSlot(frame) : null;
+      const savedTransition = slot?.style.transition ?? "";
+      if (slot) {
+        slot.style.transition = "none";
+        // Flush before centring so the new --band-centre-shift applies without a
+        // transition, and flush after so its final geometry is committed before
+        // the slot's ordinary transition is restored.
+        void slot.offsetWidth;
+      }
+      // Later layout changes still invalidate the target through the normal guard.
+      try {
+        frame?.getAnimations?.().forEach((animation) => animation.cancel());
+        centreBandWithHand();
+        if (slot) void slot.offsetWidth;
+      } finally {
+        if (slot) {
+          if (savedTransition) slot.style.transition = savedTransition;
+          else slot.style.removeProperty("transition");
+        }
+      }
+      publishMomentPhaseBarLayout(playerId, reservedCueId);
     }
   });
 
@@ -464,11 +535,13 @@ export function PlayerBar({
   }, []);
 
   return (
+    <MomentPhaseBarContext.Provider value={true}>
     <div
       ref={frameRef}
       data-two-mains=""
       data-turn-mine={turnActive ? "" : undefined}
       data-density={density}
+      data-moment-bar-reserve={reservedCueId}
       className="relative inline-flex w-max min-w-0 max-w-full justify-center"
       style={{ "--turn": seatColor ?? "#2dd4bf" } as CSSProperties}
     >
@@ -578,13 +651,20 @@ export function PlayerBar({
                   ref={ref}
                   type="button"
                   data-testid="bar-more-badges"
-                  aria-label={`${t("playerBar.detailsTitle")} +${hiddenBadges}`}
+                  data-moment-landing={foldedPending ? reservedMoment : undefined}
+                  data-moment-pending={chipPending ? "" : undefined}
+                  aria-label={foldedBadgeLabel}
                   aria-expanded={open}
-                  onClick={(event) => { event.stopPropagation(); toggle(event); }}
+                  aria-disabled={chipPending || undefined}
+                  tabIndex={chipPending ? -1 : undefined}
+                  style={chipPending ? { opacity: 0, pointerEvents: "none" } : undefined}
+                  onClick={(event) => { event.stopPropagation(); if (!chipPending) toggle(event); }}
                   onKeyDown={keepActivationKeysLocal}
-                  className="flex h-6 min-w-7 shrink-0 items-center justify-center rounded-[7px] border border-white/15 bg-slate-900 px-1 text-[11px] font-bold text-slate-200"
+                  className="relative grid h-6 min-w-7 shrink-0 place-items-center rounded-[7px] border border-white/15 bg-slate-900 px-1 text-[11px] font-bold text-slate-200"
                 >
-                  +{hiddenBadges}
+                  {/* Reserve the final count's width without painting it. */}
+                  {foldedPending && <span aria-hidden className="invisible col-start-1 row-start-1">+{hiddenBadges}</span>}
+                  <span className="col-start-1 row-start-1">+{shownHiddenBadges}</span>
                 </button>
               )}
             >
@@ -621,5 +701,6 @@ export function PlayerBar({
         </div>
       </div>
     </div>
+    </MomentPhaseBarContext.Provider>
   );
 }

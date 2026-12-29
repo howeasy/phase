@@ -258,10 +258,15 @@ function standInFor(copy: Element, data: ReadonlyMap<string, string>): Element {
 /** For each picture, one stand-in per element it shows, with the data attributes that one had. */
 const indexes = new WeakMap<Element, { readonly all: Element; readonly shown: ReadonlyMap<Element, PicturedElement> }>();
 
+/** The picture gained or lost elements it shows (useFitSeatZoom patches badge slots in place), so read it anew. */
+export function invalidatePictured(picture: Element): void {
+  indexes.delete(picture);
+}
+
 /** What `selector` named in a covered seat when its picture was taken. The selector may ask
  *  for a tag and data attributes of one element. */
 export function findPictured({ picture }: CoveredSeat, selector: string): PicturedElement[] {
-  // A picture never changes, so it is gone through once.
+  // A picture is gone through once, until a badge refresh invalidates it.
   let index = indexes.get(picture);
   if (!index) {
     const all = document.createElement("div");

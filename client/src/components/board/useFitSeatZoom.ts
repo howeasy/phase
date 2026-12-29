@@ -1,9 +1,12 @@
 import { type RefObject, useLayoutEffect, useRef } from "react";
 
+import { ARRIVING_ATTRIBUTE } from "../../animation/tileShape.ts";
+
 import {
-  COPIED_SURFACES, isPressCancel, markPictured, markSeatReplay, onConsumedEnd, PRESS_TARGET, pressIdentity, pressPath, rebuiltControlKey, seatReplayOf,
+  COPIED_SURFACES, invalidatePictured, isPressCancel, markPictured, markSeatReplay, onConsumedEnd, PRESS_TARGET, pressIdentity, pressPath, rebuiltControlKey, seatReplayOf,
   type PressIdentity, seatAuthority, type SeatActivationTracker, sendPressCancel, trackSeatActivations, uniqueRelease, trackPictureAuthority,
 } from "./seatActivation.ts";
+import { carryControlGlow } from "../../animation/controlGlow.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
 import { screenScale } from "../../utils/screenScale.ts";
 
@@ -163,7 +166,70 @@ function finishedClicks(finishedBy = Infinity): (before?: number) => void {
 }
 
 /** Paint data kept by the still copy. Style card and control identities via classes instead. */
-const PAINTED_DATA = /^data-(tap-through|battlefield-row|tap-angle|card-foil|foil-motion|state-|pose|opponent-cards|player-cards|board-surface|zone-summary|split-summary|swing-original|(?:keyword-min-cells|status-fit|status-display)$)/;
+const PAINTED_DATA = /^data-(tap-through|battlefield-row|tap-angle|card-foil|foil-motion|state-|pose|opponent-cards|player-cards|board-surface|zone-summary|split-summary|swing-original|(?:keyword-min-cells|status-fit|status-display|moment-pending)$)/;
+
+const BADGE_SLOT = "[data-moment-badge-slot]";
+
+function prepareSeatPicture(copy: Element): void {
+  // Transient cue ink belongs to the live badge and its running animation, not to the still picture.
+  for (const overlay of copy.querySelectorAll("[data-moment-overlay]")) overlay.remove();
+  // The copy is a picture, not a second board or a stop in the tab order.
+  for (const node of copy.querySelectorAll(COPIED_SURFACES)) node.setAttribute("data-board-surface", "");
+  for (const node of [copy, ...copy.querySelectorAll("*")]) {
+    for (const { name } of Array.from(node.attributes)) {
+      if (name === "id" || (name.startsWith("data-") && !PAINTED_DATA.test(name))) node.removeAttribute(name);
+    }
+  }
+  for (const image of copy.querySelectorAll("img")) image.loading = "eager";
+  for (const control of copy.querySelectorAll("a, button, input, select, textarea, [tabindex]")) control.setAttribute("tabindex", "-1");
+}
+
+/** Patch only the badge slots; no unrelated picture node (or press identity) is rebuilt. */
+function refreshBadgePicture(records: MutationRecord[], copies: WeakMap<Element, Element>, picture: Element | null): void {
+  let changed = false;
+  for (const record of records) {
+    if (!(record.target instanceof HTMLElement)) continue;
+    if (record.type === "attributes") {
+      if (record.attributeName !== "data-moment-pending") continue;
+      const badge = copies.get(record.target);
+      const slot = record.target.closest<HTMLElement>(BADGE_SLOT);
+      const pictureSlot = slot && copies.get(slot);
+      if (badge instanceof HTMLElement) {
+        badge.style.opacity = record.target.style.opacity;
+        badge.toggleAttribute("data-moment-pending", record.target.hasAttribute("data-moment-pending"));
+      }
+      if (slot && pictureSlot instanceof HTMLElement) pictureSlot.style.pointerEvents = slot.style.pointerEvents;
+      continue;
+    }
+
+    const parent = copies.get(record.target);
+    if (!parent) continue;
+    for (const node of record.removedNodes) {
+      if (!(node instanceof Element) || !node.matches(BADGE_SLOT)) continue;
+      const copy = copies.get(node);
+      if (copy) { copy.remove(); changed = true; }
+    }
+    for (const node of record.addedNodes) {
+      if (!(node instanceof HTMLElement) || !node.matches(BADGE_SLOT) || node.parentElement !== record.target) continue;
+      const copy = node.cloneNode(true) as HTMLElement;
+      prepareSeatPicture(copy);
+      copies.set(node, copy);
+      markPictured(copy, node);
+      const liveBadge = node.querySelector("[data-designation]");
+      const copyBadge = liveBadge && copy.querySelector('[role="img"]');
+      if (liveBadge && copyBadge) {
+        copies.set(liveBadge, copyBadge);
+        markPictured(copyBadge, liveBadge);
+      }
+      // Preserve the still row's order relative to its unchanged controls.
+      let next = node.nextElementSibling;
+      while (next && copies.get(next)?.parentElement !== parent) next = next.nextElementSibling;
+      parent.insertBefore(copy, next ? copies.get(next)! : null);
+      changed = true;
+    }
+  }
+  if (changed && picture) invalidatePictured(picture);
+}
 
 /**
  * Shrink a seat that does not fit its pane (many seats on a small screen), and only then: a seat that fits keeps its size.
@@ -240,6 +306,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     // and measures, unpainted and not taking pointers: what is under the finger is not what is shown. Any input ends the trial at
     // once and reaches the real control.
     let cover: HTMLElement | null = null;
+    let pictureNodes: WeakMap<Element, Element> | undefined;
     let endTimer = 0;
     // The press that armed the trial waits for the rows to settle back before the queued gesture is replayed.
     let settleTimer = 0;
@@ -375,6 +442,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       cancelAnimationFrame(settleFrame);
       cover?.remove();
       cover = null;
+      pictureNodes = undefined;
       content.removeAttribute("data-seat-held");
     };
     const hold = () => {
@@ -383,16 +451,10 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       const copy = content.cloneNode(true) as HTMLElement;
       const stillCurrent = seatAuthority(content, seat);
       untrackAuthority = trackPictureAuthority(stillCurrent);
-      // The copy is a picture, not a second board: no lookup of a card may find it.
-      for (const node of copy.querySelectorAll(COPIED_SURFACES)) node.setAttribute("data-board-surface", "");
-      for (const node of [copy, ...copy.querySelectorAll("*")]) {
-        for (const { name } of Array.from(node.attributes)) {
-          if (name === "id" || (name.startsWith("data-") && !PAINTED_DATA.test(name))) node.removeAttribute(name);
-        }
-      }
-      for (const image of copy.querySelectorAll("img")) image.loading = "eager";
-      // Focus belongs to the live controls: nothing in the picture can be tabbed to.
-      for (const control of copy.querySelectorAll("a, button, input, select, textarea, [tabindex]")) control.setAttribute("tabindex", "-1");
+      // Read both node lists before preparing the copy: transient overlays are dropped from it.
+      const liveNodes = content.querySelectorAll("*");
+      const copies = copy.querySelectorAll("*");
+      prepareSeatPicture(copy);
       const box = content.getBoundingClientRect();
       const outer = seat.getBoundingClientRect();
       cover = document.createElement("div");
@@ -406,10 +468,14 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       cover.append(copy);
       seat.append(cover);
       // A clone starts at the top of every scroller.
-      const copies = copy.querySelectorAll("*");
+      const links = new WeakMap<Element, Element>();
+      pictureNodes = links;
+      links.set(content, copy);
       markPictured(copy, content);
-      content.querySelectorAll("*").forEach((node, i) => {
+      liveNodes.forEach((node, i) => {
+        links.set(node, copies[i]);
         markPictured(copies[i], node);
+        carryControlGlow(node, copies[i]);
         if (node.matches(PRESS_TARGET)) {
           const origin = pressIdentity(node);
           origins.set(copies[i], origin);
@@ -726,6 +792,11 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
       wanted = "none";
       const zoomed = content.style.zoom;
       if (relaxing && zoomed) {
+        // A still picture would freeze the host's held reading and cut off the flight.
+        if (content.querySelector(`[${ARRIVING_ATTRIBUTE}]`)) {
+          schedule("relax");
+          return;
+        }
         // A zoomed seat gives its rows different room, so their card sizes are only true for the zoom they were solved at, and a
         // seat that would fit at full size can look as if it did not. Try full size for real.
         busy = true;
@@ -769,12 +840,14 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     // mounting, tapping or fanning out count: this hook's own zoom writes and hover decorations do not.
     const holdsCard = (node: Node) => node instanceof Element && (node.matches("[data-permanent-card]") || node.querySelector("[data-permanent-card]") !== null);
     const changed = new MutationObserver((records) => {
+      if (pictureNodes) refreshBadgePicture(records, pictureNodes, cover);
       let kind: "tighten" | "relax" | null = null;
       for (const record of records) {
         if (record.type === "childList") {
           if ([...record.addedNodes, ...record.removedNodes].some(holdsCard)) kind ??= "tighten";
           continue;
         }
+        if (record.attributeName === "data-moment-pending") continue;
         const now = (record.target as Element).getAttribute(record.attributeName!);
         const regrouped = (record.attributeName === "data-expanded-groups" || record.attributeName === "data-regroup") && now !== record.oldValue;
         const fanClosed = record.attributeName === "data-fan-reserve" && Number(now ?? 0) < Number(record.oldValue ?? 0);
@@ -785,7 +858,7 @@ export function useFitSeatZoom(contentRef: RefObject<HTMLDivElement | null>, ena
     });
     changed.observe(content, {
       childList: true, subtree: true, attributeOldValue: true,
-      attributeFilter: ["data-fan-reserve", "data-tap-angle", "data-expanded-groups", "data-regroup"],
+      attributeFilter: ["data-fan-reserve", "data-tap-angle", "data-expanded-groups", "data-regroup", "data-moment-pending"],
     });
 
     let pane = "";

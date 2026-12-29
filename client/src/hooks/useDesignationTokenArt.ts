@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
-import { fetchTokenImageAssetByRef, fetchTokenImageUrl } from "../services/scryfall.ts";
+import { fetchLocalTokenImageUrl, fetchTokenImageAssetByRef, fetchTokenImageUrl } from "../services/scryfall.ts";
+import { getEffectiveOffline } from "../stores/connectivityStore.ts";
 
 /**
  * Player/game designations with official Scryfall token art. Single-face
@@ -65,11 +66,11 @@ const REF_LOOKUPS: Partial<Record<DesignationArtKind, TokenRefLookup>> = {
   },
 };
 
-async function resolveDesignationArt(kind: DesignationArtKind): Promise<string | null> {
+async function resolveDesignationArt(kind: DesignationArtKind, speculative = false): Promise<string | null> {
   const name = NAME_LOOKUPS[kind];
   if (name !== undefined) {
     try {
-      return await fetchTokenImageUrl(name, "art_crop");
+      return await (speculative ? fetchLocalTokenImageUrl : fetchTokenImageUrl)(name, "art_crop");
     } catch {
       return null;
     }
@@ -80,14 +81,73 @@ async function resolveDesignationArt(kind: DesignationArtKind): Promise<string |
     // `preset_id` is a token-preset concept with no meaning for a
     // designation; `fetchTokenImageAssetByRef` reads only the ids and the
     // face name. Same dummy the dungeon art hook passes.
-    const asset = await fetchTokenImageAssetByRef(
-      { scryfall_id: ref.scryfall_id, face_name: ref.face_name, preset_id: "" },
-      "art_crop",
-    );
+    const tokenRef = { ...ref, preset_id: "" };
+    const asset = speculative
+      ? await fetchTokenImageAssetByRef(tokenRef, "art_crop", "resident")
+      : await fetchTokenImageAssetByRef(tokenRef, "art_crop");
     return asset?.src ?? null;
   } catch {
     return null;
   }
+}
+
+/** Keep the moment pictures warm independently of mounted HUD badges. An image is
+ *  usable for a cue only after its load and (when available) its decode have settled. */
+const warmed = new Map<DesignationArtKind, HTMLImageElement>();
+const decoded = new WeakSet<HTMLImageElement>();
+
+/**
+ * Fetch these pictures before anything wants them, so a moment does not open on its glyph.
+ * Speculative, so it reads the local tables and already-resident locale art only.
+ */
+export function preloadDesignationArt(kinds: readonly DesignationArtKind[]): void {
+  for (const kind of kinds) {
+    if (warmed.has(kind)) continue;
+    void resolveDesignationArt(kind, true)
+      .then((url) => {
+        // Offline Mode may have been switched on while the lookup ran.
+        if (!url || warmed.has(kind) || getEffectiveOffline()) return;
+        const image = new Image();
+        const evict = () => {
+          if (warmed.get(kind) === image) warmed.delete(kind);
+          decoded.delete(image);
+        };
+        const markDecoded = () => {
+          if (warmed.get(kind) !== image) return;
+          if (image.naturalWidth === 0) {
+            evict();
+            return;
+          }
+          decoded.add(image);
+        };
+        const decode = () => {
+          // No-decode browsers (and the existing test doubles) are ready on load.
+          if (typeof image.decode !== "function") {
+            markDecoded();
+            return;
+          }
+          // Each preload has one immutable source. A rejection evicts it so a
+          // later attempt can fetch and decode a fresh image.
+          void image.decode().then(markDecoded, evict);
+        };
+        image.onerror = evict;
+        image.onload = () => {
+          if (image.naturalWidth === 0) evict();
+          else decode();
+        };
+        warmed.set(kind, image);
+        image.src = url;
+        // No-decode environments (and synchronous test doubles) may expose a loaded image without firing load.
+        if (typeof image.decode !== "function" && image.complete && image.naturalWidth > 0) markDecoded();
+      })
+      .catch(() => undefined);
+  }
+}
+
+/** A moment takes its picture once, at entrance, or keeps its glyph. */
+export function loadedDesignationArt(kind: DesignationArtKind): string | null {
+  const image = warmed.get(kind);
+  return image?.complete && image.naturalWidth > 0 && decoded.has(image) ? image.src : null;
 }
 
 /**

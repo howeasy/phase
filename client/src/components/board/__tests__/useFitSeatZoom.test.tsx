@@ -78,6 +78,20 @@ afterEach(() => {
 });
 
 describe("useFitSeatZoom", () => {
+  it("waits to make a still picture until the attachment lands", async () => {
+    const { container } = render(<Seat strayLand />);
+    await pass(5000);
+    const arriving = container.querySelector("[data-permanent-card]")!;
+    arriving.setAttribute("data-attach-arriving", "");
+    container.querySelector('[data-battlefield-row="lands"]')!.setAttribute("data-expanded-groups", "1");
+    await pass(910);
+    expect(container.querySelector("[data-seat-hold]")).toBeNull();
+
+    arriving.removeAttribute("data-attach-arriving");
+    await pass(900);
+    expect(container.querySelector("[data-seat-hold]")).not.toBeNull();
+  });
+
   it("keeps a lifted card's original hidden in the still seat", async () => {
     const { container } = render(<Seat strayLand />);
     await pass(5000);
@@ -88,6 +102,75 @@ describe("useFitSeatZoom", () => {
     const copy = container.querySelector("[data-seat-hold] [data-swing-original]");
     expect(copy).not.toBeNull();
     expect(copy?.hasAttribute("data-permanent-card")).toBe(false);
+  });
+
+  it.each([
+    ["adds a crown", "absent", "visible"],
+    ["removes a crown", "visible", "absent"],
+    ["reveals a crown on landing", "pending", "visible"],
+  ] as const)("updates the still picture and replays a queued tap when the HUD %s", async (_name, before, after) => {
+    const seat = (badge: "absent" | "pending" | "visible") => (
+      <Seat strayLand>
+        <button type="button">Grizzly Bears</button>
+        {badge !== "absent" && <span data-moment-badge-slot="">
+          <span role="img" aria-label="Monarch" data-designation="monarch"
+            data-moment-pending={badge === "pending" ? "" : undefined}
+            style={{ opacity: badge === "pending" ? 0 : 1 }}>Monarch</span>
+        </span>}
+      </Seat>
+    );
+    const { container, rerender, getByTestId } = render(seat(before));
+    await pass(5000);
+    const content = getByTestId("content");
+    const button = content.querySelector("button")!;
+    const seen: string[] = [];
+    for (const type of ["pointerdown", "pointerup", "click"]) button.addEventListener(type, (event) => seen.push(event.type));
+    content.querySelector('[data-battlefield-row="lands"]')!.setAttribute("data-expanded-groups", "1");
+    await pass(910);
+    const hold = container.querySelector<HTMLElement>("[data-seat-hold]")!;
+    const picture = hold.querySelector("button")!;
+    vi.spyOn(document, "elementFromPoint").mockImplementation(() => (hold.style.display === "none" ? button : picture));
+    const pointer = { pointerId: 61, pointerType: "touch", isPrimary: true, button: 0, clientX: 5, clientY: 5 };
+    fireEvent.pointerDown(picture, pointer);
+    expect(seen).toEqual([]);
+
+    rerender(seat(after));
+    await pass(0);
+    expect(container.querySelector("[data-seat-hold]")).toBe(hold);
+    expect(hold.querySelector("button")).toBe(picture);
+    const badge = hold.querySelector('[aria-label="Monarch"]');
+    if (after === "visible") expect(badge).toBeVisible();
+    else expect(badge).toBeNull();
+
+    fireEvent.pointerUp(picture, pointer);
+    fireEvent.click(picture, { detail: 1, clientX: 5, clientY: 5 });
+    expect(seen).toEqual([]);
+    await pass(60);
+    expect(seen).toEqual(["pointerdown", "pointerup", "click"]);
+  });
+
+  it("leaves a running moment ring out of the still picture and keeps it on the live badge", async () => {
+    const seat = (
+      <Seat strayLand>
+        <button type="button">Grizzly Bears</button>
+        <span data-moment-badge-slot="">
+          <span role="img" aria-label="Monarch" data-designation="monarch">
+            <span data-moment-overlay="" data-moment-glow="monarch" aria-hidden style={{ boxShadow: "inset 0 0 6px 2px #fbbf24" }} />
+          </span>
+        </span>
+      </Seat>
+    );
+    const { container } = render(seat);
+    await pass(5000);
+    container.querySelector('[data-battlefield-row="lands"]')!.setAttribute("data-expanded-groups", "1");
+    await pass(910);
+    const hold = container.querySelector<HTMLElement>("[data-seat-hold]")!;
+    expect(hold).not.toBeNull();
+    const badge = hold.querySelector('[aria-label="Monarch"]')!;
+    expect(badge).not.toBeNull();
+    expect([...badge.querySelectorAll<HTMLElement>("*")].filter((node) => node.style.boxShadow.includes("inset"))).toEqual([]);
+    expect(hold.querySelector("[data-moment-glow], [data-moment-overlay]")).toBeNull();
+    expect(container.querySelector('[data-seat-held] [data-moment-glow="monarch"]')).not.toBeNull();
   });
 
   it("keeps a held press when fitting is switched off and back on", async () => {

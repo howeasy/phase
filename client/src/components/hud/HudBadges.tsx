@@ -21,6 +21,8 @@ import type {
   RuleSummaryLine,
   UnboundedFamily,
 } from "../../adapter/types.ts";
+import { useDeferredMomentBadge, usePendingMomentBadge } from "../../animation/momentCues.ts";
+import { useInMomentPhaseBar } from "./momentPhaseBar.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { useBoundedLoopRepetitions } from "../../hooks/usePlayerDesignations.ts";
 import {
@@ -106,12 +108,18 @@ export function DesignationArt({
   );
 }
 
-export function MonarchBadge({ touch }: BadgeTouchProps) {
+export function MonarchBadge({ touch, playerId }: BadgeTouchProps & { playerId?: PlayerId }) {
   const { t } = useTranslation("game");
+  const pending = usePendingMomentBadge(playerId, "monarch");
+  const inPhaseBar = useInMomentPhaseBar();
+  const deferred = useDeferredMomentBadge(playerId, "monarch", inPhaseBar);
   return (
-    <BadgeTip text={t("badges.monarchTooltip")} touch={touch}>
+    <BadgeTip text={t("badges.monarchTooltip")} touch={touch} pending={pending} deferred={deferred}>
       <span
         role="img"
+        data-designation="monarch"
+        data-moment-pending={pending ? "" : undefined}
+        style={pending ? { opacity: 0 } : undefined}
         aria-label={t("badges.monarch")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-amber-400 ring-amber-200/80 shadow-[0_0_14px_rgba(251,191,36,0.55)]"
       >
@@ -134,12 +142,18 @@ export function MonarchBadge({ touch }: BadgeTouchProps) {
   );
 }
 
-export function InitiativeBadge({ touch }: BadgeTouchProps) {
+export function InitiativeBadge({ touch, playerId }: BadgeTouchProps & { playerId?: PlayerId }) {
   const { t } = useTranslation("game");
+  const pending = usePendingMomentBadge(playerId, "initiative");
+  const inPhaseBar = useInMomentPhaseBar();
+  const deferred = useDeferredMomentBadge(playerId, "initiative", inPhaseBar);
   return (
-    <BadgeTip text={t("badges.initiativeTooltip")} touch={touch}>
+    <BadgeTip text={t("badges.initiativeTooltip")} touch={touch} pending={pending} deferred={deferred}>
       <span
         role="img"
+        data-designation="initiative"
+        data-moment-pending={pending ? "" : undefined}
+        style={pending ? { opacity: 0 } : undefined}
         aria-label={t("badges.initiative")}
         className="relative inline-flex h-6 min-w-6 shrink-0 items-center justify-center overflow-hidden rounded-full px-1 text-[12px] leading-none ring-1 bg-cyan-500 ring-cyan-200/80 shadow-[0_0_14px_rgba(34,211,238,0.55)]"
       >
@@ -187,7 +201,7 @@ export function CityBlessingBadge({ touch }: BadgeTouchProps) {
 }
 
 /**
- * Game-global day/night indicator (CR 731). Unlike the per-player badges
+ * Game-global day/night indicator (CR 732). Unlike the per-player badges
  * above, this reads `gameState.day_night` directly — day/night is a shared
  * designation, so it mounts once in the action rail, not per HUD. Self-hides
  * when neither is in effect. Art is the matching face of the MID Day //
@@ -563,12 +577,22 @@ const CONDITION_LABEL_KEY = {
  * escapes the badge's own rounded `overflow-hidden` clip. Newline-separated text
  * becomes stacked rows (native `title` line breaks have no inline-HTML analog).
  */
-function BadgeTip({ text, touch, children }: { text: string; children: ReactNode } & BadgeTouchProps) {
+function BadgeTip({
+  text, touch, pending, deferred, children,
+}: { text: string; pending?: boolean; deferred?: boolean; children: ReactNode } & BadgeTouchProps) {
   const lines = text.split("\n");
   return (
-    <span className="group relative inline-flex">
+    <span
+      data-moment-badge-slot={pending !== undefined ? "" : undefined}
+      data-moment-bar-deferred={deferred ? "" : undefined}
+      className="group relative inline-flex"
+      style={{
+        ...(pending ? { pointerEvents: "none" } : {}),
+        ...(deferred ? { display: "none" } : {}),
+      }}
+    >
       {children}
-      <GameplayTooltip touch={touch}>
+      <GameplayTooltip touch={touch} disabled={pending}>
         {lines.length === 1
           ? lines[0]
           : lines.map((line, i) => (
@@ -684,7 +708,7 @@ export const UNBOUNDED_FAMILY_LABEL_KEY = {
   triggers: "badges.unboundedTriggers",
 } as const satisfies Record<UnboundedFamily, ParseKeys<"game">>;
 
-/** CR 732.2a: a badge for one unbounded-resource display family. */
+/** CR 733.2a: a badge for one unbounded-resource display family. */
 export function UnboundedBadge({
   family,
   published,
@@ -697,7 +721,7 @@ export function UnboundedBadge({
   const { t } = useTranslation("game");
   const resource = t(UNBOUNDED_FAMILY_LABEL_KEY[family]);
   const boundedRepetitions = useBoundedLoopRepetitions();
-  // CR 732.2a: a badge with no published `∞` row behind it, while the engine states a repetition
+  // CR 733.2a: a badge with no published `∞` row behind it, while the engine states a repetition
   // ceiling for the open window, names that ceiling instead of an unbounded glyph.
   const bound = published ? null : boundedRepetitions;
   const title = bound !== null

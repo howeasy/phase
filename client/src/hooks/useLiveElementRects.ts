@@ -24,6 +24,9 @@ export interface LiveRect {
    *  visible edge of a tapped (quarter-turned) card instead of its portrait
    *  box. Dropped when a scrolling ancestor clips the box. */
   outline?: LiveOutline;
+  /** A turned card that a row's edge cuts: the whole card, with its
+   *  outline. The box above is then only the upright part that shows. */
+  painted?: LiveRect;
 }
 
 /**
@@ -52,9 +55,8 @@ const ANIMATED_SETTLE_FRAMES = 48;
 /** Hard ceiling even if the page reports a finite animation running forever. */
 export const MAX_MEASURE_FRAMES = 120;
 const RECT_EPSILON = 0.5;
-/** Every arrow overlay marks itself with this so its own rendering cannot wake
- *  the measurement loop that produced it. */
-const OVERLAY_SELECTOR = "[data-arrow-overlay]";
+/** These portals draw over the board without moving any card or plate. */
+const OVERLAY_SELECTOR = "[data-arrow-overlay], [data-moment-overlay]";
 
 function rectsDiffer(previous: LiveRect | undefined, next: LiveRect): boolean {
   if (previous == null) return true;
@@ -93,7 +95,15 @@ function liveRectOf(element: Element, measure?: (element: Element) => LiveRect):
   const rect: LiveRect = measure ? measure(element) : visibleRect(element);
   const box: LiveRect = { left: rect.left, top: rect.top, width: rect.width, height: rect.height, outline: rect.outline };
   const clipped = rect.top !== raw.top || rect.height !== raw.height || rect.left !== raw.left || rect.width !== raw.width;
-  return measure || clipped ? box : outlined(element, box);
+  if (measure) return rect.painted ? { ...box, painted: rect.painted } : box;
+  return clipped ? keepPainted(element, box, raw) : outlined(element, box);
+}
+
+/** `shown`, the part of `element` left in view, with the whole card beside it
+ *  where the card is turned: its painted shape reaches less far than its bounds. */
+export function keepPainted(element: Element, shown: LiveRect, whole: LiveRect): LiveRect {
+  const painted = outlined(element, { left: whole.left, top: whole.top, width: whole.width, height: whole.height });
+  return painted.outline ? { ...shown, painted } : shown;
 }
 
 /** A tilted card's bounding box reaches well past the card, so an arrow ending
@@ -250,15 +260,16 @@ export function visiblePart(element: Element, rect: LiveRect): LiveRect | null {
     }
   }
   const shown: LiveRect = { left, top, width: right - left, height: bottom - top };
-  // A clipped box no longer shares the card's centre, so its outline is stale.
+  // A clipped box no longer shares the card's centre: its outline goes with the whole card.
+  const painted = rect.painted ?? (clipped && rect.outline ? rect : undefined);
+  if (painted) return { ...shown, painted };
   return !clipped && rect.outline ? { ...shown, outline: rect.outline } : shown;
 }
 
 /** Whether any finite animation is still running on the page. A native
  *  (Web Animations) move changes no attribute and raises no start or end event,
  *  so this is the only signal that a card is still travelling. Endless
- *  decorative loops do not count, and neither do arrow overlays animating
- *  themselves. */
+ *  decorative loops and overlay animations do not count. */
 export function cardsInMotion(): boolean {
   if (typeof document.getAnimations !== "function") return false;
   // Asked by every overlay render; the answer holds for one animation frame.
@@ -289,7 +300,7 @@ const AMBIENT_SELECTOR = "[data-ambient-motion]";
 
 /** True for a mutation that moves no card or plate: an arrow overlay drawing itself, or
  *  an endless decoration's next frame. */
-function isOverlayMutation(record: MutationRecord): boolean {
+export function isOverlayMutation(record: MutationRecord): boolean {
   if (record.type === "attributes" && record.target instanceof Element && record.target.closest(AMBIENT_SELECTOR)) return true;
   if (record.target instanceof Element && record.target.closest(OVERLAY_SELECTOR)) {
     return true;
@@ -360,7 +371,8 @@ export function watchBoardMotion({ wake, wakeAnimated, wakeSettled }: BoardMotio
     // `data-grouped-ids` decides which representative stands for a covered
     // card: regrouping can retarget an arrow without moving or resizing the
     // representative's box.
-    attributeFilter: ["class", "style", "hidden", "inert", "aria-hidden", "data-grouped-ids"],
+    // A waiting spell copy can take off without a resize or CSS animation event.
+    attributeFilter: ["class", "style", "hidden", "inert", "aria-hidden", "data-grouped-ids", "data-copy-peel"],
   });
 
   return () => {

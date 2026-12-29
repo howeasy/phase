@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { expectReach44 } from "./hitTargetReach";
-import { BOLT_SAVE, openSave, openScene, PLANAR_SAVE, savedGame } from "./phoneLayoutState";
+import { BOLT_SAVE, courtState, openSave, openScene, PLANAR_SAVE, savedGame, sceneState } from "./phoneLayoutState";
 
 // Phone layout at the four phone gate sizes, touch, real WASM engine and real layout. Two things are checked:
 // - what a phone player must reach is on screen and is at least 44x44 to a finger (a control's hit area may reach past
@@ -175,6 +175,15 @@ async function expectOnScreen(page: Page, target: Locator, what: string): Promis
   return box!;
 }
 
+/** The base size of the phone emblem, without the entrance or flight transform. */
+async function expectFullSizeCrown(emblem: Locator): Promise<void> {
+  const size = await emblem.evaluate((node) => {
+    const { width, height, fontSize } = getComputedStyle(node);
+    return { width, height, fontSize };
+  });
+  expect(size).toEqual({ width: "72px", height: "72px", fontSize: "36px" });
+}
+
 /** The settled roll with commander names: how the long names end, whether every part is on screen, and its rows. */
 async function longNameRoll(page: Page) {
   const snapshot = await (await page.waitForFunction((commander) => {
@@ -259,6 +268,123 @@ for (const { width, height } of PHONES) {
         }, centre)).toBe(true);
       });
     }
+
+    if (width === 375 && height === 812) test("a tap through the departing crown focuses the old monarch's tab", async ({ page }) => {
+      await openSave(page, JSON.stringify(courtState(4)), "auto", { animationSpeedMultiplier: 2 });
+      const tab = page.locator('[data-opponent-strip] button[data-player-hud="1"]');
+      await page.locator('[data-opponent-strip] button[data-player-hud="2"]').tap();
+      await expect(page.getByTestId("player-area-2")).toBeVisible();
+      await expect(tab.getByRole("img", { name: "Monarch", exact: true })).toBeVisible();
+
+      // Hold just the flight one frame into travel. The stack and touch handling keep running in real time.
+      await page.evaluate(() => {
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function (this: Element, ...args: Parameters<typeof animate>) {
+          const animation = animate.apply(this, args);
+          if (this.matches('[data-moment-flight="monarch"]')) {
+            animation.pause();
+            animation.currentTime = 1000 / 60;
+          }
+          return animation;
+        };
+      });
+      await page.getByRole("button", { name: /^View full hand/ }).filter({ visible: true }).first().tap();
+      await page.locator('[data-drawer-card="960"]').tap();
+      await page.getByRole("button", { name: /^(?:Auto|Pay)$/ }).first().tap({ timeout: 1500 }).catch(() => undefined);
+      const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).first();
+      const flight = page.locator('[data-moment-flight="monarch"]');
+      await expect(async () => {
+        if (await flight.count() === 0) await resolve.tap({ timeout: 500 });
+        await expect(flight).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 30_000 });
+      await expect(page.getByTestId("player-area-1")).toHaveCount(0);
+      const box = await expectOnScreen(page, flight, "departing crown");
+      await expectFullSizeCrown(flight);
+      // Check the actual touch coordinates at dispatch, not just the boxes before Playwright sends the tap.
+      const hit = await tab.evaluateHandle((button) => {
+        const seen = { throughCrown: false };
+        document.addEventListener("pointerdown", ({ clientX, clientY, target }) => {
+          const crown = document.querySelector('[data-moment-flight="monarch"]');
+          if (!crown?.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return;
+          const rect = crown.getBoundingClientRect();
+          const face = button.getBoundingClientRect();
+          seen.throughCrown = target instanceof Node && button.contains(target)
+            && clientX > face.left && clientX < face.right && clientY > face.top && clientY < face.bottom
+            && Math.hypot(clientX - rect.left - rect.width / 2, clientY - rect.top - rect.height / 2)
+              < Math.min(rect.width, rect.height) / 2;
+        }, { capture: true, once: true });
+        return seen;
+      });
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      expect(await hit.jsonValue()).toEqual({ throughCrown: true });
+      await expect(page.getByTestId("player-area-1")).toBeVisible();
+    });
+
+    test("becoming the monarch shows a label that covers no life total and no button, then only the badge", async ({ page }) => {
+      // The slowest animation speed leaves the most time to look at the label.
+      const state = courtState(4);
+      expect(state.objects).toMatchObject({ 960: { color: ["Blue"], base_color: ["Blue"] } });
+      await openSave(page, JSON.stringify(state), "auto", { animationSpeedMultiplier: 2 });
+      await expect(page.locator("[data-moment-cue]")).toHaveCount(0);
+
+      await page.getByRole("button", { name: /^View full hand/ }).filter({ visible: true }).first().tap();
+      await page.locator('[data-drawer-card="960"]').tap();
+      await page.getByRole("button", { name: /^(?:Auto|Pay)$/ }).first().tap({ timeout: 1500 }).catch(() => undefined);
+      const label = page.locator('[data-moment-cue="monarch"][data-form]');
+      const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).first();
+      // Court of Cunning resolves, then its trigger.
+      await expect(async () => {
+        if (await label.count() === 0) await resolve.tap({ timeout: 500 });
+        await expect(label).toBeVisible({ timeout: 1000 });
+      }).toPass({ timeout: 30_000 });
+      // A blocked route can open the label in place, so its size must not depend on an observed flight.
+      await expectFullSizeCrown(label.locator("[data-moment-emblem]"));
+
+      const seen = await label.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        const covered = Array.from(document.querySelectorAll("[data-life-total], [data-testid=action-column] button"))
+          .filter((other) => {
+            const { left, right, top, bottom, width } = other.getBoundingClientRect();
+            return width > 0 && left < box.right - 1 && right > box.left + 1 && top < box.bottom - 1 && bottom > box.top + 1;
+          }).map((other) => other.outerHTML.slice(0, 120));
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return {
+          covered, text: node.textContent, takesTaps: node.contains(hit),
+          onScreen: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+        };
+      });
+      expect(seen).toEqual({ covered: [], text: expect.stringContaining("Monarch"), takesTaps: false, onScreen: true });
+      await expect(label).toHaveCount(0);
+      await expect(page.locator('[data-player-hud="0"]').getByRole("img", { name: "Monarch" }).filter({ visible: true })).toHaveCount(1);
+      await expect(page.locator('[data-player-hud="1"]').getByRole("img", { name: "Monarch" })).toHaveCount(0);
+    });
+
+    for (const { place, seats, layout, seat, host } of [
+      { place: "the own plate", seats: 2, layout: "auto", seat: 0, host: '[data-bottom-player-hud][data-player-hud="0"]' },
+      { place: "the other two-player plate", seats: 2, layout: "auto", seat: 1, host: 'div[data-player-hud="1"]' },
+      { place: "an opponent tab", seats: 4, layout: "auto", seat: 2, host: '[data-opponent-strip] button[data-player-hud="2"]' },
+      { place: "a split header", seats: 4, layout: "split", seat: 2, host: '[data-testid="opponent-seat-header-2"]' },
+    ] as const) {
+      test(`${place} shows its Monarch badge`, async ({ page }) => {
+        await openSave(page, JSON.stringify({ ...sceneState("board", seats), monarch: seat }), layout);
+        await expectOnScreen(page, page.locator(host).getByRole("img", { name: "Monarch", exact: true }), "Monarch badge");
+      });
+    }
+
+    // At 568x320 the prompt can cover this header. Exercise the header hit at the other gate sizes.
+    if (height > 320) test("a tap on the inline Monarch badge picks the seat while it is a target", async ({ page }) => {
+      const bolt = JSON.parse(BOLT_SAVE) as { state: { monarch: number | null } };
+      bolt.state.monarch = 2;
+      await openSave(page, JSON.stringify(bolt), "split");
+      await settled(page);
+      const header = page.getByTestId("opponent-seat-header-2");
+      const badge = header.getByRole("img", { name: "Monarch", exact: true });
+      const box = await expectOnScreen(page, badge, "Monarch badge");
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await expect.poll(async () => (await savedGame(page)).stack.map((entry) =>
+        entry.kind.type === "Spell" ? entry.kind.data.ability?.targets : undefined))
+        .toEqual([[{ Player: 2 }]]);
+    });
 
     test("a revealed library is 44px to a finger, and a tap beside its face opens the viewer", async ({ page }) => {
       await openScene(page, "library", 2);

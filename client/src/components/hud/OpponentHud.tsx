@@ -365,8 +365,8 @@ export function OpponentHud({
               ) : null}
               <EnchantmentsBadge playerId={opponentId} />
               {matchScore ? <ScoreBadge score={matchScore} player={1} /> : null}
-              {opponentDesignations.isMonarch ? <MonarchBadge touch={badgeTouch} /> : null}
-              {opponentDesignations.hasInitiative ? <InitiativeBadge touch={badgeTouch} /> : null}
+              {opponentDesignations.isMonarch ? <MonarchBadge playerId={opponentId} touch={badgeTouch} /> : null}
+              {opponentDesignations.hasInitiative ? <InitiativeBadge playerId={opponentId} touch={badgeTouch} /> : null}
               {opponentDesignations.hasCityBlessing ? <CityBlessingBadge touch={badgeTouch} /> : null}
               {opponentDesignations.hasEnduringStory ? <EnduringStoryBadge touch={badgeTouch} /> : null}
               {opponentDesignations.dungeonRoom ? (
@@ -902,6 +902,7 @@ function OpponentTab({
       {player.has_no_life_total && hordeMeta ? (
         <HordeRulesBadge deckLabel={hordeMeta.label} rules={hordeMeta.rules} />
       ) : null}
+      {/* A fold cannot enter the tab button. Its badge paints from announcement. */}
       {designations.isMonarch ? <MonarchBadge touch={badgeTouch} /> : null}
       {designations.hasInitiative ? <InitiativeBadge touch={badgeTouch} /> : null}
       {designations.hasCityBlessing ? <CityBlessingBadge touch={badgeTouch} /> : null}
@@ -967,6 +968,10 @@ function OpponentTab({
       onClick={onTabClick}
       disabled={isEliminated}
       aria-label={ariaLabel}
+      aria-description={[
+        designations.isMonarch ? t("badges.monarch") : null,
+        designations.hasInitiative ? t("badges.initiative") : null,
+      ].filter(Boolean).join(", ") || undefined}
       title={titleTooltip}
       data-player-hud={String(playerId)}
       data-phased-out={isPhasedOut ? "true" : undefined}

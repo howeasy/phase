@@ -31,6 +31,7 @@ export function applyScreenShake(
 
     if (progress >= 1) {
       element.style.transform = "";
+      element.style.removeProperty("--undo-board-shake");
       return;
     }
 
@@ -39,6 +40,8 @@ export function applyScreenShake(
     const offsetX = Math.sin(angle) * config.amplitude * decay;
     const offsetY = Math.sin(angle) * (config.amplitude * 0.5) * decay;
     element.style.transform = `translate(${offsetX}px, ${offsetY}px)`;
+    // Fixed cues inside the paint-contained column use viewport coordinates.
+    element.style.setProperty("--undo-board-shake", `${-offsetX}px ${-offsetY}px`);
 
     requestAnimationFrame(frame);
   };

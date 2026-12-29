@@ -4,6 +4,7 @@
 import * as fs from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openOnlineFixture } from "./onlineGameFixture";
+import type { WaitingFor } from "../src/adapter/types";
 
 // The Choose Attack Target dialog is opened from the action rail, which a player can drag or resize (Flex Layout). Wherever the
 // rail is, the dialog stays inside the window, scrolls inside itself, and every button can be reached.
@@ -225,7 +226,7 @@ test("Cancel returns focus to a Confirm Attackers opener its activation never fo
   await expect(confirm).toBeFocused();
 });
 
-test("an attack the engine refuses keeps the chosen targets", async ({ page }) => {
+test("an attack the engine refuses keeps the chosen targets", { tag: "@smoke" }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   // Each creature may attack, but Silent Arbiter lets only one of them, so the engine refuses all three (CR 508.1c).
   const state = attackState(4, 0);
@@ -505,6 +506,58 @@ for (const [width, height] of [[2560, 1440], [3840, 2160]]) {
     await expectOnScreen(page, dialog);
   });
 }
+
+test("choosing attackers flashes only the monarch badge and leaves the attack picker usable", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const state = attackState(2, 1);
+  const { deliver } = await openOnlineFixture(page, state, {
+    database, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
+  });
+  const attack = page.getByRole("button", { name: "Attack with All", exact: true });
+  await expect(attack).toBeVisible({ timeout: 30_000 });
+  deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+  await expect(page.locator('[data-moment-glow="monarch"]')).toBeVisible();
+  await expect(page.locator("[data-moment-cue], [data-moment-flight]")).toHaveCount(0);
+  await attack.click();
+  await page.getByRole("button", { name: "Confirm Attackers (3)", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose Attack Target" });
+  await expect(dialog).toBeVisible();
+});
+
+test("a battlefield picker raises the badge flash with the grid, inside the badge", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const state = {
+    ...attackState(2, 1),
+    waiting_for: { type: "KeepWithinTotalPowerChoice", data: {
+      player: 0, target_player: 0, eligible: [100, 101, 102], cap: 4, source_id: 103,
+      remaining_players: [], all_kept: [], scoped_players: [0],
+    } } satisfies WaitingFor,
+  };
+  const { deliver } = await openOnlineFixture(page, state, {
+    database, playerCount: 2, preferences: { animationSpeedMultiplier: 2 },
+  });
+  await expect(page.locator("[data-board-grid]")).toHaveCSS("z-index", "35", { timeout: 30_000 });
+  deliver({ ...state, monarch: 0 }, [{ type: "MonarchChanged", data: { player_id: 0 } }]);
+  const glow = page.locator('[data-moment-glow="monarch"]');
+  await expect(glow).toHaveCSS("pointer-events", "none");
+  await expect.poll(() => glow.evaluate((ring) => {
+    if (Number(getComputedStyle(ring).opacity) < 0.5) return false;
+    const badge = ring.closest('[data-designation="monarch"]');
+    if (!badge) return false;
+    const box = ring.getBoundingClientRect();
+    const home = badge.getBoundingClientRect();
+    if (box.left < home.left - 0.5 || box.top < home.top - 0.5
+      || box.right > home.right + 0.5 || box.bottom > home.bottom + 0.5) return false;
+    // Include decorative layers in the browser's paint-order probe for this read only.
+    ring.style.pointerEvents = "auto";
+    try {
+      return document.elementFromPoint(box.x + box.width / 2, box.y + 3) === ring;
+    } finally {
+      ring.style.removeProperty("pointer-events");
+    }
+  })).toBe(true);
+  await expect(page.locator("[data-moment-cue], [data-moment-flight]")).toHaveCount(0);
+});
 
 async function joinAttackPicker(page: Page) {
   const { sockets } = await openOnlineFixture(page, attackState(4, 3), { database, playerCount: 4 });

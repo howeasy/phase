@@ -17,6 +17,8 @@ interface GameplayTooltipProps {
   id?: string;
   children: ReactNode;
   className?: string;
+  /** Keep a laid-out, noninteractive trigger from opening a tooltip. */
+  disabled?: boolean;
   /**
    * What a touch tap on the trigger does. Touch has no hover, and the focus a
    * tap gives does not open the tooltip, so this is a touch player's only way
@@ -59,6 +61,7 @@ export function GameplayTooltip({
   id,
   children,
   className,
+  disabled = false,
   touch = "ignore",
 }: GameplayTooltipProps) {
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -69,7 +72,7 @@ export function GameplayTooltip({
   // focus leaving the trigger closes both.
   const [visible, setVisible] = useState(false);
   const [tapOpen, setTapOpen] = useState(false);
-  const open = visible || tapOpen;
+  const open = !disabled && (visible || tapOpen);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const liveRects = useLiveElementRects(new Map(
     open && triggerRef.current ? [["trigger", [triggerRef.current]]] : [],
@@ -89,6 +92,11 @@ export function GameplayTooltip({
   // a button. That focus outlives the gesture, so it would hold the tooltip
   // open after the finger lifts.
   useEffect(() => {
+    if (disabled) {
+      triggerRef.current = null;
+      setVisible(false);
+      return;
+    }
     const trigger = anchorRef.current?.closest<HTMLElement>(".group") ?? null;
     triggerRef.current = trigger;
     if (!trigger) return;
@@ -111,7 +119,7 @@ export function GameplayTooltip({
       trigger.removeEventListener("pointerleave", hide);
       trigger.removeEventListener("focusout", hide);
     };
-  }, []);
+  }, [disabled]);
 
   // A trigger that opts in with `touch="toggle"` opens on a touch tap and
   // closes on the next tap on it. Focus leaving it closes it too.
@@ -124,7 +132,7 @@ export function GameplayTooltip({
   // ends a long press before it reaches the trigger (`useInspectHoverProps`,
   // `DialogAttachmentCard`), so that press only opens the preview.
   useEffect(() => {
-    if (touch !== "toggle") return;
+    if (disabled || touch !== "toggle") return;
     const trigger = anchorRef.current?.closest<HTMLElement>(".group") ?? null;
     if (!trigger) return;
     trigger.setAttribute(OWNS_TAP_ATTRIBUTE, "");
@@ -157,7 +165,7 @@ export function GameplayTooltip({
       // must not keep a tap's tooltip open.
       setTapOpen(false);
     };
-  }, [touch]);
+  }, [disabled, touch]);
 
   // While a tap holds it open, a tap anywhere else closes it. The listener is
   // on `document` in the capture phase, so a tap on a control that stops

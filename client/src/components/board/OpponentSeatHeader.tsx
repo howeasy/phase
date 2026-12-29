@@ -200,6 +200,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
           <div className="flex min-w-0 flex-col items-stretch">
           <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
           <span
+            data-hud-name=""
             className={`min-w-0 truncate text-center font-bold uppercase tracking-[0.16em] ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}
             title={label}
             style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
@@ -247,8 +248,8 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
                 full-header overlay behind this row, and this row stops taking
                 pointer events while the button shows, so a tap on a badge never
                 also targets the seat. A tap on a badge shows its explanation. */}
-            {designations.isMonarch ? <MonarchBadge touch="toggle" /> : null}
-            {designations.hasInitiative ? <InitiativeBadge touch="toggle" /> : null}
+            {designations.isMonarch ? <MonarchBadge playerId={playerId} touch="toggle" /> : null}
+            {designations.hasInitiative ? <InitiativeBadge playerId={playerId} touch="toggle" /> : null}
             {designations.hasCityBlessing ? <CityBlessingBadge touch="toggle" /> : null}
             {designations.hasEnduringStory ? <EnduringStoryBadge touch="toggle" /> : null}
             {designations.dungeonRoom ? (

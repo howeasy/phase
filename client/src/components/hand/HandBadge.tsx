@@ -33,6 +33,7 @@ export function HandBadge({
 
   return (
     <button
+      data-hand-chip=""
       // "+N" is the castable graveyard and exile cards and the companion, which the drawer also lists.
       aria-label={wingCount > 0 ? `${label} +${wingCount}` : label}
       // On a phone on its side the status controls sit 6px under this one, so its
