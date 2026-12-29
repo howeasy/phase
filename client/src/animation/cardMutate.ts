@@ -1,9 +1,7 @@
 import { cubicBezier } from "framer-motion";
 
-import type { ObjectId } from "../adapter/types.ts";
 import type { CardPose } from "../components/animation/cardVfx/cardAnchors.ts";
 import { cutAround } from "./cardAttach.ts";
-import { pendingCastHoldFallbackRect, stackCardPose } from "./stackAnchor.ts";
 import type { TileBox } from "./tilePose.ts";
 import type { Shape } from "./tileShape.ts";
 
@@ -16,14 +14,6 @@ const CARD_ASPECT = 0.716;
 const SHADOW_PX = 48;
 const easeFlight = cubicBezier(0.4, 0, 0.7, 1);
 const mix = (from: number, to: number, at: number) => from + (to - from) * at;
-
-export function mutateStackPose(id: ObjectId): CardPose | null {
-  const measured = stackCardPose(id, { live: true });
-  if (measured) return measured;
-  const panel = document.querySelector('[data-testid="stack-panel"]')?.getBoundingClientRect();
-  const rect = panel?.width ? panel : pendingCastHoldFallbackRect();
-  return rect ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, w: 80, h: 112, angleDeg: 0 } : null;
-}
 
 export function mutateCardSize(from: CardPose) {
   return { width: from.h * CARD_ASPECT, height: from.h };

@@ -364,15 +364,16 @@ export function stackEntryPicturePending(id: ObjectId): boolean {
   return picture ? !cardImageDecoded(picture) : entry.querySelector("[data-stack-art-loading]") !== null;
 }
 
-/** A clipped or collapsed stack's control is a better anchor than its offscreen entries:
- *  an entry is an anchor only while the stack shows all of it. */
-export function stackCardPose(id: ObjectId, { live = false } = {}): CardPose | null {
-  const tab = document.querySelector('[data-testid="stack-collapsed-tab"]')?.getBoundingClientRect();
-  if (tab && tab.width > 0) return pose(tab, 80, 112);
-  const panel = document.querySelector('[data-testid="stack-panel"]')?.getBoundingClientRect();
-  const panelPose = panel && panel.width > 0 ? pose(panel, 80, 112) : null;
-  const entry = stackEntryElement(id, live);
-  if (entry === null) return null;
+/** A clipped or collapsed stack's control is a better anchor than its offscreen entries,
+ *  unless the effect needs to take off from the drawn card itself (`shownOnly`). */
+export function stackCardPose(id: ObjectId, { live = false, shownOnly = false } = {}): CardPose | null {
+  const tab = document.querySelector(COLLAPSED_TAB_SELECTOR)?.getBoundingClientRect();
+  if (tab && tab.width > 0) return shownOnly ? null : pose(tab, 80, 112);
+  const entry = stackEntryElement(id, live || shownOnly);
+  if (!entry || (shownOnly && !paintedSurface(entry))) return null;
   const rect = entry.getBoundingClientRect();
-  return wholeStackEntry(rect) ? pose(rect) : panelPose;
+  if (wholeStackEntry(rect)) return pose(rect);
+  if (shownOnly) return null;
+  const panel = document.querySelector(STACK_PANEL_SELECTOR)?.getBoundingClientRect();
+  return panel && panel.width > 0 ? pose(panel, 80, 112) : null;
 }

@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import { readFileSync } from "node:fs";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 
 type Json = Record<string, unknown>;
 type Card = Json & { name: string; scryfall_oracle_id: string; power: unknown; toughness: unknown };
@@ -75,15 +75,78 @@ async function setup(page: Page, equipped: boolean, reduced: boolean) {
   await page.mouse.down();
   await page.mouse.move(720, 378, { steps: 12 });
   await page.mouse.up();
-  await page.getByRole("button", { name: /^(?:Auto|Pay)$/ }).first().click({ timeout: 1200 }).catch(() => undefined);
   // Grizzly Bears is the only legal mutate target, so the engine selects it.
   await page.mouse.move(2, 2);
   await expect(page.locator("[data-card-preview]")).toHaveCount(0);
-  await page.getByRole("button", { name: /^(?:Auto|Pay)$/ }).first().click({ timeout: 1200 }).catch(() => undefined);
-  await expect(page.locator("[data-stack-entry]")).toHaveCount(1);
+  const pay = page.getByRole("button", { name: "Pay", exact: true });
+  const stack = page.locator("[data-stack-entry]:not([data-stack-departing])");
+  await expect.poll(async () => (await stack.isVisible()) || (await pay.isVisible()), { timeout: 30_000 }).toBe(true);
+  if (!(await stack.isVisible())) await pay.click();
+  await expect(stack).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Resolve", exact: true }).click();
   await expect(page.getByRole("button", { name: /^On top/ })).toBeVisible({ timeout: 30_000 });
 }
+const HOST = '[data-permanent-card="101"]';
+const EQUIPMENT = '[data-permanent-card="140"]';
+const FLIGHT = ".card-mutate-layer";
+
+async function advanceUntil(page: Page, ready: () => Promise<boolean>) {
+  await expect.poll(async () => {
+    if (await ready()) return true;
+    await page.clock.runFor(16);
+    return false;
+  }, { intervals: [10], timeout: 15_000 }).toBe(true);
+}
+
+async function overlapOrder(surface: Locator, scenario: "under" | "equipment" | "dialog") {
+  return surface.evaluate((target, { scenario, hostSelector, flightSelector }) => {
+    const dialog = scenario === "dialog";
+    const layer = document.querySelector<HTMLElement>(flightSelector)!;
+    const card = layer.firstElementChild as HTMLElement;
+    if (getComputedStyle(target).opacity === "0") return null;
+
+    const face = card.getBoundingClientRect();
+    const other = target.getBoundingClientRect();
+    // For equipment, sample the exposed strip beyond the lifted host face,
+    // not a point that the host's own clip could protect.
+    let left = Math.max(face.left, other.left, 0);
+    if (scenario === "equipment") {
+      const host = document.querySelector(hostSelector)!;
+      const copy = host.querySelector(".card-turn-copy")!;
+      const liftedEdge = Math.max(host.getBoundingClientRect().right, copy.getBoundingClientRect().right);
+      left = Math.max(left, liftedEdge + 3);
+    }
+    const right = Math.min(face.right, other.right, innerWidth);
+    const top = Math.max(face.top, other.top, 0);
+    const bottom = Math.min(face.bottom, other.bottom, innerHeight);
+    if (right - left < 4 || bottom - top < 4) return null;
+
+    // Temporarily opt the flyer into hit testing. For an under-flight, first
+    // prove that without the clip it would actually hit the point.
+    const pointer = card.style.pointerEvents;
+    const clip = layer.style.clipPath;
+    card.style.pointerEvents = "auto";
+    if (!dialog) layer.style.clipPath = "none";
+    try {
+      for (let x = right - 2; x >= left + 2; x -= 4) {
+        for (let y = top + 2; y <= bottom - 2; y += 4) {
+          const stack = document.elementsFromPoint(x, y);
+          const flying = stack.findIndex((el) => card.contains(el));
+          const standing = stack.findIndex((el) => target.contains(el));
+          if (flying < 0 || standing < 0) continue;
+          if (dialog) return standing < flying;
+          layer.style.clipPath = clip;
+          return !document.elementsFromPoint(x, y).some((el) => card.contains(el));
+        }
+      }
+      return null;
+    } finally {
+      card.style.pointerEvents = pointer;
+      layer.style.clipPath = clip;
+    }
+  }, { scenario, hostSelector: HOST, flightSelector: FLIGHT });
+}
+
 async function shot(page: Page, info: TestInfo, name: string) {
   await info.attach(name, { body: await page.screenshot({ animations: "allow" }), contentType: "image/png" });
 }
@@ -91,47 +154,38 @@ for (const scenario of ["top", "under", "equipment", "dialog", "reduced"] as con
   test(`mutate lands: ${scenario}`, async ({ page }, info) => {
     test.setTimeout(90_000);
     await setup(page, scenario === "equipment", scenario === "reduced");
-    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1_000);
-    await page.getByRole("button", { name: scenario === "under" || scenario === "equipment" ? /^On bottom/ : /^On top/ }).click({ force: true });
-    // The merge, image fallback and first painted frame precede the 300ms flight.
-    for (let i = 0; i < 120 && !(await page.locator("[data-card-mutating]").count()); i++) await page.clock.runFor(16);
-    if (scenario !== "reduced") await expect(page.locator("[data-card-mutating]")).toHaveCount(1);
-    if (scenario === "dialog") {
-      await page.keyboard.press("?");
-      await page.clock.runFor(32);
-      await expect(page.getByRole("dialog").first()).toBeVisible();
-    }
-    for (const [name, ms] of [["30", 90], ["60", 90], ["90", 90]] as const) {
-      await page.clock.runFor(ms);
-      if (scenario === "reduced") await expect(page.locator(".card-mutate-layer")).toHaveCount(0);
-      else await expect(page.locator(".card-mutate-layer")).toBeVisible();
-      if ((scenario === "under" || scenario === "equipment") && name === "90") {
-        const covered = await page.locator(".card-mutate-layer").evaluate(el => {
-          const clip = getComputedStyle(el).clipPath;
-          const path = clip.match(/^path\(evenodd,\s*"(.+)"\)$/)?.[1];
-          const tile = document.querySelector('[data-permanent-card="101"]')!.getBoundingClientRect();
-          const flyer = el.firstElementChild!.getBoundingClientRect();
-          const x = tile.x + tile.width / 2, y = tile.y + tile.height / 2;
-          const canvas = document.createElement("canvas").getContext("2d")!;
-          return !!path && x >= flyer.left && x <= flyer.right && y >= flyer.top && y <= flyer.bottom
-            && !canvas.isPointInPath(new Path2D(path), x, y, "evenodd");
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 10_000);
+    const underneath = scenario === "under" || scenario === "equipment";
+    const choice = page.getByRole("button", { name: underneath ? /^On bottom/ : /^On top/ });
+    await choice.click({ force: true });
+    const flight = page.locator(FLIGHT);
+    if (scenario === "reduced") {
+      await advanceUntil(page, () => page.locator(HOST).getByText("Gemrazer", { exact: true }).first().isVisible());
+      await expect(flight).toHaveCount(0);
+    } else {
+      await advanceUntil(page, () => flight.isVisible());
+      await expect(page.locator(`${HOST} .card-turn-copy`)).toBeVisible();
+      await shot(page, info, `${scenario}-flight`);
+
+      if (scenario === "dialog" || scenario === "under" || scenario === "equipment") {
+        const surface = scenario === "dialog" ? page.getByRole("dialog", { name: "Help & Shortcuts", exact: true })
+          : page.locator(scenario === "equipment" ? EQUIPMENT : HOST);
+        if (scenario === "dialog") await page.keyboard.press("?");
+        let ordered: boolean | null = null;
+        await advanceUntil(page, async () => {
+          if (!(await flight.isVisible())) return true;
+          if (!(await surface.isVisible())) return false;
+          ordered = await overlapOrder(surface, scenario);
+          return ordered !== null;
         });
-        expect(covered).toBe(true);
-        await expect(page.locator('[data-permanent-card="101"] .card-turn-copy')).toBeVisible();
+        expect(ordered, `${scenario}: the flyer must cross the surface and paint behind it`).toBe(true);
+        await shot(page, info, `${scenario}-overlap`);
       }
-      if (scenario === "dialog") {
-        const above = await page.getByRole("dialog").first().evaluate(el => {
-          const r = el.getBoundingClientRect();
-          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-        });
-        expect(above).toBe(true);
-      }
-      await shot(page, info, `${scenario}-${name}`);
     }
-    await page.clock.runFor(2000);
-    await expect(page.locator(".card-mutate-layer, .card-mutate-glow, [data-card-mutating]")).toHaveCount(0);
-    await expect(page.locator('[data-permanent-card="101"]')).toContainText(scenario === "under" || scenario === "equipment" ? "Grizzly Bears" : "Gemrazer");
-    if (scenario === "equipment") await expect(page.locator('[data-permanent-card="140"]')).toBeAttached();
+    const effects = page.locator(`${FLIGHT}, .card-mutate-glow, [data-card-mutating]`);
+    await advanceUntil(page, async () => (await effects.count()) === 0);
+    await expect(page.locator(HOST)).toContainText(underneath ? "Grizzly Bears" : "Gemrazer");
+    if (scenario === "equipment") await expect(page.locator(EQUIPMENT)).toBeVisible();
     await shot(page, info, `${scenario}-landed`);
   });
 }

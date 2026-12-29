@@ -39,8 +39,7 @@ export function tileAngle(tile: HTMLElement): number {
   return angle;
 }
 
-export function tileBox(tile: HTMLElement): TileBox {
-  const rect = tile.getBoundingClientRect();
+export function tileBox(tile: HTMLElement, rect = tile.getBoundingClientRect()): TileBox {
   const zoom = tileZoom(tile);
   return {
     x: rect.left + rect.width / 2,

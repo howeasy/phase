@@ -5,13 +5,14 @@ import type { GameEvent, GameState, ObjectId } from "../../adapter/types.ts";
 import { subscribeDrawMotion } from "../../animation/cardFlightTiming.ts";
 import {
   MUTATE_FLIGHT_MS, MUTATE_GLOW_MS, MUTATE_LIFT, MUTATE_SETTLE_MS,
-  mutateCardSize, mutateFlightFrame, mutateStackPose,
+  mutateCardSize, mutateFlightFrame,
 } from "../../animation/cardMutate.ts";
 import {
   animateTileParts, copyTileFace, dropPileParts, faceKey, findTurnTile, fitMarkers,
   mirrorTilePaint, RING_ATTRIBUTE, ringTile, tileEffectPace, tileMembers, tilePaintsFace,
   TURNING_ATTRIBUTE, TURN_PICTURE_WAIT_MS, type TurningObject,
 } from "../../animation/cardTurn.ts";
+import { stackCardPose } from "../../animation/stackAnchor.ts";
 import {
   endTileHolder, ownTile, releaseTile, tilesCoveredBefore, type TileOwner,
 } from "../../animation/tileOwner.ts";
@@ -20,6 +21,7 @@ import { paintReach, partsBeyond, partShape, tileShape, type Shape, type TilePar
 import { useAnimationStore } from "../../stores/animationStore.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../stores/preferencesStore.ts";
+import { scrollportClip, visibleCardFraction } from "../../utils/visibleRect.ts";
 import { CardArtFallback } from "../card/CardArtFallback.tsx";
 import type { CardPose } from "./cardVfx/cardAnchors.ts";
 import {
@@ -27,6 +29,14 @@ import {
 } from "./ResolvedAnimationImage.tsx";
 
 const MUTATING_ATTRIBUTE = "data-card-mutating";
+/** All of the tile must show, short of the pixel that rounding can cut off. */
+const MIN_LANDING_FRACTION = 0.98;
+
+function landingRect(tile: HTMLElement): DOMRect | null {
+  if (!tile.isConnected || tile.classList.contains("invisible") || tileMembers(tile).length !== 1) return null;
+  const rect = tile.getBoundingClientRect();
+  return visibleCardFraction(rect, scrollportClip(tile)) >= MIN_LANDING_FRACTION ? rect : null;
+}
 
 type Mutation = Extract<GameEvent, { type: "Mutated" }>["data"];
 
@@ -77,9 +87,10 @@ export function MutateLayer() {
 
     const capture = (before: GameState, id: ObjectId, target: ObjectId): Flyer | undefined => {
       const spell = before.objects[id];
-      if (spell?.zone !== "Stack" || spell.face_down) return;
-      const picture = visibleAnimationImageSnapshot(spell);
-      const from = picture && mutateStackPose(id);
+      if (spell?.zone !== "Stack" || spell.face_down
+        || !before.stack.some((entry) => entry.id === id && entry.kind.type === "Spell")) return;
+      const from = stackCardPose(id, { shownOnly: true });
+      const picture = from && visibleAnimationImageSnapshot(spell);
       if (picture && from) return { key: ++keys, id, target, from, picture, root: null, ready: false };
     };
 
@@ -146,13 +157,14 @@ export function MutateLayer() {
       const draw = (now: number) => {
         const root = flyer.root;
         const card = root?.firstElementChild as HTMLElement | undefined;
-        if (!tile.isConnected || tile.classList.contains("invisible") || tileMembers(tile).length !== 1) {
+        const rect = landingRect(tile);
+        if (!rect) {
           release(merge);
           return;
         }
         if (painted) fitMarkers(copy, tile);
         if (painted && root && card && flyer.ready) {
-          const box = tileBox(tile);
+          const box = tileBox(tile, rect);
           if (!(box.w > 0 && box.h > 0)) {
             release(merge);
             return;
@@ -206,7 +218,7 @@ export function MutateLayer() {
           if (tile !== merge.tile || tileMembers(merge.tile).length !== 1) release(merge);
           continue;
         }
-        if (!tile || tile.classList.contains("invisible") || tileMembers(tile).length !== 1 || !ownTile(merge, tile)) {
+        if (!tile || !landingRect(tile) || !ownTile(merge, tile)) {
           release(merge);
           continue;
         }
@@ -226,10 +238,7 @@ export function MutateLayer() {
       }
       const before = previous.gameState;
       const after = next.gameState;
-      if (!after) {
-        clear();
-        return;
-      }
+      if (!before || !after) return;
       const published = next.events !== previous.events && next.eventsPresented && next.lastCommittedSeq > cancelledThrough;
       let mutations: Map<ObjectId, Mutation | null> | undefined;
       if (published) for (const event of next.events) {
@@ -246,9 +255,7 @@ export function MutateLayer() {
             || !object.merged_components?.includes(merge.flyer.id) || faceKey(object) !== merge.face) release(merge);
         }
       }
-      if (!before) return;
       const choice = after.waiting_for?.type === "MutateMergeChoice" ? after.waiting_for.data : undefined;
-      const oldChoice = before.waiting_for?.type === "MutateMergeChoice" ? before.waiting_for.data : undefined;
       if (!mutations && (after === before || (!choice && !pending))) return;
       const pace = tileEffectPace();
       for (const [id, mutation] of mutations ?? []) {
@@ -269,10 +276,8 @@ export function MutateLayer() {
         const merging = mutation.merging_id;
         const components = object.merged_components;
         if (!components?.includes(merging)) continue;
-        // Usually the previous snapshot is the merge prompt. A delivered batch
-        // may instead contain both the spell's departure and its merge.
-        const fromChoice = oldChoice?.merging_id === merging && oldChoice.target_id === id;
-        if (!fromChoice && !before.stack.some((entry) => entry.id === merging && entry.kind.type === "Spell")) continue;
+        // A prompt uses its captured pose; a single delivery can instead start
+        // from the live stack entry before it leaves.
         const flyer = pending?.id === merging && pending.target === id ? pending : capture(before, merging, id);
         if (!flyer) continue;
         if (flyer === pending) pending = undefined;
@@ -298,14 +303,12 @@ export function MutateLayer() {
     };
     const unsubscribePreferences = usePreferencesStore.subscribe(stopIfStill);
     const unsubscribeMotion = subscribeDrawMotion(stopIfStill);
-    document.addEventListener("visibilitychange", stopIfStill);
     return () => {
       mounted = false;
       unsubscribeGame();
       unsubscribeSteps();
       unsubscribePreferences();
       unsubscribeMotion();
-      document.removeEventListener("visibilitychange", stopIfStill);
       clear();
     };
   }, []);

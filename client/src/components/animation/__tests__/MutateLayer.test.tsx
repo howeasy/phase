@@ -2,7 +2,9 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { GameEvent, GameState } from "../../../adapter/types.ts";
+import { MUTATE_FLIGHT_MS } from "../../../animation/cardMutate.ts";
 import { faceKey } from "../../../animation/cardTurn.ts";
+import "../../../animation/director.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { gameObjectFactory } from "../../../test/factories/gameObjectFactory.ts";
@@ -64,20 +66,22 @@ function report(id: number): GameEvent[] {
   ];
 }
 
-function Board() {
+function Board({ showLayer = true }: { showLayer?: boolean }) {
   const game = useGameStore((s) => s.gameState);
   const host = game?.objects[1];
   return (
     <>
       {host?.zone === "Battlefield" && (
-        <div data-box="100,300,128,88">
-          <div data-permanent-card="1" data-object-incarnation={host.incarnation} data-box="100,300,128,88">
-            <ArtCropCard objectId={1} keepsFace />
+        <div data-battlefield-row="creatures">
+          <div data-box="100,300,128,88">
+            <div data-permanent-card="1" data-object-incarnation={host.incarnation} data-box="100,300,128,88">
+              <ArtCropCard objectId={1} keepsFace />
+            </div>
           </div>
         </div>
       )}
       {game?.stack.map(({ id }) => <div key={id} data-stack-entry={id} data-box="700,50,80,112" />)}
-      <MutateLayer />
+      {showLayer && <MutateLayer />}
     </>
   );
 }
@@ -103,9 +107,10 @@ function commit(gameState: GameState, events: GameEvent[] = [], eventsPresented 
 
 async function arrangeChoice() {
   commit(casting());
-  render(<Board />);
+  const view = render(<Board />);
   await paint(tile());
   commit(choosing());
+  return view;
 }
 
 function box(element: HTMLElement) {
@@ -120,6 +125,7 @@ function expectRestingFace(game: GameState) {
 }
 
 let reduced = false;
+let visibility: DocumentVisibilityState = "visible";
 const motion = new EventTarget();
 let finishGlow: (() => void) | undefined;
 const preferences = usePreferencesStore.getInitialState();
@@ -132,6 +138,9 @@ beforeEach(() => {
   usePreferencesStore.setState({ animationSpeedMultiplier: 1, pacingMultipliers: { effects: 1, banners: 1, combat: 1 } });
   finishGlow = undefined;
   reduced = false;
+  visibility = "visible";
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => visibility === "hidden");
   vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
     media, get matches() { return reduced; },
     addEventListener: motion.addEventListener.bind(motion),
@@ -217,20 +226,114 @@ describe("MutateLayer", () => {
     expect(tile().querySelector(".card-mutate-glow")).toBeNull();
   });
 
-  it("uncovers the final face immediately when reduced motion is enabled mid-flight", async () => {
+  it.each(["already clipped", "clipped mid-flight"])("shows the real merge when the target is %s", async (when) => {
     await arrangeChoice();
     await paint(flyer()!);
+    const row = tile().closest<HTMLElement>("[data-battlefield-row]")!;
+    row.style.overflowY = "auto";
+    row.dataset.box = "0,250,400,150";
+    Object.defineProperties(row, { clientWidth: { value: 400 }, clientHeight: { value: 150 } });
+    const result = merged(true);
+    if (when === "already clipped") tile().dataset.box = "100,330,128,88";
+    commit(result, report(2));
+    await paint(tile());
+    if (when === "clipped mid-flight") {
+      await advance(64);
+      expect(flyer()?.style.visibility).toBe("visible");
+      tile().dataset.box = "100,330,128,88";
+      await advance(16);
+    }
+    expectRestingFace(result);
+    expect(tile()).not.toHaveAttribute("data-card-mutating");
+    expect(tile().querySelector(".card-mutate-glow")).toBeNull();
+  });
+
+  it("does not fly from the empty stack after a hidden tab cancels the prompt capture", async () => {
+    await arrangeChoice();
+    expect(flyer()).not.toBeNull();
+    expect(document.querySelector("[data-stack-entry]")).toBeNull();
+    act(() => {
+      visibility = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(flyer()).toBeNull();
+    act(() => {
+      visibility = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
     const result = merged(true);
     commit(result, report(2));
     await paint(tile());
-    await advance(64);
+    expectRestingFace(result);
+    expect(tile()).not.toHaveAttribute("data-card-mutating");
+  });
+
+  it("flies straight from the live stack when one update delivers the merge", async () => {
+    commit(casting());
+    render(<Board />);
+    await paint(tile());
+    const result = merged(true);
+    commit(result, report(2));
+    await paint(flyer()!);
+    await advance(32);
     expect(flyer()?.style.visibility).toBe("visible");
-    act(() => {
+    const card = flyer()!.firstElementChild as HTMLElement;
+    const [left, top] = card.style.transform.match(/-?[\d.]+/g)!.map(Number);
+    expect(left + Number.parseFloat(card.style.width) / 2).toBeCloseTo(740);
+    expect(top + Number.parseFloat(card.style.height) / 2).toBeCloseTo(106);
+    await paint(tile());
+    await advance(MUTATE_FLIGHT_MS + 16);
+    expectRestingFace(result);
+    expect(tile().querySelector(".card-mutate-glow")).not.toBeNull();
+  });
+
+  const exits: [string, (hideLayer: () => void) => void][] = [
+    ["layer unmount", (hideLayer) => hideLayer()],
+    ["pending undo", () => useGameStore.setState({ pendingUndoId: 1 })],
+    ["takeback", () => useGameStore.setState((s) => ({ rewindCount: s.rewindCount + 1 }))],
+    ["game replacement", () => useGameStore.setState((s) => ({ gameSessionGeneration: s.gameSessionGeneration + 1 }))],
+    ["hidden tab", () => {
+      visibility = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+    }],
+    ["speed zero", () => usePreferencesStore.setState({ animationSpeedMultiplier: 0 })],
+    ["reduced motion", () => {
       reduced = true;
       motion.dispatchEvent(new Event("change"));
+    }],
+  ];
+
+  describe.each(["in flight", "landed"])("merge cleanup while %s", (phase) => {
+    it.each(exits)("releases the tile and leaves its real face on %s", async (_exit, cancel) => {
+      const view = await arrangeChoice();
+      await paint(flyer()!);
+      const result = merged(true);
+      commit(result, report(2));
+      await paint(tile());
+      await advance(phase === "in flight" ? 64 : MUTATE_FLIGHT_MS + 64);
+      const host = tile();
+      expect(host).toHaveAttribute("data-card-mutating");
+      if (phase === "in flight") expect(flyer()?.style.visibility).toBe("visible");
+      else expect(host.querySelector(".card-mutate-glow")).not.toBeNull();
+
+      act(() => cancel(() => view.rerender(<Board showLayer={false} />)));
+      expect(tile()).toBe(host);
+      expectRestingFace(result);
+      expect(host).not.toHaveAttribute("data-card-mutating");
+      expect(host.querySelector(".card-mutate-glow, .card-turn-ring")).toBeNull();
+
+      act(() => {
+        visibility = "visible";
+        reduced = false;
+        usePreferencesStore.setState({ animationSpeedMultiplier: 1 });
+        useGameStore.setState({ pendingUndoId: null });
+      });
+      view.rerender(<Board />);
+      commit(casting());
+      await paint(host);
+      commit(result, report(2));
+      expect(host).toHaveAttribute("data-card-turning");
     });
-    expectRestingFace(result);
-    expect(tile().querySelector(".card-mutate-glow")).toBeNull();
   });
 
   it("does not animate a batch with two mutations of the same creature", async () => {
