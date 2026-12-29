@@ -175,6 +175,15 @@ async function expectOnScreen(page: Page, target: Locator, what: string): Promis
   return box!;
 }
 
+/** The base size of the phone emblem, without the entrance or flight transform. */
+async function expectFullSizeCrown(emblem: Locator): Promise<void> {
+  const size = await emblem.evaluate((node) => {
+    const { width, height, fontSize } = getComputedStyle(node);
+    return { width, height, fontSize };
+  });
+  expect(size).toEqual({ width: "72px", height: "72px", fontSize: "36px" });
+}
+
 /** The settled roll with commander names: how the long names end, whether every part is on screen, and its rows. */
 async function longNameRoll(page: Page) {
   const snapshot = await (await page.waitForFunction((commander) => {
@@ -290,6 +299,7 @@ for (const { width, height } of PHONES) {
       }).toPass({ timeout: 30_000 });
       await expect(page.getByTestId("player-area-1")).toHaveCount(0);
       const box = await expectOnScreen(page, flight, "departing crown");
+      await expectFullSizeCrown(flight);
       // Check the actual touch coordinates at dispatch, not just the boxes before Playwright sends the tap.
       const hit = await tab.evaluateHandle((button) => {
         const seen = { throughCrown: false };
@@ -322,32 +332,16 @@ for (const { width, height } of PHONES) {
       await page.getByRole("button", { name: /^(?:Auto|Pay)$/ }).first().tap({ timeout: 1500 }).catch(() => undefined);
       const label = page.locator('[data-moment-cue="monarch"][data-form]');
       const resolve = page.getByRole("button", { name: "Resolve", exact: true }).filter({ visible: true }).first();
-      // A flight element mounts hidden until its path is measured, so record a drawn crown, not just the node.
-      const flight = await page.evaluateHandle(() => {
-        const seen = { fontSize: "" };
-        const record = () => {
-          const glyph = document.querySelector('[data-moment-flight="monarch"] > span');
-          if (!glyph) return;
-          const style = getComputedStyle(glyph);
-          if (style.visibility === "visible") seen.fontSize = style.fontSize;
-        };
-        new MutationObserver(record).observe(document.body, {
-          childList: true, subtree: true, attributes: true, attributeFilter: ["style"],
-        });
-        record();
-        return seen;
-      });
       // Court of Cunning resolves, then its trigger.
       await expect(async () => {
         if (await label.count() === 0) await resolve.tap({ timeout: 500 });
         await expect(label).toBeVisible({ timeout: 1000 });
       }).toPass({ timeout: 30_000 });
-      const { fontSize } = await flight.jsonValue();
-      expect(fontSize).not.toBe("");
-      await expect(label.locator("[data-moment-emblem] > span")).toHaveCSS("font-size", fontSize);
+      // A blocked route can open the label in place, so its size must not depend on an observed flight.
+      await expectFullSizeCrown(label.locator("[data-moment-emblem]"));
 
       const seen = await label.evaluate((node) => {
-        const box = node.firstElementChild!.getBoundingClientRect();
+        const box = node.getBoundingClientRect();
         const covered = Array.from(document.querySelectorAll("[data-life-total], [data-testid=action-column] button"))
           .filter((other) => {
             const { left, right, top, bottom, width } = other.getBoundingClientRect();
