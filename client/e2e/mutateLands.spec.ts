@@ -168,7 +168,7 @@ for (const scenario of ["top", "under", "equipment", "dialog", "reduced"] as con
       await shot(page, info, `${scenario}-flight`);
 
       if (scenario === "dialog" || scenario === "under" || scenario === "equipment") {
-        const surface = scenario === "dialog" ? page.getByRole("dialog", { name: "Help & Shortcuts", exact: true })
+        const surface = scenario === "dialog" ? page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Help & Shortcuts" }) })
           : page.locator(scenario === "equipment" ? EQUIPMENT : HOST);
         if (scenario === "dialog") await page.keyboard.press("?");
         let ordered: boolean | null = null;
