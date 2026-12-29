@@ -245,9 +245,9 @@ describe("PlayerArea", () => {
     const solRing = gameObjectFactory.artifact().named("Sol Ring").onBattlefield().ownedBy(0).withId(7).build();
     const arcaneSignet = gameObjectFactory.artifact().named("Arcane Signet").onBattlefield().ownedBy(1).withId(8).build();
     const state = gameStateFactory
-      .withPlayers({ id: 0, life: 40 }, { id: 1, life: 40 })
+      .withPlayers({ id: 0, life: 40 }, { id: 1, life: 0, is_eliminated: true })
       .withObjects(solRing, arcaneSignet)
-      .params({ active_player: 1 })
+      .params({ active_player: 1, eliminated_players: [1] })
       .gameOver(0)
       .build();
     const previousGame = useGameStore.getState();
@@ -284,7 +284,7 @@ describe("PlayerArea", () => {
         useMultiplayerStore.setState({ activePlayerId: 1 });
       });
       expect(supportWidth(getByTestId("player-area-0")), "seat 0 after seat 1 assignment").toBe(otherSupport);
-      expect(supportWidth(getByTestId("player-area-1")), "assigned seat 1").toBe(landSupport);
+      expect(supportWidth(getByTestId("player-area-1")), "assigned seat 1, which lost, on its own final board").toBe(landSupport);
     } finally {
       cleanup();
       useGameStore.setState(previousGame, true);
