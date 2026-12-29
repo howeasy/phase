@@ -12,6 +12,12 @@ export interface IntersectionObserverStub {
 
 export function stubIntersectionObserver(): IntersectionObserverStub {
   const observers: ObserverRecord[] = [];
+  // framer-motion's inView drops targets that are not `instanceof EventTarget`; in happy-dom
+  // that global is Node.js's class, which no DOM element extends.
+  const NativeEventTarget = EventTarget;
+  vi.stubGlobal("EventTarget", class extends NativeEventTarget {
+    static [Symbol.hasInstance](value: unknown) { return value instanceof Node || value instanceof NativeEventTarget; }
+  });
   vi.stubGlobal("IntersectionObserver", class {
     private readonly record: ObserverRecord;
 
