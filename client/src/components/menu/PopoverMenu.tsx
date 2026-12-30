@@ -52,8 +52,6 @@ interface PopoverMenuProps {
   ariaLabel: string;
   /** The default menu preserves existing action-menu semantics. */
   variant?: "menu" | "dialog";
-  /** Let page shortcuts through from the dialog and its buttons, except activation and Escape. */
-  allowDialogShortcuts?: boolean;
   /** Keep the popover in its host's stacking context instead of above page dialogs. */
   portalContainer?: RefObject<HTMLElement | null>;
   /** Keep activation of the default trigger and of focused board-menu options
@@ -102,7 +100,6 @@ interface PopoverMenuProps {
 export function PopoverMenu({
   ariaLabel,
   variant = "menu",
-  allowDialogShortcuts = false,
   portalContainer,
   ownsActivationKeys = false,
   focusWhenTriggerHidden,
@@ -291,10 +288,6 @@ export function PopoverMenu({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        if (allowDialogShortcuts && event.target instanceof Element) {
-          const dialog = event.target.closest('[role="dialog"], [role="alertdialog"]');
-          if (dialog && !dialog.contains(triggerRef.current)) return;
-        }
         closeOnEscape();
         return;
       }
@@ -339,7 +332,7 @@ export function PopoverMenu({
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [allowDialogShortcuts, open, close, focusTrigger, ownsActivationKeys, position, variant]);
+  }, [open, close, focusTrigger, ownsActivationKeys, position, variant]);
 
   // Observed sizes are delivered after layout settles, so an arrangement that
   // hides the trigger only in passing does not close the panel.
@@ -410,11 +403,7 @@ export function PopoverMenu({
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
             onKeyDown={variant === "dialog" ? (event) => {
-              if (allowDialogShortcuts && event.key !== "Escape" &&
-                (event.target === event.currentTarget || (event.target instanceof Element && event.target.closest("button")))) {
-                keepActivationKeys(event);
-                return;
-              }
+              // Keep dialog controls' native defaults without invoking game shortcuts.
               event.stopPropagation();
               if (event.key === "Escape") close();
             } : ownsActivationKeys ? keepActivationKeys : undefined}

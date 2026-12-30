@@ -3,6 +3,10 @@ import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import { LOG_CATEGORIES, type LogCategory } from "../../adapter/types.ts";
+import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
+import { useUiStore } from "../../stores/uiStore.ts";
+import { isHostDialogPrompt } from "../../viewmodel/dialogPrompts.ts";
 import type { LogView } from "../../viewmodel/logFormatting.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
 
@@ -90,11 +94,20 @@ export function LogMenu({
 }: LogMenuProps) {
   const { t } = useTranslation("game");
   const narrowed = turnFilter != null || categoryFilter.size > 0;
+  const canAct = useCanActForWaitingState();
+  const prompt = useGameStore((s) => s.waitingFor != null && isHostDialogPrompt(s.waitingFor, s.gameState?.objects));
+  const enchantmentsOpen = useUiStore((s) => s.enchantmentsDialogPlayer != null);
+  const dismissed = useUiStore((s) => s.helpSheetOpen
+    || (s.pendingAbilityChoice != null && !s.abilityChoicePeeked)
+    || (s.schemesDialogOpen && !s.schemesDialogPeeked));
 
   return (
     <PopoverMenu
+      // Retire the open menu when a blocking prompt arrives, but allow reopening while peeked.
+      key={enchantmentsOpen || (canAct && prompt) ? "prompt" : "board"}
       variant="dialog"
-      allowDialogShortcuts
+      ownsActivationKeys
+      dismissed={dismissed}
       portalContainer={panelRef}
       menuWidthPx={288}
       ariaLabel={t("log.options")}

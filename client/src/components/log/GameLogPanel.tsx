@@ -316,13 +316,17 @@ export function GameLogPanel() {
     if (focus !== true) input.setSelectionRange(...focus);
   }, []);
 
-  // Snapshot focus before switching layouts, while the old field is still mounted.
+  // The search field is replaced; the list survives both layouts. Move focus
+  // before removing the old controls (including the menu portaled into the panel).
   useLayoutEffect(() => {
     if (matchesStackedLayout === stacked) return;
+    const active = document.activeElement;
     const input = searchInputRef.current;
-    focusSearchRef.current = input && document.activeElement === input
-      ? [input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, input.selectionDirection ?? undefined]
-      : null;
+    if (input && active === input) {
+      focusSearchRef.current = [input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, input.selectionDirection ?? undefined];
+    } else if (panelRef.current?.contains(active) && !scrollRef.current?.contains(active)) {
+      scrollRef.current?.focus({ preventScroll: true });
+    }
     setStacked(matchesStackedLayout);
   }, [matchesStackedLayout, stacked]);
 

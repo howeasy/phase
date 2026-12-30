@@ -473,8 +473,7 @@ export function useKeyboardShortcuts({
       // those window listeners may run first and close the dialog. A peeked
       // viewer owns nothing. An open popover menu that owns its keys
       // closes on Escape and stops the event in capture, so its press is
-      // recorded here before the menu leaves. A dialog menu closes on an Escape pressed
-      // inside it, so only that press is recorded; other menus are not recorded here. A FocusScope
+      // recorded here before the menu leaves; other menus are not recorded here. A FocusScope
       // dialog (Settings, Troubleshooting) takes Escape in React and stops it
       // before the window bubble, so its press is remembered here: its repeats
       // outlive the dialog.
@@ -483,7 +482,6 @@ export function useKeyboardShortcuts({
         && ((ui.schemesDialogOpen && !ui.schemesDialogPeeked)
           || ui.helpSheetOpen
           || (target !== null && isInFocusScope(target))
-          || (target !== null && target.closest('[data-popover-menu][role="dialog"]') !== null)
           || document.querySelector('[data-popover-menu="owns-keys"][data-state="open"]') !== null)
       ) {
         suppressedKeys.add(e.code || e.key);

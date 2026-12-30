@@ -977,7 +977,7 @@ describe("GameLogPanel", () => {
     expect(dispatchActionMock).not.toHaveBeenCalled();
   });
 
-  it("leaves Escape to Help opened over Log options", async () => {
+  it("keeps ? inside Log options and closes the menu when its trigger opens Help", async () => {
     const user = userEvent.setup();
     const gameState = gameStateFactory.targetSelection().build();
     useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai" });
@@ -989,22 +989,22 @@ describe("GameLogPanel", () => {
     const combat = within(menu).getByRole("button", { name: "Combat" });
     act(() => combat.focus());
     await user.keyboard("?");
-    const search = await screen.findByPlaceholderText("Search help or shortcuts");
-    await waitFor(() => expect(search).toHaveFocus());
-
-    await user.keyboard("{Escape}");
     expect(useUiStore.getState().helpSheetOpen).toBe(false);
-    expect(menu).toBeInTheDocument();
     expect(combat).toHaveFocus();
-    expect(dispatchActionMock).not.toHaveBeenCalled();
 
     act(() => trigger.focus());
-    await user.keyboard("{Escape}");
+    await user.keyboard("?");
+    const search = await screen.findByPlaceholderText("Search help or shortcuts");
+    await waitFor(() => expect(search).toHaveFocus());
     expect(menu).not.toBeInTheDocument();
+    await user.click(search);
+    await user.keyboard("{Escape}");
+    expect(useUiStore.getState().helpSheetOpen).toBe(false);
     expect(trigger).toHaveFocus();
+    expect(dispatchActionMock).not.toHaveBeenCalled();
   });
 
-  it("keeps Escape held to close Log options from cancelling a cast", async () => {
+  it.each(["menu", "trigger"])("keeps Escape held on the Log options %s from cancelling a cast", async (origin) => {
     const user = userEvent.setup();
     const gameState = gameStateFactory.targetSelection().build();
     useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai" });
@@ -1016,8 +1016,18 @@ describe("GameLogPanel", () => {
     const menu = screen.getByRole("dialog", { name: "Log options" });
     expect(menu).toHaveFocus();
 
+    if (origin === "trigger") {
+      // The menu is portaled after the list. Tab back through the list and Close.
+      act(() => within(menu).getByRole("button", { name: "Timeline" }).focus());
+      await user.tab({ shift: true });
+      await user.tab({ shift: true });
+      await user.tab({ shift: true });
+      expect(trigger).toHaveFocus();
+      expect(menu).toBeInTheDocument();
+    }
+
     const escape = { key: "Escape", code: "Escape" };
-    fireEvent.keyDown(menu, escape);
+    fireEvent.keyDown(origin === "trigger" ? trigger : menu, escape);
     expect(menu).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
     expect(dispatchActionMock).not.toHaveBeenCalled();
@@ -1028,6 +1038,23 @@ describe("GameLogPanel", () => {
     fireEvent.keyUp(trigger, escape);
     fireEvent.keyDown(trigger, escape);
     expect(dispatchActionMock).toHaveBeenCalledExactlyOnceWith({ type: "CancelCast" });
+  });
+
+  it("retires Log options for a blocking prompt here, not one on the opponent's screen", async () => {
+    const user = userEvent.setup();
+    render(<LogPanelWithShortcuts />);
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    const menu = screen.getByRole("dialog", { name: "Log options" });
+
+    const showPrompt = (player: number) => {
+      const gameState = gameStateFactory.searchChoice({ player }).build();
+      act(() => useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai" }));
+    };
+    showPrompt(1);
+    expect(menu).toHaveFocus();
+    showPrompt(0);
+    expect(menu).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Log options" })).not.toHaveFocus();
   });
 
   it("copies filtered entries with their translated context and announces success", async () => {
@@ -1122,21 +1149,6 @@ describe("GameLogPanel", () => {
     }
   });
 
-  it("passes shortcuts from Log options buttons but keeps select keys and Escape local", async () => {
-    const user = userEvent.setup();
-    const keys: string[] = [];
-    render(<div onKeyDown={(event) => keys.push(event.key)}><GameLogPanel /></div>);
-    const trigger = screen.getByRole("button", { name: "Log options" });
-    await user.click(trigger);
-    await user.click(screen.getByRole("button", { name: "Details" }));
-    await user.keyboard("zf");
-    expect(keys).toEqual(["z", "f"]);
-    await user.click(screen.getByRole("combobox"));
-    await user.keyboard("z{Escape}");
-    expect(keys).toEqual(["z", "f"]);
-    expect(trigger).toHaveFocus();
-  });
-
   it("keeps search and filters behind the header until asked for", async () => {
     const user = userEvent.setup();
     render(<GameLogPanel />);
@@ -1155,6 +1167,24 @@ describe("GameLogPanel", () => {
     expect(screen.getByText("Initial event")).toBeInTheDocument();
   });
 
+  it.each(["filter", "trigger"])("keeps focus in the log when resizing removes the Log options %s", async (origin) => {
+    const user = userEvent.setup();
+    const gameState = gameStateFactory.priority(0).build();
+    useGameStore.setState({ gameState, waitingFor: gameState.waiting_for, gameMode: "ai" });
+    render(<LogPanelWithShortcuts />);
+    dispatchActionMock.mockClear();
+
+    const trigger = screen.getByRole("button", { name: "Log options" });
+    await user.click(trigger);
+    if (origin === "filter") await user.click(screen.getByRole("button", { name: "Combat" }));
+    else act(() => trigger.focus());
+
+    act(() => setViewportWidth(900));
+    expect(entriesRegion()).toHaveFocus();
+    await user.keyboard(" ");
+    expect(dispatchActionMock).not.toHaveBeenCalled();
+  });
+
   it.each([[1024, 900], [900, 1024]])("keeps the log search focused when resizing from %i to %i", async (from, to) => {
     setViewportWidth(from);
     const user = userEvent.setup();
@@ -1163,6 +1193,7 @@ describe("GameLogPanel", () => {
     render(<><LogPanelWithShortcuts /><button>Outside the log</button></>);
     dispatchActionMock.mockClear();
 
+    if (from === 900) act(() => useUiStore.getState().setLogPanelOpen(true));
     const toggle = from === 900 ? "Filters (0)" : "Search game log";
     await user.click(screen.getByRole("button", { name: toggle }));
     const search = () => screen.getByRole("searchbox", { name: "Search game log" }) as HTMLInputElement;
