@@ -1283,8 +1283,8 @@ fn stats_starter() {
         matches!(&runner.state().waiting_for, WaitingFor::MulliganDecision { pending, .. }
         if pending.iter().map(|p| p.player).collect::<Vec<_>>() == [P2, P3])
     );
+    // Horde survivors share a team loss, as in CR 810.8a.
     concede_as(&mut runner, P3);
-    concede_as(&mut runner, P2);
     assert_finished(&runner, &[P0, P1], &[P2, P3], [0; 4], [0; 4]);
 }
 
@@ -1560,7 +1560,7 @@ fn pending_payment(runner: &GameRunner, id: ObjectId) {
     );
 }
 
-fn tap_for_bolt(runner: &mut GameRunner, bolt: ObjectId, land: ObjectId, inspect: bool) {
+fn start_manual_bolt(runner: &mut GameRunner, bolt: ObjectId, inspect: bool) {
     let cast = spell(runner, bolt, CastPaymentMode::Manual);
     runner.act(cast).expect("start cast");
     let target = target_player(runner, P0, bolt, P1);
@@ -1572,6 +1572,10 @@ fn tap_for_bolt(runner: &mut GameRunner, bolt: ObjectId, land: ObjectId, inspect
     if inspect {
         finish_fork(runner, [0; 2], [0; 2]);
     }
+}
+
+fn tap_for_bolt(runner: &mut GameRunner, bolt: ObjectId, land: ObjectId, inspect: bool) {
+    start_manual_bolt(runner, bolt, inspect);
     let tap = offered_tap(runner, land);
     runner.act(tap).expect("tap Mountain");
     pending_payment(runner, bolt);
@@ -1609,7 +1613,10 @@ fn stats_cancel_and_recast() {
     cancel_bolt(&mut runner, bolt);
     finish_fork(&runner, [0; 2], [0; 2]);
 
-    tap_for_bolt(&mut runner, bolt, mountain, false);
+    // CR 601.2g: the mana ability precedes payment. CancelCast leaves its red floating.
+    assert!(runner.state().objects[&mountain].tapped);
+    assert_eq!(runner.state().players[0].mana_pool.count_color(RED), 1);
+    start_manual_bolt(&mut runner, bolt, false);
     runner
         .act(GameAction::PassPriority)
         .expect("confirm payment");
