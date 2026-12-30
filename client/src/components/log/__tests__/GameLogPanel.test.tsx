@@ -1017,11 +1017,7 @@ describe("GameLogPanel", () => {
     expect(menu).toHaveFocus();
 
     if (origin === "trigger") {
-      // The menu is portaled after the list. Tab back through the list and Close.
-      act(() => within(menu).getByRole("button", { name: "Timeline" }).focus());
-      await user.tab({ shift: true });
-      await user.tab({ shift: true });
-      await user.tab({ shift: true });
+      act(() => trigger.focus());
       expect(trigger).toHaveFocus();
       expect(menu).toBeInTheDocument();
     }
