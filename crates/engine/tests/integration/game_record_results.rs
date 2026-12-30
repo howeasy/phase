@@ -857,7 +857,7 @@ fn stats_regular_redraws() {
         Ok(TakebackOutcome::Resolved(TakebackResolution::Approved))
     );
     assert_eq!(runner.state().players[0].hand, first);
-    // CR 103.5c: the first mulligan is free only for the bottom obligation.
+    // CR 103.5c: the first mulligan is free for bottoms and the mulligan limit, but still counts here.
     for (mut runner, count) in [(runner, 1u8), (untouched, 2)] {
         assert_eq!(decision(&runner, P0), (count, Declare));
         assert_eq!(
@@ -876,7 +876,7 @@ fn stats_regular_redraws() {
         finish_fork(&runner, [0; 3], [count.into(), 0, 0]);
     }
 
-    // CR 103.5b: Serum Powder replaces a declaration opportunity, not a regular mulligan.
+    // CR 103.5b: Serum Powder is a separate action before the player declares whether to mulligan.
     for after in [false, true] {
         let (mut runner, powder) = (0..512)
             .find_map(|seed| {
@@ -1454,7 +1454,7 @@ fn stats_stolen_spell() {
     runner.act(legal).expect("Vision grants Bolt");
     let target = target_player(&runner, P0, bolt, P1);
     runner.act(target).expect("target P1");
-    // CR 118.9a + CR 601.2i: casting without paying the mana cost is still casting.
+    // CR 118.9 + CR 601.2i: casting without paying the mana cost is still casting.
     assert!(runner
         .state()
         .hand_cast_free_permissions_used

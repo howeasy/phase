@@ -3683,6 +3683,7 @@ fn object_growth_51st_accept_mints_its_count_and_marks_unbounded() {
     ));
     for every in [false, true] {
         let mut runner = GameRunner::from_state(runner.state().clone());
+        engine::game::perf_counters::reset_take_cost();
         {
             let _every = every.then(engine::game::period_batch::PerformEveryRepetition::enter);
             runner
@@ -3690,6 +3691,13 @@ fn object_growth_51st_accept_mints_its_count_and_marks_unbounded() {
                     response: ShortcutResponse::Accept,
                 })
                 .expect("respond accept");
+        }
+        let take = only_take(5);
+        assert_eq!((take.count, take.delivered), (5, 5));
+        if every {
+            assert_eq!((take.cycles.len(), take.applied), (5, 0));
+        } else {
+            assert!(take.applied > 0, "expected a reapplied recast: {take:?}");
         }
 
         assert_eq!(
