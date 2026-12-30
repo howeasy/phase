@@ -9,7 +9,7 @@ const QUICK_ARC = 0.4;
 /**
  * One combat strike's timing and shape. All times are base milliseconds,
  * before the presentation pace multiplier. `arc` is how far the swing raises
- * the card, and `heavy` swaps the quick lunge for the creeping heavy wind-up.
+ * the card, and `heavy` uses a deeper pull-back and hold before lunging.
  */
 export type CombatStrikeBand = SwingShape;
 

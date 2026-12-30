@@ -242,6 +242,39 @@ describe("applyCardSlam", () => {
     expect(back).toBeGreaterThan(-8);
   });
 
+  it.each([
+    { edge: "left", left: 94, top: 510, dx: 500, dy: -550 },
+    { edge: "top", left: 200, top: 94, dx: 500, dy: 500 },
+  ])("keeps a diagonal heavy wind-up inside the $edge board edge through the hang", ({ left, top, dx, dy }) => {
+    const board = new DOMRect(0, 0, 900, 700);
+    const grid = document.createElement("div");
+    grid.setAttribute("data-board-grid", "");
+    grid.getBoundingClientRect = () => board;
+    document.body.append(grid);
+    const el = card(left, top);
+    grid.append(el);
+    const { width, height } = el.getBoundingClientRect();
+    const x = left + width / 2;
+    const y = top + height / 2;
+    const band = COMBAT_STRIKE_BANDS.heavy;
+    applyCardSlam(el, x + dx, y + dy, 1, vi.fn(), performance.now(), band);
+
+    for (let at = FRAME_MS; at <= band.flightMs * 0.66; at += FRAME_MS) {
+      vi.advanceTimersByTime(FRAME_MS);
+      if (at < band.flightMs * 0.3) continue;
+      const [tx, ty] = offset(el);
+      const scale = Number.parseFloat(el.style.scale);
+      const turn = (Math.abs(Number.parseFloat(el.style.rotate)) * Math.PI) / 180;
+      const cos = Math.cos(turn), sin = Math.sin(turn);
+      const halfW = (scale * (width * cos + height * sin)) / 2;
+      const halfH = (scale * (height * cos + width * sin)) / 2;
+      expect(x + tx - halfW).toBeGreaterThanOrEqual(board.left);
+      expect(y + ty - halfH).toBeGreaterThanOrEqual(board.top);
+      expect(x + tx + halfW).toBeLessThanOrEqual(board.right);
+      expect(y + ty + halfH).toBeLessThanOrEqual(board.bottom);
+    }
+  });
+
   it("stretches the whole swing, impact included, by the pace", () => {
     const el = card();
     const impact = vi.fn();

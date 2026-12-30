@@ -18,7 +18,7 @@ export interface SwingShape {
   returnMs: number;
   /** Depth of the raise: 0.4 for the lightest strike, 1 for the heaviest. */
   arc: number;
-  /** Whether to creep through the heavy wind-up before lunging. */
+  /** Whether to use the heavy strike shape. */
   heavy: boolean;
 }
 
