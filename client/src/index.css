@@ -864,7 +864,7 @@ html.game-viewport-lock #root {
   pointer-events: none;
 }
 
-/* A mutating spell flies above the stack and board, but below dialogs. The
+/* A mutating spell flies above the stack, board and prompts, but below modals. The
    viewport-sized root clips out the creature when the spell goes underneath. */
 .card-mutate-layer {
   position: fixed;
