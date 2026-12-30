@@ -137,7 +137,7 @@ describe("applyCardSlam", () => {
     expect(offset(el)[0]).toBeGreaterThan(0);
     expect(impact).not.toHaveBeenCalled();
 
-    vi.advanceTimersByTime(80); // 552 ms: first frame past the 540 ms flight
+    vi.advanceTimersByTime(80); // 544 ms: first frame past the 540 ms flight
     expect(impact).toHaveBeenCalledOnce();
 
     vi.advanceTimersByTime(band.flightMs + band.returnMs);
