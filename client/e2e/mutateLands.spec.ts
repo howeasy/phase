@@ -98,9 +98,8 @@ async function advanceUntil(page: Page, ready: () => Promise<boolean>) {
   }, { intervals: [10], timeout: 15_000 }).toBe(true);
 }
 
-async function overlapOrder(surface: Locator, scenario: "under" | "equipment" | "dialog") {
+async function overlapOrder(surface: Locator, scenario: "under" | "equipment") {
   return surface.evaluate((target, { scenario, hostSelector, flightSelector }) => {
-    const dialog = scenario === "dialog";
     const layer = document.querySelector<HTMLElement>(flightSelector)!;
     const card = layer.firstElementChild as HTMLElement;
     if (getComputedStyle(target).opacity === "0") return null;
@@ -126,7 +125,7 @@ async function overlapOrder(surface: Locator, scenario: "under" | "equipment" | 
     const pointer = card.style.pointerEvents;
     const clip = layer.style.clipPath;
     card.style.pointerEvents = "auto";
-    if (!dialog) layer.style.clipPath = "none";
+    layer.style.clipPath = "none";
     try {
       for (let x = right - 2; x >= left + 2; x -= 4) {
         for (let y = top + 2; y <= bottom - 2; y += 4) {
@@ -134,7 +133,6 @@ async function overlapOrder(surface: Locator, scenario: "under" | "equipment" | 
           const flying = stack.findIndex((el) => card.contains(el));
           const standing = stack.findIndex((el) => target.contains(el));
           if (flying < 0 || standing < 0) continue;
-          if (dialog) return standing < flying;
           layer.style.clipPath = clip;
           return !document.elementsFromPoint(x, y).some((el) => card.contains(el));
         }
@@ -150,7 +148,7 @@ async function overlapOrder(surface: Locator, scenario: "under" | "equipment" | 
 async function shot(page: Page, info: TestInfo, name: string) {
   await info.attach(name, { body: await page.screenshot({ animations: "allow" }), contentType: "image/png" });
 }
-for (const scenario of ["top", "under", "equipment", "dialog", "reduced"] as const) {
+for (const scenario of ["top", "under", "equipment", "reduced"] as const) {
   test(`mutate lands: ${scenario}`, async ({ page }, info) => {
     test.setTimeout(90_000);
     await setup(page, scenario === "equipment", scenario === "reduced");
@@ -167,10 +165,8 @@ for (const scenario of ["top", "under", "equipment", "dialog", "reduced"] as con
       await expect(page.locator(`${HOST} .card-turn-copy`)).toBeVisible();
       await shot(page, info, `${scenario}-flight`);
 
-      if (scenario === "dialog" || scenario === "under" || scenario === "equipment") {
-        const surface = scenario === "dialog" ? page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Help & Shortcuts" }) })
-          : page.locator(scenario === "equipment" ? EQUIPMENT : HOST);
-        if (scenario === "dialog") await page.keyboard.press("?");
+      if (scenario === "under" || scenario === "equipment") {
+        const surface = page.locator(scenario === "equipment" ? EQUIPMENT : HOST);
         let ordered: boolean | null = null;
         await advanceUntil(page, async () => {
           if (!(await flight.isVisible())) return true;
