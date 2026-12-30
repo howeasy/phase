@@ -119,7 +119,8 @@ describe("applyCardSlam", () => {
     const el = card(200, 200);
     const impact = vi.fn();
     const band = COMBAT_STRIKE_BANDS.heavy;
-    applyCardSlam(el, 600, 200, 1, impact, performance.now(), band);
+    // Level with the card, so its sideways bow stays out of the x offset.
+    applyCardSlam(el, 600, 244, 1, impact, performance.now(), band);
 
     vi.advanceTimersByTime(4 * FRAME_MS); // 64 ms: back into the wind-up
     expect(offset(el)[0]).toBeLessThan(0);
