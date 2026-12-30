@@ -63,17 +63,24 @@ vi.mock("../../game/dispatch.ts", () => ({
   currentSnapshot: new Map(),
 }));
 
-vi.mock("../../hooks/usePlayerId", () => ({
-  usePlayerId: () => 0,
-  usePerspectivePlayerId: () => 0,
-  useCanActForWaitingState: () => true,
-  // The shortcut listener calls this imperative form on the Space/priority
-  // path. Omitting it made the Space case throw instead of reaching the
-  // PassPriority branch the test is meant to rule out.
-  getCanActForWaitingState: () => true,
-  waitingPlayer: () => null,
-  getPlayerId: () => 0,
-}));
+vi.mock("../../hooks/usePlayerId", async (importOriginal) => {
+  // Spread the real module so pure helpers added later (e.g.
+  // resolveDeclareAttackersOwner, consumed by the attacker controls) keep
+  // working; only the seat/authorization reads stay mocked.
+  const actual = await importOriginal<typeof import("../../hooks/usePlayerId")>();
+  return {
+    ...actual,
+    usePlayerId: () => 0,
+    usePerspectivePlayerId: () => 0,
+    useCanActForWaitingState: () => true,
+    // The shortcut listener calls this imperative form on the Space/priority
+    // path. Omitting it made the Space case throw instead of reaching the
+    // PassPriority branch the test is meant to rule out.
+    getCanActForWaitingState: () => true,
+    waitingPlayer: () => null,
+    getPlayerId: () => 0,
+  };
+});
 
 vi.mock("../../hooks/useIsMobile", () => ({
   useIsMobile: () => false,
@@ -867,6 +874,22 @@ describe("GamePage — ability chooser keyboard handoff", () => {
 
     expect(useUiStore.getState().pendingAbilityChoice).not.toBeNull();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("undoes from the focused ability chooser while the docked log is open", async () => {
+    seedChooser();
+    render(gamePageElement());
+    act(() => useUiStore.getState().setLogPanelOpen(true));
+    expect(screen.getByRole("region", { name: "Game log panel" })).toBeInTheDocument();
+    const option = await focusedChooserOption();
+    vi.mocked(undoLastAction).mockImplementationOnce(async () => {
+      useGameStore.setState({ legalActionsByObject: {} });
+    });
+
+    fireEvent.keyDown(option, { key: "z" });
+
+    await waitFor(() => expect(useUiStore.getState().pendingAbilityChoice).toBeNull());
+    expect(screen.getByRole("region", { name: "Game log panel" })).toBeInTheDocument();
   });
 
   it("returns focus to the page fallback when undo (Z) on Restore drops the chooser", async () => {

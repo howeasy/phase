@@ -32,6 +32,20 @@ describe("logSearch", () => {
     expect(segmentsToPlainText(result[0].segments)).toContain("damage");
   });
 
+  it("finds names with double spaces or tabs as displayed in the log", () => {
+    const boardNames = new Map([[0, "Alice  Bob"], [1, "Alice\tBob"], [2, "Alice Bob"]]);
+    const entries: GameLogEntry[] = [0, 1, 2, 3].map((player_id) => ({
+      ...entry("Stack", ""),
+      seq: player_id,
+      segments: [{ type: "PlayerName", value: { player_id, name: "Engine name" } }],
+    }));
+
+    for (const query of ["Alice Bob", "Alice  Bob", "Alice\tBob"]) {
+      expect(filterLogEntries(entries, { query, categories: null, turn: null, boardNames }))
+        .toEqual(entries.slice(0, 3));
+    }
+  });
+
   it("keeps preceding engine-authored turn context beside a search result", () => {
     const turn = {
       ...entry("Turn", "Turn 4 — Chandra", 4),

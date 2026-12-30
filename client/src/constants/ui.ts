@@ -46,6 +46,8 @@ export const GAME_Z = {
   handLifted: 31,
   /** A carried hand card, above the docked slim bar and below modals. */
   handDrag: 45,
+  /** What a hit was stopped by: readable over the dust, sparks and arrows of the hit itself. */
+  preventionShield: 46,
   modal: 50,
   floatingOverlay: 60,
   nestedDialog: 70,
@@ -59,9 +61,12 @@ export const GAME_Z_LAYER = {
   combatArrow: "z-30",
   hudRail: "z-30",
   boardChoiceGrid: "z-[35]",
+  /** Over the stack panel, whose cards the arrows start on. */
+  spellArrow: "z-[35]",
   boardOverlay: "z-[38]",
   dialogHost: "z-40",
   handDrag: "z-[45]",
+  preventionShield: "z-[46]",
   modal: "z-50",
   floatingOverlay: "z-[60]",
   mobileHeldCard: "z-[180]",
@@ -75,3 +80,6 @@ export const GAME_Z_LAYER = {
  * a narrow desktop sliver, does not match. Read it with `useMediaQuery`.
  */
 export const SHORT_LANDSCAPE_QUERY = "(max-height: 500px) and (orientation: landscape)";
+
+/** The game log stacks below the board at Tailwind's `max-lg` boundary. */
+export const STACKED_GAME_LOG_QUERY = "(width < 64rem)";

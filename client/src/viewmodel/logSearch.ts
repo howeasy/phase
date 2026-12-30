@@ -1,6 +1,10 @@
 import type { GameLogEntry, LogCategory, LogSegment } from "../adapter/types";
+import { shownPlayerName } from "./playerNames.ts";
 
-export function segmentsToPlainText(segments: LogSegment[]): string {
+export function segmentsToPlainText(
+  segments: LogSegment[],
+  boardNames?: ReadonlyMap<number, string>,
+): string {
   return segments
     .map((segment) => {
       switch (segment.type) {
@@ -9,7 +13,7 @@ export function segmentsToPlainText(segments: LogSegment[]): string {
         case "CardName":
           return segment.value.name;
         case "PlayerName":
-          return segment.value.name;
+          return shownPlayerName(boardNames, segment.value);
         case "Number":
           return String(segment.value);
         case "Mana":
@@ -23,15 +27,20 @@ export function segmentsToPlainText(segments: LogSegment[]): string {
     .join("");
 }
 
+// Match the collapsible whitespace of the displayed log, not spaces like NBSP.
+const COLLAPSIBLE_WHITESPACE = /[ \t\n\f\r]+/g;
+
 export function filterLogEntries(
   entries: GameLogEntry[],
   opts: {
     query: string;
     categories: Set<LogCategory> | null;
     turn: number | null;
+    /** Names as the log shows them, so a search finds what the reader sees. */
+    boardNames?: ReadonlyMap<number, string>;
   },
 ): GameLogEntry[] {
-  const q = opts.query.trim().toLowerCase();
+  const q = opts.query.trim().replace(COLLAPSIBLE_WHITESPACE, " ").toLowerCase();
   const matchesScope = (entry: GameLogEntry) => {
     if (opts.turn != null && entry.turn !== opts.turn) return false;
     if (opts.categories && opts.categories.size > 0 && !opts.categories.has(entry.category)) {
@@ -42,7 +51,8 @@ export function filterLogEntries(
   if (!q) return entries.filter(matchesScope);
 
   const matchesQuery = (entry: GameLogEntry) => {
-    const haystack = `${entry.category} ${segmentsToPlainText(entry.segments)}`.toLowerCase();
+    const haystack = `${entry.category} ${segmentsToPlainText(entry.segments, opts.boardNames)}`
+      .replace(COLLAPSIBLE_WHITESPACE, " ").toLowerCase();
     return haystack.includes(q);
   };
   const filtered: GameLogEntry[] = [];
