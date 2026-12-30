@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { COMBAT_STRIKE_BANDS } from "../combatStrike";
-import { SWING_SQUASH_MS, swingPoseAt, type SwingPose, type SwingShape, touchPoint } from "../swingPath";
+import {
+  SWING_SQUASH_MS,
+  swingPoseAt,
+  type SwingPose,
+  type SwingShape,
+  touchPoint,
+  windUpPeak,
+} from "../swingPath";
 
 const BANDS = [
   COMBAT_STRIKE_BANDS.light,
@@ -62,24 +69,35 @@ describe("swingPoseAt", () => {
 
     expect(quickMin).toBeCloseTo(-0.08, 2);
     expect(quickMin).toBeGreaterThanOrEqual(-0.081);
-    expect(heavyMin).toBeLessThanOrEqual(-0.119);
-    expect(heavyMin).toBeGreaterThanOrEqual(-0.125);
+    expect(heavyMin).toBeCloseTo(-0.18, 3);
     expect(heavyMin).toBeLessThan(quickMin);
   });
 
-  it("creeps through the heavy wind-up instead of lunging with the quick one", () => {
+  it("hangs through the heavy wind-up instead of lunging with the quick one", () => {
     // At 60% of the flight the quick strike is already past home, while the
-    // heavy one is still back near its wind-up.
+    // heavy one is still hanging at the bottom of its wind-up.
     expect(swingPoseAt(QUICK.flightMs * 0.6, QUICK).s).toBeGreaterThan(0);
-    expect(swingPoseAt(HEAVY.flightMs * 0.6, HEAVY).s).toBeLessThan(0);
+    expect(swingPoseAt(HEAVY.flightMs * 0.6, HEAVY).s).toBeCloseTo(-0.18, 5);
 
-    // Between 30% and 60% the heavy card barely advances.
+    // Between 30% and 60% the heavy card does not advance at all.
     const creep =
       swingPoseAt(HEAVY.flightMs * 0.6, HEAVY).s - swingPoseAt(HEAVY.flightMs * 0.3, HEAVY).s;
-    expect(creep).toBeGreaterThan(0);
-    expect(creep).toBeLessThan(0.05);
+    expect(creep).toBeCloseTo(0, 5);
 
     expect(swingPoseAt(HEAVY.flightMs, HEAVY).s).toBe(1);
+  });
+
+  it("reports the end of the heavy hang as its wind-up peak", () => {
+    const heavy = windUpPeak(HEAVY);
+    expect(heavy.s).toBeCloseTo(-0.18, 5);
+    expect(heavy.atMs).toBeCloseTo(HEAVY.flightMs * 0.66, 5);
+    expect(swingPoseAt(heavy.atMs, HEAVY).s).toBeCloseTo(heavy.s, 5);
+    expect(swingPoseAt(heavy.atMs - 1, HEAVY).s).toBeCloseTo(heavy.s, 5);
+    expect(swingPoseAt(heavy.atMs + 1, HEAVY).s).toBeGreaterThan(heavy.s);
+
+    const quick = windUpPeak(QUICK);
+    expect(quick.s).toBeCloseTo(-0.08, 5);
+    expect(quick.atMs).toBeCloseTo(QUICK.flightMs * 0.34, 5);
   });
 
   it("raises the card to the band's arc and sets it back down", () => {

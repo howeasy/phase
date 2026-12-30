@@ -52,13 +52,12 @@ const STRIKE_QUICK: readonly HermiteKey[] = [
   [1, 1, 3.2],
 ];
 
-/** The heavy strike: a deeper wind-up that creeps forward before the bite. */
+/** The heavy strike: a deep wind-up that hangs, then crosses the line at once. */
 const STRIKE_HEAVY: readonly HermiteKey[] = [
   [0, 0, 0],
-  [0.26, -0.12, 0],
-  [0.62, -0.07, 0.5],
-  [0.78, 0.12, 2.6],
-  [1, 1, 5],
+  [0.3, -0.18, 0],
+  [0.66, -0.18, 0],
+  [1, 1, 5.8],
 ];
 
 /** The return: a long, soft settle from contact back to rest. */
@@ -128,9 +127,13 @@ function curveSlope(keys: readonly HermiteKey[], t: number): number {
 }
 
 /** The deepest point of the wind-up: how far back from the target the card draws
- *  (a fraction of the line, as `s`), and when. */
+ *  (a fraction of the line, as `s`), and when it last is that far, where a
+ *  hanging card is raised highest. */
 export function windUpPeak(band: SwingShape): { s: number; atMs: number } {
-  const [at, value] = (band.heavy ? STRIKE_HEAVY : STRIKE_QUICK)[1];
+  const keys = band.heavy ? STRIKE_HEAVY : STRIKE_QUICK;
+  const value = keys[1][1];
+  let at = keys[1][0];
+  for (const [time, keyValue] of keys) if (keyValue === value) at = time;
   return { s: value, atMs: at * band.flightMs };
 }
 

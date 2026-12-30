@@ -115,7 +115,7 @@ describe("applyCardSlam", () => {
     vi.advanceTimersByTime(600);
   });
 
-  it("creeps through a heavy wind-up and lands at the band's flight", () => {
+  it("hangs at the deeper heavy wind-up before lunging, and lands at the band's flight", () => {
     const el = card(200, 200);
     const impact = vi.fn();
     const band = COMBAT_STRIKE_BANDS.heavy;
@@ -124,14 +124,19 @@ describe("applyCardSlam", () => {
     vi.advanceTimersByTime(4 * FRAME_MS); // 64 ms: back into the wind-up
     expect(offset(el)[0]).toBeLessThan(0);
 
-    vi.advanceTimersByTime(200); // 256 ms: still creeping, near its deepest
-    expect(offset(el)[0]).toBeLessThan(-20);
+    vi.advanceTimersByTime(200); // 264 ms: hanging at the bottom of the wind-up
+    const hang = offset(el)[0];
+    // 18% of the 368.5px travel; the old 12% drew back only 44px.
+    expect(hang).toBeCloseTo(-0.18 * 368.5, 1);
 
-    vi.advanceTimersByTime(144); // 400 ms: the lunge has crossed home
+    vi.advanceTimersByTime(80); // 344 ms: still hanging, with no creep forward
+    expect(offset(el)[0]).toBeCloseTo(hang, 1);
+
+    vi.advanceTimersByTime(128); // 472 ms: the lunge has crossed home
     expect(offset(el)[0]).toBeGreaterThan(0);
     expect(impact).not.toHaveBeenCalled();
 
-    vi.advanceTimersByTime(144); // 544 ms: first frame past the 540 ms flight
+    vi.advanceTimersByTime(80); // 552 ms: first frame past the 540 ms flight
     expect(impact).toHaveBeenCalledOnce();
 
     vi.advanceTimersByTime(band.flightMs + band.returnMs);
