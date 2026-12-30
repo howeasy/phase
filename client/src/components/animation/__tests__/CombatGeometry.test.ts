@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMBAT_STRIKE_BANDS } from "../../../animation/combatStrike.ts";
+import { swingPoseAt } from "../../../animation/swingPath.ts";
 import {
   applyCombatKnockback,
   applyCombatSlam,
@@ -106,22 +107,30 @@ describe("combat surface geometry", () => {
     expect(tip).toBeGreaterThan(life.top - 10);
   });
 
-  it("draws a card at the edge of the board back no further than the edge", () => {
-    // The board starts 60px in, beside a docked log.
+  it.each([
+    { left: 170, fits: false },
+    { left: 300, fits: true },
+  ])("only holds the copied card at full depth when it fits the board (fits: $fits)", ({ left, fits }) => {
+    // The board starts 160px in, beside a docked log. Both faces would fit the window.
     const grid = document.createElement("div");
     grid.dataset.boardGrid = "";
-    grid.getBoundingClientRect = () => new DOMRect(60, 0, 964, 768);
+    grid.getBoundingClientRect = () => new DOMRect(160, 0, 864, 768);
     document.body.append(grid);
-    const card = surface(grid, 70, 80);
-    applyCombatSlam(card, 1, 900, 700, 1, band, vi.fn());
-    const home = 70 + 120 / 2;
-    let back = 0;
-    for (let at = 0; at < band.flightMs / 2; at += 16) {
+    const card = surface(grid, left, 80);
+    const x = left + 60, y = 180;
+    const dx = 450;
+    applyCombatSlam(card, 1, x + dx, y, 1, band, vi.fn());
+
+    const lift = swingPoseAt(band.flightMs * 0.26, band).lift;
+    const baseShare = Math.max(0, left - 160 - 120 * 0.12 * lift) / (dx * 0.12);
+    // Horizontal travel keeps the bow out of the x offset.
+    for (let at = 16; at <= band.flightMs * 0.66; at += 16) {
       vi.advanceTimersByTime(16);
-      // The sideways bow moves the card toward the middle of the board, never past the edge.
-      back = Math.min(back, travellingCard(1)!.x - home);
+      if (at < band.flightMs * 0.3) continue;
+      const original = swingPoseAt(at, band).s;
+      const expected = fits ? -0.18 : original * baseShare;
+      expect(travellingCard(1)!.x - x).toBeCloseTo(dx * expected, 6);
     }
-    expect(back).toBeGreaterThan(-10);
   });
 
   it("lifts from clipped piles without duplicating anchor or SVG identities", () => {

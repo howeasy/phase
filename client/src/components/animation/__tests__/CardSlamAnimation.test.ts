@@ -115,32 +115,38 @@ describe("applyCardSlam", () => {
     vi.advanceTimersByTime(600);
   });
 
-  it("hangs at the deeper heavy wind-up before lunging, and lands at the band's flight", () => {
-    const el = card(200, 200);
+  it("holds at 18% where the raised card fits, and lands at the band's flight", () => {
+    const board = new DOMRect(0, 0, 900, 700);
+    const grid = document.createElement("div");
+    grid.setAttribute("data-board-grid", "");
+    grid.getBoundingClientRect = () => board;
+    document.body.append(grid);
+    const el = card(200, 100);
+    grid.append(el);
+    const { width, height } = el.getBoundingClientRect();
+    const x = 200 + width / 2, y = 100 + height / 2;
     const impact = vi.fn();
     const band = COMBAT_STRIKE_BANDS.heavy;
-    // Level with the card, so its sideways bow stays out of the x offset.
-    applyCardSlam(el, 600, 244, 1, impact, performance.now(), band);
+    applyCardSlam(el, x, y + 390, 1, impact, performance.now(), band);
 
-    vi.advanceTimersByTime(4 * FRAME_MS); // 64 ms: back into the wind-up
-    expect(offset(el)[0]).toBeLessThan(0);
-
-    vi.advanceTimersByTime(200); // 264 ms: hanging at the bottom of the wind-up
-    const hang = offset(el)[0];
-    // 18% of the 368.5px travel; the old 12% drew back only 44px.
-    expect(hang).toBeCloseTo(-0.18 * 368.5, 1);
-
-    vi.advanceTimersByTime(80); // 344 ms: still hanging, with no creep forward
-    expect(offset(el)[0]).toBeCloseTo(hang, 1);
-
-    vi.advanceTimersByTime(128); // 472 ms: the lunge has crossed home
-    expect(offset(el)[0]).toBeGreaterThan(0);
+    for (let at = FRAME_MS; at < band.flightMs; at += FRAME_MS) {
+      vi.advanceTimersByTime(FRAME_MS);
+      if (at < band.flightMs * 0.3 || at > band.flightMs * 0.66) continue;
+      const [tx, ty] = offset(el);
+      expect(ty).toBeCloseTo(-0.18 * 390, 6); // The bow is horizontal.
+      const scale = Number.parseFloat(el.style.scale);
+      const turn = Math.abs(Number.parseFloat(el.style.rotate)) * Math.PI / 180;
+      const cos = Math.cos(turn), sin = Math.sin(turn);
+      const halfW = scale * (width * cos + height * sin) / 2;
+      const halfH = scale * (height * cos + width * sin) / 2;
+      expect(x + tx - halfW).toBeGreaterThanOrEqual(board.left);
+      expect(y + ty - halfH).toBeGreaterThanOrEqual(board.top);
+      expect(x + tx + halfW).toBeLessThanOrEqual(board.right);
+      expect(y + ty + halfH).toBeLessThanOrEqual(board.bottom);
+    }
     expect(impact).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(80); // 544 ms: first frame past the 540 ms flight
+    vi.advanceTimersByTime(FRAME_MS);
     expect(impact).toHaveBeenCalledOnce();
-
-    vi.advanceTimersByTime(band.flightMs + band.returnMs);
   });
 
   it("stops against the box it must not cover", () => {
@@ -243,35 +249,44 @@ describe("applyCardSlam", () => {
   });
 
   it.each([
-    { edge: "left", left: 94, top: 510, dx: 500, dy: -550 },
-    { edge: "top", left: 200, top: 94, dx: 500, dy: 500 },
-  ])("keeps a diagonal heavy wind-up inside the $edge board edge through the hang", ({ left, top, dx, dy }) => {
-    const board = new DOMRect(0, 0, 900, 700);
-    const grid = document.createElement("div");
-    grid.setAttribute("data-board-grid", "");
-    grid.getBoundingClientRect = () => board;
-    document.body.append(grid);
+    { reason: "the bow reaches the side edge", left: 16, top: 300, dx: 1, dy: -300 },
+    { reason: "the lean reaches the top edge", left: 200, top: 80, dx: 0, dy: 390 },
+  ])("uses the original heavy poses when $reason", ({ left, top, dx, dy }) => {
     const el = card(left, top);
-    grid.append(el);
-    const { width, height } = el.getBoundingClientRect();
-    const x = left + width / 2;
-    const y = top + height / 2;
     const band = COMBAT_STRIKE_BANDS.heavy;
-    applyCardSlam(el, x + dx, y + dy, 1, vi.fn(), performance.now(), band);
+    applyCardSlam(el, left + 31.5 + dx, top + 44 + dy, 1, vi.fn(), performance.now(), band);
 
-    for (let at = FRAME_MS; at <= band.flightMs * 0.66; at += FRAME_MS) {
+    const distance = Math.hypot(dx, dy);
+    for (let at = FRAME_MS; at < band.flightMs; at += FRAME_MS) {
       vi.advanceTimersByTime(FRAME_MS);
-      if (at < band.flightMs * 0.3) continue;
+      const pose = swingPoseAt(at, band);
+      const bow = SWING_BOW_PX * (88 / 102) * pose.lift;
       const [tx, ty] = offset(el);
-      const scale = Number.parseFloat(el.style.scale);
-      const turn = (Math.abs(Number.parseFloat(el.style.rotate)) * Math.PI) / 180;
-      const cos = Math.cos(turn), sin = Math.sin(turn);
-      const halfW = (scale * (width * cos + height * sin)) / 2;
-      const halfH = (scale * (height * cos + width * sin)) / 2;
-      expect(x + tx - halfW).toBeGreaterThanOrEqual(board.left);
-      expect(y + ty - halfH).toBeGreaterThanOrEqual(board.top);
-      expect(x + tx + halfW).toBeLessThanOrEqual(board.right);
-      expect(y + ty + halfH).toBeLessThanOrEqual(board.bottom);
+      // The original 12% pull fits without shortening in either case.
+      expect(tx).toBeCloseTo(dx * pose.s + dy / distance * bow, 6);
+      expect(ty).toBeCloseTo(dy * pose.s - dx / distance * bow, 6);
+      expect(Number.parseFloat(el.style.scale)).toBeCloseTo(1 + 0.24 * pose.lift, 6);
+      expect(Number.parseFloat(el.style.rotate)).toBeCloseTo(pose.roll, 2);
+    }
+  });
+
+  it("keeps the original quick poses and edge clamp", () => {
+    const el = card(8, 300);
+    const band = COMBAT_STRIKE_BANDS.light;
+    const dx = 500, dy = -200;
+    applyCardSlam(el, 39.5 + dx, 344 + dy, 1, vi.fn(), performance.now(), band);
+
+    const peak = swingPoseAt(band.flightMs * 0.34, band);
+    const share = (8 - 63 * 0.12 * peak.lift) / (dx * 0.08);
+    const distance = Math.hypot(dx, dy);
+    for (let at = FRAME_MS; at < band.flightMs; at += FRAME_MS) {
+      vi.advanceTimersByTime(FRAME_MS);
+      const pose = swingPoseAt(at, band);
+      const s = pose.s < 0 ? pose.s * share : pose.s;
+      const bow = SWING_BOW_PX * (88 / 102) * pose.lift;
+      const [tx, ty] = offset(el);
+      expect(tx).toBeCloseTo(dx * s + dy / distance * bow, 6);
+      expect(ty).toBeCloseTo(dy * s - dx / distance * bow, 6);
     }
   });
 
