@@ -127,8 +127,7 @@ function curveSlope(keys: readonly HermiteKey[], t: number): number {
 }
 
 /** The deepest point of the wind-up: how far back from the target the card draws
- *  (a fraction of the line, as `s`), and when it last is that far, where a
- *  hanging card is raised highest. */
+ *  (a fraction of the line, as `s`), and when it last is that far. */
 export function windUpPeak(band: SwingShape): { s: number; atMs: number } {
   const keys = band.heavy ? STRIKE_HEAVY : STRIKE_QUICK;
   const value = keys[1][1];
