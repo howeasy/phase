@@ -54,6 +54,8 @@ interface PopoverMenuProps {
   variant?: "menu" | "dialog";
   /** Keep the popover in its host's stacking context instead of above page dialogs. */
   portalContainer?: RefObject<HTMLElement | null>;
+  /** Dismiss when another control takes focus, without pulling it back to the trigger. */
+  closeOnFocusOutside?: boolean;
   /** Keep activation of the default trigger and of focused board-menu options
    *  out of global game shortcuts, and keep an open menu's Escape to closing
    *  it. A `renderTrigger` element handles its own activation keys. */
@@ -101,6 +103,7 @@ export function PopoverMenu({
   ariaLabel,
   variant = "menu",
   portalContainer,
+  closeOnFocusOutside = false,
   ownsActivationKeys = false,
   focusWhenTriggerHidden,
   menuWidthPx = 224,
@@ -270,10 +273,13 @@ export function PopoverMenu({
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
+    const onOutside = (event: PointerEvent | FocusEvent) => {
       const target = event.target as Node;
       if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      close();
+      // A blur alone (window switch, removed control, click on text) isn't a new focus target.
+      if (event.type === "focusin" && target === document.body) return;
+      if (closeOnFocusOutside) changeOpen(false);
+      else close();
     };
     const closeOnEscape = () => {
       close();
@@ -320,19 +326,21 @@ export function PopoverMenu({
       }
       if (!onward.defaultPrevented) tabbableAfter(trigger)?.focus();
     };
-    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerdown", onOutside, true);
+    if (closeOnFocusOutside) window.addEventListener("focusin", onOutside, true);
     window.addEventListener("keydown", onKeyDown);
     if (ownsActivationKeys) window.addEventListener("keydown", onEscapeFirst, true);
     window.addEventListener("resize", position);
     window.addEventListener("scroll", position, true);
     return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerdown", onOutside, true);
+      if (closeOnFocusOutside) window.removeEventListener("focusin", onOutside, true);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keydown", onEscapeFirst, true);
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [open, close, focusTrigger, ownsActivationKeys, position, variant]);
+  }, [open, changeOpen, close, closeOnFocusOutside, focusTrigger, ownsActivationKeys, position, variant]);
 
   // Observed sizes are delivered after layout settles, so an arrangement that
   // hides the trigger only in passing does not close the panel.

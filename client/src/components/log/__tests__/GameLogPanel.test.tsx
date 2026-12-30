@@ -977,6 +977,22 @@ describe("GameLogPanel", () => {
     expect(dispatchActionMock).not.toHaveBeenCalled();
   });
 
+  it("keeps Log options through a blur until another control takes focus", async () => {
+    const user = userEvent.setup();
+    render(<GameLogPanel />);
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    const menu = screen.getByRole("dialog", { name: "Log options" });
+    const combat = within(menu).getByRole("button", { name: "Combat" });
+    await user.click(combat);
+    act(() => combat.blur());
+    expect(menu).toBeInTheDocument();
+
+    const closeLog = screen.getByRole("button", { name: "Close game log" });
+    act(() => closeLog.focus());
+    expect(menu).not.toBeInTheDocument();
+    expect(closeLog).toHaveFocus();
+  });
+
   it("keeps ? inside Log options and closes the menu when its trigger opens Help", async () => {
     const user = userEvent.setup();
     const gameState = gameStateFactory.targetSelection().build();

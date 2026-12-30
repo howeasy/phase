@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { LOG_CATEGORIES, type LogCategory } from "../../adapter/types.ts";
 import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
-import { useUiStore } from "../../stores/uiStore.ts";
 import { isHostDialogPrompt } from "../../viewmodel/dialogPrompts.ts";
 import type { LogView } from "../../viewmodel/logFormatting.ts";
 import { PopoverMenu } from "../menu/PopoverMenu.tsx";
@@ -96,18 +95,15 @@ export function LogMenu({
   const narrowed = turnFilter != null || categoryFilter.size > 0;
   const canAct = useCanActForWaitingState();
   const prompt = useGameStore((s) => s.waitingFor != null && isHostDialogPrompt(s.waitingFor, s.gameState?.objects));
-  const enchantmentsOpen = useUiStore((s) => s.enchantmentsDialogPlayer != null);
-  const dismissed = useUiStore((s) => s.helpSheetOpen
-    || (s.pendingAbilityChoice != null && !s.abilityChoicePeeked)
-    || (s.schemesDialogOpen && !s.schemesDialogPeeked));
 
   return (
     <PopoverMenu
-      // Retire the open menu when a blocking prompt arrives, but allow reopening while peeked.
-      key={enchantmentsOpen || (canAct && prompt) ? "prompt" : "board"}
+      // Some arriving prompts (e.g. discard) don't take focus. Close on arrival
+      // without preventing the player reopening the menu while the prompt is peeked.
+      key={canAct && prompt ? "prompt" : "board"}
       variant="dialog"
       ownsActivationKeys
-      dismissed={dismissed}
+      closeOnFocusOutside
       portalContainer={panelRef}
       menuWidthPx={288}
       ariaLabel={t("log.options")}

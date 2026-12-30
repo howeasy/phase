@@ -50,16 +50,16 @@ async function turnPhase(page: Page): Promise<string> {
   return `${(await turn.innerText()).trim()} · ${(await step.innerText()).trim()}`;
 }
 
-/** Press Tab from the document's current focus until `target` is the focused element, at most 60 times. */
-async function tabTo(page: Page, target: Locator): Promise<void> {
+/** Tab from the document's current focus until `target` is the focused element, at most 60 times. */
+async function tabTo(page: Page, target: Locator, key: "Tab" | "Shift+Tab" = "Tab"): Promise<void> {
   for (let presses = 0; presses < 60; presses++) {
     if (await target.evaluate((element) => document.activeElement === element)) {
       await expect(target).toBeFocused();
       return;
     }
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(key);
   }
-  throw new Error("Keyboard could not reach the target button within 60 Tab presses");
+  throw new Error(`Keyboard could not reach the target button within 60 ${key} presses`);
 }
 
 type Observation = Window & { passSubmitted: string[]; passCompleted: string[]; passPending: number };
@@ -154,6 +154,28 @@ const AUTO_PASS_ACTIONS = ["SetAutoPass", "CancelAutoPass"] as const;
 
 const gameMenuButton = (page: Page) => page.getByRole("button", { name: "Game menu", exact: true });
 const gameMenuSurface = (page: Page) => page.locator(".game-menu-scroll");
+
+test("the first Escape closes Settings after tabbing out of Log options", async ({ page }) => {
+  await openScene(page, "board", 2, "auto", { logPanelLastChoice: "open" });
+  const options = page.getByRole("button", { name: "Log options", exact: true });
+  const panel = page.getByRole("dialog", { name: "Log options", exact: true });
+  await tabTo(page, options);
+  await page.keyboard.press("Enter");
+  await expect(panel).toBeFocused();
+
+  const launcher = gameMenuButton(page);
+  await tabTo(page, launcher, "Shift+Tab");
+  await page.keyboard.press("Enter");
+  await tabTo(page, gameMenuSurface(page).getByRole("button", { name: "Settings", exact: true }));
+  await page.keyboard.press("Enter");
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await expect(settings).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await expect(launcher).toBeFocused();
+  await expect(panel).toHaveCount(0);
+});
 
 test("a Tab-reached board button owns Enter and Space without passing priority", { tag: "@smoke" }, async ({ page }) => {
   await observeEngine(page);
