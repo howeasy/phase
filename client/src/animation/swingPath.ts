@@ -61,6 +61,18 @@ const STRIKE_HEAVY: readonly HermiteKey[] = [
   [1, 1, 5],
 ];
 
+/** How far back a heavy strike holds, as a share of its travel. */
+export const HEAVY_HOLD_DEPTH = 0.18;
+const HEAVY_HOLD_END = 0.66;
+
+/** The heavy strike with room: it hangs at full depth before lunging. */
+const STRIKE_HELD: readonly HermiteKey[] = [
+  [0, 0, 0],
+  [0.3, -HEAVY_HOLD_DEPTH, 0],
+  [HEAVY_HOLD_END, -HEAVY_HOLD_DEPTH, 0],
+  [1, 1, 5.8],
+];
+
 /** The return: a long, soft settle from contact back to rest. */
 const RETURN: readonly HermiteKey[] = [
   [0, 1, -1.6],
@@ -127,6 +139,11 @@ function curveSlope(keys: readonly HermiteKey[], t: number): number {
   return 0;
 }
 
+/** The card is raised highest at the end of the hold. */
+export function heavyHoldLift(arc: number): number {
+  return curve(LIFT_OUT, HEAVY_HOLD_END) * arc;
+}
+
 /** The deepest point of the wind-up: how far back from the target the card draws
  *  (a fraction of the line, as `s`), and when. */
 export function windUpPeak(band: SwingShape): { s: number; atMs: number } {
@@ -153,10 +170,10 @@ export function touchPoint(
 }
 
 /** Position sampled on one side of contact for the drawn pitch. */
-function positionAt(time: number, band: SwingShape): number {
+function positionAt(time: number, band: SwingShape, strikeKeys: readonly HermiteKey[]): number {
   if (time <= 0 || time >= band.flightMs + band.returnMs) return 0;
   return time < band.flightMs
-    ? curve(band.heavy ? STRIKE_HEAVY : STRIKE_QUICK, time / band.flightMs)
+    ? curve(strikeKeys, time / band.flightMs)
     : curve(RETURN, (time - band.flightMs) / band.returnMs);
 }
 
@@ -166,12 +183,13 @@ function positionAt(time: number, band: SwingShape): number {
  * the two halves meet without a jump in position or raise. Pitch flips at
  * contact, where the lunge becomes the return.
  */
-export function swingPoseAt(t: number, band: SwingShape, sampledPitch = false): SwingPose {
+export function swingPoseAt(t: number, band: SwingShape, sampledPitch = false, hold = false): SwingPose {
   const totalMs = band.flightMs + band.returnMs;
   if (t <= 0 || t >= totalMs) return { s: 0, lift: 0, pitch: 0, roll: 0, squash: 0 };
 
   const outbound = t < band.flightMs;
-  const keys = outbound ? (band.heavy ? STRIKE_HEAVY : STRIKE_QUICK) : RETURN;
+  const strikeKeys = band.heavy ? (hold ? STRIKE_HELD : STRIKE_HEAVY) : STRIKE_QUICK;
+  const keys = outbound ? strikeKeys : RETURN;
   const liftKeys = outbound ? LIFT_OUT : LIFT_BACK;
   const phaseMs = outbound ? band.flightMs : band.returnMs;
   const phase = outbound ? t / band.flightMs : (t - band.flightMs) / band.returnMs;
@@ -181,7 +199,7 @@ export function swingPoseAt(t: number, band: SwingShape, sampledPitch = false): 
   const a = outbound ? Math.max(0, t - 8) : t;
   const z = outbound ? t : t + 8;
   const speed = sampledPitch
-    ? (positionAt(z, band) - positionAt(a, band)) / (z - a) * 100
+    ? (positionAt(z, band, strikeKeys) - positionAt(a, band, strikeKeys)) / (z - a) * 100
     : (curveSlope(keys, phase) / phaseMs) * 100;
   const pitch = Math.min(24, Math.max(-14, speed * 22)) * (0.5 + band.arc / 2);
 

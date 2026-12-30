@@ -1,7 +1,7 @@
 import type { CombatStrikeBand } from "../../animation/combatStrike.ts";
 import { FIXED_SLAM } from "../../animation/combatStrike.ts";
-import { SWING_BOW_PX, swingPoseAt, touchPoint, windUpPeak } from "../../animation/swingPath.ts";
-import { CARD_SURFACE_IDENTITY_ATTRIBUTES, measureSurface, viewportVector, type CardPose } from "./cardVfx/cardAnchors.ts";
+import { HEAVY_HOLD_DEPTH, SWING_BOW_PX, heavyHoldLift, swingPoseAt, touchPoint, windUpPeak } from "../../animation/swingPath.ts";
+import { CARD_SURFACE_IDENTITY_ATTRIBUTES, measureCardPose, measureSurface, viewportVector, type CardPose } from "./cardVfx/cardAnchors.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 
 /** Height of the card the swing was drawn on; its pixel distances scale from it. */
@@ -22,12 +22,13 @@ function pitchAnimation(
   axisX: number,
   axisY: number,
   unit: number,
+  hold: boolean,
 ): Animation | null {
   if (typeof element.animate !== "function") return null;
   const totalMs = band.flightMs + band.returnMs;
   const samples = Math.ceil(totalMs / PITCH_SAMPLE_MS);
   const frames = Array.from({ length: samples + 1 }, (_, index) => {
-    const { pitch } = swingPoseAt((totalMs * index) / samples, band);
+    const { pitch } = swingPoseAt((totalMs * index) / samples, band, false, hold);
     return {
       transform: `perspective(${PERSPECTIVE_PX * unit}px) rotate3d(${axisX}, ${axisY}, 0, ${pitch.toFixed(2)}deg)`,
     };
@@ -156,6 +157,20 @@ function windUpRoom(card: HTMLElement, box: DOMRectReadOnly, dx: number, dy: num
   );
 }
 
+/** A circle around the raised face and its bow covers every lean during the hold. */
+function heavyHoldFits(card: HTMLElement, home: CardPose, dx: number, dy: number, unit: number, arc: number): boolean {
+  const grid = card.closest("[data-board-grid]")?.getBoundingClientRect();
+  const board = grid && grid.width > 0 && grid.height > 0 ? grid : undefined;
+  const lift = heavyHoldLift(arc);
+  const radius = Math.hypot(home.w, home.h) / 2 * (1 + RAISE_SCALE * lift) + SWING_BOW_PX * unit * lift;
+  const x = home.x - dx * HEAVY_HOLD_DEPTH;
+  const y = home.y - dy * HEAVY_HOLD_DEPTH;
+  return x - radius >= Math.max(0, board?.left ?? 0)
+    && x + radius <= Math.min(window.innerWidth, board?.right ?? window.innerWidth)
+    && y - radius >= Math.max(0, board?.top ?? 0)
+    && y + radius <= Math.min(window.innerHeight, board?.bottom ?? window.innerHeight);
+}
+
 /** How far an attacker's arrow stands out past its card, on the side that faces the target (`dy` down or up). */
 function arrowReach(card: HTMLElement, dy: number): number {
   const arrow = card.querySelector("[data-attack-arrow]")?.getBoundingClientRect();
@@ -259,7 +274,7 @@ function swingSurface(card: HTMLElement): SwingSurface {
  * so an effect given the same start lands on the same frame.
  *
  * `strike` is the combat strike band carried by the effect (a powerful hit
- * raises further and creeps through a heavy wind-up); omitted, the swing is
+ * raises further and holds a deeper pull-back where it fits); omitted, the swing is
  * the fixed `CARD_SLAM_FLIGHT_MS` flight and `CARD_SLAM_TOTAL_MS` total.
  *
  * `stopAt` is a box the card must not cover (a life total that is about to
@@ -313,7 +328,10 @@ export function applyCardSlam(
   const travel = viewportVector(sprite, dx, dy);
   const across = viewportVector(sprite, uy, -ux);
 
-  const windUp = windUpRoom(element, rect, dx, dy, band);
+  const hold = band.heavy && heavyHoldFits(
+    element, measureCardPose(sprite, { left: 0, top: 0 } as DOMRectReadOnly), dx, dy, unit, band.arc,
+  );
+  const windUp = hold ? 1 : windUpRoom(element, rect, dx, dy, band);
 
   // Impact and total under pace. There is no separate recoil phase: the swing
   // is its flight followed by its return.
@@ -341,7 +359,7 @@ export function applyCardSlam(
   // leading edge dips.
   let pitching: Animation | null = null;
   if (distance > 0) {
-    pitching = pitchAnimation(sprite, band, speedMultiplier, -uy, ux, unit);
+    pitching = pitchAnimation(sprite, band, speedMultiplier, -uy, ux, unit, hold);
     if (pitching) pitching.startTime = start;
   }
 
@@ -375,7 +393,7 @@ export function applyCardSlam(
   // Paint the path at a base-time sample. The visible swing is sampled on the
   // frame clock, but contact has its own exact sample below.
   const paint = (baseMs: number) => {
-    const pose = swingPoseAt(baseMs, band);
+    const pose = swingPoseAt(baseMs, band, false, hold);
     const s = pose.s < 0 ? pose.s * windUp : pose.s;
     const bow = SWING_BOW_PX * unit * pose.lift;
     sprite.style.translate = `${travel.x * s + across.x * bow}px ${travel.y * s + across.y * bow}px`;
@@ -493,7 +511,7 @@ export function travellingCard(id: number): CardPose | undefined {
 }
 
 /** Capture inherited type, badges and filters without borrowing live identities. */
-function combatCardCopy(source: HTMLElement): HTMLElement {
+export function combatCardCopy(source: HTMLElement): HTMLElement {
   const copy = source.cloneNode(true) as HTMLElement;
   const originals = [source, ...source.querySelectorAll<HTMLElement>("*")];
   const copies = [copy, ...copy.querySelectorAll<HTMLElement>("*")];
@@ -589,7 +607,8 @@ export function applyCombatSlam(
   const dx = to.x - pose.x, dy = to.y - pose.y;
   const length = Math.hypot(dx, dy) || 1;
   const ux = dx / length, uy = dy / length;
-  const windUp = windUpRoom(element, element.getBoundingClientRect(), dx, dy, band);
+  const hold = band.heavy && heavyHoldFits(element, pose, dx, dy, unit, band.arc);
+  const windUp = hold ? 1 : windUpRoom(element, element.getBoundingClientRect(), dx, dy, band);
   const layer = document.createElement("div");
   layer.dataset.combatStrike = String(objectId);
   layer.setAttribute("aria-hidden", "true");
@@ -643,7 +662,7 @@ export function applyCombatSlam(
     onImpact();
   };
   const draw = (t: number) => {
-    const p = swingPoseAt(t, band, true);
+    const p = swingPoseAt(t, band, true, hold);
     const bow = SWING_BOW_PX * unit * p.lift;
     const s = p.s < 0 ? p.s * windUp : p.s;
     const x = dx * s + uy * bow, y = dy * s - ux * bow;
