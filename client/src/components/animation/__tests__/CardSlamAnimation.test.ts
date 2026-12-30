@@ -121,10 +121,10 @@ describe("applyCardSlam", () => {
     grid.setAttribute("data-board-grid", "");
     grid.getBoundingClientRect = () => board;
     document.body.append(grid);
-    const el = card(200, 100);
+    const el = card(200, 120);
     grid.append(el);
     const { width, height } = el.getBoundingClientRect();
-    const x = 200 + width / 2, y = 100 + height / 2;
+    const x = 200 + width / 2, y = 120 + height / 2;
     const impact = vi.fn();
     const band = COMBAT_STRIKE_BANDS.heavy;
     applyCardSlam(el, x, y + 390, 1, impact, performance.now(), band);

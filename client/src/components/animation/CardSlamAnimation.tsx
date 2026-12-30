@@ -1,6 +1,6 @@
 import type { CombatStrikeBand } from "../../animation/combatStrike.ts";
 import { FIXED_SLAM } from "../../animation/combatStrike.ts";
-import { HEAVY_HOLD_END, HEAVY_HOLD_START, SWING_BOW_PX, SWING_PITCH_SPAN_MS, swingPoseAt, touchPoint, windUpPeak } from "../../animation/swingPath.ts";
+import { HEAVY_HOLD_DEPTH, SWING_BOW_PX, heavyHoldLift, swingPoseAt, touchPoint, windUpPeak } from "../../animation/swingPath.ts";
 import { CARD_SURFACE_IDENTITY_ATTRIBUTES, measureCardPose, measureSurface, viewportVector, type CardPose } from "./cardVfx/cardAnchors.ts";
 import { GAME_Z } from "../../constants/ui.ts";
 
@@ -22,12 +22,13 @@ function pitchAnimation(
   axisX: number,
   axisY: number,
   unit: number,
+  hold: boolean,
 ): Animation | null {
   if (typeof element.animate !== "function") return null;
   const totalMs = band.flightMs + band.returnMs;
   const samples = Math.ceil(totalMs / PITCH_SAMPLE_MS);
   const frames = Array.from({ length: samples + 1 }, (_, index) => {
-    const { pitch } = swingPoseAt((totalMs * index) / samples, band);
+    const { pitch } = swingPoseAt((totalMs * index) / samples, band, false, hold);
     return {
       transform: `perspective(${PERSPECTIVE_PX * unit}px) rotate3d(${axisX}, ${axisY}, 0, ${pitch.toFixed(2)}deg)`,
     };
@@ -156,42 +157,18 @@ function windUpRoom(card: HTMLElement, box: DOMRectReadOnly, dx: number, dy: num
   );
 }
 
-/** The whole card must fit at full depth; the hold is never shortened to fit. */
-function heavyHoldFits(
-  card: HTMLElement, home: CardPose, dx: number, dy: number, ux: number, uy: number,
-  unit: number, band: CombatStrikeBand, pitchWindowMs: number,
-): boolean {
+/** A circle around the raised face and its bow covers every lean during the hold. */
+function heavyHoldFits(card: HTMLElement, home: CardPose, dx: number, dy: number, unit: number, arc: number): boolean {
   const grid = card.closest("[data-board-grid]")?.getBoundingClientRect();
   const board = grid && grid.width > 0 && grid.height > 0 ? grid : undefined;
-  const start = HEAVY_HOLD_START * band.flightMs;
-  const end = HEAVY_HOLD_END * band.flightMs;
-  const { s, lift, roll } = swingPoseAt(end, band);
-  const firstBow = SWING_BOW_PX * unit * swingPoseAt(start, band).lift;
-  const lastBow = SWING_BOW_PX * unit * lift;
-  // Use the largest raised face, and the centre at both ends of its sideways sweep.
-  const scale = 1 + RAISE_SCALE * lift;
-  const turn = (home.angleDeg + roll) * Math.PI / 180;
-  const cos = Math.abs(Math.cos(turn)), sin = Math.abs(Math.sin(turn));
-  let halfW = scale * (home.w * cos + home.h * sin) / 2;
-  let halfH = scale * (home.h * cos + home.w * sin) / 2;
-  // Pitch is flat during the hold, but the renderer can sample across its ends.
-  if (pitchWindowMs > 0) {
-    const pitch = Math.max(
-      Math.abs(swingPoseAt(start - pitchWindowMs, band).pitch),
-      Math.abs(swingPoseAt(end + pitchWindowMs, band).pitch),
-    ) * Math.PI / 180;
-    const radius = scale * Math.hypot(home.w, home.h) / 2;
-    const skew = radius * (1 - Math.cos(pitch));
-    const projection = 1 - radius * Math.sin(pitch) / (PERSPECTIVE_PX * unit);
-    halfW = (halfW + Math.abs(ux) * skew) / projection;
-    halfH = (halfH + Math.abs(uy) * skew) / projection;
-  }
-  const x = home.x + dx * s;
-  const y = home.y + dy * s;
-  return x + Math.min(uy * firstBow, uy * lastBow) - halfW >= Math.max(0, board?.left ?? 0)
-    && x + Math.max(uy * firstBow, uy * lastBow) + halfW <= Math.min(window.innerWidth, board?.right ?? window.innerWidth)
-    && y - Math.max(ux * firstBow, ux * lastBow) - halfH >= Math.max(0, board?.top ?? 0)
-    && y - Math.min(ux * firstBow, ux * lastBow) + halfH <= Math.min(window.innerHeight, board?.bottom ?? window.innerHeight);
+  const lift = heavyHoldLift(arc);
+  const radius = Math.hypot(home.w, home.h) / 2 * (1 + RAISE_SCALE * lift) + SWING_BOW_PX * unit * lift;
+  const x = home.x - dx * HEAVY_HOLD_DEPTH;
+  const y = home.y - dy * HEAVY_HOLD_DEPTH;
+  return x - radius >= Math.max(0, board?.left ?? 0)
+    && x + radius <= Math.min(window.innerWidth, board?.right ?? window.innerWidth)
+    && y - radius >= Math.max(0, board?.top ?? 0)
+    && y + radius <= Math.min(window.innerHeight, board?.bottom ?? window.innerHeight);
 }
 
 /** How far an attacker's arrow stands out past its card, on the side that faces the target (`dy` down or up). */
@@ -324,7 +301,7 @@ export function applyCardSlam(
   if (activeSlams.has(element) || !element.isConnected) return false;
   const surface = swingSurface(element);
   const sprite = surface.element;
-  const baseBand = strike ?? FIXED_SLAM;
+  const band = strike ?? FIXED_SLAM;
   const rect = sprite.getBoundingClientRect();
   const active: ActiveSwing = { sprite, home: sprite === element ? rect : undefined };
   activeSlams.set(element, active);
@@ -351,12 +328,10 @@ export function applyCardSlam(
   const travel = viewportVector(sprite, dx, dy);
   const across = viewportVector(sprite, uy, -ux);
 
-  const held = baseBand.heavy ? { ...baseBand, hold: true } : null;
-  const band = held && heavyHoldFits(
-    element, measureCardPose(sprite, { left: 0, top: 0 } as DOMRectReadOnly),
-    dx, dy, ux, uy, unit, held, typeof sprite.animate === "function" ? PITCH_SAMPLE_MS : 0,
-  ) ? held : baseBand;
-  const windUp = band.hold ? 1 : windUpRoom(element, rect, dx, dy, band);
+  const hold = band.heavy && heavyHoldFits(
+    element, measureCardPose(sprite, { left: 0, top: 0 } as DOMRectReadOnly), dx, dy, unit, band.arc,
+  );
+  const windUp = hold ? 1 : windUpRoom(element, rect, dx, dy, band);
 
   // Impact and total under pace. There is no separate recoil phase: the swing
   // is its flight followed by its return.
@@ -384,7 +359,7 @@ export function applyCardSlam(
   // leading edge dips.
   let pitching: Animation | null = null;
   if (distance > 0) {
-    pitching = pitchAnimation(sprite, band, speedMultiplier, -uy, ux, unit);
+    pitching = pitchAnimation(sprite, band, speedMultiplier, -uy, ux, unit, hold);
     if (pitching) pitching.startTime = start;
   }
 
@@ -418,7 +393,7 @@ export function applyCardSlam(
   // Paint the path at a base-time sample. The visible swing is sampled on the
   // frame clock, but contact has its own exact sample below.
   const paint = (baseMs: number) => {
-    const pose = swingPoseAt(baseMs, band);
+    const pose = swingPoseAt(baseMs, band, false, hold);
     const s = pose.s < 0 ? pose.s * windUp : pose.s;
     const bow = SWING_BOW_PX * unit * pose.lift;
     sprite.style.translate = `${travel.x * s + across.x * bow}px ${travel.y * s + across.y * bow}px`;
@@ -599,7 +574,7 @@ export function applyCombatSlam(
   targetX: number,
   targetY: number,
   pace: number,
-  baseBand: CombatStrikeBand,
+  band: CombatStrikeBand,
   onImpact: () => void,
   signal?: AbortSignal,
   stopAt?: DOMRectReadOnly | null,
@@ -632,9 +607,8 @@ export function applyCombatSlam(
   const dx = to.x - pose.x, dy = to.y - pose.y;
   const length = Math.hypot(dx, dy) || 1;
   const ux = dx / length, uy = dy / length;
-  const held = baseBand.heavy ? { ...baseBand, hold: true } : null;
-  const band = held && heavyHoldFits(element, pose, dx, dy, ux, uy, unit, held, SWING_PITCH_SPAN_MS) ? held : baseBand;
-  const windUp = band.hold ? 1 : windUpRoom(element, element.getBoundingClientRect(), dx, dy, band);
+  const hold = band.heavy && heavyHoldFits(element, pose, dx, dy, unit, band.arc);
+  const windUp = hold ? 1 : windUpRoom(element, element.getBoundingClientRect(), dx, dy, band);
   const layer = document.createElement("div");
   layer.dataset.combatStrike = String(objectId);
   layer.setAttribute("aria-hidden", "true");
@@ -688,7 +662,7 @@ export function applyCombatSlam(
     onImpact();
   };
   const draw = (t: number) => {
-    const p = swingPoseAt(t, band, true);
+    const p = swingPoseAt(t, band, true, hold);
     const bow = SWING_BOW_PX * unit * p.lift;
     const s = p.s < 0 ? p.s * windUp : p.s;
     const x = dx * s + uy * bow, y = dy * s - ux * bow;

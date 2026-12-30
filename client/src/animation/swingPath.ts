@@ -20,8 +20,6 @@ export interface SwingShape {
   arc: number;
   /** Whether to creep through the heavy wind-up before lunging. */
   heavy: boolean;
-  /** Use the deeper heavy strike when there is room to hold it. */
-  hold?: boolean;
 }
 
 export interface SwingPose {
@@ -46,9 +44,6 @@ const LEAN_DEG = 7;
 /** How long the contact squash lasts after impact, in base milliseconds. */
 export const SWING_SQUASH_MS = 150;
 
-/** The position sample span for pitch on the copied card. */
-export const SWING_PITCH_SPAN_MS = 8;
-
 /** The quick strike: a shallow wind-up, then a lunge that bites at contact. */
 const STRIKE_QUICK: readonly HermiteKey[] = [
   [0, 0, 0],
@@ -66,14 +61,15 @@ const STRIKE_HEAVY: readonly HermiteKey[] = [
   [1, 1, 5],
 ];
 
-export const HEAVY_HOLD_START = 0.3;
-export const HEAVY_HOLD_END = 0.66;
+/** How far back a heavy strike holds, as a share of its travel. */
+export const HEAVY_HOLD_DEPTH = 0.18;
+const HEAVY_HOLD_END = 0.66;
 
 /** The heavy strike with room: it hangs at full depth before lunging. */
 const STRIKE_HELD: readonly HermiteKey[] = [
   [0, 0, 0],
-  [HEAVY_HOLD_START, -0.18, 0],
-  [HEAVY_HOLD_END, -0.18, 0],
+  [0.3, -HEAVY_HOLD_DEPTH, 0],
+  [HEAVY_HOLD_END, -HEAVY_HOLD_DEPTH, 0],
   [1, 1, 5.8],
 ];
 
@@ -143,6 +139,11 @@ function curveSlope(keys: readonly HermiteKey[], t: number): number {
   return 0;
 }
 
+/** The card is raised highest at the end of the hold. */
+export function heavyHoldLift(arc: number): number {
+  return curve(LIFT_OUT, HEAVY_HOLD_END) * arc;
+}
+
 /** The deepest point of the wind-up: how far back from the target the card draws
  *  (a fraction of the line, as `s`), and when. */
 export function windUpPeak(band: SwingShape): { s: number; atMs: number } {
@@ -182,12 +183,12 @@ function positionAt(time: number, band: SwingShape, strikeKeys: readonly Hermite
  * the two halves meet without a jump in position or raise. Pitch flips at
  * contact, where the lunge becomes the return.
  */
-export function swingPoseAt(t: number, band: SwingShape, sampledPitch = false): SwingPose {
+export function swingPoseAt(t: number, band: SwingShape, sampledPitch = false, hold = false): SwingPose {
   const totalMs = band.flightMs + band.returnMs;
   if (t <= 0 || t >= totalMs) return { s: 0, lift: 0, pitch: 0, roll: 0, squash: 0 };
 
   const outbound = t < band.flightMs;
-  const strikeKeys = band.heavy ? (band.hold ? STRIKE_HELD : STRIKE_HEAVY) : STRIKE_QUICK;
+  const strikeKeys = band.heavy ? (hold ? STRIKE_HELD : STRIKE_HEAVY) : STRIKE_QUICK;
   const keys = outbound ? strikeKeys : RETURN;
   const liftKeys = outbound ? LIFT_OUT : LIFT_BACK;
   const phaseMs = outbound ? band.flightMs : band.returnMs;
@@ -195,8 +196,8 @@ export function swingPoseAt(t: number, band: SwingShape, sampledPitch = false): 
 
   // Speed along the line scales the pitch, as in the mock-up: `s` per 100 ms,
   // deepened by the arc, so a heavier strike leans further into its travel.
-  const a = outbound ? Math.max(0, t - SWING_PITCH_SPAN_MS) : t;
-  const z = outbound ? t : t + SWING_PITCH_SPAN_MS;
+  const a = outbound ? Math.max(0, t - 8) : t;
+  const z = outbound ? t : t + 8;
   const speed = sampledPitch
     ? (positionAt(z, band, strikeKeys) - positionAt(a, band, strikeKeys)) / (z - a) * 100
     : (curveSlope(keys, phase) / phaseMs) * 100;

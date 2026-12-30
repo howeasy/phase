@@ -83,13 +83,12 @@ describe("swingPoseAt", () => {
   });
 
   it("holds a heavy strike at 18% from 30% to 66% of the flight when selected", () => {
-    const held = { ...HEAVY, hold: true };
     for (const at of [0.3, 0.48, 0.66]) {
-      expect(swingPoseAt(held.flightMs * at, held).s).toBeCloseTo(-0.18, 5);
+      expect(swingPoseAt(HEAVY.flightMs * at, HEAVY, false, true).s).toBeCloseTo(-0.18, 5);
     }
-    expect(swingPoseAt(held.flightMs * 0.29, held).s).toBeGreaterThan(-0.18);
-    expect(swingPoseAt(held.flightMs * 0.67, held).s).toBeGreaterThan(-0.18);
-    expect(swingPoseAt(held.flightMs, held).s).toBe(1);
+    expect(swingPoseAt(HEAVY.flightMs * 0.29, HEAVY, false, true).s).toBeGreaterThan(-0.18);
+    expect(swingPoseAt(HEAVY.flightMs * 0.67, HEAVY, false, true).s).toBeGreaterThan(-0.18);
+    expect(swingPoseAt(HEAVY.flightMs, HEAVY, false, true).s).toBe(1);
   });
 
   it("raises the card to the band's arc and sets it back down", () => {
