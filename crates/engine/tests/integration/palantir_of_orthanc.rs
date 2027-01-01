@@ -22,6 +22,8 @@ fn setup(
     scenario.at_phase(Phase::PostCombatMain);
     let palantir = scenario
         .add_artifact_from_oracle(P0, "Palantir of Orthanc", PALANTIR)
+        // The printed cost: Palantir's own mana value must not join the sum.
+        .with_mana_cost(ManaCost::generic(3))
         .id();
     scenario.with_counter(
         palantir,
@@ -45,7 +47,10 @@ fn setup(
     (runner, opponent_life, controller_hand, stale)
 }
 
-fn resolve_end_step(runner: &mut GameRunner, accept_draw: bool) {
+/// Resolves the end-step trigger and returns whether the opponent was offered
+/// the draw.
+fn resolve_end_step(runner: &mut GameRunner, accept_draw: bool) -> bool {
+    let mut offered = false;
     runner.advance_to_end_step();
     for _ in 0..128 {
         match runner.state().waiting_for.clone() {
@@ -75,6 +80,7 @@ fn resolve_end_step(runner: &mut GameRunner, accept_draw: bool) {
             }
             WaitingFor::OptionalEffectChoice { player, .. } => {
                 assert_eq!(player, P1, "the targeted opponent controls the draw choice");
+                offered = true;
                 runner
                     .act(GameAction::DecideOptionalEffect {
                         accept: accept_draw,
@@ -95,6 +101,7 @@ fn resolve_end_step(runner: &mut GameRunner, accept_draw: bool) {
             other => panic!("unexpected Palantir resolution prompt: {other:?}"),
         }
     }
+    offered
 }
 
 fn milled_count(runner: &GameRunner) -> usize {
@@ -159,4 +166,25 @@ fn stale_tracked_set_does_not_pollute_current_mill_sum() {
     resolve_end_step(&mut runner, false);
     assert_eq!(milled_count(&runner), 1);
     assert_eq!(runner.life(P1), life_before - 3);
+}
+
+// CR 701.17a: "those cards" are the milled cards only, so a card that was
+// scried and stays in the library adds nothing.
+#[test]
+fn scried_card_that_is_not_milled_adds_nothing() {
+    let (mut runner, life_before, _, _) = setup(0, &[5, 7]);
+    resolve_end_step(&mut runner, false);
+    assert_eq!(milled_count(&runner), 1);
+    assert_eq!(runner.life(P1), life_before - 5);
+}
+
+#[test]
+fn empty_library_mills_nothing_and_loses_no_life() {
+    let (mut runner, life_before, _, _) = setup(0, &[]);
+    assert!(
+        resolve_end_step(&mut runner, false),
+        "the opponent declined the draw"
+    );
+    assert_eq!(milled_count(&runner), 0);
+    assert_eq!(runner.life(P1), life_before);
 }
