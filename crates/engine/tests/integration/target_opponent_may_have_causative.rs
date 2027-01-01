@@ -743,10 +743,7 @@ fn palantir_decline_only_the_target_loses_life() {
     assert_eq!(graveyard_len(&runner, P0), 1);
     assert_eq!(runner.state().objects[&top].zone, Zone::Graveyard);
     assert!(runner.state().resolving_stack_entry.is_none());
-    let after = lives(&runner);
-    assert_eq!(after[0], before[0], "P0 loses no life: {after:?}");
-    assert_eq!(after[1], before[1], "P1 loses no life: {after:?}");
-    assert_eq!(before[2] - after[2], 3, "only the milled card: {after:?}");
+    assert_eq!(lives(&runner), [before[0], before[1], before[2] - 3]);
 }
 
 /// T-Pal-a — CR 118.12: P2 accepts; P0 draws one, nothing is milled.
@@ -809,10 +806,7 @@ fn palantir_sole_legal_target_is_chosen_without_prompt() {
     assert_eq!(influence(&runner, palantir), 2);
     assert_eq!(graveyard_len(&runner, P0), 2);
     assert!(runner.state().resolving_stack_entry.is_none());
-    let after = lives(&runner);
-    assert_eq!(after[0], before[0], "P0 loses no life: {after:?}");
-    assert_eq!(after[1], before[1], "P1 loses no life: {after:?}");
-    assert_eq!(before[2] - after[2], 7, "only the milled cards: {after:?}");
+    assert_eq!(lives(&runner), [before[0], before[1], before[2] - 7]);
 }
 
 // ── Terrapact Intimidator ──────────────────────────────────────────────────
@@ -2362,9 +2356,8 @@ fn minn_illusion_death_puts_only_from_the_controllers_hand() {
 
 /// Registry hygiene — the census rows of this class end as the runtime rows
 /// above leave them. Shakedown Heavy keeps its `wrong_object` row (its accept
-/// branch still binds "untap this creature" to the draw's parent target);
-/// Palantír of Orthanc is unmarked. The regenerated fixture and coverage
-/// must agree with the registry, catching a missing row or stale fixture.
+/// branch still binds "untap this creature" to the draw's parent target).
+/// The regenerated fixture and coverage must agree with the registry.
 /// The unmarked members of the class
 /// are the paired positive control that the same readers report no misparse gap
 /// for a face that is claimed. Braids's Frightful Return sits with them
