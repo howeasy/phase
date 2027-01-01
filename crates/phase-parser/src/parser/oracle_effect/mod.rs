@@ -49113,7 +49113,9 @@ fn publishes_aggregate_set_from_resolution(effect: &Effect) -> bool {
 /// discard without changing the broad binding rules for other anaphora.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BareCardAggregatePublisher {
-    ChainSetCompatible,
+    ChainSetCompatible {
+        caused_by: Option<ThisWayCause>,
+    },
     EventFallbackBarrier,
     TerminalUnsupported,
     /// CR 608.2c + CR 115.1: an `Effect::TargetOnly` publishes the ability's
@@ -49124,6 +49126,18 @@ pub(super) enum BareCardAggregatePublisher {
     TargetSetCompatible,
 }
 
+/// CR 701.17a: only an instruction to move top cards to the graveyard is a mill.
+fn mill_batch_cause(effect: &Effect) -> Option<ThisWayCause> {
+    match effect {
+        Effect::Mill {
+            destination: Zone::Graveyard,
+            position: LibraryPosition::Top,
+            ..
+        } => Some(ThisWayCause::Milled),
+        _ => None,
+    }
+}
+
 pub(super) fn classify_bare_card_aggregate_publisher(
     effect: &Effect,
 ) -> Option<BareCardAggregatePublisher> {
@@ -49131,7 +49145,9 @@ pub(super) fn classify_bare_card_aggregate_publisher(
         effect,
         Effect::Mill { .. } | Effect::Discard { .. } | Effect::DiscardCard { .. }
     ) {
-        Some(BareCardAggregatePublisher::ChainSetCompatible)
+        Some(BareCardAggregatePublisher::ChainSetCompatible {
+            caused_by: mill_batch_cause(effect),
+        })
     } else if is_token_creating_effect(effect) {
         Some(BareCardAggregatePublisher::EventFallbackBarrier)
     } else if matches!(effect, Effect::TargetOnly { .. }) {
@@ -49161,6 +49177,12 @@ fn classify_latest_bare_card_publisher_in_ability(
         classify_latest_bare_card_publisher_in_ability(alternate),
     ) {
         (None, None) => None,
+        (
+            Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by: a }),
+            Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by: b }),
+        ) => Some(BareCardAggregatePublisher::ChainSetCompatible {
+            caused_by: if a == b { a } else { None },
+        }),
         (Some(a), Some(b)) if a == b => Some(a),
         (Some(_), None) | (None, Some(_)) | (Some(_), Some(_)) => {
             Some(BareCardAggregatePublisher::TerminalUnsupported)
@@ -61242,9 +61264,9 @@ fn parse_effect_chain_ir_body(
             .rev()
             .find_map(|clause| classify_latest_bare_card_publisher_in_clause(&clause.parsed));
         let bare_card_aggregate_source = match nearest_bare_card_publisher {
-            Some(BareCardAggregatePublisher::ChainSetCompatible) => Some(
-                BareCardAggregateBinding::ChainSet(TrackedAnaphorSource::ChainSet),
-            ),
+            Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by }) => {
+                Some(BareCardAggregateBinding::ChainSet { caused_by })
+            }
             // CR 608.2c + CR 115.1: a target-set publisher binds the bare
             // aggregate to the ability's own targets, not to any chain set.
             Some(BareCardAggregatePublisher::TargetSetCompatible) => {
@@ -61508,14 +61530,8 @@ fn parse_effect_chain_ir_body(
                     classify_latest_bare_card_publisher_in_clause(&clause.parsed).is_some()
                         || clause_ir_is_exile_producer(clause)
                 })
-                .and_then(|clause| match &clause.parsed.effect {
-                    Effect::Mill {
-                        destination: Zone::Graveyard,
-                        position: LibraryPosition::Top,
-                        ..
-                    } if clause.parsed.sub_ability.is_none() => Some(ThisWayCause::Milled),
-                    _ => None,
-                }),
+                .filter(|clause| clause.parsed.sub_ability.is_none())
+                .and_then(|clause| mill_batch_cause(&clause.parsed.effect)),
             chain_prior_self_library_cast_batch: chain_has_self_library_cast_batch(
                 builder.clauses(),
             ),

@@ -10,7 +10,7 @@ use crate::types::ability::{
     AbilityCost, ChosenGroupId, ControllerRef, CostCategory, Duration, MultiTargetSpec,
     ObjectScope, OpponentMayScope, PlayerFilter, PlayerScope, PtValue, QuantityExpr, QuantityRef,
     TapCreaturesRequirement, TapStateChange, TargetChoiceTiming, TargetFilter, TargetSelectionMode,
-    TypeFilter, ZoneChoiceCandidateSource,
+    ThisWayCause, TypeFilter, ZoneChoiceCandidateSource,
 };
 use crate::types::card_type::CoreType;
 use crate::types::identifiers::TrackedSetId;
@@ -533,13 +533,12 @@ pub enum TriggerConditionObjects {
 
 /// CR 608.2c + CR 115.1: what a bare card-set aggregate surface (the
 /// demonstrative "those cards" shape) binds to in this chunk — either a
-/// chain-set cause or the ability's own chosen targets. A typed two-leaf
-/// binding rather than a bare `TrackedAnaphorSource`, which under-expresses
-/// the referent axis (a target-set referent is not a chain-set cause).
+/// chain set with an optional cause filter or the ability's own chosen targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BareCardAggregateBinding {
-    /// A chain-set cause (mill, discard, sacrifice, …).
-    ChainSet(crate::types::ability::TrackedAnaphorSource),
+    ChainSet {
+        caused_by: Option<ThisWayCause>,
+    },
     /// The ability's own chosen targets (`TargetedObjects { slot: None }`).
     AbilityTargets,
 }
@@ -934,9 +933,8 @@ pub struct ParseContext {
     /// Contextual source for the exact bare aggregate surface "those cards".
     /// Set per effect-chain chunk from the nearest typed producer, or from a
     /// proven trigger subject batch when no compatible chain producer wins.
-    /// A two-leaf binding (never a bare `TrackedAnaphorSource`, which
-    /// under-expresses the referent axis): a chain-set cause or the ability's
-    /// own targets (CR 608.2c + CR 115.1).
+    /// A chain set with an optional cause filter or the ability's own targets
+    /// (CR 608.2c + CR 115.1).
     pub bare_card_aggregate_source: Option<BareCardAggregateBinding>,
     /// CR 608.2c: the type of the chain-published chosen set that a
     /// demonstrative population ("the total power of those creatures") in this

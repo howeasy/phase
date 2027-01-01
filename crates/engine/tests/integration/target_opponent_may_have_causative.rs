@@ -678,15 +678,16 @@ fn gearhulk_with_one_draw_left_skips_the_three_card_choice() {
 
 // ── Palantír of Orthanc ────────────────────────────────────────────────────
 
-fn palantir_board(db: &CardDatabase, leylines: &[PlayerId]) -> (GameRunner, ObjectId) {
+fn palantir_board(db: &CardDatabase, leylines: &[PlayerId]) -> (GameRunner, ObjectId, ObjectId) {
     let mut scenario = three_players();
     scenario.at_phase(Phase::PostCombatMain);
     let palantir = scenario.add_real_card(P0, "Palantír of Orthanc", Zone::Battlefield, db);
-    scenario
+    let top = scenario
         .add_spell_to_library_top(P0, "Palantír Library Top", false)
-        .with_mana_cost(ManaCost::generic(3));
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
     add_leylines(&mut scenario, leylines, db);
-    (scenario.build(), palantir)
+    (scenario.build(), palantir, top)
 }
 
 fn influence(runner: &GameRunner, palantir: ObjectId) -> u32 {
@@ -701,9 +702,7 @@ fn influence(runner: &GameRunner, palantir: ObjectId) -> u32 {
 /// end step, so with the counter the trigger itself puts, "the number of
 /// influence counters on Palantír of Orthanc" is 2 when the mill resolves,
 /// and P0's library top is a mana-value-2 card under a mana-value-5 card.
-/// The decline branch mills exactly those two, so the printed loss is
-/// 2 + 5 = 7; the engine also counts Palantír of Orthanc's own {3} and loses
-/// 10 (the census row's defect, pinned by the rows that use this board).
+/// The decline branch mills exactly those two, so the loss is 2 + 5 = 7.
 fn palantir_two_counters_board(db: &CardDatabase, leylines: &[PlayerId]) -> (GameRunner, ObjectId) {
     let mut scenario = three_players();
     scenario.at_phase(Phase::PostCombatMain);
@@ -723,16 +722,13 @@ fn palantir_two_counters_board(db: &CardDatabase, leylines: &[PlayerId]) -> (Gam
 /// mills X = 1 (the influence counter the trigger just put) and P2 (only P2)
 /// loses life equal to the total mana value of those cards (CR 202.3): the
 /// milled card is "Palantír Library Top" with mana value 3, so the printed loss
-/// is 3 — Palantír of Orthanc's own {3} is not among the milled cards. The
-/// engine's tracked set also counts the source object and currently loses 6;
-/// the row asserts only the supported floor (>= 3), not that observed amount,
-/// so fixing the aggregate does not break it.
+/// is 3 — Palantír of Orthanc's own {3} is not among the milled cards.
 #[test]
 fn palantir_decline_only_the_target_loses_life() {
     let Some(db) = shared_card_db() else {
         return;
     };
-    let (mut runner, palantir) = palantir_board(db, &[]);
+    let (mut runner, palantir, top) = palantir_board(db, &[]);
     let before = lives(&runner);
     runner.advance_to_end_step();
     let record = drive(
@@ -745,31 +741,12 @@ fn palantir_decline_only_the_target_loses_life() {
     assert_eq!(record.scry_actors, vec![P0]);
     assert_eq!(record.optional_actors, vec![P2]);
     assert_eq!(graveyard_len(&runner, P0), 1);
-    // REACH: the milled card is exactly the mana-value-3 top card — the scry
-    // kept both scried cards on top, so X = 1 mills "Palantír Library Top".
-    assert_eq!(
-        runner
-            .state()
-            .objects
-            .values()
-            .find(|obj| obj.name == "Palantír Library Top")
-            .map(|obj| obj.zone),
-        Some(Zone::Graveyard),
-        "the milled card is the mana-value-3 library top: {record:?}"
-    );
-    // CR 202.3: the printed loss is the TOTAL MANA VALUE OF THE MILLED CARDS, 3.
-    // The engine also counts Palantír of Orthanc itself ({3}, the recipient of
-    // its own influence counter) in "those cards" and takes 6: the defect the
-    // `palantír of orthanc` census row records. This row asserts only the
-    // supported floor (the opponent loses at least the milled total; nobody
-    // else loses life) so fixing the aggregate does not break it.
+    assert_eq!(runner.state().objects[&top].zone, Zone::Graveyard);
+    assert!(runner.state().resolving_stack_entry.is_none());
     let after = lives(&runner);
     assert_eq!(after[0], before[0], "P0 loses no life: {after:?}");
     assert_eq!(after[1], before[1], "P1 loses no life: {after:?}");
-    assert!(
-        before[2] - after[2] >= 3,
-        "P2 loses at least the milled card's mana value 3 (printed text: exactly 3): {after:?}"
-    );
+    assert_eq!(before[2] - after[2], 3, "only the milled card: {after:?}");
 }
 
 /// T-Pal-a — CR 118.12: P2 accepts; P0 draws one, nothing is milled.
@@ -778,13 +755,15 @@ fn palantir_accept_controller_draws() {
     let Some(db) = shared_card_db() else {
         return;
     };
-    let (mut runner, palantir) = palantir_board(db, &[]);
+    let (mut runner, palantir, top) = palantir_board(db, &[]);
     let before = lives(&runner);
     let p0_hand = hand_len(&runner, P0);
     runner.advance_to_end_step();
     let record = drive(&mut runner, Answers::new(&[TargetRef::Player(P2)], &[true]));
     assert_eq!(record.optional_actors, vec![P2]);
+    assert!(runner.state().resolving_stack_entry.is_none());
     assert_eq!(influence(&runner, palantir), 1);
+    assert_eq!(runner.state().objects[&top].zone, Zone::Hand);
     assert_eq!(hand_len(&runner, P0), p0_hand + 1);
     assert_eq!(graveyard_len(&runner, P0), 0);
     assert_eq!(lives(&runner), before);
@@ -797,10 +776,12 @@ fn palantir_no_legal_target_removes_the_whole_ability() {
     let Some(db) = shared_card_db() else {
         return;
     };
-    let (mut runner, palantir) = palantir_board(db, &[P1, P2]);
+    let (mut runner, palantir, top) = palantir_board(db, &[P1, P2]);
     let before = lives(&runner);
     runner.advance_to_end_step();
     let record = drive(&mut runner, Answers::default());
+    assert!(runner.state().resolving_stack_entry.is_none());
+    assert_eq!(runner.state().objects[&top].zone, Zone::Library);
     assert!(record.target_prompts.is_empty(), "{record:?}");
     assert!(record.optional_actors.is_empty(), "{record:?}");
     assert!(record.scry_actors.is_empty(), "{record:?}");
@@ -811,8 +792,7 @@ fn palantir_no_legal_target_removes_the_whole_ability() {
 /// L-Pal paired positive, X = 2: with only P1 hexproof, P2 is the sole legal
 /// target and is chosen without a prompt; P2 declines, P0 mills the
 /// mana-value-2 and mana-value-5 cards, and P2 loses their total mana value
-/// 2 + 5 = 7 (CR 202.3). The engine's tracked set also counts Palantír of
-/// Orthanc's own {3} (the census row's defect), so only the floor is asserted.
+/// 2 + 5 = 7 (CR 202.3).
 #[test]
 fn palantir_sole_legal_target_is_chosen_without_prompt() {
     let Some(db) = shared_card_db() else {
@@ -828,13 +808,11 @@ fn palantir_sole_legal_target_is_chosen_without_prompt() {
     // One influence counter was seeded, the trigger put the second: X = 2.
     assert_eq!(influence(&runner, palantir), 2);
     assert_eq!(graveyard_len(&runner, P0), 2);
+    assert!(runner.state().resolving_stack_entry.is_none());
     let after = lives(&runner);
     assert_eq!(after[0], before[0], "P0 loses no life: {after:?}");
     assert_eq!(after[1], before[1], "P1 loses no life: {after:?}");
-    assert!(
-        before[2] - after[2] >= 7,
-        "P2 loses at least 2 + 5 (printed text: exactly 7): {after:?}"
-    );
+    assert_eq!(before[2] - after[2], 7, "only the milled cards: {after:?}");
 }
 
 // ── Terrapact Intimidator ──────────────────────────────────────────────────
@@ -2384,12 +2362,10 @@ fn minn_illusion_death_puts_only_from_the_controllers_hand() {
 
 /// Registry hygiene — the census rows of this class end as the runtime rows
 /// above leave them. Shakedown Heavy keeps its `wrong_object` row (its accept
-/// branch still binds "untap this creature" to the draw's parent target),
-/// and Palantír of Orthanc is marked `wrong_object` (its "total mana value of
-/// those cards" also counts the card itself, see the Palantír rows). Each
-/// committed row must agree with the regenerated integration fixture's face,
-/// and coverage must report the matching misparse gap, so a row deleted or a
-/// fixture left stale is caught. The unmarked members of the class
+/// branch still binds "untap this creature" to the draw's parent target);
+/// Palantír of Orthanc is unmarked. The regenerated fixture and coverage
+/// must agree with the registry, catching a missing row or stale fixture.
+/// The unmarked members of the class
 /// are the paired positive control that the same readers report no misparse gap
 /// for a face that is claimed. Braids's Frightful Return sits with them
 /// because it has no registry row, so its fixture face must carry no marker.
@@ -2404,18 +2380,12 @@ fn minn_illusion_death_puts_only_from_the_controllers_hand() {
 fn the_census_rows_of_the_class_agree_with_the_regenerated_fixture() {
     let db = CardDatabase::from_integration_fixture().expect("integration fixture loads");
     let registry = ConfirmedMisparses::committed();
-    for (key, name, class) in [
-        (
+    {
+        let (key, name, class) = (
             "shakedown heavy",
             "Shakedown Heavy",
             MisparseClass::WrongObject,
-        ),
-        (
-            "palantír of orthanc",
-            "Palantír of Orthanc",
-            MisparseClass::WrongObject,
-        ),
-    ] {
+        );
         assert_eq!(registry.class_of(key), Some(class), "registry row {key}");
         let face = db
             .get_face_by_name(name)
@@ -2436,6 +2406,7 @@ fn the_census_rows_of_the_class_agree_with_the_regenerated_fixture() {
         "Bane, Lord of Darkness",
         "Braids's Frightful Return",
         "Combustible Gearhulk",
+        "Palantír of Orthanc",
         "Terrapact Intimidator",
         "Risk Factor",
         "Tell Me What You See",

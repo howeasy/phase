@@ -28,7 +28,8 @@ use crate::types::ability::{
     ZoneRef,
 };
 use crate::types::ability::{
-    IllegalTargetsDisposition, NumberQuality, Parity, SpentColor, StaticCondition, StaticDefinition,
+    IllegalTargetsDisposition, NumberQuality, Parity, SpentColor, StaticCondition,
+    StaticDefinition, ThisWayCause,
 };
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::{CounterMatch, CounterType};
@@ -1548,7 +1549,7 @@ fn crystalline_giant_random_counter_kind_lowers_to_a_real_choice() {
     );
 }
 
-/// CR 608.2c + CR 119.3: Palantir's final life loss reduces the exact cards
+/// SHAPE, CR 608.2c + CR 119.3: Palantír's final life loss reduces the exact cards
 /// milled by its preceding clause and applies to the opponent targeted when the
 /// trigger was put on the stack.
 #[test]
@@ -1607,7 +1608,7 @@ fn palantir_life_loss_uses_milled_chain_set_and_targeted_opponent() {
                     crate::types::ability::ObjectProperty::ManaValue,
                     crate::types::ability::CardTypeSetSource::TrackedSet {
                         set: crate::types::ability::TrackedAnaphorSource::ChainSet,
-                        caused_by: None,
+                        caused_by: Some(ThisWayCause::Milled),
                         filter: None
                     }
                 )
@@ -2039,6 +2040,7 @@ fn teferis_veil_delayed_trigger_keeps_non_event_target_binding() {
     ));
 }
 
+/// SHAPE: the damage amount names the mill results, not the entire chain set.
 #[test]
 fn combustible_gearhulk_damage_uses_milled_chain_set() {
     let parsed = parse_oracle_text(
@@ -2080,7 +2082,7 @@ fn combustible_gearhulk_damage_uses_milled_chain_set() {
         aggregate.source(),
         crate::types::ability::CardTypeSetSource::TrackedSet {
             set: crate::types::ability::TrackedAnaphorSource::ChainSet,
-            caused_by: None,
+            caused_by: Some(ThisWayCause::Milled),
             filter: None
         }
     ));

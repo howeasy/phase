@@ -1026,7 +1026,7 @@ fn compound_aggregate_return_remains_an_honest_gap() {
     );
 }
 
-fn assert_tracked_mana_value_source(def: &AbilityDefinition, expected: TrackedAnaphorSource) {
+fn assert_tracked_mana_value_source(def: &AbilityDefinition, caused_by: Option<ThisWayCause>) {
     let Effect::LoseLife { amount, .. } = def.effect.as_ref() else {
         panic!("expected LoseLife, got {:?}", def.effect);
     };
@@ -1038,12 +1038,14 @@ fn assert_tracked_mana_value_source(def: &AbilityDefinition, expected: TrackedAn
     };
     assert_eq!(aggregate.function(), AggregateFunction::Sum);
     assert_eq!(aggregate.property(), ObjectProperty::ManaValue);
-    // Test helper asserts the `set` key only; a member filter would not
-    // change the expected answer.
-    assert!(matches!(
+    assert_eq!(
         aggregate.source(),
-        CardTypeSetSource::TrackedSet { set, .. } if *set == expected
-    ));
+        &CardTypeSetSource::TrackedSet {
+            set: TrackedAnaphorSource::ChainSet,
+            caused_by,
+            filter: None,
+        }
+    );
 }
 
 #[test]
@@ -1550,16 +1552,13 @@ fn nested_triggering_batch_in_non_trigger_chain_is_demoted_honestly() {
 
 #[test]
 fn mill_and_discard_bind_bare_cards_aggregate_to_chain_set() {
-    for (text, continued) in [
-        ("mill three cards, then lose life equal to the total mana value of those cards", false),
-        ("discard a card, then lose life equal to the total mana value of those cards, then draw a card", true),
+    for (text, continued, caused_by) in [
+        ("mill three cards, then lose life equal to the total mana value of those cards", false, Some(ThisWayCause::Milled)),
+        ("discard a card, then lose life equal to the total mana value of those cards, then draw a card", true, None),
     ] {
-        let def = parse_effect_chain(
-            text,
-            AbilityKind::Spell,
-        );
+        let def = parse_effect_chain(text, AbilityKind::Spell);
         let life_loss = def.sub_ability.as_deref().expect("life-loss continuation");
-        assert_tracked_mana_value_source(life_loss, TrackedAnaphorSource::ChainSet);
+        assert_tracked_mana_value_source(life_loss, caused_by);
         assert_eq!(life_loss.sub_ability.is_some(), continued);
     }
 }
@@ -1567,10 +1566,21 @@ fn mill_and_discard_bind_bare_cards_aggregate_to_chain_set() {
 #[test]
 fn conditional_publishers_require_the_same_source_on_both_branches() {
     let ability = |text| AbilityDefinition::new(AbilityKind::Spell, parse_effect(text));
+    // Join typed branches directly: neither printed mill witness has this shape.
+    let mill = || ability("mill three cards");
+    let chain = |caused_by| Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by });
     for (def, expected) in [
         (
+            mill().with_else_ability(mill()),
+            chain(Some(ThisWayCause::Milled)),
+        ),
+        (
+            mill().with_else_ability(ability("discard a card")),
+            chain(None),
+        ),
+        (
             ability("discard a card").with_else_ability(ability("discard two cards")),
-            Some(BareCardAggregatePublisher::ChainSetCompatible),
+            chain(None),
         ),
         (
             ability("gain 1 life").with_else_ability(ability("draw a card")),
@@ -1630,7 +1640,7 @@ fn target_only_publishes_a_target_set_binding() {
     let ability = |text| AbilityDefinition::new(AbilityKind::Spell, parse_effect(text));
     assert_eq!(
         classify_latest_bare_card_publisher_in_ability(&ability("discard a card")),
-        Some(BareCardAggregatePublisher::ChainSetCompatible)
+        Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by: None })
     );
     // Hostile: a nearer token creator still wins over an older TargetOnly.
     let mut def = target_only();
@@ -56391,11 +56401,13 @@ fn scroll_rack_activated_effect_chain() {
                         qty: QuantityRef::CardsExiledBySource { .. },
                     },
                     destination: Zone::Hand,
+                    position: LibraryPosition::Top,
                     ..
                 }
-            )
+            ) && classify_bare_card_aggregate_publisher(e)
+                == Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by: None })
         }),
-        "expected top-library move to hand tied to CardsExiledBySource, got {effects:?}"
+        "expected top-library move to hand without a mill cause, got {effects:?}"
     );
     assert!(
         !effects.iter().any(|e| matches!(e, Effect::Draw { .. })),
@@ -107646,13 +107658,18 @@ fn cellar_door_bottom_card_mill() {
         count,
         position,
         target,
-        ..
+        destination,
     } = &*ability.effect
     else {
         panic!("expected Mill, got {:?}", ability.effect);
     };
     assert_eq!(*count, QuantityExpr::Fixed { value: 1 });
     assert_eq!(*position, LibraryPosition::Bottom);
+    assert_eq!(*destination, Zone::Graveyard);
+    assert_eq!(
+        classify_bare_card_aggregate_publisher(&ability.effect),
+        Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by: None })
+    );
     // Check that the target is the declared player target (TargetFilter::Player)
     // not TriggeringPlayer (which would be a context ref and not create a target slot)
     assert_eq!(
