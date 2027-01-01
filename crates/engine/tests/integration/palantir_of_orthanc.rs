@@ -49,11 +49,11 @@ fn add_library_card(scenario: &mut GameScenario, mana_value: u32) -> ObjectId {
 }
 
 fn resolve_end_step(runner: &mut GameRunner, accept_draw: bool) {
-    resolve_end_step_for_case(runner, accept_draw, "Palantír end step");
+    end_step(runner, accept_draw, "Palantír end step", None);
 }
 
 /// Resolve the printed trigger through the targeted opponent's actual choice.
-fn resolve_end_step_for_case(runner: &mut GameRunner, accept_draw: bool, case: &str) {
+fn end_step(runner: &mut GameRunner, accept: bool, case: &str, mut scry: Option<[ObjectId; 2]>) {
     let mut offered = false;
     runner.advance_to_end_step();
     for _ in 0..128 {
@@ -77,18 +77,21 @@ fn resolve_end_step_for_case(runner: &mut GameRunner, accept_draw: bool, case: &
                     .act(GameAction::ChooseTarget { target: choice })
                     .expect("choose Palantir's target opponent");
             }
-            WaitingFor::ScryChoice { cards, .. } => {
+            WaitingFor::ScryChoice { player, cards } => {
+                if let Some(expected) = scry.take() {
+                    assert_eq!(player, P0, "{case}: wrong scry player");
+                    assert_eq!(cards, expected, "{case}: wrong scry cards");
+                }
                 runner
                     .act(GameAction::SelectCards { cards })
                     .expect("keep the scryed cards on top");
             }
             WaitingFor::OptionalEffectChoice { player, .. } => {
+                assert!(scry.is_none(), "{case}: missing scry of the top two cards");
                 assert_eq!(player, P1, "{case}: wrong draw-choice player");
                 offered = true;
                 runner
-                    .act(GameAction::DecideOptionalEffect {
-                        accept: accept_draw,
-                    })
+                    .act(GameAction::DecideOptionalEffect { accept })
                     .expect("answer Palantir's draw choice");
             }
             WaitingFor::OrderTriggers { .. } => {
@@ -153,7 +156,8 @@ fn decline_mills_influence_count_and_loses_exact_mana_value_sum() {
         }
         let mut runner = scenario.build();
         let before = [runner.life(P0), runner.life(P1)];
-        resolve_end_step_for_case(&mut runner, false, case);
+        let scry = cards.last_chunk::<2>().map(|&[next, top]| [top, next]);
+        end_step(&mut runner, false, case, scry);
 
         assert_eq!(
             influence(&runner, palantir),

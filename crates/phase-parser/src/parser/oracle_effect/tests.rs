@@ -1551,22 +1551,19 @@ fn nested_triggering_batch_in_non_trigger_chain_is_demoted_honestly() {
 }
 
 #[test]
-fn mill_and_discard_bind_bare_cards_aggregate_to_chain_set() {
-    for (text, continued, caused_by) in [
-        ("mill three cards, then lose life equal to the total mana value of those cards", false, Some(ThisWayCause::Milled)),
-        ("discard a card, then lose life equal to the total mana value of those cards, then draw a card", true, None),
-    ] {
-        let def = parse_effect_chain(text, AbilityKind::Spell);
-        let life_loss = def.sub_ability.as_deref().expect("life-loss continuation");
-        assert_tracked_mana_value_source(life_loss, caused_by);
-        assert_eq!(life_loss.sub_ability.is_some(), continued);
-    }
+fn discard_binds_bare_cards_aggregate_to_chain_set() {
+    let text = "discard a card, then lose life equal to the total mana value of those cards, then draw a card";
+    let def = parse_effect_chain(text, AbilityKind::Spell);
+    let life_loss = def.sub_ability.as_deref().expect("life-loss continuation");
+    assert_tracked_mana_value_source(life_loss, None);
+    assert!(life_loss.sub_ability.is_some());
 }
 
 #[test]
 fn conditional_publishers_require_the_same_source_on_both_branches() {
     let ability = |text| AbilityDefinition::new(AbilityKind::Spell, parse_effect(text));
-    // Join typed branches directly: neither printed mill witness has this shape.
+    // Printed references: Palantír and Combustible Gearhulk for mill, Cait, Cage Brawler
+    // for discard. No printed mixed branch in the pinned class; classifier controls only.
     let mill = || ability("mill three cards");
     let chain = |caused_by| Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by });
     for (def, expected) in [
