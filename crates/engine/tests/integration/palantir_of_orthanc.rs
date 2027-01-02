@@ -15,6 +15,7 @@ use engine::types::zones::Zone;
 
 const PALANTIR: &str = "At the beginning of your end step, put an influence counter on Palantír of Orthanc and scry 2. Then target opponent may have you draw a card. If that player doesn't, you mill X cards, where X is the number of influence counters on Palantír of Orthanc, and that player loses life equal to the total mana value of those cards.";
 const REST_IN_PEACE: &str = "When this enchantment enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.";
+const LEYLINE_OF_THE_VOID: &str = "If Leyline of the Void is in your opening hand, you may begin the game with it on the battlefield.\nIf a card would be put into an opponent's graveyard from anywhere, exile it instead.";
 
 fn setup<const N: usize>(
     preexisting_influence: u32,
@@ -49,12 +50,23 @@ fn add_library_card(scenario: &mut GameScenario, mana_value: u32) -> ObjectId {
 }
 
 fn resolve_end_step(runner: &mut GameRunner, accept_draw: bool) {
-    end_step(runner, accept_draw, "Palantír end step", None);
+    assert_eq!(
+        end_step(runner, accept_draw, "Palantír end step", None),
+        0,
+        "no replacement effects on this board"
+    );
 }
 
 /// Resolve the printed trigger through the targeted opponent's actual choice.
-fn end_step(runner: &mut GameRunner, accept: bool, case: &str, mut scry: Option<[ObjectId; 2]>) {
+/// Returns the number of CR 616.1 replacement-ordering prompts answered.
+fn end_step(
+    runner: &mut GameRunner,
+    accept: bool,
+    case: &str,
+    mut scry: Option<[ObjectId; 2]>,
+) -> usize {
     let mut offered = false;
+    let mut replacement_choices = 0;
     runner.advance_to_end_step();
     for _ in 0..128 {
         match runner.state().waiting_for.clone() {
@@ -86,6 +98,21 @@ fn end_step(runner: &mut GameRunner, accept: bool, case: &str, mut scry: Option<
                     .act(GameAction::SelectCards { cards })
                     .expect("keep the scryed cards on top");
             }
+            WaitingFor::ReplacementChoice {
+                player,
+                candidate_count,
+                ..
+            } => {
+                assert_eq!(player, P0, "{case}: wrong replacement-choice player");
+                assert_eq!(
+                    candidate_count, 2,
+                    "{case}: both exile replacements offered"
+                );
+                replacement_choices += 1;
+                runner
+                    .act(GameAction::ChooseReplacement { index: 0 })
+                    .expect("answer Palantír's mill replacement choice");
+            }
             WaitingFor::OptionalEffectChoice { player, .. } => {
                 assert!(scry.is_none(), "{case}: missing scry of the top two cards");
                 assert_eq!(player, P1, "{case}: wrong draw-choice player");
@@ -104,7 +131,7 @@ fn end_step(runner: &mut GameRunner, accept: bool, case: &str, mut scry: Option<
                         runner.state().resolving_stack_entry.is_none(),
                         "{case}: unfinished"
                     );
-                    return;
+                    return replacement_choices;
                 }
                 runner
                     .act(GameAction::PassPriority)
@@ -141,7 +168,14 @@ fn decline_mills_influence_count_and_loses_exact_mana_value_sum() {
         ("scried card stays", 0, &[5, 7], 5, Zone::Graveyard, 1),
         ("short library", 4, &[4, 7], 11, Zone::Graveyard, 2),
         ("empty library", 0, &[], 0, Zone::Graveyard, 0),
-        ("Rest in Peace", 0, &[5, 7], 5, Zone::Exile, 1),
+        (
+            "Rest in Peace and Leyline of the Void",
+            0,
+            &[5, 7],
+            5,
+            Zone::Exile,
+            1,
+        ),
     ] {
         let (mut scenario, palantir, []) = setup(counters, []);
         let cards: Vec<_> = mana_values
@@ -153,11 +187,19 @@ fn decline_mills_influence_count_and_loses_exact_mana_value_sum() {
             scenario
                 .add_enchantment_from_oracle(P1, "Rest in Peace", REST_IN_PEACE)
                 .with_mana_cost(parse_mtgjson_mana_cost("{1}{W}"));
+            scenario
+                .add_enchantment_from_oracle(P1, "Leyline of the Void", LEYLINE_OF_THE_VOID)
+                .with_mana_cost(parse_mtgjson_mana_cost("{2}{B}{B}"));
         }
         let mut runner = scenario.build();
         let before = [runner.life(P0), runner.life(P1)];
         let scry = cards.last_chunk::<2>().map(|&[next, top]| [top, next]);
-        end_step(&mut runner, false, case, scry);
+        let replacement_choices = end_step(&mut runner, false, case, scry);
+        assert_eq!(
+            replacement_choices,
+            usize::from(zone == Zone::Exile),
+            "{case}: CR 616.1 replacement-choice prompts"
+        );
 
         assert_eq!(
             influence(&runner, palantir),
