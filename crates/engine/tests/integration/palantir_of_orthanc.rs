@@ -227,8 +227,6 @@ fn second_end_step_counts_only_its_own_two_milled_cards() {
     assert_eq!(runner.state().turn_number, turn + 2);
     assert_zone(&runner, &[one], Zone::Hand);
 
-    runner.advance_to_combat();
-    runner.declare_attackers(&[]).expect("declare no attackers");
     resolve_end_step(&mut runner, false);
     assert_eq!(influence(&runner, palantir), 2);
     assert_zone(&runner, &[six, four, seven], Zone::Graveyard);
