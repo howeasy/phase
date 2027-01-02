@@ -49,9 +49,16 @@ fn add_library_card(scenario: &mut GameScenario, mana_value: u32) -> ObjectId {
         .id()
 }
 
-fn resolve_end_step(runner: &mut GameRunner, accept_draw: bool) {
+/// The targeted opponent's answer to "may have you draw a card".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    Accept,
+    Decline,
+}
+
+fn resolve_end_step(runner: &mut GameRunner, offer: Offer) {
     assert_eq!(
-        end_step(runner, accept_draw, "Palantír end step", None),
+        end_step(runner, offer, "Palantír end step", None),
         Prompts::default(),
         "no replacement effects on this board"
     );
@@ -68,7 +75,7 @@ struct Prompts {
 /// Returns the replacement-ordering and replacement-choice prompts answered.
 fn end_step(
     runner: &mut GameRunner,
-    accept: bool,
+    offer: Offer,
     case: &str,
     mut scry: Option<[ObjectId; 2]>,
 ) -> Prompts {
@@ -135,7 +142,9 @@ fn end_step(
                 assert_eq!(player, P1, "{case}: wrong draw-choice player");
                 offered = true;
                 runner
-                    .act(GameAction::DecideOptionalEffect { accept })
+                    .act(GameAction::DecideOptionalEffect {
+                        accept: offer == Offer::Accept,
+                    })
                     .expect("answer Palantir's draw choice");
             }
             WaitingFor::OrderTriggers { .. } => {
@@ -232,7 +241,7 @@ fn decline_mills_influence_count_and_loses_exact_mana_value_sum() {
         let mut runner = scenario.build();
         let before = [runner.life(P0), runner.life(P1)];
         let scry = cards.last_chunk::<2>().map(|&[next, top]| [top, next]);
-        let prompts = end_step(&mut runner, false, case, scry);
+        let prompts = end_step(&mut runner, Offer::Decline, case, scry);
         assert_eq!(
             prompts,
             Prompts { orders, choices },
@@ -267,7 +276,7 @@ fn accept_draws_one_and_skips_mill_and_life_loss() {
     let (scenario, palantir, [two, five, one, nine]) = setup(2, [2, 5, 1, 9]);
     let mut runner = scenario.build();
     let before = [runner.life(P0), runner.life(P1)];
-    resolve_end_step(&mut runner, true);
+    resolve_end_step(&mut runner, Offer::Accept);
     assert_eq!(influence(&runner, palantir), 3);
     assert_zone(&runner, &[two], Zone::Hand);
     assert_zone(&runner, &[five, one, nine], Zone::Library);
@@ -284,7 +293,7 @@ fn second_end_step_counts_only_its_own_two_milled_cards() {
     scenario.add_spell_to_library_top(P1, "Opponent Draw", false);
     let mut runner = scenario.build();
     let turn = runner.state().turn_number;
-    resolve_end_step(&mut runner, false);
+    resolve_end_step(&mut runner, Offer::Decline);
     let after_first = runner.life(P1);
     assert_eq!(influence(&runner, palantir), 1);
     assert_zone(&runner, &[six], Zone::Graveyard);
@@ -308,7 +317,7 @@ fn second_end_step_counts_only_its_own_two_milled_cards() {
     assert_eq!(runner.state().turn_number, turn + 2);
     assert_zone(&runner, &[one], Zone::Hand);
 
-    resolve_end_step(&mut runner, false);
+    resolve_end_step(&mut runner, Offer::Decline);
     assert_eq!(influence(&runner, palantir), 2);
     assert_zone(&runner, &[six, four, seven], Zone::Graveyard);
     assert_zone(&runner, &[nine], Zone::Library);

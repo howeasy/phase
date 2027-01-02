@@ -1552,6 +1552,9 @@ fn nested_triggering_batch_in_non_trigger_chain_is_demoted_honestly() {
 
 #[test]
 fn discard_binds_bare_cards_aggregate_to_chain_set() {
+    // Synthetic parser control: no printed card uses this discard-to-life-loss
+    // sequence. Cait, Cage Brawler is the nearest printed discard aggregate; it
+    // compares mana values rather than summing them.
     let text = "discard a card, then lose life equal to the total mana value of those cards, then draw a card";
     let def = parse_effect_chain(text, AbilityKind::Spell);
     let life_loss = def.sub_ability.as_deref().expect("life-loss continuation");
@@ -1573,7 +1576,7 @@ fn conditional_publishers_require_the_same_source_on_both_branches() {
         ),
         (
             mill().with_else_ability(ability("discard a card")),
-            chain(None),
+            Some(BareCardAggregatePublisher::TerminalUnsupported),
         ),
         (
             ability("discard a card").with_else_ability(ability("discard two cards")),

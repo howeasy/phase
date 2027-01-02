@@ -49177,12 +49177,6 @@ fn classify_latest_bare_card_publisher_in_ability(
         classify_latest_bare_card_publisher_in_ability(alternate),
     ) {
         (None, None) => None,
-        (
-            Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by: a }),
-            Some(BareCardAggregatePublisher::ChainSetCompatible { caused_by: b }),
-        ) => Some(BareCardAggregatePublisher::ChainSetCompatible {
-            caused_by: if a == b { a } else { None },
-        }),
         (Some(a), Some(b)) if a == b => Some(a),
         (Some(_), None) | (None, Some(_)) | (Some(_), Some(_)) => {
             Some(BareCardAggregatePublisher::TerminalUnsupported)

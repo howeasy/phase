@@ -2518,6 +2518,8 @@ pub(crate) fn parse_contextual_bare_card_aggregate_ref(
     // CR 608.2c + CR 115.1: a target-set binding emits the new population
     // axis — the ability's chosen targets — never a chain-set TrackedSet.
     let source = match binding {
+        // CR 701.17c: a milled card is still found in the public zone it went
+        // to, so a set caused by a mill keeps a card that was exiled instead.
         BareCardAggregateBinding::ChainSet { caused_by } => CardTypeSetSource::TrackedSet {
             set: TrackedAnaphorSource::ChainSet,
             caused_by,
