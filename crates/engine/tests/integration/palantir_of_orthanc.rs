@@ -15,7 +15,7 @@ use engine::types::zones::Zone;
 
 const PALANTIR: &str = "At the beginning of your end step, put an influence counter on Palantír of Orthanc and scry 2. Then target opponent may have you draw a card. If that player doesn't, you mill X cards, where X is the number of influence counters on Palantír of Orthanc, and that player loses life equal to the total mana value of those cards.";
 const REST_IN_PEACE: &str = "When this enchantment enters, exile all graveyards.\nIf a card or token would be put into a graveyard from anywhere, exile it instead.";
-const LEYLINE_OF_THE_VOID: &str = "If Leyline of the Void is in your opening hand, you may begin the game with it on the battlefield.\nIf a card would be put into an opponent's graveyard from anywhere, exile it instead.";
+const LEYLINE_OF_THE_VOID: &str = "If this card is in your opening hand, you may begin the game with it on the battlefield.\nIf a card would be put into an opponent's graveyard from anywhere, exile it instead.";
 
 fn setup<const N: usize>(
     preexisting_influence: u32,
@@ -52,21 +52,28 @@ fn add_library_card(scenario: &mut GameScenario, mana_value: u32) -> ObjectId {
 fn resolve_end_step(runner: &mut GameRunner, accept_draw: bool) {
     assert_eq!(
         end_step(runner, accept_draw, "Palantír end step", None),
-        0,
+        Prompts::default(),
         "no replacement effects on this board"
     );
 }
 
+/// The CR 616.1/CR 101.4c replacement prompts answered while resolving.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Prompts {
+    orders: usize,
+    choices: usize,
+}
+
 /// Resolve the printed trigger through the targeted opponent's actual choice.
-/// Returns the number of CR 616.1 replacement-ordering prompts answered.
+/// Returns the replacement-ordering and replacement-choice prompts answered.
 fn end_step(
     runner: &mut GameRunner,
     accept: bool,
     case: &str,
     mut scry: Option<[ObjectId; 2]>,
-) -> usize {
+) -> Prompts {
     let mut offered = false;
-    let mut replacement_choices = 0;
+    let mut prompts = Prompts::default();
     runner.advance_to_end_step();
     for _ in 0..128 {
         match runner.state().waiting_for.clone() {
@@ -98,6 +105,16 @@ fn end_step(
                     .act(GameAction::SelectCards { cards })
                     .expect("keep the scryed cards on top");
             }
+            WaitingFor::ReplacementDecisionOrder { player, objects } => {
+                assert_eq!(player, P0, "{case}: wrong replacement-order player");
+                assert_eq!(objects.len(), 2, "{case}: both milled cards offered");
+                prompts.orders += 1;
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![objects[1]],
+                    })
+                    .expect("choose the second milled card's decision first");
+            }
             WaitingFor::ReplacementChoice {
                 player,
                 candidate_count,
@@ -108,7 +125,7 @@ fn end_step(
                     candidate_count, 2,
                     "{case}: both exile replacements offered"
                 );
-                replacement_choices += 1;
+                prompts.choices += 1;
                 runner
                     .act(GameAction::ChooseReplacement { index: 0 })
                     .expect("answer Palantír's mill replacement choice");
@@ -131,7 +148,7 @@ fn end_step(
                         runner.state().resolving_stack_entry.is_none(),
                         "{case}: unfinished"
                     );
-                    return replacement_choices;
+                    return prompts;
                 }
                 runner
                     .act(GameAction::PassPriority)
@@ -163,11 +180,20 @@ fn hand_count(runner: &GameRunner) -> usize {
 
 #[test]
 fn decline_mills_influence_count_and_loses_exact_mana_value_sum() {
-    for (case, counters, mana_values, life_lost, zone, milled) in [
-        ("three of four", 2, &[2, 5, 1, 9][..], 8, Zone::Graveyard, 3),
-        ("scried card stays", 0, &[5, 7], 5, Zone::Graveyard, 1),
-        ("short library", 4, &[4, 7], 11, Zone::Graveyard, 2),
-        ("empty library", 0, &[], 0, Zone::Graveyard, 0),
+    for (case, counters, mana_values, life_lost, zone, milled, orders, choices) in [
+        (
+            "three of four",
+            2,
+            &[2, 5, 1, 9][..],
+            8,
+            Zone::Graveyard,
+            3,
+            0,
+            0,
+        ),
+        ("scried card stays", 0, &[5, 7], 5, Zone::Graveyard, 1, 0, 0),
+        ("short library", 4, &[4, 7], 11, Zone::Graveyard, 2, 0, 0),
+        ("empty library", 0, &[], 0, Zone::Graveyard, 0, 0, 0),
         (
             "Rest in Peace and Leyline of the Void",
             0,
@@ -175,6 +201,18 @@ fn decline_mills_influence_count_and_loses_exact_mana_value_sum() {
             5,
             Zone::Exile,
             1,
+            0,
+            1,
+        ),
+        (
+            "Rest in Peace and Leyline of the Void, X = 2",
+            1,
+            &[5, 7, 9],
+            12,
+            Zone::Exile,
+            2,
+            1,
+            2,
         ),
     ] {
         let (mut scenario, palantir, []) = setup(counters, []);
@@ -194,11 +232,11 @@ fn decline_mills_influence_count_and_loses_exact_mana_value_sum() {
         let mut runner = scenario.build();
         let before = [runner.life(P0), runner.life(P1)];
         let scry = cards.last_chunk::<2>().map(|&[next, top]| [top, next]);
-        let replacement_choices = end_step(&mut runner, false, case, scry);
+        let prompts = end_step(&mut runner, false, case, scry);
         assert_eq!(
-            replacement_choices,
-            usize::from(zone == Zone::Exile),
-            "{case}: CR 616.1 replacement-choice prompts"
+            prompts,
+            Prompts { orders, choices },
+            "{case}: CR 616.1 replacement prompts"
         );
 
         assert_eq!(
@@ -206,6 +244,7 @@ fn decline_mills_influence_count_and_loses_exact_mana_value_sum() {
             counters + 1,
             "{case}: counters"
         );
+        // CR 701.17c: the effect still finds a milled card in the public zone it went to.
         for (index, card) in cards.into_iter().rev().enumerate() {
             let expected = if index < milled { zone } else { Zone::Library };
             assert_eq!(
